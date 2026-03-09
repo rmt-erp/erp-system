@@ -1,0 +1,51 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+
+// Shared Libraries
+import { DatabaseModule } from '@app/database';
+import { AuthModule, JwtAuthGuard } from '@app/auth';
+import { CommonModule } from '@app/common';
+
+// Feature Modules
+import { CrmModule } from './modules/crm/crm.module';
+import { PackagesModule } from './modules/packages/packages.module';
+import { BookingsModule } from './modules/bookings/bookings.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
+import { VendorsModule } from './modules/vendors/vendors.module';
+import { DocumentsModule } from './modules/documents/documents.module';
+
+// Health Check
+import { HealthController } from './health.controller';
+
+@Module({
+    imports: [
+        // Configuration
+        ConfigModule.forRoot({
+            isGlobal: true,
+            envFilePath: ['.env', '.env.local'],
+        }),
+
+        // Shared Libraries
+        DatabaseModule,
+        AuthModule,
+        CommonModule,
+
+        // Feature Modules
+        CrmModule,
+        PackagesModule,
+        BookingsModule,
+        InventoryModule,
+        VendorsModule,
+        DocumentsModule,
+    ],
+    controllers: [HealthController],
+    providers: [
+        // Global JWT Auth Guard
+        {
+            provide: APP_GUARD,
+            useClass: JwtAuthGuard,
+        },
+    ],
+})
+export class AppModule { }

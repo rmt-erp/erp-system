@@ -1,0 +1,23 @@
+# ===========================================
+# Next.js Frontend Dockerfile - Development
+# ===========================================
+
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install pnpm globally
+RUN npm install -g pnpm
+
+# Copy everything
+COPY . .
+
+# Install all dependencies
+RUN pnpm install
+
+# Expose port
+EXPOSE 3000
+
+# Navigate to admin app and run using pnpm (uses local next.js)
+WORKDIR /app/apps/admin  
+CMD ["pnpm", "exec", "next", "dev", "-p", "3000"]

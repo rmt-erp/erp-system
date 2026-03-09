@@ -1,0 +1,166 @@
+version: '3.8'
+
+services:
+  # ===========================================
+  # PostgreSQL Database
+  # ===========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: travel-erp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: travel_erp
+      POSTGRES_PASSWORD: travel_erp_secret_2024
+      POSTGRES_DB: travel_erp
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U travel_erp -d travel_erp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - travel-erp-network
+
+  # ===========================================
+  # Redis Cache
+  # ===========================================
+  redis:
+    image: redis:7-alpine
+    container_name: travel-erp-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - travel-erp-network
+
+  # ===========================================
+  # RabbitMQ Message Queue
+  # ===========================================
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: travel-erp-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: travel_erp
+      RABBITMQ_DEFAULT_PASS: travel_erp_rabbit_2024
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # Management UI
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - travel-erp-network
+
+  # ===========================================
+  # Nginx Reverse Proxy
+  # ===========================================
+  nginx:
+    image: nginx:alpine
+    container_name: travel-erp-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/nginx/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - api-gateway
+      - admin-frontend
+    networks:
+      - travel-erp-network
+    profiles:
+      - production
+
+  # ===========================================
+  # API Gateway (NestJS Backend)
+  # ===========================================
+  api-gateway:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: development
+    container_name: travel-erp-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      APP_PORT: 3001
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: travel_erp
+      DB_PASSWORD: travel_erp_secret_2024
+      DB_DATABASE: travel_erp
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: travel_erp
+      RABBITMQ_PASSWORD: travel_erp_rabbit_2024
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./backend:/app
+      - backend_node_modules:/app/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - travel-erp-network
+
+  # ===========================================
+  # Admin Dashboard (Next.js Frontend)
+  # ===========================================
+  admin-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: travel-erp-admin
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+    ports:
+      - "3000:3000"
+    # Note: No bind mount - container uses built-in files with Next.js 14.0.4
+    # For hot reload, rebuild with: docker compose up -d --build admin-frontend
+    depends_on:
+      - api-gateway
+    networks:
+      - travel-erp-network
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  rabbitmq_data:
+    driver: local
+  backend_node_modules:
+    driver: local
+  frontend_node_modules:
+    driver: local
+
+networks:
+  travel-erp-network:
+    driver: bridge

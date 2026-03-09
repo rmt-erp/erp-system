@@ -1,0 +1,302 @@
+# ===========================================
+# Travel ERP - Roles and Permissions Configuration
+# ===========================================
+# This file defines all roles and their permissions.
+# Run `npm run seed:permissions` to sync to database.
+
+permissions:
+  # CRM Module
+  - name: crm.leads.view
+    displayName: View Leads
+    module: crm
+    action: view
+  - name: crm.leads.create
+    displayName: Create Leads
+    module: crm
+    action: create
+  - name: crm.leads.edit
+    displayName: Edit Leads
+    module: crm
+    action: edit
+  - name: crm.leads.delete
+    displayName: Delete Leads
+    module: crm
+    action: delete
+  - name: crm.customers.view
+    displayName: View Customers
+    module: crm
+    action: view
+  - name: crm.customers.create
+    displayName: Create Customers
+    module: crm
+    action: create
+  - name: crm.customers.edit
+    displayName: Edit Customers
+    module: crm
+    action: edit
+  - name: crm.customers.delete
+    displayName: Delete Customers
+    module: crm
+    action: delete
+  - name: crm.quotations.view
+    displayName: View Quotations
+    module: crm
+    action: view
+  - name: crm.quotations.create
+    displayName: Create Quotations
+    module: crm
+    action: create
+  - name: crm.quotations.approve
+    displayName: Approve Quotations
+    module: crm
+    action: approve
+
+  # Packages Module
+  - name: packages.view
+    displayName: View Packages
+    module: packages
+    action: view
+  - name: packages.create
+    displayName: Create Packages
+    module: packages
+    action: create
+  - name: packages.edit
+    displayName: Edit Packages
+    module: packages
+    action: edit
+  - name: packages.delete
+    displayName: Delete Packages
+    module: packages
+    action: delete
+  - name: packages.publish
+    displayName: Publish Packages
+    module: packages
+    action: publish
+  - name: packages.pricing
+    displayName: Manage Pricing
+    module: packages
+    action: pricing
+
+  # Bookings Module
+  - name: bookings.view
+    displayName: View Bookings
+    module: bookings
+    action: view
+  - name: bookings.create
+    displayName: Create Bookings
+    module: bookings
+    action: create
+  - name: bookings.edit
+    displayName: Edit Bookings
+    module: bookings
+    action: edit
+  - name: bookings.cancel
+    displayName: Cancel Bookings
+    module: bookings
+    action: cancel
+  - name: bookings.payments
+    displayName: Manage Payments
+    module: bookings
+    action: payments
+  - name: bookings.refunds
+    displayName: Process Refunds
+    module: bookings
+    action: refunds
+
+  # Inventory Module
+  - name: inventory.hotels.view
+    displayName: View Hotels
+    module: inventory
+    action: view
+  - name: inventory.hotels.manage
+    displayName: Manage Hotels
+    module: inventory
+    action: manage
+  - name: inventory.vehicles.view
+    displayName: View Vehicles
+    module: inventory
+    action: view
+  - name: inventory.vehicles.manage
+    displayName: Manage Vehicles
+    module: inventory
+    action: manage
+  - name: inventory.guides.view
+    displayName: View Guides
+    module: inventory
+    action: view
+  - name: inventory.guides.manage
+    displayName: Manage Guides
+    module: inventory
+    action: manage
+  - name: inventory.activities.view
+    displayName: View Activities
+    module: inventory
+    action: view
+  - name: inventory.activities.manage
+    displayName: Manage Activities
+    module: inventory
+    action: manage
+
+  # Vendors Module
+  - name: vendors.view
+    displayName: View Vendors
+    module: vendors
+    action: view
+  - name: vendors.create
+    displayName: Create Vendors
+    module: vendors
+    action: create
+  - name: vendors.edit
+    displayName: Edit Vendors
+    module: vendors
+    action: edit
+  - name: vendors.delete
+    displayName: Delete Vendors
+    module: vendors
+    action: delete
+  - name: vendors.po.create
+    displayName: Create Purchase Orders
+    module: vendors
+    action: create
+  - name: vendors.po.approve
+    displayName: Approve Purchase Orders
+    module: vendors
+    action: approve
+  - name: vendors.payments
+    displayName: Process Vendor Payments
+    module: vendors
+    action: payments
+
+  # Documents Module
+  - name: documents.view
+    displayName: View Documents
+    module: documents
+    action: view
+  - name: documents.generate
+    displayName: Generate Documents
+    module: documents
+    action: generate
+  - name: documents.templates
+    displayName: Manage Templates
+    module: documents
+    action: manage
+
+  # Reports Module
+  - name: reports.view
+    displayName: View Reports
+    module: reports
+    action: view
+  - name: reports.export
+    displayName: Export Reports
+    module: reports
+    action: export
+
+  # Settings & Admin
+  - name: settings.manage
+    displayName: Manage Settings
+    module: settings
+    action: manage
+  - name: users.view
+    displayName: View Users
+    module: users
+    action: view
+  - name: users.manage
+    displayName: Manage Users
+    module: users
+    action: manage
+  - name: roles.view
+    displayName: View Roles
+    module: roles
+    action: view
+  - name: roles.manage
+    displayName: Manage Roles
+    module: roles
+    action: manage
+
+# ===========================================
+# Role Definitions
+# ===========================================
+roles:
+  - name: super_admin
+    displayName: Super Administrator
+    description: Full system access - all permissions
+    isSystem: true
+    permissions: "*"  # All permissions
+
+  - name: admin
+    displayName: Administrator
+    description: Administrative access with user management
+    isSystem: true
+    permissions:
+      - crm.*
+      - packages.*
+      - bookings.*
+      - inventory.*
+      - vendors.*
+      - documents.*
+      - reports.*
+      - users.view
+      - users.manage
+      - roles.view
+
+  - name: manager
+    displayName: Manager
+    description: Management level access
+    isSystem: false
+    permissions:
+      - crm.*
+      - packages.*
+      - bookings.*
+      - inventory.*.view
+      - vendors.view
+      - documents.view
+      - documents.generate
+      - reports.*
+
+  - name: sales
+    displayName: Sales Executive
+    description: Sales and CRM access
+    isSystem: false
+    permissions:
+      - crm.leads.*
+      - crm.customers.view
+      - crm.customers.create
+      - crm.customers.edit
+      - crm.quotations.*
+      - packages.view
+      - bookings.view
+      - bookings.create
+      - reports.view
+
+  - name: operations
+    displayName: Operations Executive
+    description: Booking and operations access
+    isSystem: false
+    permissions:
+      - bookings.*
+      - inventory.*
+      - vendors.view
+      - vendors.po.create
+      - documents.*
+
+  - name: accounts
+    displayName: Accounts Executive
+    description: Finance and accounting access
+    isSystem: false
+    permissions:
+      - bookings.view
+      - bookings.payments
+      - bookings.refunds
+      - vendors.view
+      - vendors.payments
+      - reports.*
+
+  - name: agent
+    displayName: Travel Agent
+    description: External agent with limited access
+    isSystem: false
+    permissions:
+      - packages.view
+      - bookings.view
+      - bookings.create
+      - documents.view
