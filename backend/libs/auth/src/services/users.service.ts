@@ -117,6 +117,112 @@ export class UsersService {
         await this.userRepository.softDelete(id);
     }
 
+    /**
+     * Replace the user's roles entirely with the provided roleIds.
+     * Validates all roleIds exist before making any changes.
+     */
+    async setRoles(
+        userId: string,
+        roleIds: string[],
+        assignedBy?: string,
+    ): Promise<User> {
+        await this.findOne(userId); // ensure user exists
+
+        // Validate all roles exist upfront
+        const roles = await this.validateRoleIds(roleIds);
+
+        // Clear existing roles and reassign atomically
+        await this.userRoleRepository.delete({ userId });
+
+        for (const role of roles) {
+            const userRole = this.userRoleRepository.create({
+                userId,
+                roleId: role.id,
+                assignedBy: assignedBy ?? undefined,
+            });
+            await this.userRoleRepository.save(userRole);
+        }
+
+        return this.findOne(userId);
+    }
+
+    /**
+     * Add roles to a user without removing existing ones.
+     * Skips roles the user already has (no duplicate error).
+     */
+    async addRoles(
+        userId: string,
+        roleIds: string[],
+        assignedBy?: string,
+    ): Promise<User> {
+        await this.findOne(userId);
+
+        const roles = await this.validateRoleIds(roleIds);
+
+        // Get current role ids to avoid duplicates
+        const existing = await this.userRoleRepository.find({
+            where: { userId },
+            select: ['roleId'],
+        });
+        const existingRoleIds = new Set(existing.map((ur) => ur.roleId));
+
+        for (const role of roles) {
+            if (!existingRoleIds.has(role.id)) {
+                const userRole = this.userRoleRepository.create({
+                    userId,
+                    roleId: role.id,
+                    assignedBy: assignedBy ?? undefined,
+                });
+                await this.userRoleRepository.save(userRole);
+            }
+        }
+
+        return this.findOne(userId);
+    }
+
+    /**
+     * Remove specific roles from a user.
+     */
+    async removeRoles(userId: string, roleIds: string[]): Promise<User> {
+        await this.findOne(userId);
+
+        const roles = await this.validateRoleIds(roleIds);
+
+        for (const role of roles) {
+            await this.userRoleRepository.delete({ userId, roleId: role.id });
+        }
+
+        return this.findOne(userId);
+    }
+
+    /**
+     * Get all roles currently assigned to a user.
+     */
+    async getUserRoles(userId: string): Promise<Role[]> {
+        await this.findOne(userId);
+
+        const userRoles = await this.userRoleRepository.find({
+            where: { userId },
+            relations: ['role'],
+        });
+
+        return userRoles.map((ur) => ur.role);
+    }
+
+    private async validateRoleIds(roleIds: string[]): Promise<Role[]> {
+        const roles: Role[] = [];
+
+        for (const roleId of roleIds) {
+            const role = await this.roleRepository.findOne({ where: { id: roleId } });
+            if (!role) {
+                throw new NotFoundException(`Role with id "${roleId}" not found`);
+            }
+            roles.push(role);
+        }
+
+        return roles;
+    }
+
     async updateAvatar(id: string, avatarUrl: string): Promise<User> {
         const user = await this.findOne(id);
         user.avatarUrl = avatarUrl;
