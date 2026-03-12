@@ -17,10 +17,12 @@ export * from './entities/role-permission.entity';
 
 // Guards
 export * from './guards/jwt-auth.guard';
+export * from './guards/permissions.guard';
 
 // Decorators
 export * from './decorators/public.decorator';
 export * from './decorators/current-user.decorator';
+export * from './decorators/permissions.decorator';
 
 // DTOs
 export * from './dto/auth.dto';
