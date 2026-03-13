@@ -17,6 +17,7 @@ import { DocumentsModule } from './modules/documents/documents.module';
 
 // Health Check
 import { HealthController } from './health.controller';
+import { SettingsModule } from './modules/settings/settings.module';
 
 @Module({
     imports: [
@@ -38,6 +39,7 @@ import { HealthController } from './health.controller';
         InventoryModule,
         VendorsModule,
         DocumentsModule,
+        SettingsModule,
     ],
     controllers: [HealthController],
     providers: [
