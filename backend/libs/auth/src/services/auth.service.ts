@@ -245,6 +245,8 @@ export class AuthService {
             expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
         });
 
+        console.log('console, by me', accessToken, refreshToken, user);
+
         return {
             accessToken,
             refreshToken,

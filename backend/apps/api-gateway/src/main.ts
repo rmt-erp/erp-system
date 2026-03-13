@@ -49,6 +49,7 @@ async function bootstrap() {
         .addTag('Inventory', 'Inventory & Resource Management')
         .addTag('Vendors', 'Vendor & Supplier Management')
         .addTag('Documents', 'Document Management')
+        .addTag('Settings', 'Settings')
         .build();
 
     const document = SwaggerModule.createDocument(app, config);
