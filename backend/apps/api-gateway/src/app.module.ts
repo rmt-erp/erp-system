@@ -14,10 +14,10 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { VendorsModule } from './modules/vendors/vendors.module';
 import { DocumentsModule } from './modules/documents/documents.module';
+import { SettingsModule } from '@app/settings';
 
 // Health Check
 import { HealthController } from './health.controller';
-import { SettingsModule } from './modules/settings/settings.module';
 
 @Module({
     imports: [

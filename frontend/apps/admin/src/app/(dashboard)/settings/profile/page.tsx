@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Button, Input } from '@travel-erp/ui';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { User, Camera, Save, Mail, ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/ui/avatar';
@@ -223,9 +224,9 @@ export default function ProfilePage() {
                                 <Mail className="h-4 w-4" />
                                 {profile?.email}
                                 {profile?.isEmailVerified ? (
-                                    <Badge variant="success">Verified</Badge>
+                                    <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Verified</Badge>
                                 ) : (
-                                    <Badge variant="warning">Unverified</Badge>
+                                    <Badge variant="outline" className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300">Unverified</Badge>
                                 )}
                             </div>
                             <p className="text-xs text-muted-foreground mt-2">Hover over avatar to change</p>

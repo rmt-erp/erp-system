@@ -18,9 +18,10 @@
         "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
         "test:e2e": "jest --config ./apps/api-gateway/test/jest-e2e.json",
         "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js",
-        "migration:generate": "npm run typeorm -- migration:generate -d ./libs/database/src/data-source.ts",
-        "migration:run": "npm run typeorm -- migration:run -d ./libs/database/src/data-source.ts",
-        "migration:revert": "npm run typeorm -- migration:revert -d ./libs/database/src/data-source.ts",
+        "migration:create": "npm run typeorm -- migration:create ./libs/database/src/migrations/Migration",
+        "migration:generate": "npm run typeorm -- migration:generate ./libs/database/src/migrations/Migration -d libs/database/src/data-source.ts",
+        "migration:run": "npm run typeorm -- migration:run -d libs/database/src/data-source.ts",
+        "migration:revert": "npm run typeorm -- migration:revert -d libs/database/src/data-source.ts",
         "seed:permissions": "ts-node -r tsconfig-paths/register ./scripts/seed-permissions.ts"
     },
     "dependencies": {
@@ -105,7 +106,8 @@
             "^@app/common(|/.*)$": "<rootDir>/libs/common/src/$1",
             "^@app/database(|/.*)$": "<rootDir>/libs/database/src/$1",
             "^@app/auth(|/.*)$": "<rootDir>/libs/auth/src/$1",
-            "^@app/messaging(|/.*)$": "<rootDir>/libs/messaging/src/$1"
+            "^@app/messaging(|/.*)$": "<rootDir>/libs/messaging/src/$1",
+            "^@app/settings(|/.*)$": "<rootDir>/libs/settings/src/$1"
         }
     }
 }

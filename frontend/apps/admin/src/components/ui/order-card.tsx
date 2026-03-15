@@ -1,104 +1,99 @@
-import { Avatar } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
-import { ArrowUpRight } from 'lucide-react';
-import { cn } from '@/lib/utils';
+"use client"
 
-export type OrderStatus = 'new' | 'on-progress' | 'ready' | 'cancelled';
+import { Clock3, FileText, MapPin, UtensilsCrossed } from "lucide-react"
 
-interface OrderItem {
-    name: string;
-    price: number;
-    quantity: number;
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { cn } from "@/lib/utils"
+
+export type OrderStatus = "new" | "on-progress" | "ready" | "cancelled"
+
+type OrderCardProps = {
+  id: string
+  guestName: string
+  guestImage?: string
+  roomNumber: string
+  status: OrderStatus
+  total: number
+  notes?: string
+  items: Array<{
+    name: string
+    price: number
+    quantity: number
+  }>
 }
 
-interface OrderCardProps {
-    id: string;
-    guestName: string;
-    guestImage?: string;
-    roomNumber: string;
-    status: OrderStatus;
-    items: OrderItem[];
-    total: number;
-    notes?: string;
+const statusClasses: Record<OrderStatus, string> = {
+  new: "border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  "on-progress": "border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  ready: "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  cancelled: "border-destructive/20 bg-destructive/10 text-destructive",
 }
 
-const statusConfig = {
-    new: { label: 'New', className: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/10 dark:text-indigo-400' },
-    'on-progress': { label: 'On progress', className: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400' },
-    'ready': { label: 'Ready to serve', className: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
-    'cancelled': { label: 'Cancelled', className: 'bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-400' },
-};
-
-export function OrderCard({ id, guestName, guestImage, roomNumber, status, items, total, notes }: OrderCardProps) {
-    const config = statusConfig[status];
-    const visibleItems = items.slice(0, 2);
-    const hiddenItemsCount = items.length - 2;
-
-    return (
-        <div className="group relative flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-all hover:shadow-md dark:bg-[#111827] dark:border-gray-800">
-            {/* Header */}
-            <div className="flex items-start justify-between mb-4">
-                <div className="flex items-center gap-3">
-                    <Avatar src={guestImage} fallback={guestName.substring(0, 2)} className="h-10 w-10 border-2 border-white shadow-sm" />
-                    <div>
-                        <h4 className="font-semibold text-gray-900 dark:text-white leading-tight">{guestName}</h4>
-                        <span className="text-xs text-muted-foreground">Order #{id}</span>
-                    </div>
-                </div>
-                <span className={cn("px-2.5 py-1 rounded-full text-xs font-semibold", config.className)}>
-                    {config.label}
-                </span>
+function OrderCard({
+  guestName,
+  roomNumber,
+  status,
+  total,
+  notes,
+  items,
+}: OrderCardProps) {
+  return (
+    <Card className="card-shadow gap-4 border-border/70 bg-card/95 py-5">
+      <CardHeader className="gap-3 border-b border-border/70 pb-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle className="text-lg font-semibold">{guestName}</CardTitle>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <MapPin className="h-3.5 w-3.5" />
+              Room {roomNumber}
             </div>
-
-            {/* Room & Total */}
-            <div className="flex items-center justify-between mb-4 p-3 rounded-2xl bg-gray-50 dark:bg-gray-800/50">
-                <div>
-                    <span className="text-xs text-muted-foreground block mb-0.5">Room number</span>
-                    <span className="font-bold text-gray-900 dark:text-white">{roomNumber}</span>
-                </div>
-                <div className="text-right">
-                    <span className="text-xs text-muted-foreground block mb-0.5">Total payment</span>
-                    <span className="font-bold text-gray-900 dark:text-white">${total.toFixed(2)}</span>
-                </div>
-            </div>
-
-            {/* Items */}
-            <div className="space-y-3 mb-4">
-                {visibleItems.map((item, i) => (
-                    <div key={i} className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                            {/* Simple placeholder for item image if needed, for now just text */}
-                            <div className="h-8 w-8 rounded-lg bg-gray-100 flex items-center justify-center dark:bg-gray-800">
-                                <span className="text-xs">🍽️</span>
-                            </div>
-                            <div className="flex flex-col">
-                                <span className="font-medium text-gray-900 dark:text-white">{item.name}</span>
-                                <span className="text-xs text-muted-foreground">${item.price.toFixed(2)}</span>
-                            </div>
-                        </div>
-                        <span className="font-semibold text-gray-900 dark:text-white">×{item.quantity}</span>
-                    </div>
-                ))}
-                {hiddenItemsCount > 0 && (
-                    <p className="text-xs font-medium text-muted-foreground text-center">+{hiddenItemsCount} more items</p>
-                )}
-            </div>
-
-            {/* Notes */}
-            {notes && (
-                <div className="mb-4">
-                    <span className="text-xs text-muted-foreground block mb-1">Order Notes</span>
-                    <p className="text-xs font-medium text-gray-700 dark:text-gray-300 bg-yellow-50 dark:bg-yellow-900/10 p-2 rounded-lg border border-yellow-100 dark:border-yellow-900/20">
-                        {notes}
-                    </p>
-                </div>
-            )}
-
-            {/* Action */}
-            <button className="mt-auto w-full flex items-center justify-center gap-2 rounded-xl bg-gray-900 py-2.5 text-sm font-medium text-white transition-colors hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100">
-                Order details
-                <ArrowUpRight className="h-4 w-4" />
-            </button>
+          </div>
+          <Badge variant="outline" className={cn("capitalize", statusClasses[status])}>
+            {status.replace("-", " ")}
+          </Badge>
         </div>
-    );
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <div className="space-y-2">
+          {items.map((item) => (
+            <div
+              key={`${item.name}-${item.quantity}`}
+              className="flex items-start justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 transition-colors hover:bg-muted/40"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium leading-snug text-foreground break-words">{item.name}</p>
+                <p className="text-xs text-muted-foreground">Qty {item.quantity}</p>
+              </div>
+              <span className="shrink-0 text-sm font-medium text-foreground">
+                ${item.price.toFixed(2)}
+              </span>
+            </div>
+          ))}
+        </div>
+        {notes ? (
+          <div className="flex gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <p>{notes}</p>
+          </div>
+        ) : null}
+      </CardContent>
+      <CardFooter className="items-center justify-between border-t border-border/70 pt-4">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Clock3 className="h-3.5 w-3.5" />
+          Kitchen queue
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-semibold text-foreground">${total.toFixed(2)}</span>
+          <Button size="sm" className="gap-1.5">
+            <UtensilsCrossed className="h-3.5 w-3.5" />
+            View
+          </Button>
+        </div>
+      </CardFooter>
+    </Card>
+  )
 }
+
+export { OrderCard }

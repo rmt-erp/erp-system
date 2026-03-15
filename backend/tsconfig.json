@@ -41,6 +41,12 @@
             ],
             "@app/messaging/*": [
                 "libs/messaging/src/*"
+            ],
+            "@app/settings": [
+                "libs/settings/src"
+            ],
+            "@app/settings/*": [
+                "libs/settings/src/*"
             ]
         }
     }

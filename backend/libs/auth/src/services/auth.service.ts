@@ -177,8 +177,8 @@ export class AuthService {
         }
 
         user.passwordHash = await bcrypt.hash(newPassword, 10);
-        user.passwordResetToken = null;
-        user.passwordResetExpiry = null;
+        user.passwordResetToken = "";
+        user.passwordResetExpiry = new Date(0);
         await this.userRepository.save(user);
 
         return { message: 'Password reset successfully' };
@@ -220,7 +220,7 @@ export class AuthService {
         }
 
         user.isEmailVerified = true;
-        user.emailVerificationToken = null;
+        user.emailVerificationToken = "";
         await this.userRepository.save(user);
 
         return { message: 'Email verified successfully' };

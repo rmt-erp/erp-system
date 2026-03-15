@@ -1,0 +1,356 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { CalendarRange, Loader2, Plus, Power, Sparkles } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { fiscalYearApi } from "@/lib/api/clientApi";
+import { PermissionWrapper } from "@/components/permission-wrapper";
+import { useMemo } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { useRouter } from "next/navigation";
+
+type ActiveFiscalYearProps = {
+  selectedFyId?: string;
+  onSelectFy: (id: string) => void;
+  onShowCreate: () => void;
+};
+
+export function ActiveFiscalYear({
+  selectedFyId,
+  onSelectFy,
+  onShowCreate,
+}: ActiveFiscalYearProps) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const qc = useQueryClient();
+
+  const { data: years = [], isLoading } = useQuery({
+    queryKey: ["fiscal-years"],
+    queryFn: fiscalYearApi.getAll,
+  });
+
+  const activateFy = useMutation({
+    mutationFn: (id: string) => fiscalYearApi.activate(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["fiscal-years"] });
+      toast({ title: "Fiscal year activated" });
+    },
+    onError: (e: Error) =>
+      toast({
+        title: "Activation failed",
+        description: e.message,
+        variant: "destructive",
+      }),
+  });
+
+  const activeFy = years.find((y) => y.isActive);
+  const plannedFy = useMemo(
+    () =>
+      [...years]
+        .filter((y) => !y.isActive && !y.isClosed)
+        .sort(
+          (a, b) =>
+            new Date(a.startDateAd).getTime() - new Date(b.startDateAd).getTime(),
+        )[0],
+    [years],
+  );
+  const viewingId = selectedFyId || activeFy?.id || years[0]?.id;
+
+  const nextSuggestion = useMemo(() => {
+    if (years.length === 0) return null;
+
+    if (plannedFy) {
+      return {
+        name: plannedFy.name,
+        startDate: plannedFy.startDateAd,
+        endDate: plannedFy.endDateAd,
+        targetId: plannedFy.id,
+        isExistingPlan: true,
+      };
+    }
+
+    const existingNames = new Set(years.map((fy) => fy.name.trim().toLowerCase()));
+
+    const latestFy = [...years]
+      .filter((fy) => !Number.isNaN(new Date(fy.endDateAd).getTime()))
+      .sort(
+        (a, b) =>
+          new Date(b.endDateAd).getTime() - new Date(a.endDateAd).getTime(),
+      )[0];
+
+    const sourceFy = latestFy || activeFy || years[0];
+    if (!sourceFy) return null;
+
+    const start = new Date(sourceFy.startDateAd);
+    const end = new Date(sourceFy.endDateAd);
+
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+
+    const nextStart = new Date(start);
+    nextStart.setFullYear(start.getFullYear() + 1);
+    const nextEnd = new Date(end);
+    nextEnd.setFullYear(end.getFullYear() + 1);
+
+    const incrementLabel = (label: string) => {
+      const slashYearMatch = label.match(/^(.*?)(\d{4})\s*\/\s*(\d{2}|\d{4})(.*)$/);
+      if (slashYearMatch) {
+        const [, prefix, firstYear, secondYear, suffix] = slashYearMatch;
+        const nextFirstYear = String(Number(firstYear) + 1);
+
+        const nextSecondYear =
+          secondYear.length === 2
+            ? String((Number(secondYear) + 1) % 100).padStart(2, "0")
+            : String(Number(secondYear) + 1);
+
+        return `${prefix}${nextFirstYear}/${nextSecondYear}${suffix}`;
+      }
+
+      const yearMatch = label.match(/(\d{4})/);
+      if (!yearMatch) return `${label} (Planned)`;
+
+      const nextYear = String(Number(yearMatch[1]) + 1);
+      return label.replace(yearMatch[1], nextYear);
+    };
+
+    let candidateName = incrementLabel(sourceFy.name);
+    let safeGuard = 0;
+
+    while (existingNames.has(candidateName.trim().toLowerCase()) && safeGuard < 10) {
+      candidateName = incrementLabel(candidateName);
+      nextStart.setFullYear(nextStart.getFullYear() + 1);
+      nextEnd.setFullYear(nextEnd.getFullYear() + 1);
+      safeGuard += 1;
+    }
+
+    return {
+      name: candidateName,
+      startDate: nextStart.toISOString().split("T")[0],
+      endDate: nextEnd.toISOString().split("T")[0],
+      targetId: sourceFy.id,
+      isExistingPlan: false,
+    };
+  }, [activeFy, plannedFy, years]);
+
+  const planButtonLabel = useMemo(() => {
+    if (!nextSuggestion?.name) return "Plan";
+    if (nextSuggestion.isExistingPlan) return `Continue Plan ${nextSuggestion.name}`;
+    return `Plan ${nextSuggestion.name}`;
+  }, [nextSuggestion?.name]);
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center rounded-xl border bg-card p-8">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  const fmtDate = (d: string) => {
+    try {
+      return format(new Date(d), "dd-MM-yyyy");
+    } catch {
+      return d;
+    }
+  };
+
+  const lifecycleBadge = (fy: (typeof years)[number]) => {
+    if (fy.isClosed) {
+      return (
+        <Badge
+          variant="outline"
+          className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          aria-label={`${fy.name} status closed`}
+        >
+          Closed
+        </Badge>
+      );
+    }
+    if (fy.isActive) {
+      return (
+        <Badge
+          variant="outline"
+          className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          aria-label={`${fy.name} status active`}
+        >
+          Active
+        </Badge>
+      );
+    }
+
+    return (
+      <Badge
+        variant="outline"
+        className="border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+        aria-label={`${fy.name} status planned`}
+      >
+        Planned
+      </Badge>
+    );
+  };
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
+      <div className="flex flex-col gap-4 bg-muted/50 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center justify-center w-10 h-10 shadow-lg rounded-xl bg-primary shadow-primary/20">
+            <CalendarRange className="h-5 w-5 text-white" />
+          </div>
+          <div>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              Active Fiscal Year
+            </p>
+            <h2 className="text-lg font-bold tracking-tight">
+              {activeFy?.name || "No active fiscal year"}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {activeFy
+                ? `${fmtDate(activeFy.startDateAd)} - ${fmtDate(activeFy.endDateAd)}`
+                : "Create one to start accounting periods and calendar workflows."}
+            </p>
+          </div>
+        </div>
+
+        <PermissionWrapper requiredRole="super_admin">
+          <div className="flex items-center gap-2">
+            {years.length === 0 ? (
+              <Button
+                size="sm"
+                onClick={onShowCreate}
+                className="h-9 gap-1.5 text-xs"
+                aria-label="Add fiscal year"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add FY
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const targetId = nextSuggestion?.targetId || activeFy?.id || years[0]?.id;
+                  if (!targetId) return;
+
+                  const params = new URLSearchParams();
+                  if (nextSuggestion?.name) params.set("name", nextSuggestion.name);
+                  if (nextSuggestion?.startDate) {
+                    params.set("startDate", nextSuggestion.startDate);
+                  }
+                  if (nextSuggestion?.endDate) params.set("endDate", nextSuggestion.endDate);
+
+                  const query = params.toString();
+                  router.push(
+                    `/settings/fiscalYear/plan/${encodeURIComponent(targetId)}${
+                      query ? `?${query}` : ""
+                    }`,
+                  );
+                }}
+                className="h-9 gap-1.5 text-xs"
+                aria-label="Open fiscal year planning page"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {planButtonLabel}
+              </Button>
+            )}
+          </div>
+        </PermissionWrapper>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[860px] text-sm">
+          <thead>
+            <tr className="border-b bg-card text-left text-xs uppercase tracking-wide text-muted-foreground">
+              <th className="px-5 py-3 font-medium">Fiscal Year</th>
+              <th className="px-5 py-3 font-medium">Date Range</th>
+              <th className="px-5 py-3 font-medium">Status</th>
+              <th className="px-5 py-3 text-right font-medium">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {years.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-5 py-8 text-center text-sm text-muted-foreground">
+                  No fiscal years yet. Use Add FY to create your first fiscal year.
+                </td>
+              </tr>
+            ) : years.map((fy) => {
+              const isViewing = viewingId === fy.id;
+              const isBusyActivate = activateFy.isPending && activateFy.variables === fy.id;
+              return (
+                <tr
+                  key={fy.id}
+                  onClick={() => onSelectFy(fy.id)}
+                  className={`cursor-pointer border-b transition-colors ${
+                    isViewing ? "bg-primary/5" : "hover:bg-muted/40"
+                  }`}
+                  aria-label={`View fiscal year ${fy.name}`}
+                >
+                  <td className="px-5 py-4 text-sm font-medium text-foreground">
+                    <div className="flex items-center gap-2">
+                      <span>{fy.name}</span>
+                      {isViewing ? (
+                        <Badge
+                          variant="outline"
+                          className="border-blue-500/20 bg-blue-500/10 text-[10px] text-blue-700 dark:text-blue-300"
+                        >
+                          Viewing
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="px-5 py-4 text-sm text-muted-foreground">
+                    {fmtDate(fy.startDateAd)} - {fmtDate(fy.endDateAd)}
+                  </td>
+                  <td className="px-5 py-4">{lifecycleBadge(fy)}</td>
+                  <td className="px-5 py-4">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {!fy.isActive && !fy.isClosed && (
+                        <PermissionWrapper requiredRole="super_admin">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              activateFy.mutate(fy.id);
+                            }}
+                            disabled={isBusyActivate}
+                            title="Activate"
+                            className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-emerald-50 hover:text-emerald-600 focus-visible:ring-2 focus-visible:ring-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
+                          >
+                            {isBusyActivate ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Power className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </PermissionWrapper>
+                      )}
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="ml-1 h-8 text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectFy(fy.id);
+                        }}
+                        aria-label={`Switch viewing to ${fy.name}`}
+                      >
+                        {isViewing ? "Viewing" : "Switch View"}
+                      </Button>
+
+                      {(fy.isActive || fy.isClosed) && !isViewing ? (
+                        <span className="text-[11px] text-muted-foreground">No actions</span>
+                      ) : null}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+  );
+}
