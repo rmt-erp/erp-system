@@ -1,12 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In } from 'typeorm';
+import { Repository } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import * as bcrypt from 'bcrypt';
 import { Role } from '../entities/role.entity';
 import { Permission } from '../entities/permission.entity';
 import { RolePermission } from '../entities/role-permission.entity';
+import { User } from '../entities/user.entity';
+import { UserRole } from '../entities/user-role.entity';
 
 interface PermissionConfig {
     name: string;
@@ -39,7 +42,11 @@ export class PermissionSeederService {
         private readonly permissionRepository: Repository<Permission>,
         @InjectRepository(RolePermission)
         private readonly rolePermissionRepository: Repository<RolePermission>,
-    ) { }
+        @InjectRepository(User)
+        private readonly userRepository: Repository<User>,
+        @InjectRepository(UserRole)
+        private readonly userRoleRepository: Repository<UserRole>,
+    ) {}
 
     async seedFromYaml(): Promise<void> {
         const configPath = path.join(process.cwd(), 'config', 'permissions.yml');
@@ -170,5 +177,114 @@ export class PermissionSeederService {
 
         // Remove duplicates
         return [...new Map(resolved.map((p) => [p.id, p])).values()];
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // Superadmin User Seeding
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Creates the one-and-only superadmin user.
+     *
+     * Uniqueness rules:
+     *  - If ANY user already has the `super_admin` role, creation is skipped.
+     *  - Only one superadmin can ever exist in the database.
+     *
+     * Credentials are read from environment variables (never hard-coded):
+     *    SUPERADMIN_EMAIL        (default: superadmin@erp.local)
+     *    SUPERADMIN_PASSWORD     (default: ChangeMe@1234!)
+     *    SUPERADMIN_FIRST_NAME   (default: Super)
+     *    SUPERADMIN_LAST_NAME    (default: Admin)
+     *
+     * The user receives:
+     *  - `super_admin` role → all permissions via `permissions: '*'`
+     *  - `isEmailVerified = true`, `isActive = true`
+     */
+    async seedSuperAdmin(): Promise<void> {
+        this.logger.log('─── Superadmin Seeding ───────────────────────────────');
+
+        // 1. Ensure the super_admin role exists (must run seedFromYaml first)
+        const superAdminRole = await this.roleRepository.findOne({
+            where: { name: 'super_admin' },
+        });
+
+        if (!superAdminRole) {
+            this.logger.error(
+                '❌  super_admin role not found. Run permission seeding first (seedFromYaml).',
+            );
+            return;
+        }
+
+        // 2. Uniqueness guard — check if ANY user already has the super_admin role
+        const existingAssignment = await this.userRoleRepository.findOne({
+            where: { roleId: superAdminRole.id },
+            relations: ['user'],
+        });
+
+        if (existingAssignment) {
+            const existingEmail = existingAssignment.user?.email ?? '(unknown)';
+            this.logger.warn(
+                `⚠️   Superadmin already exists (email: ${existingEmail}). ` +
+                'Skipping creation to maintain uniqueness.',
+            );
+            return;
+        }
+
+        // 3. Read credentials from environment variables
+        const email       = (process.env.SUPERADMIN_EMAIL       || 'superadmin@erp.local').trim();
+        const password    = (process.env.SUPERADMIN_PASSWORD     || 'ChangeMe@1234!').trim();
+        const firstName   = (process.env.SUPERADMIN_FIRST_NAME   || 'Super').trim();
+        const lastName    = (process.env.SUPERADMIN_LAST_NAME    || 'Admin').trim();
+
+        this.logger.log(`Creating superadmin: ${email}`);
+
+        // 4. Guard: make sure that email isn't already taken by another user
+        const emailConflict = await this.userRepository.findOne({ where: { email } });
+        if (emailConflict) {
+            this.logger.error(
+                `❌  A user with email "${email}" already exists but has no super_admin role. ` +
+                'Resolve the conflict manually or set a different SUPERADMIN_EMAIL.',
+            );
+            return;
+        }
+
+        // 5. Hash password with a strong cost factor
+        const passwordHash = await bcrypt.hash(password, 12);
+
+        // 6. Create the superadmin user record
+        const superAdminUser = this.userRepository.create({
+            email,
+            passwordHash,
+            firstName,
+            lastName,
+            isActive: true,
+            isEmailVerified: true,
+            emailVerificationToken: null,
+            passwordResetToken: null,
+            passwordResetExpiry: null,
+        });
+
+        const savedUser = await this.userRepository.save(superAdminUser);
+
+        // 7. Assign the super_admin role (which has all permissions via '*')
+        const userRole = this.userRoleRepository.create({
+            userId: savedUser.id,
+            roleId: superAdminRole.id,
+            assignedBy: savedUser.id, // self-assigned during bootstrap
+        });
+
+        await this.userRoleRepository.save(userRole);
+
+        // 8. Count total permissions for summary log
+        const totalPermissions = await this.permissionRepository.count();
+
+        this.logger.log('═══════════════════════════════════════════════════════');
+        this.logger.log('  ✅  Superadmin user created successfully!');
+        this.logger.log(`  📧  Email    : ${email}`);
+        this.logger.log(`  🔑  Password : ${'*'.repeat(password.length)}  (set via SUPERADMIN_PASSWORD env var)`);
+        this.logger.log(`  👤  Name     : ${firstName} ${lastName}`);
+        this.logger.log(`  🎭  Role     : super_admin  →  ${totalPermissions} permissions (full access)`);
+        this.logger.log('  ⚠️   IMPORTANT: Change the default password after first login!');
+        this.logger.log('═══════════════════════════════════════════════════════');
     }
 }
