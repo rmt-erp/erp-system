@@ -9,11 +9,11 @@ import {
     UpdateFinancialPolicyDto, CreateCostCentreDto, UpdateCostCentreDto,
     CreateExpenseCategoryDto, UpdateExpenseCategoryDto,
 } from '../dto/financial-policy.dto';
-import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission } from '../../../../auth/src/decorators/permissions.decorator';
 
 @ApiTags('Financial Policy')
 @ApiBearerAuth()
-@Controller('api/v1/settings/financial-policy')
+@Controller('settings/financial-policy')
 export class FinancialPolicyController {
     constructor(private readonly service: FinancialPolicyService) {}
 

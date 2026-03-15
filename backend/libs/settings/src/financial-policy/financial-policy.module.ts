@@ -15,4 +15,4 @@ import { ExpenseCategory } from './entities/expense-category.entity';
     providers: [FinancialPolicyService],
     exports: [FinancialPolicyService],
 })
-export class SettingsModule {}
+export class FinancialPolicyModule {}

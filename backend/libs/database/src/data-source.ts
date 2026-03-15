@@ -9,7 +9,7 @@ export const AppDataSource = new DataSource({
   password: "admin",
   database: "travel_erp",
   schema: "public", 
-  synchronize: true,
+  synchronize: false,
   logging: true,
   entities: ["apps/**/*.entity{.ts,.js}"],
   migrations: ["libs/database/src/migrations/*{.ts,.js}"],
