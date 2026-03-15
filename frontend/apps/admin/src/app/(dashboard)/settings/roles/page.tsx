@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Button, Input } from '@travel-erp/ui';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Shield, Plus, Trash2, Lock, Check, ArrowLeft, X } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
@@ -114,7 +115,7 @@ export default function RolesPage() {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Roles List */}
-                <div className="rounded-xl border bg-card card-shadow">
+                <div className="surface-panel card-shadow">
                     <div className="p-4 border-b">
                         <h2 className="font-semibold flex items-center gap-2">
                             <Shield className="h-4 w-4" />
@@ -169,7 +170,7 @@ export default function RolesPage() {
                 </div>
 
                 {/* Permissions View */}
-                <div className="lg:col-span-2 rounded-xl border bg-card card-shadow">
+                <div className="surface-panel card-shadow lg:col-span-2">
                     <div className="p-4 border-b">
                         <h2 className="font-semibold flex items-center gap-2">
                             <Lock className="h-4 w-4" />

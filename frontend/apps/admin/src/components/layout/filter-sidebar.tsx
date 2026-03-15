@@ -30,9 +30,9 @@ export function FilterSidebar() {
     };
 
     return (
-        <div className="w-[260px] shrink-0 space-y-8 py-2 sticky top-24 h-[calc(100vh-6rem)]">
+        <div className="relative w-full shrink-0 space-y-8 py-2 lg:sticky lg:top-24 lg:h-[calc(100vh-6rem)] lg:w-[260px]">
             <div>
-                <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-4">Filters</h3>
+                <h3 className="text-lg font-bold text-foreground mb-4">Filters</h3>
 
                 <div className="space-y-4">
                     <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Order status</p>
@@ -41,17 +41,17 @@ export function FilterSidebar() {
                             <button
                                 key={status.id}
                                 onClick={() => toggleStatus(status.id)}
-                                className="flex items-center gap-3 w-full group"
+                                className="group flex w-full items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/30"
                             >
                                 <div className={cn(
                                     "h-5 w-5 rounded-md border flex items-center justify-center transition-all",
                                     selectedStatuses.includes(status.id)
-                                        ? "bg-gray-900 border-gray-900 text-white dark:bg-white dark:border-white dark:text-gray-900"
-                                        : "border-gray-300 dark:border-gray-700 bg-transparent group-hover:border-gray-400"
+                                        ? "bg-foreground border-foreground text-background"
+                                        : "border-border bg-transparent group-hover:border-muted-foreground"
                                 )}>
                                     {selectedStatuses.includes(status.id) && <Check className="h-3 w-3" />}
                                 </div>
-                                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{status.label}</span>
+                                <span className="text-sm font-medium text-foreground">{status.label}</span>
                             </button>
                         ))}
                     </div>
@@ -64,36 +64,36 @@ export function FilterSidebar() {
                             <button
                                 key={period.id}
                                 onClick={() => setSelectedPeriod(period.id)}
-                                className="flex items-center gap-3 w-full group"
+                                className="group flex w-full items-center gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/30"
                             >
                                 <div className={cn(
                                     "h-5 w-5 rounded-full border flex items-center justify-center transition-all",
                                     selectedPeriod === period.id
-                                        ? "border-gray-900 dark:border-white"
-                                        : "border-gray-300 dark:border-gray-700 group-hover:border-gray-400"
+                                        ? "border-foreground"
+                                        : "border-border group-hover:border-muted-foreground"
                                 )}>
                                     {selectedPeriod === period.id && (
-                                        <div className="h-2.5 w-2.5 rounded-full bg-gray-900 dark:bg-white" />
+                                        <div className="h-2.5 w-2.5 rounded-full bg-foreground" />
                                     )}
                                 </div>
-                                <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{period.label}</span>
+                                <span className="text-sm font-medium text-foreground">{period.label}</span>
                             </button>
                         ))}
                     </div>
                 </div>
             </div>
 
-            <div className="flex items-center justify-between pt-4 border-t border-gray-100 dark:border-gray-800">
-                <span className="text-sm font-medium text-gray-900 dark:text-white">Card view</span>
+            <div className="flex items-center justify-between border-t border-border/70 pt-4">
+                <span className="text-sm font-medium text-foreground">Card view</span>
                 <button
                     onClick={() => setIsCardView(!isCardView)}
                     className={cn(
-                        "w-11 h-6 rounded-full transition-colors relative",
-                        isCardView ? "bg-indigo-600" : "bg-gray-200 dark:bg-gray-700"
+                        "relative h-6 w-11 rounded-full border border-border/70 transition-colors",
+                        isCardView ? "bg-primary" : "bg-muted"
                     )}
                 >
                     <div className={cn(
-                        "absolute top-1 left-1 h-4 w-4 rounded-full bg-white transition-transform shadow-sm",
+                        "absolute top-1 left-1 h-4 w-4 rounded-full bg-background transition-transform shadow-sm",
                         isCardView && "translate-x-5"
                     )} />
                 </button>

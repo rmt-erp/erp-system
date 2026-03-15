@@ -1,125 +1,209 @@
-'use client';
+"use client";
 
-import Link from 'next/link';
-import { Users, Shield, User, Bell, Globe, CreditCard, Database, Lock, ChevronRight } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import Link from "next/link";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import {
+  Calendar,
+  DollarSign,
+  FileText,
+  Building2,
+  Briefcase,
+  Users,
+  Shield,
+  Warehouse,
+  MapPin,
+  Sun,
+  ClipboardList,
+  Bell,
+  Info,
+} from "lucide-react";
 
-interface SettingItem {
-    title: string;
-    description: string;
-    href: string;
-    icon: React.ElementType;
-    iconBg: string;
+interface SettingCard {
+  title: string;
+  description: string;
+  href: string;
+  icon: React.ElementType;
+  iconColor: string;
+  status?: string;
+  statusVariant?: "success" | "info" | "warning";
 }
 
-interface SettingGroup {
-    title: string;
-    items: SettingItem[];
-}
+const statusClasses: Record<NonNullable<SettingCard["statusVariant"]>, string> = {
+  success:
+    "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  info: "border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  warning:
+    "border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+};
 
-const settingsGroups: SettingGroup[] = [
-    {
-        title: 'User Management',
-        items: [
-            {
-                title: 'Users',
-                description: 'Manage system users and their accounts',
-                href: '/settings/users',
-                icon: Users,
-                iconBg: 'bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400',
-            },
-            {
-                title: 'Roles & Permissions',
-                description: 'Configure roles and access permissions',
-                href: '/settings/roles',
-                icon: Shield,
-                iconBg: 'bg-purple-50 text-purple-600 dark:bg-purple-950/50 dark:text-purple-400',
-            },
-        ],
-    },
-    {
-        title: 'Account',
-        items: [
-            {
-                title: 'Profile',
-                description: 'Update your personal information',
-                href: '/settings/profile',
-                icon: User,
-                iconBg: 'bg-green-50 text-green-600 dark:bg-green-950/50 dark:text-green-400',
-            },
-            {
-                title: 'Security',
-                description: 'Manage password and security settings',
-                href: '/settings/security',
-                icon: Lock,
-                iconBg: 'bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400',
-            },
-        ],
-    },
-    {
-        title: 'System',
-        items: [
-            {
-                title: 'Notifications',
-                description: 'Configure email and system notifications',
-                href: '/settings/notifications',
-                icon: Bell,
-                iconBg: 'bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400',
-            },
-            {
-                title: 'Localization',
-                description: 'Language, timezone, and currency settings',
-                href: '/settings/localization',
-                icon: Globe,
-                iconBg: 'bg-cyan-50 text-cyan-600 dark:bg-cyan-950/50 dark:text-cyan-400',
-            },
-            {
-                title: 'Billing',
-                description: 'Manage subscription and payment methods',
-                href: '/settings/billing',
-                icon: CreditCard,
-                iconBg: 'bg-pink-50 text-pink-600 dark:bg-pink-950/50 dark:text-pink-400',
-            },
-            {
-                title: 'Data & Backup',
-                description: 'Export data and manage backups',
-                href: '/settings/data',
-                icon: Database,
-                iconBg: 'bg-slate-50 text-slate-600 dark:bg-slate-950/50 dark:text-slate-400',
-            },
-        ],
-    },
+const settingsCards: SettingCard[] = [
+  {
+    title: "Fiscal Year",
+    description: "Periods & calendar",
+    href: "/settings/fiscalYear",
+    icon: Calendar,
+    iconColor: "text-rose-500",
+    status: "Active",
+    statusVariant: "success",
+  },
+  {
+    title: "Currencies & Rates",
+    description: "6 currencies",
+    href: "/settings/currency",
+    icon: DollarSign,
+    iconColor: "text-emerald-500",
+    status: "Set",
+    statusVariant: "success",
+  },
+  {
+    title: "Financial Policy",
+    description: "TDS, VAT, numbering",
+    href: "/settings/financial-policy",
+    icon: FileText,
+    iconColor: "text-blue-500",
+    status: "Configured",
+    statusVariant: "success",
+  },
+  {
+    title: "Brands",
+    description: "3 brands",
+    href: "/settings/brands",
+    icon: Building2,
+    iconColor: "text-slate-600",
+    status: "Active",
+    statusVariant: "success",
+  },
+  {
+    title: "Expense Heads",
+    description: "Cost categories",
+    href: "/settings/expense-heads",
+    icon: Briefcase,
+    iconColor: "text-slate-500",
+    status: "10 heads",
+    statusVariant: "success",
+  },
+  {
+    title: "Users",
+    description: "5 active users",
+    href: "/settings/users",
+    icon: Users,
+    iconColor: "text-emerald-600",
+    status: "Active",
+    statusVariant: "success",
+  },
+  {
+    title: "Roles & Permissions",
+    description: "8 roles · access matrix",
+    href: "/settings/roles",
+    icon: Shield,
+    iconColor: "text-amber-600",
+    status: "Review",
+    statusVariant: "warning",
+  },
+  {
+    title: "Inventory Setup",
+    description: "Vendor categories, types",
+    href: "/settings/inventory-setup",
+    icon: Warehouse,
+    iconColor: "text-slate-500",
+    status: "Done",
+    statusVariant: "success",
+  },
+  {
+    title: "Destinations & Codes",
+    description: "Airports & city codes",
+    href: "/settings/destinations",
+    icon: MapPin,
+    iconColor: "text-red-500",
+    status: "Done",
+    statusVariant: "success",
+  },
+  {
+    title: "Seasons",
+    description: "Peak, Off, Shoulder",
+    href: "/settings/seasons",
+    icon: Sun,
+    iconColor: "text-lime-500",
+    status: "Check",
+    statusVariant: "warning",
+  },
+  {
+    title: "Audit Log",
+    description: "All setting changes",
+    href: "/settings/audit-log",
+    icon: ClipboardList,
+    iconColor: "text-slate-500",
+  },
+  {
+    title: "Notifications",
+    description: "Alerts & approval flows",
+    href: "/settings/notifications",
+    icon: Bell,
+    iconColor: "text-amber-500",
+    status: "Setup",
+    statusVariant: "info",
+  },
 ];
 
 export default function SettingsPage() {
-    return (
-        <div className="space-y-8 max-w-5xl">
-            <div>
-                <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
-                <p className="text-muted-foreground mt-1">Manage your account and system preferences</p>
-            </div>
+  const completedCount = settingsCards.filter(
+    (c) =>
+      c.status && ["Active", "Set", "Configured", "Done"].includes(c.status),
+  ).length;
 
-            {settingsGroups.map((group) => (
-                <div key={group.title} className="space-y-3">
-                    <h2 className="text-sm font-medium uppercase tracking-wider text-muted-foreground">{group.title}</h2>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        {group.items.map((item) => (
-                            <Link key={item.href} href={item.href}>
-                                <div className="group flex items-center gap-4 p-4 rounded-xl border bg-card card-shadow hover:card-shadow-hover transition-all cursor-pointer">
-                                    <div className={cn('p-2.5 rounded-xl', item.iconBg)}>
-                                        <item.icon className="h-5 w-5" />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <h3 className="font-medium">{item.title}</h3>
-                                        <p className="text-sm text-muted-foreground truncate">{item.description}</p>
-                                    </div>
-                                    <ChevronRight className="h-5 w-5 text-muted-foreground/50 group-hover:text-muted-foreground transition-colors" />
-                                </div>
-                            </Link>
-                        ))}
-                    </div>
-                </div>
-            ))}
+  return (
+    <div className="mx-auto max-w-6xl space-y-7">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Settings - M0</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Foundation for all modules · Complete all sections
+        </p>
+      </div>
+
+      {/* Info Banner */}
+      <div className="surface-panel flex items-start gap-3 p-4">
+        <Info className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+        <div>
+          <p className="text-sm font-medium text-foreground">
+            Settings are the foundation of the ERP
+          </p>
+          <p className="text-sm text-muted-foreground">
+            All modules inherit configuration from here. Critical changes
+            require Super Admin.
+          </p>
         </div>
-    );
+      </div>
+
+      {/* Cards Grid */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {settingsCards.map((card) => (
+          <Link key={card.href} href={card.href}>
+            <div className="surface-hover flex h-full cursor-pointer flex-col gap-3 rounded-xl border border-border/80 bg-card p-5 shadow-sm">
+              <card.icon className={cn("w-6 h-6", card.iconColor)} />
+              <div>
+                <h3 className="text-sm font-semibold">{card.title}</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {card.description}
+                </p>
+              </div>
+              {card.status && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "mt-auto self-start border",
+                    statusClasses[card.statusVariant ?? "info"],
+                  )}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-current mr-1" />
+                  {card.status}
+                </Badge>
+              )}
+            </div>
+          </Link>
+        ))}
+      </div>
+    </div>
+  );
 }

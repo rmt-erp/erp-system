@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Button, Input } from '@travel-erp/ui';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Users, Plus, Edit, Trash2, Mail, Phone, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/ui/avatar';
@@ -171,21 +172,26 @@ export default function UsersPage() {
                                                 <Mail className="h-4 w-4 text-muted-foreground" />
                                                 <span className="text-sm">{user.email}</span>
                                                 {user.isEmailVerified && (
-                                                    <Badge variant="success">Verified</Badge>
+                                                    <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Verified</Badge>
                                                 )}
                                             </div>
                                         </td>
                                         <td className="py-3 px-4">
                                             <div className="flex flex-wrap gap-1">
                                                 {user.userRoles?.map((ur) => (
-                                                    <Badge key={ur.role.id} variant="info">
+                                                    <Badge key={ur.role.id} variant="outline" className="border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300">
                                                         {ur.role.displayName}
                                                     </Badge>
                                                 ))}
                                             </div>
                                         </td>
                                         <td className="py-3 px-4">
-                                            <Badge variant={user.isActive ? 'success' : 'error'}>
+                                            <Badge
+                                                variant="outline"
+                                                className={user.isActive
+                                                    ? 'border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                                    : 'border-destructive/20 bg-destructive/10 text-destructive'}
+                                            >
                                                 {user.isActive ? 'Active' : 'Inactive'}
                                             </Badge>
                                         </td>

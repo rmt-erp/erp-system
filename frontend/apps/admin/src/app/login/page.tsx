@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Button, Input } from '@travel-erp/ui';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Package, AlertCircle } from 'lucide-react';
 import { login, setAuthCookies } from '@/lib/auth';
 
@@ -33,11 +35,11 @@ export default function LoginPage() {
     };
 
     return (
-        <div className="flex min-h-screen items-center justify-center bg-muted/50 px-4">
-            <Card className="w-full max-w-sm">
+        <div className="flex min-h-screen items-center justify-center bg-muted/40 px-4">
+            <Card className="w-full max-w-sm border-border/70 bg-card/95 shadow-xl shadow-black/5 backdrop-blur">
                 <CardHeader className="space-y-2 text-center">
                     <div className="flex justify-center mb-2">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/20">
                             <Package className="h-6 w-6" />
                         </div>
                     </div>

@@ -14,6 +14,7 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { VendorsModule } from './modules/vendors/vendors.module';
 import { DocumentsModule } from './modules/documents/documents.module';
+import { SettingsModule } from '@app/settings';
 
 // Health Check
 import { HealthController } from './health.controller';
@@ -38,6 +39,7 @@ import { HealthController } from './health.controller';
         InventoryModule,
         VendorsModule,
         DocumentsModule,
+        SettingsModule,
     ],
     controllers: [HealthController],
     providers: [

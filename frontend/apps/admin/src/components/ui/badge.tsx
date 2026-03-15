@@ -1,31 +1,46 @@
-import { cn } from '@/lib/utils';
+import * as React from "react"
+import { cva, type VariantProps } from "class-variance-authority"
+import { Slot } from "radix-ui"
 
-type BadgeVariant = 'success' | 'warning' | 'error' | 'info' | 'neutral';
+import { cn } from "@/lib/utils"
 
-interface BadgeProps {
-    children: React.ReactNode;
-    variant?: BadgeVariant;
-    className?: string;
+const badgeVariants = cva(
+  "group/badge inline-flex h-6 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap shadow-sm transition-colors duration-200 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [&>svg]:pointer-events-none [&>svg]:size-3",
+  {
+    variants: {
+      variant: {
+        default: "border-primary/10 bg-primary text-primary-foreground",
+        secondary:
+          "border-secondary/70 bg-secondary text-secondary-foreground",
+        destructive:
+          "border-destructive/20 bg-destructive/10 text-destructive focus-visible:ring-destructive/20 dark:bg-destructive/15 dark:focus-visible:ring-destructive/40",
+        outline:
+          "border-border bg-card text-foreground",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+    },
+  }
+)
+
+function Badge({
+  className,
+  variant = "default",
+  asChild = false,
+  ...props
+}: React.ComponentProps<"span"> &
+  VariantProps<typeof badgeVariants> & { asChild?: boolean }) {
+  const Comp = asChild ? Slot.Root : "span"
+
+  return (
+    <Comp
+      data-slot="badge"
+      data-variant={variant}
+      className={cn(badgeVariants({ variant }), className)}
+      {...props}
+    />
+  )
 }
 
-const variantClasses: Record<BadgeVariant, string> = {
-    success: 'bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-400',
-    warning: 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400',
-    error: 'bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-400',
-    info: 'bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-400',
-    neutral: 'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300',
-};
-
-export function Badge({ children, variant = 'neutral', className }: BadgeProps) {
-    return (
-        <span
-            className={cn(
-                'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium',
-                variantClasses[variant],
-                className
-            )}
-        >
-            {children}
-        </span>
-    );
-}
+export { Badge, badgeVariants }

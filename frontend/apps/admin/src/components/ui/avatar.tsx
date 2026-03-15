@@ -1,51 +1,64 @@
-import { cn } from '@/lib/utils';
+"use client"
 
-interface AvatarProps {
-    src?: string | null;
-    alt?: string;
-    fallback: string;
-    size?: 'sm' | 'md' | 'lg' | 'xl';
-    className?: string;
+import * as React from "react"
+import * as AvatarPrimitive from "@radix-ui/react-avatar"
+
+import { cn } from "@/lib/utils"
+
+const avatarSizes = {
+  sm: "size-8 text-xs",
+  md: "size-10 text-sm",
+  lg: "size-12 text-base",
+  xl: "size-20 text-xl",
+  default: "size-10 text-sm",
+} as const
+
+function getInitials(value?: string | null) {
+  if (!value) return "?"
+  return value
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("")
 }
 
-const sizeClasses = {
-    sm: 'h-8 w-8 text-xs',
-    md: 'h-10 w-10 text-sm',
-    lg: 'h-12 w-12 text-base',
-    xl: 'h-16 w-16 text-lg',
-};
-
-export function Avatar({ src, alt, fallback, size = 'md', className }: AvatarProps) {
-    const initials = fallback
-        .split(' ')
-        .map(word => word[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2);
-
-    if (src) {
-        return (
-            <img
-                src={src}
-                alt={alt || fallback}
-                className={cn(
-                    'rounded-full object-cover',
-                    sizeClasses[size],
-                    className
-                )}
-            />
-        );
-    }
-
-    return (
-        <div
-            className={cn(
-                'rounded-full bg-primary/10 text-primary flex items-center justify-center font-medium',
-                sizeClasses[size],
-                className
-            )}
-        >
-            {initials}
-        </div>
-    );
+function Avatar({
+  className,
+  src,
+  fallback,
+  alt,
+  size = "default",
+  ...props
+}: React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Root> & {
+  src?: string | null
+  fallback?: string | null
+  alt?: string
+  size?: keyof typeof avatarSizes
+}) {
+  return (
+    <AvatarPrimitive.Root
+      data-slot="avatar"
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-border/70 bg-muted/70 text-foreground shadow-sm ring-2 ring-background transition-transform duration-200",
+        avatarSizes[size],
+        className
+      )}
+      {...props}
+    >
+      <AvatarPrimitive.Image
+        className="size-full object-cover"
+        src={src ?? undefined}
+        alt={alt ?? fallback ?? "Avatar"}
+      />
+      <AvatarPrimitive.Fallback className="flex size-full items-center justify-center bg-muted font-medium text-muted-foreground">
+        {getInitials(fallback)}
+      </AvatarPrimitive.Fallback>
+    </AvatarPrimitive.Root>
+  )
 }
+
+const AvatarImage = AvatarPrimitive.Image
+const AvatarFallback = AvatarPrimitive.Fallback
+
+export { Avatar, AvatarImage, AvatarFallback }

@@ -1,0 +1,114 @@
+import {
+  FiscalYear,
+  CreateFiscalYearDto,
+  FiscalSetting,
+  UpdateFiscalSettingDto,
+  AccountingPeriod,
+  Holiday,
+  CreateHolidayDto,
+  YearEndRollover,
+  CreateYearEndRolloverDto,
+} from "@travel-erp/types";
+import { apiClient } from "./client";
+
+/* ───── Fiscal Years ───── */
+export const fiscalYearApi = {
+  getAll: () =>
+    apiClient.get<FiscalYear[]>("/settings/fiscal-years").then((r) => r.data),
+
+  create: (dto: CreateFiscalYearDto) =>
+    apiClient
+      .post<FiscalYear>("/settings/fiscal-years", dto)
+      .then((r) => r.data),
+
+  activate: (id: string) =>
+    apiClient
+      .patch<void>(`/settings/fiscal-years/${id}/activate`)
+      .then((r) => r.data),
+
+  close: (id: string) =>
+    apiClient
+      .post<void>(`/settings/fiscal-years/${id}/close`)
+      .then((r) => r.data),
+};
+
+/* ───── Fiscal Settings ───── */
+export const fiscalSettingApi = {
+  get: () =>
+    apiClient
+      .get<FiscalSetting>("/settings/fiscal-settings")
+      .then((r) => r.data),
+
+  update: (dto: Partial<UpdateFiscalSettingDto>) =>
+    apiClient
+      .patch<FiscalSetting>("/settings/fiscal-settings", dto)
+      .then((r) => r.data),
+};
+
+/* ───── Accounting Periods ───── */
+export const accountingPeriodApi = {
+  getByFiscalYear: (fiscalYearId: string) =>
+    apiClient
+      .get<
+        AccountingPeriod[]
+      >(`/settings/accounting-periods/by-fiscal-year/${fiscalYearId}`)
+      .then((r) => r.data),
+
+  generate: (fiscalYearId: string) =>
+    apiClient
+      .post<
+        AccountingPeriod[]
+      >(`/settings/accounting-periods/generate/${fiscalYearId}`)
+      .then((r) => r.data),
+
+  closePeriod: (id: string, closedBy: string) =>
+    apiClient
+      .patch<AccountingPeriod>(`/settings/accounting-periods/${id}/close`, {
+        closedBy,
+      })
+      .then((r) => r.data),
+
+  reopenPeriod: (id: string) =>
+    apiClient
+      .patch<AccountingPeriod>(`/settings/accounting-periods/${id}/reopen`)
+      .then((r) => r.data),
+};
+
+/* ───── Holidays ───── */
+export const holidayApi = {
+  getAll: (fiscalYearId?: string) =>
+    apiClient
+      .get<Holiday[]>("/settings/holidays", {
+        params: fiscalYearId ? { fiscalYearId } : undefined,
+      })
+      .then((r) => r.data),
+
+  create: (dto: CreateHolidayDto) =>
+    apiClient.post<Holiday>("/settings/holidays", dto).then((r) => r.data),
+
+  update: (id: string, dto: Partial<CreateHolidayDto>) =>
+    apiClient
+      .patch<Holiday>(`/settings/holidays/${id}`, dto)
+      .then((r) => r.data),
+
+  delete: (id: string) =>
+    apiClient.delete(`/settings/holidays/${id}`).then((r) => r.data),
+
+  check: (date: string) =>
+    apiClient
+      .get<boolean>("/settings/holidays/check", { params: { date } })
+      .then((r) => r.data),
+};
+
+/* ───── Year-End Rollover ───── */
+export const yearEndRolloverApi = {
+  execute: (dto: CreateYearEndRolloverDto) =>
+    apiClient
+      .post<YearEndRollover>("/settings/year-end-rollovers", dto)
+      .then((r) => r.data),
+
+  getHistory: () =>
+    apiClient
+      .get<YearEndRollover[]>("/settings/year-end-rollovers/history")
+      .then((r) => r.data),
+};
