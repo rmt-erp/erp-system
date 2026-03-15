@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { Header } from "@/components/layout/header/header";
+import { Toaster } from "sonner";
 
 export default function DashboardLayout({
   children,
@@ -13,6 +14,7 @@ export default function DashboardLayout({
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading...</div>}>
           {children}
         </Suspense>
+        <Toaster richColors position="top-right" />
       </main>
     </div>
   );
