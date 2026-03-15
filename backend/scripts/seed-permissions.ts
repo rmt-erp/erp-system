@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './apps/api-gateway/src/app.module';
+import { AppModule } from '../apps/api-gateway/src/app.module';
 import { PermissionSeederService } from '@app/auth';
 
 async function bootstrap() {

@@ -6,11 +6,15 @@ import { AppModule } from "./app.module";
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
-  // Enable CORS
-  app.enableCors({
-    origin: "http://localhost:3005",
-    credentials: true,
-  });
+
+    // Enable CORS
+    app.enableCors({
+        origin: [
+            process.env.CORS_ORIGIN || 'http://localhost:3000',
+            'http://localhost:3005', 
+        ],
+        credentials: true,
+        });
 
   // Global prefix
   app.setGlobalPrefix("api");
@@ -33,21 +37,21 @@ async function bootstrap() {
     }),
   );
 
-  // Swagger documentation
-  const config = new DocumentBuilder()
-    .setTitle("Travel ERP API")
-    .setDescription("Travel & Tour ERP System API Documentation")
-    .setVersion("1.0")
-    .addBearerAuth()
-    .addTag("Auth", "Authentication endpoints")
-    .addTag("CRM", "Customer Relationship Management")
-    .addTag("Packages", "Tour Package Management")
-    .addTag("Bookings", "Booking & Reservation")
-    .addTag("Inventory", "Inventory & Resource Management")
-    .addTag("Vendors", "Vendor & Supplier Management")
-    .addTag("Documents", "Document Management")
-    .addTag("Settings", "Fiscal Year & Calendar Settings")
-    .build();
+    // Swagger documentation
+    const config = new DocumentBuilder()
+        .setTitle('Travel ERP API')
+        .setDescription('Travel & Tour ERP System API Documentation')
+        .setVersion('1.0')
+        .addBearerAuth()
+        .addTag('Auth', 'Authentication endpoints')
+        .addTag('CRM', 'Customer Relationship Management')
+        .addTag('Packages', 'Tour Package Management')
+        .addTag('Bookings', 'Booking & Reservation')
+        .addTag('Inventory', 'Inventory & Resource Management')
+        .addTag('Vendors', 'Vendor & Supplier Management')
+        .addTag('Documents', 'Document Management')
+        .addTag('Settings', 'Settings')
+        .build();
 
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup("api/docs", app, document);

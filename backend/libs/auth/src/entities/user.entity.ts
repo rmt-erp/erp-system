@@ -42,15 +42,15 @@ export class User {
 
     @Column({ name: 'email_verification_token', type: 'varchar', nullable: true })
     @Exclude()
-    emailVerificationToken: string;
+    emailVerificationToken: string | null;
 
     @Column({ name: 'password_reset_token', type: 'varchar', nullable: true })
     @Exclude()
-    passwordResetToken: string;
+    passwordResetToken: string | null;
 
     @Column({ name: 'password_reset_expiry', type: 'timestamptz', nullable: true })
     @Exclude()
-    passwordResetExpiry: Date;
+    passwordResetExpiry: Date | null;
 
     @Column({ name: 'last_login_at', type: 'timestamptz', nullable: true })
     lastLoginAt: Date;

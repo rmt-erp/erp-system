@@ -1,4 +1,5 @@
 import { Module, Global } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -22,6 +23,9 @@ import { UserRole } from './entities/user-role.entity';
 import { UserSession } from './entities/user-session.entity';
 import { Permission } from './entities/permission.entity';
 import { RolePermission } from './entities/role-permission.entity';
+
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { PermissionsGuard } from './guards/permissions.guard';
 
 @Global()
 @Module({
@@ -48,6 +52,14 @@ import { RolePermission } from './entities/role-permission.entity';
     ],
     controllers: [AuthController, UsersController, RolesController],
     providers: [
+        {
+            provide: APP_GUARD,
+            useClass: JwtAuthGuard,
+        },
+        {
+            provide: APP_GUARD,
+            useClass: PermissionsGuard,
+        },
         AuthService,
         UsersService,
         RolesService,
