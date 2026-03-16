@@ -74,9 +74,8 @@ jobs:
             github-secret/data/rmt-erp/erp-system/frontend/admin env_dev | ENV ;
 
       - name: create environment file
-        shell: bash 
         run: |
-          tee ./frontend/apps/admin/.env <<<"$ENV"
+          tee ./apps/admin/.env <<<"$ENV"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
