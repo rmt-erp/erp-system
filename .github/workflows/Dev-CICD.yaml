@@ -74,6 +74,7 @@ jobs:
             github-secret/data/rmt-erp/erp-system/frontend/admin env_dev | ENV ;
 
       - name: create environment file
+        shell: bash 
         run: |
           tee ./frontend/apps/admin/.env <<<"$ENV"
 
