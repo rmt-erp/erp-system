@@ -33,7 +33,7 @@ jobs:
               - 'frontend/**'
             backend:
               - 'backend/**'
-                    workflow:
+            workflow:
             - '.github/workflows/**'
     outputs:
       sha_short: ${{ steps.vars.outputs.sha_short }}
