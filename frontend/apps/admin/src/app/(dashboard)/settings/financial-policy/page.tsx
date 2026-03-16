@@ -1,12 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
-import { Loader2, Check, X, Trash2, Plus } from 'lucide-react';
+import { Loader2, Check, X, Trash2, Plus, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 import {
@@ -22,88 +21,269 @@ function buildPreview(prefix: string, fyCode: string, digits: number) {
     return `${prefix}-${fyCode}-${'0'.repeat(digits - 1)}1`;
 }
 
-// ── Shared components ─────────────────────────────────────────────────────────
+// ── Shared primitives ─────────────────────────────────────────────────────────
 
-function Section({ emoji, title, subtitle, action, children }: {
-    emoji: string; title: string; subtitle?: string;
-    action?: React.ReactNode; children: React.ReactNode;
-}) {
+function SectionCard({ children, className }: { children: React.ReactNode; className?: string }) {
     return (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-                <div className="flex items-center gap-3">
-                    <span className="text-xl">{emoji}</span>
-                    <div>
-                        <h2 className="text-sm font-semibold text-slate-800">{title}</h2>
-                        {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
-                    </div>
-                </div>
-                {action}
-            </div>
-            <div className="px-6 py-5">{children}</div>
+        <div className={cn('bg-white rounded-xl border border-slate-200 overflow-hidden', className)}>
+            {children}
         </div>
     );
 }
 
-function ToggleRow({ label, description, checked, onChange }: {
-    label: string; description: string; checked: boolean; onChange: (v: boolean) => void;
+function SectionHeader({
+    title,
+    subtitle,
+    action,
+}: {
+    title: string;
+    subtitle?: string;
+    action?: React.ReactNode;
 }) {
     return (
-        <div className="flex items-center justify-between py-4 border-b border-slate-100 last:border-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
             <div>
-                <p className="text-sm font-medium text-slate-800">{label}</p>
-                <p className="text-xs text-slate-500 mt-0.5">{description}</p>
+                <h2 className="text-sm font-semibold text-slate-800 uppercase tracking-wider">{title}</h2>
+                {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
             </div>
-            <Switch checked={checked} onCheckedChange={onChange} />
+            {action}
         </div>
     );
 }
 
 function FieldLabel({ children }: { children: React.ReactNode }) {
     return (
-        <p className="text-[10px] font-semibold tracking-widest text-slate-400 uppercase mb-1.5">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
             {children}
         </p>
     );
 }
 
-function NumberingRow({ label, prefix, fyCode, digits, onPrefix, onFyCode, onDigits }: {
-    label: string; prefix: string; fyCode: string; digits: number;
-    onPrefix: (v: string) => void; onFyCode: (v: string) => void; onDigits: (v: number) => void;
+/**
+ * Number input that lets the user clear the field while typing.
+ * Shows a warning on blur if the value is empty or zero.
+ */
+function NumericInput({
+    value,
+    onChange,
+    className,
+    placeholder,
+    min,
+    step,
+    warn = true,
+}: {
+    value: number | string | undefined | null;
+    onChange: (v: number | null) => void;
+    className?: string;
+    placeholder?: string;
+    min?: number;
+    step?: string;
+    warn?: boolean;
+}) {
+    const [raw, setRaw]     = useState(value !== undefined && value !== null ? String(value) : '');
+    const [touched, setTouched] = useState(false);
+
+    // Sync when external value changes (e.g. data loads)
+    useEffect(() => {
+        if (!touched) {
+            setRaw(value !== undefined && value !== null ? String(value) : '');
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [value]);
+
+    const isEmpty   = raw.trim() === '';
+    const isZero    = !isEmpty && Number(raw) === 0;
+    const showWarn  = warn && touched && (isEmpty || isZero);
+
+    return (
+        <div>
+            <Input
+                type="number"
+                value={raw}
+                placeholder={placeholder}
+                min={min}
+                step={step}
+                onChange={e => {
+                    setRaw(e.target.value);
+                    if (e.target.value.trim() === '') {
+                        onChange(null);
+                    } else {
+                        onChange(Number(e.target.value));
+                    }
+                }}
+                onBlur={() => setTouched(true)}
+                className={cn(
+                    'h-9 text-sm bg-slate-50 font-mono transition-colors',
+                    showWarn
+                        ? 'border-amber-400 bg-amber-50 focus:border-amber-500'
+                        : 'border-slate-200',
+                    className,
+                )}
+            />
+            {showWarn && (
+                <p className="text-xs text-amber-600 mt-1 font-medium">
+                    {isEmpty ? 'Required — enter a value greater than 0' : 'Value must be greater than 0'}
+                </p>
+            )}
+        </div>
+    );
+}
+
+function ToggleRow({
+    label,
+    description,
+    checked,
+    onChange,
+}: {
+    label: string;
+    description: string;
+    checked: boolean;
+    onChange: (v: boolean) => void;
 }) {
     return (
-        <div className="mb-5 last:mb-0">
-            <p className="text-[11px] font-semibold tracking-widest text-slate-400 uppercase mb-3">{label}</p>
-            <div className="flex items-end gap-3 flex-wrap">
-                <div>
-                    <FieldLabel>Prefix</FieldLabel>
-                    <Input value={prefix} onChange={e => onPrefix(e.target.value.toUpperCase())}
-                        className="w-20 h-9 text-sm font-mono bg-slate-50 border-slate-200" maxLength={10} />
+        <div className="flex items-center justify-between py-3.5 border-b border-slate-100 last:border-0">
+            <div>
+                <p className="text-sm text-slate-700 font-medium">{label}</p>
+                <p className="text-xs text-slate-400 mt-0.5">{description}</p>
+            </div>
+            <Switch
+                checked={checked}
+                onCheckedChange={onChange}
+                className="data-[state=checked]:bg-[#1e3a5f]"
+            />
+        </div>
+    );
+}
+
+// ── Tax Rates Section ─────────────────────────────────────────────────────────
+
+function TaxSection({ form, set }: { form: Partial<FinancialPolicy>; set: (k: any, v: any) => void }) {
+    return (
+        <SectionCard>
+            <SectionHeader title="Tax Rates & Payment Terms" />
+            <div className="px-6 py-5">
+                <div className="grid grid-cols-3 gap-5 mb-5">
+                    {[
+                        { label: 'TDS Rate (%)',          key: 'tdsRate',          hint: 'Nepal std: 15%' },
+                        { label: 'VAT Rate (%)',          key: 'vatRate',          hint: 'Nepal std: 13%' },
+                        { label: 'Payment Terms (Days)',  key: 'paymentTermsDays', hint: undefined },
+                    ].map(({ label, key, hint }) => (
+                        <div key={key}>
+                            <FieldLabel>{label}</FieldLabel>
+                            <NumericInput
+                                value={(form as any)[key]}
+                                onChange={v => set(key, v)}
+                            />
+                            {hint && <p className="text-xs text-slate-400 mt-1">{hint}</p>}
+                        </div>
+                    ))}
                 </div>
-                <span className="text-slate-400 pb-2">–</span>
-                <div>
-                    <FieldLabel>FY Code</FieldLabel>
-                    <Input value={fyCode} onChange={e => onFyCode(e.target.value)}
-                        className="w-20 h-9 text-sm font-mono bg-slate-50 border-slate-200" maxLength={6} />
+
+                <div className="grid grid-cols-2 gap-5 mb-5">
+                    {[
+                        { label: 'Default Commission (%)', key: 'defaultCommissionPct' },
+                        { label: 'Overdue Alert (Days)',   key: 'overdueAlertDays'    },
+                    ].map(({ label, key }) => (
+                        <div key={key}>
+                            <FieldLabel>{label}</FieldLabel>
+                            <NumericInput
+                                value={(form as any)[key]}
+                                onChange={v => set(key, v)}
+                            />
+                        </div>
+                    ))}
                 </div>
-                <span className="text-slate-400 pb-2">–</span>
-                <div>
-                    <FieldLabel>Digits</FieldLabel>
-                    <Select value={String(digits)} onValueChange={v => onDigits(Number(v))}>
-                        <SelectTrigger className="w-20 h-9 text-sm bg-slate-50 border-slate-200"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            {[3,4,5,6,7,8].map(d => <SelectItem key={d} value={String(d)}>{d}</SelectItem>)}
-                        </SelectContent>
-                    </Select>
-                </div>
-                <div className="flex-1 min-w-[180px]">
-                    <FieldLabel>Preview</FieldLabel>
-                    <div className="h-9 px-3 flex items-center bg-slate-50 border border-slate-200 rounded-md">
-                        <span className="text-sm font-mono text-slate-600">{buildPreview(prefix, fyCode, digits)}</span>
-                    </div>
+
+                <div className="border-t border-slate-100 pt-1">
+                    <ToggleRow
+                        label="TDS Auto-calculate"
+                        description="Compute TDS on all vendor & guide payments"
+                        checked={!!form.tdsAutoCalculate}
+                        onChange={v => set('tdsAutoCalculate', v)}
+                    />
+                    <ToggleRow
+                        label="VAT Auto-apply"
+                        description="Apply VAT to applicable service lines on invoices"
+                        checked={!!form.vatAutoApply}
+                        onChange={v => set('vatAutoApply', v)}
+                    />
                 </div>
             </div>
-        </div>
+        </SectionCard>
+    );
+}
+
+// ── Document Numbering Section ────────────────────────────────────────────────
+
+function NumberingSection({ form, set }: { form: Partial<FinancialPolicy>; set: (k: any, v: any) => void }) {
+    const rows = [
+        { label: 'Receipt',         pk: 'receiptPrefix',    fk: 'receiptFyCode',    dk: 'receiptDigits',    def: 'REC' },
+        { label: 'Invoice',         pk: 'invoicePrefix',    fk: 'invoiceFyCode',    dk: 'invoiceDigits',    def: 'INV' },
+        { label: 'Budget Ref',      pk: 'budgetPrefix',     fk: 'budgetFyCode',     dk: 'budgetDigits',     def: 'BUD' },
+        { label: 'Extra Sales Ref', pk: 'extraSalesPrefix', fk: 'extraSalesFyCode', dk: 'extraSalesDigits', def: 'EX'  },
+    ] as const;
+
+    return (
+        <SectionCard>
+            <SectionHeader title="Document Numbering" subtitle="Auto-number format for all documents" />
+
+            {/* Column headers */}
+            <div className="grid grid-cols-[140px_100px_100px_90px_1fr] gap-4 px-6 py-2.5 bg-slate-50 border-b border-slate-200">
+                {['Document', 'Prefix', 'FY Code', 'Digits', 'Preview'].map(h => (
+                    <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</span>
+                ))}
+            </div>
+
+            {rows.map(({ label, pk, fk, dk, def }, i) => {
+                const prefix  = (form as any)[pk]  ?? def;
+                const fyCode  = (form as any)[fk]  ?? '2081';
+                const digits  = (form as any)[dk]  ?? 5;
+                const preview = buildPreview(prefix, fyCode, digits);
+
+                return (
+                    <div
+                        key={label}
+                        className={cn(
+                            'grid grid-cols-[140px_100px_100px_90px_1fr] gap-4 items-center px-6 py-3 bg-white',
+                            i < rows.length - 1 && 'border-b border-slate-100'
+                        )}
+                    >
+                        <span className="text-sm text-slate-700 font-medium">{label}</span>
+                        <Input
+                            value={prefix}
+                            onChange={e => set(pk, e.target.value.toUpperCase())}
+                            className="h-9 text-sm font-mono bg-slate-50 border-slate-200"
+                            maxLength={10}
+                        />
+                        <Input
+                            value={fyCode}
+                            onChange={e => set(fk, e.target.value)}
+                            className="h-9 text-sm font-mono bg-slate-50 border-slate-200"
+                            maxLength={6}
+                        />
+                        <Select value={String(digits)} onValueChange={v => set(dk, Number(v))}>
+                            <SelectTrigger className="h-9 text-sm bg-slate-50 border-slate-200">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {[3,4,5,6,7,8].map(d => (
+                                    <SelectItem key={d} value={String(d)}>{d}</SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <div className="h-9 px-3 flex items-center bg-slate-50 border border-slate-200 rounded-md">
+                            <span className="text-sm font-mono text-slate-500 tracking-wide">{preview}</span>
+                        </div>
+                    </div>
+                );
+            })}
+
+            <div className="flex justify-end px-6 py-3 border-t border-slate-100 bg-slate-50/60">
+                <Button className="h-9 px-6 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
+                    Save Changes
+                </Button>
+            </div>
+        </SectionCard>
     );
 }
 
@@ -115,60 +295,73 @@ function ExpenseCategoriesSection() {
     const update = useUpdateExpenseCategory();
     const remove = useDeleteExpenseCategory();
 
-    const [newName, setNewName] = useState('');
-    const [editId, setEditId] = useState<string | null>(null);
+    const [newName, setNewName]   = useState('');
+    const [editId, setEditId]     = useState<string | null>(null);
     const [editName, setEditName] = useState('');
 
     const handleAdd = async () => {
         if (!newName.trim()) return;
-        try {
-            await create.mutateAsync({ name: newName.trim() });
-            setNewName('');
-            toast.success('Category added');
-        } catch (e: any) {
-            toast.error(e?.response?.data?.message ?? 'Failed to add');
-        }
+        try { await create.mutateAsync({ name: newName.trim() }); setNewName(''); toast.success('Added'); }
+        catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed'); }
     };
 
     const handleSaveEdit = async (id: string) => {
         if (!editName.trim()) return;
-        try {
-            await update.mutateAsync({ id, name: editName.trim() });
-            setEditId(null);
-            toast.success('Updated');
-        } catch { toast.error('Failed to update'); }
+        try { await update.mutateAsync({ id, name: editName.trim() }); setEditId(null); toast.success('Updated'); }
+        catch { toast.error('Failed'); }
     };
 
     return (
-        <Section emoji="📂" title="Expense Categories" subtitle="Master list — editable in Finance module"
-            action={
-                <button onClick={() => document.getElementById('new-cat-input')?.focus()}
-                    className="text-xs font-medium text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition-colors">
-                    + Add Category
-                </button>
-            }>
+        <SectionCard>
+            <SectionHeader title="Expense Categories" subtitle="Master list — referenced in Finance module" />
+
             {isLoading ? (
-                <div className="flex justify-center py-6"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
+                <div className="flex justify-center py-10">
+                    <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
+                </div>
             ) : (
-                <div className="space-y-1">
-                    {cats.map(cat => (
-                        <div key={cat.id} className="flex items-center gap-3 px-3 py-2.5 rounded-lg hover:bg-slate-50 group transition-colors">
-                            <div className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+                <div>
+                    {/* Column header */}
+                    <div className="grid grid-cols-[1fr_100px_80px] gap-4 px-6 py-2.5 bg-slate-50 border-b border-slate-200">
+                        {['Category Name', 'Status', ''].map(h => (
+                            <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</span>
+                        ))}
+                    </div>
+
+                    {cats.length === 0 && (
+                        <div className="flex flex-col items-center py-10 bg-white">
+                            <p className="text-sm text-slate-400">No categories yet — add one below</p>
+                        </div>
+                    )}
+
+                    {cats.map((cat, i) => (
+                        <div
+                            key={cat.id}
+                            className={cn(
+                                'grid grid-cols-[1fr_100px_80px] gap-4 items-center px-6 py-3 bg-white hover:bg-slate-50/60 transition-colors group',
+                                i < cats.length - 1 && 'border-b border-slate-100'
+                            )}
+                        >
                             {editId === cat.id ? (
                                 <Input value={editName} onChange={e => setEditName(e.target.value)}
-                                    className="flex-1 h-7 text-sm" autoFocus
+                                    className="h-8 text-sm" autoFocus
                                     onKeyDown={e => { if (e.key === 'Enter') handleSaveEdit(cat.id); if (e.key === 'Escape') setEditId(null); }} />
                             ) : (
-                                <span className="flex-1 text-sm text-slate-700">{cat.name}</span>
+                                <span className="text-sm text-slate-700">{cat.name}</span>
                             )}
-                            <span className={cn('text-[10px] px-1.5 py-0.5 rounded font-medium',
-                                cat.isActive ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400')}>
+
+                            <span className={cn(
+                                'inline-flex items-center gap-1.5 text-xs font-semibold',
+                                cat.isActive ? 'text-slate-600' : 'text-slate-400'
+                            )}>
+                                <span className={cn('w-1.5 h-1.5 rounded-full', cat.isActive ? 'bg-slate-500' : 'bg-slate-300')} />
                                 {cat.isActive ? 'Active' : 'Inactive'}
                             </span>
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity justify-end">
                                 {editId === cat.id ? (
                                     <>
-                                        <button onClick={() => handleSaveEdit(cat.id)} className="p-1 text-emerald-600 hover:bg-emerald-50 rounded"><Check className="w-3.5 h-3.5" /></button>
+                                        <button onClick={() => handleSaveEdit(cat.id)} className="p-1 text-slate-600 hover:bg-slate-100 rounded"><Check className="w-3.5 h-3.5" /></button>
                                         <button onClick={() => setEditId(null)} className="p-1 text-slate-400 hover:bg-slate-100 rounded"><X className="w-3.5 h-3.5" /></button>
                                     </>
                                 ) : (
@@ -176,29 +369,32 @@ function ExpenseCategoriesSection() {
                                         <button onClick={() => { setEditId(cat.id); setEditName(cat.name); }}
                                             className="text-xs text-slate-400 hover:text-slate-700 px-2 py-1 rounded hover:bg-slate-100">Edit</button>
                                         <button onClick={() => remove.mutate(cat.id)}
-                                            className="p-1 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded"><Trash2 className="w-3.5 h-3.5" /></button>
+                                            className="p-1 text-slate-300 hover:text-red-400 hover:bg-red-50 rounded">
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
                                     </>
                                 )}
                             </div>
                         </div>
                     ))}
-                    {cats.length === 0 && (
-                        <p className="text-sm text-slate-400 text-center py-4">No categories yet — add one below</p>
-                    )}
-                    {/* Add row */}
-                    <div className="flex gap-2 pt-3 border-t border-slate-100 mt-2">
-                        <Input id="new-cat-input" placeholder="Category name (e.g. Accommodation)"
-                            value={newName} onChange={e => setNewName(e.target.value)}
+
+                    <div className="flex gap-2 px-4 py-3 bg-slate-50/60 border-t border-slate-100">
+                        <Input
+                            id="new-cat-input"
+                            placeholder="Category name (e.g. Accommodation, Permits…)"
+                            value={newName}
+                            onChange={e => setNewName(e.target.value)}
                             onKeyDown={e => e.key === 'Enter' && handleAdd()}
-                            className="flex-1 h-8 text-sm bg-slate-50 border-slate-200" />
+                            className="flex-1 h-9 text-sm bg-white border-slate-200"
+                        />
                         <Button size="sm" onClick={handleAdd} disabled={create.isPending || !newName.trim()}
-                            className="h-8 px-3 bg-slate-800 hover:bg-slate-700 text-white text-xs">
-                            {create.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : '+ Add'}
+                            className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
+                            {create.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '+ Add'}
                         </Button>
                     </div>
                 </div>
             )}
-        </Section>
+        </SectionCard>
     );
 }
 
@@ -210,96 +406,96 @@ function CostCentreSection() {
     const update = useUpdateCostCentre();
     const remove = useDeleteCostCentre();
 
-    const [newCode, setNewCode] = useState('');
-    const [newName, setNewName] = useState('');
-    const [editId, setEditId] = useState<string | null>(null);
+    const [newCode, setNewCode]   = useState('');
+    const [newName, setNewName]   = useState('');
+    const [editId, setEditId]     = useState<string | null>(null);
     const [editName, setEditName] = useState('');
 
     const handleAdd = async () => {
         if (!newCode.trim() || !newName.trim()) return;
-        try {
-            await create.mutateAsync({ code: newCode.toUpperCase(), name: newName });
-            setNewCode(''); setNewName('');
-            toast.success('Cost centre added');
-        } catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed to add'); }
+        try { await create.mutateAsync({ code: newCode.toUpperCase(), name: newName }); setNewCode(''); setNewName(''); toast.success('Added'); }
+        catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed'); }
     };
 
     const handleSaveEdit = async (id: string) => {
         if (!editName.trim()) return;
-        try {
-            await update.mutateAsync({ id, name: editName });
-            setEditId(null);
-            toast.success('Updated');
-        } catch { toast.error('Failed to update'); }
+        try { await update.mutateAsync({ id, name: editName }); setEditId(null); toast.success('Updated'); }
+        catch { toast.error('Failed'); }
     };
 
     return (
-        <Section emoji="🗂️" title="Cost Centre Codes"
-            action={
-                <button onClick={() => document.getElementById('new-cc-code')?.focus()}
-                    className="text-xs font-medium text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition-colors">
-                    + Add Code
-                </button>
-            }>
-            <div className="-mx-6 -mb-5">
-                <div className="grid grid-cols-[120px_1fr_140px_80px] gap-4 px-6 py-2 border-b border-slate-100">
-                    {['CODE','NAME / DESCRIPTION','STATUS',''].map(h => (
-                        <span key={h} className="text-[10px] font-semibold tracking-widest text-slate-400 uppercase">{h}</span>
-                    ))}
-                </div>
-                {isLoading ? (
-                    <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>
-                ) : centres.length === 0 ? (
-                    <div className="text-center py-8 text-slate-400 text-sm">No cost centres yet</div>
-                ) : centres.map(c => (
-                    <div key={c.id} className="grid grid-cols-[120px_1fr_140px_80px] gap-4 items-center px-6 py-3 border-b border-slate-100 hover:bg-slate-50/60 transition-colors">
-                        <span className="text-xs font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded w-fit">{c.code}</span>
-                        {editId === c.id ? (
-                            <Input value={editName} onChange={e => setEditName(e.target.value)} className="h-7 text-sm" autoFocus
-                                onKeyDown={e => { if (e.key === 'Enter') handleSaveEdit(c.id); if (e.key === 'Escape') setEditId(null); }} />
-                        ) : (
-                            <span className="text-sm text-slate-700">{c.name}</span>
-                        )}
-                        <span className={cn('inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-full font-medium w-fit',
-                            c.isActive ? 'bg-emerald-50 text-emerald-600 border border-emerald-200' : 'bg-slate-100 text-slate-500')}>
-                            <span className={cn('w-1.5 h-1.5 rounded-full', c.isActive ? 'bg-emerald-500' : 'bg-slate-400')} />
-                            {c.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                        <div className="flex items-center gap-1">
-                            {editId === c.id ? (
-                                <>
-                                    <button onClick={() => handleSaveEdit(c.id)} className="text-emerald-600 hover:text-emerald-700 p-1 rounded hover:bg-emerald-50"><Check className="w-3.5 h-3.5" /></button>
-                                    <button onClick={() => setEditId(null)} className="text-slate-400 p-1 rounded hover:bg-slate-100"><X className="w-3.5 h-3.5" /></button>
-                                </>
-                            ) : (
-                                <button onClick={() => { setEditId(c.id); setEditName(c.name); }}
-                                    className="text-slate-400 hover:text-slate-700 text-sm px-2 py-1 rounded hover:bg-slate-100">Edit</button>
-                            )}
-                        </div>
-                    </div>
+        <SectionCard>
+            <SectionHeader title="Cost Centre Codes" />
+
+            <div className="grid grid-cols-[110px_1fr_130px_90px] gap-4 px-6 py-2.5 bg-slate-50 border-b border-slate-200">
+                {['Code', 'Name / Description', 'Status', ''].map(h => (
+                    <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</span>
                 ))}
-                <div className="flex items-center gap-2 px-6 py-3">
-                    <Input id="new-cc-code" placeholder="CODE" value={newCode} onChange={e => setNewCode(e.target.value.toUpperCase())}
-                        className="w-24 h-8 text-xs font-mono uppercase bg-slate-50" maxLength={20}
-                        onKeyDown={e => e.key === 'Enter' && handleAdd()} />
-                    <Input placeholder="Name / description" value={newName} onChange={e => setNewName(e.target.value)}
-                        className="flex-1 h-8 text-sm bg-slate-50" onKeyDown={e => e.key === 'Enter' && handleAdd()} />
-                    <Button size="sm" onClick={handleAdd} disabled={create.isPending || !newCode || !newName}
-                        className="h-8 px-3 bg-slate-800 hover:bg-slate-700 text-white text-xs">
-                        {create.isPending ? <Loader2 className="w-3 h-3 animate-spin" /> : '+ Add'}
-                    </Button>
-                </div>
             </div>
-        </Section>
+
+            {isLoading ? (
+                <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+            ) : centres.length === 0 ? (
+                <div className="text-center py-8 text-sm text-slate-400 bg-white">No cost centres yet</div>
+            ) : centres.map((c, i) => (
+                <div key={c.id} className={cn(
+                    'grid grid-cols-[110px_1fr_130px_90px] gap-4 items-center px-6 py-3.5 bg-white hover:bg-slate-50/60 transition-colors group',
+                    i < centres.length - 1 && 'border-b border-slate-100'
+                )}>
+                    <span className="text-xs font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded w-fit tracking-wider">
+                        {c.code}
+                    </span>
+                    {editId === c.id ? (
+                        <Input value={editName} onChange={e => setEditName(e.target.value)} className="h-8 text-sm" autoFocus
+                            onKeyDown={e => { if (e.key === 'Enter') handleSaveEdit(c.id); if (e.key === 'Escape') setEditId(null); }} />
+                    ) : (
+                        <span className="text-sm text-slate-700">{c.name}</span>
+                    )}
+                    <span className={cn('inline-flex items-center gap-1.5 text-xs font-semibold',
+                        c.isActive ? 'text-slate-600' : 'text-slate-400')}>
+                        <span className={cn('w-1.5 h-1.5 rounded-full', c.isActive ? 'bg-slate-500' : 'bg-slate-300')} />
+                        {c.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity justify-end">
+                        {editId === c.id ? (
+                            <>
+                                <button onClick={() => handleSaveEdit(c.id)} className="p-1 text-slate-600 hover:bg-slate-100 rounded"><Check className="w-3.5 h-3.5" /></button>
+                                <button onClick={() => setEditId(null)} className="p-1 text-slate-400 hover:bg-slate-100 rounded"><X className="w-3.5 h-3.5" /></button>
+                            </>
+                        ) : (
+                            <button onClick={() => { setEditId(c.id); setEditName(c.name); }}
+                                className="text-xs text-slate-400 hover:text-slate-700 px-2 py-1 rounded hover:bg-slate-100">Edit</button>
+                        )}
+                        <button onClick={() => remove.mutate(c.id)}
+                            className="p-1 text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors">
+                            <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+                </div>
+            ))}
+
+            <div className="flex items-center gap-2 px-4 py-3 bg-slate-50/60 border-t border-slate-100">
+                <Input id="new-cc-code" placeholder="CODE" value={newCode} onChange={e => setNewCode(e.target.value.toUpperCase())}
+                    className="w-24 h-9 text-sm font-mono bg-white border-slate-200 uppercase" maxLength={20}
+                    onKeyDown={e => e.key === 'Enter' && handleAdd()} />
+                <Input placeholder="Name / description" value={newName} onChange={e => setNewName(e.target.value)}
+                    className="flex-1 h-9 text-sm bg-white border-slate-200"
+                    onKeyDown={e => e.key === 'Enter' && handleAdd()} />
+                <Button size="sm" onClick={handleAdd} disabled={create.isPending || !newCode || !newName}
+                    className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
+                    {create.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '+ Add'}
+                </Button>
+            </div>
+        </SectionCard>
     );
 }
 
-// ── Commission Settings Section ───────────────────────────────────────────────
+// ── Commission Section ────────────────────────────────────────────────────────
 
 function CommissionSection({ form, set }: { form: Partial<FinancialPolicy>; set: (k: any, v: any) => void }) {
     const tiers: CommissionTier[] = form.commissionTiers ?? [];
 
-    const addTier = () => set('commissionTiers', [...tiers, { upTo: null, pct: 0 }]);
+    const addTier    = () => set('commissionTiers', [...tiers, { upTo: null, pct: 0 }]);
     const removeTier = (i: number) => set('commissionTiers', tiers.filter((_, idx) => idx !== i));
     const updateTier = (i: number, field: keyof CommissionTier, value: any) => {
         const updated = tiers.map((t, idx) => idx === i ? { ...t, [field]: value === '' ? null : Number(value) } : t);
@@ -307,24 +503,26 @@ function CommissionSection({ form, set }: { form: Partial<FinancialPolicy>; set:
     };
 
     return (
-        <Section emoji="💰" title="Commission Settings" subtitle="Define how commissions are calculated">
-            <div className="space-y-5">
-                {/* Type selector */}
+        <SectionCard>
+            <SectionHeader title="Commission Settings" subtitle="Agent & vendor commission rules" />
+            <div className="px-6 py-5 space-y-5">
+
+                {/* Type selector — segmented control */}
                 <div>
                     <FieldLabel>Commission Type</FieldLabel>
-                    <div className="flex gap-2 flex-wrap">
+                    <div className="inline-flex bg-slate-100 rounded-lg p-1 gap-0.5">
                         {[
                             { value: 'percentage', label: 'Percentage of Sale' },
                             { value: 'flat_fee',   label: 'Flat Fee' },
-                            { value: 'tiered',     label: 'Tiered Commission' },
+                            { value: 'tiered',     label: 'Tiered' },
                         ].map(opt => (
                             <button key={opt.value}
                                 onClick={() => set('commissionType', opt.value)}
                                 className={cn(
-                                    'px-4 py-2 rounded-lg text-sm font-medium border transition-colors',
+                                    'px-4 py-2 rounded-md text-sm font-medium transition-all',
                                     form.commissionType === opt.value
-                                        ? 'bg-slate-900 text-white border-slate-900'
-                                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-400',
+                                        ? 'bg-white text-slate-900 shadow-sm'
+                                        : 'text-slate-500 hover:text-slate-700',
                                 )}>
                                 {opt.label}
                             </button>
@@ -332,89 +530,110 @@ function CommissionSection({ form, set }: { form: Partial<FinancialPolicy>; set:
                     </div>
                 </div>
 
-                {/* Percentage */}
                 {form.commissionType === 'percentage' && (
-                    <div className="w-40">
+                    <div>
                         <FieldLabel>Default Rate (%)</FieldLabel>
-                        <Input type="number" value={form.defaultCommissionPct ?? ''}
-                            onChange={e => set('defaultCommissionPct', Number(e.target.value))}
-                            className="h-10 text-base font-medium bg-slate-50 border-slate-200" />
+                        <NumericInput
+                            value={form.defaultCommissionPct}
+                            onChange={v => set('defaultCommissionPct', v)}
+                            className="w-32"
+                        />
                     </div>
                 )}
 
-                {/* Flat fee */}
                 {form.commissionType === 'flat_fee' && (
-                    <div className="w-48">
+                    <div>
                         <FieldLabel>Flat Fee Amount (NPR)</FieldLabel>
-                        <Input type="number" value={form.commissionFlatFee ?? ''}
-                            onChange={e => set('commissionFlatFee', Number(e.target.value))}
-                            className="h-10 text-base font-medium bg-slate-50 border-slate-200" />
+                        <NumericInput
+                            value={form.commissionFlatFee}
+                            onChange={v => set('commissionFlatFee', v)}
+                            className="w-44"
+                        />
                     </div>
                 )}
 
-                {/* Tiered */}
                 {form.commissionType === 'tiered' && (
                     <div>
-                        <FieldLabel>Tiers</FieldLabel>
-                        <div className="space-y-2">
+                        <FieldLabel>Commission Tiers</FieldLabel>
+                        <div className="rounded-lg border border-slate-200 overflow-hidden">
+                            <div className="grid grid-cols-[1fr_100px_44px] gap-4 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                                {['Up To (Sales)', 'Rate (%)', ''].map(h => (
+                                    <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</span>
+                                ))}
+                            </div>
+                            {tiers.length === 0 && (
+                                <p className="text-sm text-slate-400 text-center py-6 bg-white">No tiers yet</p>
+                            )}
                             {tiers.map((tier, i) => (
-                                <div key={i} className="flex items-center gap-3">
-                                    <span className="text-xs text-slate-400 w-16">Up to</span>
-                                    <Input type="number" placeholder="∞" value={tier.upTo ?? ''}
-                                        onChange={e => updateTier(i, 'upTo', e.target.value)}
-                                        className="w-28 h-8 text-sm bg-slate-50 border-slate-200" />
-                                    <span className="text-xs text-slate-400">→</span>
-                                    <Input type="number" placeholder="%" value={tier.pct}
-                                        onChange={e => updateTier(i, 'pct', e.target.value)}
-                                        className="w-20 h-8 text-sm bg-slate-50 border-slate-200" />
-                                    <span className="text-xs text-slate-400">%</span>
+                                <div key={i} className={cn(
+                                    'grid grid-cols-[1fr_100px_44px] gap-4 items-center px-4 py-2.5 bg-white',
+                                    i < tiers.length - 1 && 'border-b border-slate-100'
+                                )}>
+                                    <NumericInput
+                                        value={tier.upTo}
+                                        onChange={v => updateTier(i, 'upTo', v === null ? '' : v)}
+                                        placeholder="∞ (no limit)"
+                                        warn={false}
+                                        className="h-8"
+                                    />
+                                    <NumericInput
+                                        value={tier.pct}
+                                        onChange={v => updateTier(i, 'pct', v ?? 0)}
+                                        placeholder="0"
+                                        className="h-8"
+                                    />
                                     <button onClick={() => removeTier(i)}
-                                        className="text-slate-300 hover:text-red-500 p-1 rounded hover:bg-red-50">
+                                        className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors">
                                         <X className="w-3.5 h-3.5" />
                                     </button>
                                 </div>
                             ))}
-                            <button onClick={addTier}
-                                className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-slate-800 mt-1 px-2 py-1.5 rounded hover:bg-slate-100 transition-colors">
-                                <Plus className="w-3.5 h-3.5" /> Add tier
-                            </button>
                         </div>
+                        <button onClick={addTier}
+                            className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-1.5 rounded hover:bg-slate-100 transition-colors uppercase tracking-wider">
+                            <Plus className="w-3.5 h-3.5" /> Add Tier
+                        </button>
                     </div>
                 )}
 
-                {/* Applies to */}
                 <div>
                     <FieldLabel>Configurable Per</FieldLabel>
-                    <div className="flex gap-4">
-                        {[
-                            { key: 'commissionAppliesToVendor' as const, label: 'Vendor' },
-                            { key: 'commissionAppliesToAgent'  as const, label: 'Agent'  },
-                        ].map(({ key, label }) => (
+                    <div className="flex gap-5">
+                        {([
+                            { key: 'commissionAppliesToVendor', label: 'Vendor' },
+                            { key: 'commissionAppliesToAgent',  label: 'Agent'  },
+                        ] as const).map(({ key, label }) => (
                             <label key={key} className="flex items-center gap-2 cursor-pointer select-none">
-                                <input type="checkbox" checked={!!form[key]}
+                                <input type="checkbox"
+                                    checked={!!form[key as keyof typeof form]}
                                     onChange={e => set(key, e.target.checked)}
-                                    className="w-4 h-4 rounded accent-slate-800" />
+                                    className="w-4 h-4 rounded accent-[#1e3a5f]"
+                                />
                                 <span className="text-sm text-slate-700">{label}</span>
                             </label>
                         ))}
                     </div>
                 </div>
 
-                <ToggleRow label="Show Commission on Invoice"
-                    description="Display agent commission on invoice PDF"
-                    checked={!!form.showCommissionOnInvoice}
-                    onChange={v => set('showCommissionOnInvoice', v)} />
+                <div className="border-t border-slate-100 pt-1">
+                    <ToggleRow
+                        label="Show Commission on Invoice"
+                        description="Display agent commission amount on PDF invoices"
+                        checked={!!form.showCommissionOnInvoice}
+                        onChange={v => set('showCommissionOnInvoice', v)}
+                    />
+                </div>
             </div>
-        </Section>
+        </SectionCard>
     );
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+// ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function FinancialPolicyPage() {
     const { data, isLoading } = useFinancialPolicy();
     const updatePolicy = useUpdateFinancialPolicy();
-    const [form, setForm] = useState<Partial<FinancialPolicy>>({});
+    const [form, setForm]       = useState<Partial<FinancialPolicy>>({});
     const [isDirty, setIsDirty] = useState(false);
 
     useEffect(() => {
@@ -441,87 +660,62 @@ export default function FinancialPolicyPage() {
     );
 
     return (
-        <div className="min-h-screen">
-            <div className="max-w-3xl mx-auto px-6 py-8">
+        <div className="min-h-screen bg-[#eef0f3]">
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
 
-                {/* Header */}
-                <div className="flex items-start justify-between mb-8">
+                {/* Page header */}
+                <div className="flex items-start justify-between mb-6">
                     <div>
                         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Financial Policy</h1>
                         <p className="text-sm text-slate-500 mt-1">Section 2.5 · TDS, VAT, numbering, cost centres</p>
                     </div>
-                    <Button onClick={handleSave} disabled={updatePolicy.isPending || !isDirty}
-                        className="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-5">
-                        {updatePolicy.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Saving…</> : 'Save All'}
+                    <Button
+                        onClick={handleSave}
+                        disabled={updatePolicy.isPending || !isDirty}
+                        className="bg-[#1e3a5f] hover:bg-[#162d4a] text-white font-semibold px-5 h-10 flex items-center gap-2 disabled:opacity-40"
+                    >
+                        {updatePolicy.isPending
+                            ? <><Loader2 className="w-4 h-4 animate-spin" />Saving…</>
+                            : <>Save All <ChevronDown className="w-4 h-4" /></>
+                        }
                     </Button>
                 </div>
 
-                <div className="space-y-5">
-
-                    {/* Tax Rates & Payment Terms */}
-                    <Section emoji="⚖️" title="Tax Rates & Payment Terms">
-                        <div className="grid grid-cols-3 gap-4 mb-6">
-                            {[
-                                { label: 'TDS Rate (%)', key: 'tdsRate' as const, hint: 'Nepal standard: 15%' },
-                                { label: 'VAT Rate (%)', key: 'vatRate' as const, hint: 'Nepal standard: 13%' },
-                                { label: 'Payment Terms (Days)', key: 'paymentTermsDays' as const },
-                            ].map(({ label, key, hint }) => (
-                                <div key={key}>
-                                    <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">{label}</Label>
-                                    <Input type="number" value={(form as any)[key] ?? ''}
-                                        onChange={e => set(key, Number(e.target.value))}
-                                        className="mt-1.5 h-11 text-base font-medium bg-white border-slate-200" />
-                                    {hint && <p className="text-[11px] text-slate-400 mt-1">{hint}</p>}
-                                </div>
-                            ))}
-                        </div>
-                        <div className="grid grid-cols-2 gap-4 mb-6">
-                            {[
-                                { label: 'Default Commission (%)', key: 'defaultCommissionPct' as const },
-                                { label: 'Overdue Alert (Days)',   key: 'overdueAlertDays' as const },
-                            ].map(({ label, key }) => (
-                                <div key={key}>
-                                    <Label className="text-[10px] uppercase tracking-widest text-slate-400 font-semibold">{label}</Label>
-                                    <Input type="number" value={(form as any)[key] ?? ''}
-                                        onChange={e => set(key, Number(e.target.value))}
-                                        className="mt-1.5 h-11 text-base font-medium bg-white border-slate-200" />
-                                </div>
-                            ))}
-                        </div>
-                        <div className="border-t border-slate-100 pt-1">
-                            <ToggleRow label="TDS Auto-calculate" description="Compute TDS on all vendor & guide payments"
-                                checked={!!form.tdsAutoCalculate} onChange={v => set('tdsAutoCalculate', v)} />
-                            <ToggleRow label="VAT Auto-apply" description="Apply VAT to applicable service lines on invoices"
-                                checked={!!form.vatAutoApply} onChange={v => set('vatAutoApply', v)} />
-                        </div>
-                    </Section>
-
-                    {/* Document Numbering */}
-                    <Section emoji="🔢" title="Document Numbering" subtitle="Auto-number format for all documents">
-                        <NumberingRow label="Receipt"
-                            prefix={form.receiptPrefix ?? 'REC'} fyCode={form.receiptFyCode ?? '2081'} digits={form.receiptDigits ?? 5}
-                            onPrefix={v => set('receiptPrefix', v)} onFyCode={v => set('receiptFyCode', v)} onDigits={v => set('receiptDigits', v)} />
-                        <NumberingRow label="Invoice"
-                            prefix={form.invoicePrefix ?? 'INV'} fyCode={form.invoiceFyCode ?? '2081'} digits={form.invoiceDigits ?? 5}
-                            onPrefix={v => set('invoicePrefix', v)} onFyCode={v => set('invoiceFyCode', v)} onDigits={v => set('invoiceDigits', v)} />
-                        <NumberingRow label="Budget Reference"
-                            prefix={form.budgetPrefix ?? 'BUD'} fyCode={form.budgetFyCode ?? '2081'} digits={form.budgetDigits ?? 5}
-                            onPrefix={v => set('budgetPrefix', v)} onFyCode={v => set('budgetFyCode', v)} onDigits={v => set('budgetDigits', v)} />
-                        <NumberingRow label="Extra Sales Ref"
-                            prefix={form.extraSalesPrefix ?? 'EX'} fyCode={form.extraSalesFyCode ?? '2081'} digits={form.extraSalesDigits ?? 5}
-                            onPrefix={v => set('extraSalesPrefix', v)} onFyCode={v => set('extraSalesFyCode', v)} onDigits={v => set('extraSalesDigits', v)} />
-                    </Section>
-
-                    {/* Expense Categories */}
-                    <ExpenseCategoriesSection />
-
-                    {/* Cost Centres */}
-                    <CostCentreSection />
-
-                    {/* Commission */}
-                    <CommissionSection form={form} set={set} />
-
+                {/* Info banner — matches inventory setup style */}
+                <div className="flex items-start gap-3 bg-[#eef3fb] border border-[#c3d5f0] rounded-lg px-4 py-3 mb-6">
+                    <div className="w-5 h-5 mt-0.5 rounded-full border-2 border-[#5a87d0] flex items-center justify-center shrink-0">
+                        <X className="w-3 h-3 text-[#5a87d0]" />
+                    </div>
+                    <p className="text-sm text-[#2d5fa0]">
+                        Changes to financial policy affect TDS computation, invoice generation, and commission calculations system-wide.
+                    </p>
                 </div>
+
+                <div className="space-y-5">
+                    <TaxSection form={form} set={set} />
+                    <NumberingSection form={form} set={set} />
+                    <ExpenseCategoriesSection />
+                    <CostCentreSection />
+                    <CommissionSection form={form} set={set} />
+                </div>
+
+                {/* Unsaved changes floating bar */}
+                {isDirty && (
+                    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-[#1e3a5f] text-white px-6 py-3 rounded-xl shadow-2xl z-50">
+                        <span className="text-sm font-medium opacity-75">Unsaved changes</span>
+                        <div className="w-px h-4 bg-white/20" />
+                        <button
+                            onClick={() => { setForm(data ?? {}); setIsDirty(false); }}
+                            className="text-sm font-medium opacity-60 hover:opacity-100 transition-opacity"
+                        >
+                            Discard
+                        </button>
+                        <Button onClick={handleSave} disabled={updatePolicy.isPending}
+                            className="h-8 px-5 bg-white text-[#1e3a5f] hover:bg-slate-100 text-sm font-bold rounded-lg">
+                            {updatePolicy.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
+                        </Button>
+                    </div>
+                )}
             </div>
         </div>
     );

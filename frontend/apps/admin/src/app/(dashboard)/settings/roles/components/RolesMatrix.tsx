@@ -5,8 +5,8 @@ import { useMatrix, useSaveBulkMatrix, useCreateRole, useDeleteRole, AccessLevel
 import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
 import {
-    CheckSquare, Square, Shield, ChevronDown, Plus, Trash2,
-    Save, RotateCcw, Info, Loader2, X, Lock,
+    CheckSquare, Shield, Plus, Trash2,
+    Save, RotateCcw, Info, Loader2, Lock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -59,65 +59,68 @@ const LEVEL_CONFIG: Record<AccessLevel, {
         label: 'Own',
         short: 'O',
         bg: 'bg-white',
-        border: 'border-amber-400',
-        text: 'text-amber-600',
+        border: 'border-slate-400',
+        text: 'text-slate-600',
         icon: <span className="text-xs font-bold">O</span>,
     },
     enter: {
         label: 'Enter',
         short: 'E',
         bg: 'bg-white',
-        border: 'border-violet-400',
-        text: 'text-violet-600',
+        border: 'border-slate-400',
+        text: 'text-slate-600',
         icon: <span className="text-xs font-bold">E</span>,
     },
     none: {
         label: 'None',
         short: '—',
-        bg: 'bg-white',
-        border: 'border-slate-200',
-        text: 'text-slate-300',
-        icon: <span className="text-xs">—</span>,
+        bg: 'bg-slate-100',
+        border: 'border-slate-300',
+        text: 'text-slate-400',
+        icon: <span className="text-xs font-bold">—</span>,
     },
 };
 
 const ROLE_COLORS = [
     'bg-slate-800',
-    'bg-blue-600',
-    'bg-emerald-600',
-    'bg-violet-600',
-    'bg-amber-500',
-    'bg-rose-600',
+    'bg-slate-600',
+    'bg-slate-500',
     'bg-slate-500',
     'bg-slate-400',
+    'bg-slate-400',
+    'bg-slate-300',
+    'bg-slate-300',
 ];
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
 function AccessCell({
     level,
-    locked,
+    locked,       // super_admin row is always locked
+    readOnly,     // entire page is read-only for non-super-admins
     onClick,
 }: {
     level: AccessLevel;
     locked: boolean;
+    readOnly: boolean;
     onClick: () => void;
 }) {
-    const cfg = LEVEL_CONFIG[level];
+    const cfg        = LEVEL_CONFIG[level];
+    const interactive = !locked && !readOnly;
 
     return (
         <TooltipProvider delayDuration={300}>
             <Tooltip>
                 <TooltipTrigger asChild>
                     <button
-                        onClick={locked ? undefined : onClick}
-                        disabled={locked}
+                        onClick={interactive ? onClick : undefined}
+                        disabled={!interactive}
                         className={cn(
                             'w-9 h-9 rounded-md border-2 flex items-center justify-center transition-all duration-150',
                             cfg.bg, cfg.border, cfg.text,
-                            locked
-                                ? 'opacity-70 cursor-not-allowed'
-                                : 'hover:scale-110 hover:shadow-md cursor-pointer active:scale-95',
+                            interactive
+                                ? 'hover:scale-110 hover:shadow-md cursor-pointer active:scale-95'
+                                : 'opacity-60 cursor-not-allowed',
                         )}
                         aria-label={`${cfg.label} access`}
                     >
@@ -125,7 +128,9 @@ function AccessCell({
                     </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" className="text-xs">
-                    {locked ? 'Super Admin is locked' : `Click to cycle · Current: ${cfg.label}`}
+                    {locked    ? 'Super Admin is locked'                  :
+                     readOnly  ? 'Only Super Admin can edit permissions'  :
+                                 `Click to cycle · Current: ${cfg.label}`}
                 </TooltipContent>
             </Tooltip>
         </TooltipProvider>
@@ -155,7 +160,7 @@ function NewRoleDialog({
     onCreate: (name: string, displayName: string, description: string) => void;
     isLoading: boolean;
 }) {
-    const [name, setName] = useState('');
+    const [name, setName]               = useState('');
     const [displayName, setDisplayName] = useState('');
     const [description, setDescription] = useState('');
 
@@ -184,7 +189,9 @@ function NewRoleDialog({
                         />
                     </div>
                     <div className="space-y-1.5">
-                        <Label htmlFor="name">System Name <span className="text-slate-400 text-xs">(auto-generated)</span></Label>
+                        <Label htmlFor="name">
+                            System Name <span className="text-slate-400 text-xs">(auto-generated)</span>
+                        </Label>
                         <Input
                             id="name"
                             placeholder="regional_manager"
@@ -209,7 +216,7 @@ function NewRoleDialog({
                     <Button
                         onClick={handleSubmit}
                         disabled={!name || !displayName || isLoading}
-                        className="bg-slate-900 hover:bg-slate-800 text-white"
+                        className="bg-[#1e3a5f] hover:bg-[#162d4a] text-white"
                     >
                         {isLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
                         Create Role
@@ -222,7 +229,6 @@ function NewRoleDialog({
 
 // ── Main Component ────────────────────────────────────────────────────────────
 
-// The 8 canonical roles from section 2.4 — filter out anything else stored in DB
 const CANONICAL_ROLES = [
     'super_admin',
     'operations_manager',
@@ -236,14 +242,13 @@ const CANONICAL_ROLES = [
 
 export default function RolesMatrix() {
     const { data: rawData, isLoading, isError } = useMatrix();
-    const saveBulk = useSaveBulkMatrix();
+    const saveBulk  = useSaveBulkMatrix();
     const createRole = useCreateRole();
     const deleteRole = useDeleteRole();
-    const { user } = useAuth();
+    const { user }  = useAuth();
 
     const isSuperAdmin = user?.roles?.includes('super_admin') ?? false;
 
-    // Filter to only the 8 canonical roles, preserving order
     const data = useMemo(() => {
         if (!rawData) return null;
         const filtered = CANONICAL_ROLES
@@ -252,13 +257,11 @@ export default function RolesMatrix() {
         return { ...rawData, roles: filtered };
     }, [rawData]);
 
-    // Local matrix state — keyed by roleId → module → level
-    const [localMatrix, setLocalMatrix] = useState<Record<string, Record<string, AccessLevel>>>({});
-    const [isDirty, setIsDirty] = useState(false);
-    const [showNewRole, setShowNewRole] = useState(false);
+    const [localMatrix, setLocalMatrix]     = useState<Record<string, Record<string, AccessLevel>>>({});
+    const [isDirty, setIsDirty]             = useState(false);
+    const [showNewRole, setShowNewRole]     = useState(false);
     const [deletingRoleId, setDeletingRoleId] = useState<string | null>(null);
 
-    // Initialise local state from server data
     const effectiveMatrix = useMemo(() => {
         if (!data) return {};
         const base: Record<string, Record<string, AccessLevel>> = {};
@@ -269,6 +272,7 @@ export default function RolesMatrix() {
     }, [data, localMatrix]);
 
     const cycleLevel = useCallback((roleId: string, module: string) => {
+        if (!isSuperAdmin) return; // extra guard — UI already prevents it
         setLocalMatrix((prev) => {
             const current = effectiveMatrix[roleId]?.[module] ?? 'none';
             const idx = LEVEL_CYCLE.indexOf(current);
@@ -279,7 +283,7 @@ export default function RolesMatrix() {
             };
         });
         setIsDirty(true);
-    }, [effectiveMatrix]);
+    }, [effectiveMatrix, isSuperAdmin]);
 
     const handleReset = useCallback(() => {
         setLocalMatrix({});
@@ -287,8 +291,7 @@ export default function RolesMatrix() {
     }, []);
 
     const handleSave = useCallback(async () => {
-        if (!data) return;
-
+        if (!data || !isSuperAdmin) return;
         const roles = data.roles
             .filter((role) => role.name !== 'super_admin')
             .map((role) => ({
@@ -297,7 +300,6 @@ export default function RolesMatrix() {
                     ([module, level]) => ({ module, level }),
                 ),
             }));
-
         try {
             await saveBulk.mutateAsync(roles);
             setLocalMatrix({});
@@ -306,7 +308,7 @@ export default function RolesMatrix() {
         } catch {
             toast.error('Failed to save matrix');
         }
-    }, [data, effectiveMatrix, saveBulk]);
+    }, [data, effectiveMatrix, saveBulk, isSuperAdmin]);
 
     const handleCreateRole = useCallback(async (name: string, displayName: string, description: string) => {
         try {
@@ -328,8 +330,6 @@ export default function RolesMatrix() {
         }
     }, [deleteRole]);
 
-    // ── Render ──────────────────────────────────────────────────────────────
-
     if (isLoading) {
         return (
             <div className="flex items-center justify-center min-h-[400px]">
@@ -347,73 +347,73 @@ export default function RolesMatrix() {
     }
 
     const modules = data.modules;
-    const roles = data.roles;
+    const roles   = data.roles;
 
     return (
-        <div className="min-h-screen bg-slate-50 p-4 md:p-8 font-sans">
-            <div className="max-w-7xl mx-auto space-y-6">
+        <div className="min-h-screen bg-[#eef0f3] p-4 md:p-8">
+            <div className="max-w-7xl mx-auto space-y-5">
 
                 {/* Header */}
                 <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                     <div>
                         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Roles & Permissions</h1>
-                        <p className="text-sm text-slate-500 mt-0.5">
-                            Section 2.4b · Click any cell to cycle permission level
-                        </p>
+                        <p className="text-sm text-slate-500 mt-1">Section 2.4b · Module-level access matrix</p>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                        {isDirty && (
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handleReset}
-                                className="text-slate-600"
-                            >
-                                <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                                Reset
-                            </Button>
-                        )}
-                        {isSuperAdmin && (
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => setShowNewRole(true)}
-                                className="border-slate-300"
-                            >
+
+                    {/* Action buttons — only visible to super admin */}
+                    {isSuperAdmin && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {isDirty && (
+                                <Button variant="outline" size="sm" onClick={handleReset} className="text-slate-600 border-slate-300">
+                                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                                    Reset
+                                </Button>
+                            )}
+                            <Button size="sm" variant="outline" onClick={() => setShowNewRole(true)} className="border-slate-300">
                                 <Plus className="w-3.5 h-3.5 mr-1.5" />
                                 New Role
                             </Button>
-                        )}
-                        <Button
-                            size="sm"
-                            onClick={handleSave}
-                            disabled={!isDirty || saveBulk.isPending}
-                            className="bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-40"
-                        >
-                            {saveBulk.isPending
-                                ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                                : <Save className="w-3.5 h-3.5 mr-1.5" />
-                            }
-                            Save Matrix
-                        </Button>
-                    </div>
+                            <Button
+                                size="sm"
+                                onClick={handleSave}
+                                disabled={!isDirty || saveBulk.isPending}
+                                className="bg-[#1e3a5f] hover:bg-[#162d4a] text-white disabled:opacity-40"
+                            >
+                                {saveBulk.isPending
+                                    ? <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                                    : <Save className="w-3.5 h-3.5 mr-1.5" />
+                                }
+                                Save Matrix
+                            </Button>
+                        </div>
+                    )}
                 </div>
 
-                {/* Legend */}
-                <div className="flex items-center gap-2 flex-wrap bg-blue-50 border border-blue-100 rounded-lg px-4 py-2.5">
-                    <Info className="w-4 h-4 text-blue-500 shrink-0" />
-                    <span className="text-xs text-blue-700 font-medium mr-2">
-                        Click any cell to cycle:
-                    </span>
-                    {LEVEL_CYCLE.map((l, i) => (
-                        <React.Fragment key={l}>
-                            <LegendItem level={l} />
-                            {i < LEVEL_CYCLE.length - 1 && (
-                                <span className="text-slate-300 text-xs">→</span>
-                            )}
-                        </React.Fragment>
-                    ))}
-                </div>
+                {/* Read-only banner for non-super-admins */}
+                {!isSuperAdmin && (
+                    <div className="flex items-center gap-3 bg-white border border-slate-200 rounded-lg px-4 py-3">
+                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                        <p className="text-sm text-slate-500">
+                            You have read-only access to this page. Only a <span className="font-semibold text-slate-700">Super Admin</span> can modify role permissions.
+                        </p>
+                    </div>
+                )}
+
+                {/* Legend — only meaningful for super admin who can interact */}
+                {isSuperAdmin && (
+                    <div className="flex items-center gap-2 flex-wrap bg-[#eef3fb] border border-[#c3d5f0] rounded-lg px-4 py-2.5">
+                        <Info className="w-4 h-4 text-[#5a87d0] shrink-0" />
+                        <span className="text-xs text-[#2d5fa0] font-medium mr-2">Click any cell to cycle:</span>
+                        {LEVEL_CYCLE.map((l, i) => (
+                            <React.Fragment key={l}>
+                                <LegendItem level={l} />
+                                {i < LEVEL_CYCLE.length - 1 && (
+                                    <span className="text-slate-300 text-xs">→</span>
+                                )}
+                            </React.Fragment>
+                        ))}
+                    </div>
+                )}
 
                 {/* Matrix Table */}
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
@@ -430,10 +430,10 @@ export default function RolesMatrix() {
                                             <p className="text-xs text-slate-400">{role.description}</p>
                                         </div>
                                     </div>
-                                    {!role.isSystem && isSuperAdmin && (
+                                    {isSuperAdmin && !role.isSystem && (
                                         <button
                                             onClick={() => setDeletingRoleId(role.id)}
-                                            className="text-slate-300 hover:text-rose-500 transition-colors p-1"
+                                            className="text-slate-300 hover:text-red-400 transition-colors p-1"
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
@@ -446,6 +446,7 @@ export default function RolesMatrix() {
                                             <AccessCell
                                                 level={effectiveMatrix[role.id]?.[mod] ?? 'none'}
                                                 locked={role.name === 'super_admin'}
+                                                readOnly={!isSuperAdmin}
                                                 onClick={() => cycleLevel(role.id, mod)}
                                             />
                                         </div>
@@ -459,16 +460,16 @@ export default function RolesMatrix() {
                     <div className="hidden md:block overflow-x-auto">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="bg-slate-50 border-b border-slate-200">
-                                    <th className="text-left px-5 py-3.5 font-semibold text-slate-700 w-64">
-                                        Role
+                                <tr className="border-b border-slate-200">
+                                    <th className="text-left px-6 py-3.5 bg-slate-50">
+                                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Role</span>
                                     </th>
                                     {modules.map((mod) => (
-                                        <th key={mod} className="px-3 py-3.5 text-center">
+                                        <th key={mod} className="px-3 py-3.5 text-center bg-slate-50">
                                             <TooltipProvider>
                                                 <Tooltip>
                                                     <TooltipTrigger>
-                                                        <span className="font-semibold text-slate-700 cursor-help">
+                                                        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider cursor-help">
                                                             {MODULE_LABELS[mod]?.label ?? mod}
                                                         </span>
                                                     </TooltipTrigger>
@@ -479,21 +480,20 @@ export default function RolesMatrix() {
                                             </TooltipProvider>
                                         </th>
                                     ))}
-                                    <th className="px-4 py-3.5 text-center font-semibold text-slate-700">
-                                        Actions
-                                    </th>
+                                    {/* Delete column — only shown to super admin */}
+                                    {isSuperAdmin && <th className="px-4 py-3.5 bg-slate-50 w-12" />}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {roles.map((role, ri) => (
                                     <tr
                                         key={role.id}
-                                        className="hover:bg-slate-50/70 transition-colors group"
+                                        className="hover:bg-slate-50/60 transition-colors group"
                                     >
                                         {/* Role info */}
-                                        <td className="px-5 py-3.5">
+                                        <td className="px-6 py-3.5">
                                             <div className="flex items-center gap-3">
-                                                <div className={cn('w-2 h-8 rounded-full shrink-0', ROLE_COLORS[ri % ROLE_COLORS.length])} />
+                                                <div className={cn('w-1.5 h-8 rounded-full shrink-0', ROLE_COLORS[ri % ROLE_COLORS.length])} />
                                                 <div className="min-w-0">
                                                     <div className="flex items-center gap-2">
                                                         <p className="font-semibold text-slate-900 text-sm truncate">
@@ -519,32 +519,26 @@ export default function RolesMatrix() {
                                                     <AccessCell
                                                         level={effectiveMatrix[role.id]?.[mod] ?? 'none'}
                                                         locked={role.name === 'super_admin'}
+                                                        readOnly={!isSuperAdmin}
                                                         onClick={() => cycleLevel(role.id, mod)}
                                                     />
                                                 </div>
                                             </td>
                                         ))}
 
-                                        {/* Actions */}
-                                        <td className="px-4 py-3.5 text-center">
-                                            {role.name === 'super_admin' ? (
-                                                <span className="text-xs text-slate-300 flex items-center justify-center gap-1">
-                                                    <Lock className="w-3 h-3" /> Locked
-                                                </span>
-                                            ) : (
-                                                <div className="flex items-center justify-center gap-1">
-                                                    {isSuperAdmin && !role.isSystem && (
-                                                        <button
-                                                            onClick={() => setDeletingRoleId(role.id)}
-                                                            className="p-1.5 rounded text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-all opacity-0 group-hover:opacity-100"
-                                                        >
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    )}
-                                                    <span className="text-xs text-slate-400">Edit</span>
-                                                </div>
-                                            )}
-                                        </td>
+                                        {/* Delete — only super admin sees this column */}
+                                        {isSuperAdmin && (
+                                            <td className="px-4 py-3.5 text-center">
+                                                {role.name !== 'super_admin' && !role.isSystem && (
+                                                    <button
+                                                        onClick={() => setDeletingRoleId(role.id)}
+                                                        className="p-1.5 rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-all opacity-0 group-hover:opacity-100"
+                                                    >
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
+                                            </td>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>
@@ -552,19 +546,14 @@ export default function RolesMatrix() {
                     </div>
                 </div>
 
-                {/* Footer note */}
+                {/* Footer */}
                 <div className="flex items-center justify-between text-xs text-slate-400 px-1">
                     <span className="flex items-center gap-1.5">
                         <Lock className="w-3 h-3" />
-                        Super Admin permissions are locked.
+                        Super Admin permissions are locked system-wide.
                     </span>
-                    {isDirty && (
-                        <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={handleReset}
-                            className="text-xs h-7 text-slate-500"
-                        >
+                    {isSuperAdmin && isDirty && (
+                        <Button size="sm" variant="outline" onClick={handleReset} className="text-xs h-7 text-slate-500">
                             Reset to Defaults
                         </Button>
                     )}

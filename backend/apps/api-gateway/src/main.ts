@@ -11,7 +11,7 @@ async function bootstrap() {
     app.enableCors({
         origin: [
             process.env.CORS_ORIGIN || 'http://localhost:3000',
-            'http://localhost:3005', 
+            'http://localhost:3005', '192.168.101.18:3005', 'http://192.168.101.18:3005', 'https://192.168.101.18:3005' 
         ],
         credentials: true,
         });
