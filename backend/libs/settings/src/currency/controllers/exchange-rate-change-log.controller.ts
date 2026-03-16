@@ -7,7 +7,7 @@ import {
 import { ExchangeRateChangeLogService } from "../services/exchange-rate-change-log.service";
 
 @ApiTags("Settings")
-@Controller(["settings/exchange-rate-change-logs", "exchange-rate"])
+@Controller(["settings/exchange-rate-change-logs", "exchange-rate-change-logs"])
 export class ExchangeRateChangeLogController {
   constructor(
     private readonly exchangeRateChangeLogService: ExchangeRateChangeLogService,

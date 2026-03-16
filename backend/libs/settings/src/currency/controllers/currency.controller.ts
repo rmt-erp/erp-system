@@ -1,6 +1,5 @@
 import { CurrentUser } from "@app/auth";
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -18,17 +17,21 @@ import {
 } from "../dto/currency.dto";
 import { UpdateCurrencySettingDto } from "../dto/currency-setting.dto";
 import { CurrencyService } from "../services/currency.service";
+import { CurrencySettingService } from "../services/currency-setting.service";
+import { CurrencyFiscalYearService } from "../services/currency-fiscal-year.service";
 import { ExchangeRateService } from "../services/exchange-rate.service";
 import { FiscalYearService } from "../../fiscalYear/services/fiscal-year.service";
 
 @ApiTags("Settings")
-@Controller(["settings/currencies", "currencies", "currency"])
+@Controller(["settings/currency", "settings/currencies", "currencies", "currency"])
 export class CurrencyController {
   constructor(
     private readonly currencyService: CurrencyService,
+    private readonly currencySettingService: CurrencySettingService,
+    private readonly currencyFiscalYearService: CurrencyFiscalYearService,
     private readonly exchangeRateService: ExchangeRateService,
     private readonly fiscalYearService: FiscalYearService,
-  ) {}
+  ) { }
 
   @Post()
   async create(
@@ -62,18 +65,21 @@ export class CurrencyController {
   }
 
   @Get()
-  findAll(@Query("fy") fiscalYearId?: string) {
-    return this.currencyService.findAllByFiscalYear(fiscalYearId);
+  findAll(
+    @Query("fy") fiscalYearId?: string,
+    @Query("fiscalYearId") fiscalYearIdAlt?: string,
+  ) {
+    return this.currencyService.findAllByFiscalYear(fiscalYearId ?? fiscalYearIdAlt);
   }
 
   @Get("additional-settings")
   getSettings() {
-    return this.currencyService.getSettings();
+    return this.currencySettingService.getSettings();
   }
 
   @Patch("additional-settings")
   updateSettings(@Body() dto: UpdateCurrencySettingDto) {
-    return this.currencyService.updateSettings(dto);
+    return this.currencySettingService.updateSettings(dto);
   }
 
   @Get(":id")
@@ -90,12 +96,38 @@ export class CurrencyController {
   }
 
   @Patch(":id/activate")
-  activate(@Param("id") id: string) {
+  activate(
+    @Param("id") id: string,
+    @Query("fiscalYearId") fiscalYearId?: string,
+    @Query("fy") fiscalYearIdAlias?: string,
+  ) {
+    const targetFiscalYearId = fiscalYearId ?? fiscalYearIdAlias;
+
+    if (targetFiscalYearId) {
+      return this.currencyFiscalYearService.activateForFiscalYear(
+        id,
+        targetFiscalYearId,
+      );
+    }
+
     return this.currencyService.setActiveStatus(id, true);
   }
 
   @Patch(":id/deactivate")
-  deactivate(@Param("id") id: string) {
+  deactivate(
+    @Param("id") id: string,
+    @Query("fiscalYearId") fiscalYearId?: string,
+    @Query("fy") fiscalYearIdAlias?: string,
+  ) {
+    const targetFiscalYearId = fiscalYearId ?? fiscalYearIdAlias;
+
+    if (targetFiscalYearId) {
+      return this.currencyFiscalYearService.deactivateForFiscalYear(
+        id,
+        targetFiscalYearId,
+      );
+    }
+
     return this.currencyService.setActiveStatus(id, false);
   }
 

@@ -14,6 +14,7 @@ export type ExchangeRateDto = {
   id: string;
   fiscalYearId: string;
   currencyId: string;
+  isActive?: boolean;
   rateToNpr: number;
   createdBy: string;
   updatedBy?: string | null;
@@ -42,6 +43,8 @@ export type CurrencySettingDto = {
   id: string;
   perBudgetRateFreeze: boolean;
   invoiceDisplayCurrency: "per_customer_m2" | "default_npr_domestic";
+  baseCurrencyId?: string | null;
+  baseCurrencyCode?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -216,72 +219,85 @@ function normalizeExchangeRateChangeLog(
 
 export const currencyApi = {
   getAll: () =>
-    apiClient.get<CurrencyDto[]>("/currency").then((r) => r.data),
+    apiClient.get<CurrencyDto[]>("/settings/currency").then((r) => r.data),
 
   create: (payload: CreateCurrencyPayload) =>
-    apiClient.post<CurrencyDto>("/currency", payload).then((r) => r.data),
+    apiClient.post<CurrencyDto>("/settings/currency", payload).then((r) => r.data),
 
   update: (id: string, payload: UpdateCurrencyPayload) =>
-    apiClient.patch<CurrencyDto>(`/currency/${id}`, payload).then((r) => r.data),
+    apiClient.patch<CurrencyDto>(`/settings/currency/${id}`, payload).then((r) => r.data),
 
-  delete: (id: string) => apiClient.delete<void>(`/currency/${id}`),
+  delete: (id: string) => apiClient.delete<void>(`/settings/currency/${id}`),
 
   getByFiscalYear: (fiscalYearId?: string) =>
     apiClient
-      .get<CurrencyWithRateHistoryDto[]>("/currencies", {
-        params: fiscalYearId ? { fy: fiscalYearId } : undefined,
+      .get<CurrencyWithRateHistoryDto[]>("/settings/currency", {
+        params: fiscalYearId ? { fiscalYearId } : undefined,
       })
       .then((r) => r.data),
 
-  activate: (id: string) =>
-    apiClient.patch<CurrencyDto>(`/currencies/${id}/activate`).then((r) => r.data),
+  activate: (id: string, fiscalYearId?: string) =>
+    apiClient
+      .patch<CurrencyDto>(`/settings/currency/${id}/activate`, undefined, {
+        params: fiscalYearId ? { fiscalYearId } : undefined,
+      })
+      .then((r) => r.data),
 
-  deactivate: (id: string) =>
-    apiClient.patch<CurrencyDto>(`/currencies/${id}/deactivate`).then((r) => r.data),
+  deactivate: (id: string, fiscalYearId?: string) =>
+    apiClient
+      .patch<CurrencyDto>(`/settings/currency/${id}/deactivate`, undefined, {
+        params: fiscalYearId ? { fiscalYearId } : undefined,
+      })
+      .then((r) => r.data),
 
   overrideRate: (
     id: string,
     payload: { fiscalYearId?: string; rateToNpr: number; reason: string },
-  ) => apiClient.post<ExchangeRateDto>(`/currencies/${id}/rate`, payload).then((r) => r.data),
+  ) =>
+    apiClient
+      .post<ExchangeRateDto>(`/settings/currency/${id}/rate`, payload)
+      .then((r) => r.data),
 
   getRateLog: (id: string, fiscalYearId?: string) =>
     apiClient
-      .get<ExchangeRateChangeLogDto[]>(`/currencies/${id}/rate-log`, {
-        params: fiscalYearId ? { fy: fiscalYearId } : undefined,
+      .get<ExchangeRateChangeLogDto[]>(`/settings/currency/${id}/rate-log`, {
+        params: fiscalYearId ? { fiscalYearId } : undefined,
       })
       .then((r) => r.data),
 
   getSettings: () =>
     apiClient
-      .get<CurrencySettingDto>("/currencies/additional-settings")
+      .get<CurrencySettingDto>("/settings/currency/additional-settings")
       .then((r) => r.data),
 
   updateSettings: (payload: UpdateCurrencySettingPayload) =>
     apiClient
-      .patch<CurrencySettingDto>("/currencies/additional-settings", payload)
+      .patch<CurrencySettingDto>("/settings/currency/additional-settings", payload)
       .then((r) => r.data),
 };
 
 export const exchangeRateApi = {
   getByFiscalYear: (fiscalYearId: string) =>
     apiClient
-      .get<ExchangeRateDto[]>(`/settings/exchange-rates/fiscal-year/${fiscalYearId}`)
+      .get<ExchangeRateDto[]>("/settings/exchange-rate", {
+        params: { fiscalYearId },
+      })
       .then((r) => r.data),
 
   create: (payload: CreateExchangeRatePayload) =>
-    apiClient.post<ExchangeRateDto>("/exchange-rate", payload).then((r) => r.data),
+    apiClient.post<ExchangeRateDto>("/settings/exchange-rate", payload).then((r) => r.data),
 
   override: (payload: OverrideExchangeRatePayload) =>
     apiClient
-      .put<ExchangeRateDto>("/exchange-rate/override", payload)
+      .put<ExchangeRateDto>("/settings/exchange-rate/override", payload)
       .then((r) => r.data),
 
   update: (id: string, payload: UpdateExchangeRatePayload) =>
     apiClient
-      .patch<ExchangeRateDto>(`/settings/exchange-rates/${id}`, payload)
+      .patch<ExchangeRateDto>(`/settings/exchange-rate/${id}`, payload)
       .then((r) => r.data),
 
-  delete: (id: string) => apiClient.delete<void>(`/settings/exchange-rates/${id}`),
+  delete: (id: string) => apiClient.delete<void>(`/settings/exchange-rate/${id}`),
 };
 
 export const exchangeRateChangeLogApi = {
@@ -294,7 +310,9 @@ export const exchangeRateChangeLogApi = {
 
   getHistory: (currencyId: string, fiscalYearId: string) =>
     apiClient
-      .get<RawExchangeRateChangeLog[]>(`/exchange-rate/history/${currencyId}/${fiscalYearId}`)
+      .get<RawExchangeRateChangeLog[]>(`/settings/exchange-rate/history/${currencyId}`, {
+        params: { fiscalYearId },
+      })
       .then((r) => r.data.map(normalizeExchangeRateChangeLog)),
 
   getByExchangeRate: (exchangeRateId: string) =>

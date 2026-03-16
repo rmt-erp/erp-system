@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Put,
 } from "@nestjs/common";
 import { ApiTags } from "@nestjs/swagger";
@@ -20,7 +21,7 @@ import { ExchangeRateChangeLogService } from "../services/exchange-rate-change-l
 import { ExchangeRateService } from "../services/exchange-rate.service";
 
 @ApiTags("Settings")
-@Controller(["settings/exchange-rates", "exchange-rate"])
+@Controller(["settings/exchange-rate", "settings/exchange-rates", "exchange-rate"])
 export class ExchangeRateController {
   constructor(
     private readonly exchangeRateService: ExchangeRateService,
@@ -35,8 +36,23 @@ export class ExchangeRateController {
     return this.exchangeRateService.create(createExchangeRateDto, userId);
   }
 
+  @Get()
+  findAllByFiscalYear(
+    @Query("fiscalYearId") fiscalYearId?: string,
+    @Query("fy") fiscalYearIdAlias?: string,
+    @Query("currencyId") currencyId?: string,
+  ) {
+    const targetFiscalYearId = fiscalYearId ?? fiscalYearIdAlias;
+
+    if (!targetFiscalYearId) {
+      throw new BadRequestException("fiscalYearId query parameter is required.");
+    }
+
+    return this.exchangeRateService.findAllByFiscalYear(targetFiscalYearId, currencyId);
+  }
+
   @Get('fiscal-year/:fiscalYearId')
-  findAllByFiscalYear(@Param('fiscalYearId') fiscalYearId: string) {
+  findAllByFiscalYearLegacy(@Param('fiscalYearId') fiscalYearId: string) {
     return this.exchangeRateService.findAllByFiscalYear(fiscalYearId);
   }
 
@@ -48,6 +64,18 @@ export class ExchangeRateController {
   @Get(':id/logs')
   getChangeLogs(@Param('id') id: string) {
     return this.exchangeRateChangeLogService.findByExchangeRate(id);
+  }
+
+  @Get("current/:currencyId")
+  getCurrentRate(
+    @Param("currencyId") currencyId: string,
+    @Query("fiscalYearId") fiscalYearId?: string,
+    @Query("fy") fiscalYearIdAlias?: string,
+  ) {
+    return this.exchangeRateService.getCurrentExchangeRate(
+      currencyId,
+      fiscalYearId ?? fiscalYearIdAlias,
+    );
   }
 
   @Patch(':id')

@@ -8,6 +8,8 @@ import {
 } from "typeorm";
 import { Holiday } from "./holiday.entity";
 import { AccountingPeriod } from "./accounting-period.entity";
+import { CurrencyFiscalYear } from "../../currency/entities/currency-fiscal-year.entity";
+import { CurrencyExchangeRate } from "../../currency/entities/exchange-rate.entity";
 
 @Entity({ name: "fiscal_years", schema: "setting_schema" })
 export class FiscalYear {
@@ -37,6 +39,12 @@ export class FiscalYear {
 
   @OneToMany(() => Holiday, (h) => h.fiscalYear)
   holidays: Holiday[];
+
+  @OneToMany(() => CurrencyFiscalYear, (currencyFiscalYear) => currencyFiscalYear.fiscalYear)
+  currencyFiscalYears: CurrencyFiscalYear[];
+
+  @OneToMany(() => CurrencyExchangeRate, (exchangeRate) => exchangeRate.fiscalYear)
+  exchangeRates: CurrencyExchangeRate[];
 
   @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
   updatedAt: Date;

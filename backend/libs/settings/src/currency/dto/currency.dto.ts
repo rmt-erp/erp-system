@@ -1,51 +1,9 @@
-import { PartialType } from "@nestjs/mapped-types";
 import { Transform } from "class-transformer";
-import {
-  IsBoolean,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Matches,
-  MaxLength,
-  Min,
-} from "class-validator";
+import { IsNumber, IsOptional, IsString, IsUUID, MaxLength, Min } from "class-validator";
+import { CreateCurrencyDto } from "./create-currency.dto";
+import { UpdateCurrencyDto } from "./update-currency.dto";
 
-export class CreateCurrencyDto {
-  @Transform(({ value }) => value?.trim())
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
-  name: string;
-
-  @Transform(({ value }) => value?.trim()?.toUpperCase())
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(5)
-  @Matches(/^[A-Z]+$/)
-  code: string;
-
-  @IsBoolean()
-  @IsOptional()
-  isBase?: boolean;
-
-  @IsBoolean()
-  @IsOptional()
-  isActive?: boolean;
-
-  @IsUUID()
-  @IsOptional()
-  fiscalYearId?: string;
-
-  @Transform(({ value }) => (typeof value === "undefined" ? value : Number(value)))
-  @IsNumber({ maxDecimalPlaces: 4 })
-  @Min(0.0001)
-  @IsOptional()
-  initialRateToNpr?: number;
-}
-
-export class UpdateCurrencyDto extends PartialType(CreateCurrencyDto) { }
+export { CreateCurrencyDto, UpdateCurrencyDto };
 
 export class SetCurrencyRateDto {
   @IsUUID()
