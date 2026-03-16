@@ -6,7 +6,7 @@
         "dev": "turbo dev",
         "lint": "turbo lint",
         "type-check": "turbo type-check",
-        "clean": "turbo clean",
+        "clean": "turbo clean && rm -rf node_modules .turbo out",
         "format": "prettier --write \"**/*.{ts,tsx,md}\""
     },
     "devDependencies": {
