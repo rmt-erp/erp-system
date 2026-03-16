@@ -441,7 +441,7 @@ export default function FinancialPolicyPage() {
     );
 
     return (
-        <div className="min-h-screen bg-[#f5f5f0]">
+        <div className="min-h-screen">
             <div className="max-w-3xl mx-auto px-6 py-8">
 
                 {/* Header */}

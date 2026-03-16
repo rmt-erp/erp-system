@@ -110,8 +110,10 @@ export const CurrencyRow = memo(function CurrencyRow({
         canEditRates &&
         !row.isBase &&
         !isViewOnlyRow;
-    const canToggleStatusForRow =
-        canManage && canToggleStatus && !row.isBase && !isViewOnlyRow;
+    const canDeactivateForRow =
+        canManage && canToggleStatus && !row.isBase && row.isActive;
+    const canActivateForRow =
+        canManage && canToggleStatus && !row.isBase && !row.isActive;
     const rateActionLabel = row.exchangeRateId ? "Edit Rate" : "Set Rate";
 
     const formatWhen = (value: string) => {
@@ -127,7 +129,12 @@ export const CurrencyRow = memo(function CurrencyRow({
     };
 
     return (
-        <div className={cn("border-b border-border/70 last:border-0", !row.isActive && "opacity-70")}>
+        <div
+            className={cn(
+                "border-b border-border/70 ",
+                !row.isActive && "border-l-2 border-l-amber-500 bg-amber-500/10",
+            )}
+        >
             <div className="group flex items-center gap-4 px-4 py-3.5 hover:bg-muted/30">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-muted text-[11px] font-semibold text-muted-foreground">
                     {getCurrencyFlag(row.code)}
@@ -202,7 +209,7 @@ export const CurrencyRow = memo(function CurrencyRow({
                         size="sm"
                         variant={row.isActive ? "destructive" : "secondary"}
                         onClick={() => onToggleStatus(row)}
-                        // disabled={!canToggleStatusForRow}
+                        disabled={row.isActive ? !canDeactivateForRow : !canActivateForRow}
                         className="px-2 text-xs h-7"
                     >
                         {row.isActive ? "Deactivate" : "Activate"}

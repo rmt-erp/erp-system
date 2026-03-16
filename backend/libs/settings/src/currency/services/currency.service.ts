@@ -14,6 +14,7 @@ import {
 import { Currency } from "../entities/currency.entity";
 import { CurrencySetting } from "../entities/currency-setting.entity";
 import { ExchangeRate } from "../entities/exchange-rate.entity";
+import { CurrencyFiscalYear } from "../entities/currency-fiscal-year.entity";
 import { FiscalYear } from "../../fiscalYear/entities/fiscal-year.entity";
 import { ExchangeRateChangeLog } from "../entities/exchange-rate-change-log.entity";
 import { User } from "@app/auth";
@@ -25,13 +26,15 @@ export class CurrencyService {
     private readonly currencyRepository: Repository<Currency>,
     @InjectRepository(CurrencySetting)
     private readonly currencySettingRepository: Repository<CurrencySetting>,
+    @InjectRepository(CurrencyFiscalYear)
+    private readonly currencyFiscalYearRepository: Repository<CurrencyFiscalYear>,
     @InjectRepository(ExchangeRate)
     private readonly exchangeRateRepository: Repository<ExchangeRate>,
     @InjectRepository(FiscalYear)
     private readonly fiscalYearRepository: Repository<FiscalYear>,
     @InjectRepository(ExchangeRateChangeLog)
     private readonly changeLogRepository: Repository<ExchangeRateChangeLog>,
-  ) {}
+  ) { }
 
   async create(createCurrencyDto: CreateCurrencyDto): Promise<Currency> {
     const payload = this.normalizeCurrencyDto(createCurrencyDto);
@@ -52,11 +55,34 @@ export class CurrencyService {
 
       const currency = manager.create(Currency, {
         ...payload,
-        symbol: payload.code,
         isBase,
       });
 
-      return manager.save(currency);
+      const savedCurrency = await manager.save(currency);
+
+      if (payload.fiscalYearId) {
+        const existingCurrencyFiscalYear = await manager.findOne(CurrencyFiscalYear, {
+          where: {
+            currencyId: savedCurrency.id,
+            fiscalYearId: payload.fiscalYearId,
+          },
+        });
+
+        if (!existingCurrencyFiscalYear) {
+          const currencyFiscalYear = manager.create(CurrencyFiscalYear, {
+            currencyId: savedCurrency.id,
+            fiscalYearId: payload.fiscalYearId,
+            isActive: true,
+          });
+          await manager.save(currencyFiscalYear);
+        }
+      }
+
+      if (isBase) {
+        await this.upsertBaseCurrencySetting(manager, savedCurrency.id);
+      }
+
+      return savedCurrency;
     });
   }
 
@@ -75,6 +101,18 @@ export class CurrencyService {
     dto: UpdateCurrencySettingDto,
   ): Promise<CurrencySettingResponseDto> {
     const settings = await this.getOrCreateSettings();
+
+    if (dto.baseCurrencyId) {
+      const baseCurrency = await this.currencyRepository.findOne({
+        where: { id: dto.baseCurrencyId },
+      });
+
+      if (!baseCurrency) {
+        throw new NotFoundException("Base currency not found");
+      }
+
+      settings.baseCurrencyId = dto.baseCurrencyId;
+    }
 
     Object.assign(settings, dto);
 
@@ -122,9 +160,15 @@ export class CurrencyService {
 
       Object.assign(currency, {
         ...payload,
-        ...(payload.code ? { symbol: payload.code } : {}),
       });
-      return manager.save(currency);
+
+      const savedCurrency = await manager.save(currency);
+
+      if (payload.isBase === true) {
+        await this.upsertBaseCurrencySetting(manager, savedCurrency.id);
+      }
+
+      return savedCurrency;
     });
   }
 
@@ -161,11 +205,12 @@ export class CurrencyService {
     const targetFy = fiscalYearId
       ? await this.requireFiscalYear(fiscalYearId)
       : await this.fiscalYearRepository.findOne({
-          where: { isActive: true },
-          order: { startDateAd: "DESC" },
-        });
+        where: { isActive: true },
+        order: { startDateAd: "DESC" },
+      });
 
     const currencies = await this.findAll();
+
     if (!targetFy) {
       return currencies.map((currency) => ({
         ...currency,
@@ -179,6 +224,14 @@ export class CurrencyService {
       }));
     }
 
+    const fiscalYearCurrencyConfigs = await this.currencyFiscalYearRepository.find({
+      where: { fiscalYearId: targetFy.id },
+    });
+
+    const currencyFiscalYearStatus = new Map(
+      fiscalYearCurrencyConfigs.map((item) => [item.currencyId, item.isActive]),
+    );
+
     const previousFy = await this.fiscalYearRepository
       .createQueryBuilder("fy")
       .where("fy.startDateAd < :start", { start: targetFy.startDateAd })
@@ -191,8 +244,8 @@ export class CurrencyService {
       }),
       previousFy
         ? this.exchangeRateRepository.find({
-            where: { fiscalYearId: previousFy.id },
-          })
+          where: { fiscalYearId: previousFy.id },
+        })
         : Promise.resolve([]),
       this.getCurrencyHistoryRows(targetFy.id),
     ]);
@@ -215,16 +268,18 @@ export class CurrencyService {
       const currentRate = rateByCurrencyId.get(currency.id);
       const prevRate = previousRateByCurrencyId.get(currency.id);
       const history = historyByCurrencyId.get(currency.id) ?? [];
+      const fiscalYearIsActive = currencyFiscalYearStatus.get(currency.id);
 
       const percentChangeVsPreviousFy =
         currentRate && prevRate && Number(prevRate.rateToNpr) > 0
           ? ((Number(currentRate.rateToNpr) - Number(prevRate.rateToNpr)) /
-              Number(prevRate.rateToNpr)) *
-            100
+            Number(prevRate.rateToNpr)) *
+          100
           : null;
 
       return {
         ...currency,
+        isActive: fiscalYearIsActive ?? true,
         fiscalYearId: targetFy.id,
         fiscalYearName: targetFy.name,
         exchangeRateId: currentRate?.id ?? null,
@@ -241,9 +296,9 @@ export class CurrencyService {
     const targetFy = fiscalYearId
       ? await this.requireFiscalYear(fiscalYearId)
       : await this.fiscalYearRepository.findOne({
-          where: { isActive: true },
-          order: { startDateAd: "DESC" },
-        });
+        where: { isActive: true },
+        order: { startDateAd: "DESC" },
+      });
 
     if (!targetFy) {
       return [];
@@ -308,44 +363,44 @@ export class CurrencyService {
       id: row.id,
       currencyId: String(
         (row as Record<string, unknown>).currencyId ??
-          (row as Record<string, unknown>).currencyid ??
-          "",
+        (row as Record<string, unknown>).currencyid ??
+        "",
       ),
       exchangeRateId: String(
         (row as Record<string, unknown>).exchangeRateId ??
-          (row as Record<string, unknown>).exchangerateid ??
-          "",
+        (row as Record<string, unknown>).exchangerateid ??
+        "",
       ),
       previousRate: Number(
         (row as Record<string, unknown>).previousRate ??
-          (row as Record<string, unknown>).previousrate,
+        (row as Record<string, unknown>).previousrate,
       ),
       newRate: Number(
         (row as Record<string, unknown>).newRate ??
-          (row as Record<string, unknown>).newrate,
+        (row as Record<string, unknown>).newrate,
       ),
       reason: String((row as Record<string, unknown>).reason ?? ""),
       type:
         (row.type as "fy_set" | "mid_year" | undefined) ??
         (Number(
           (row as Record<string, unknown>).previousRate ??
-            (row as Record<string, unknown>).previousrate,
+          (row as Record<string, unknown>).previousrate,
         ) ===
-        Number(
-          (row as Record<string, unknown>).newRate ??
+          Number(
+            (row as Record<string, unknown>).newRate ??
             (row as Record<string, unknown>).newrate,
-        )
+          )
           ? "fy_set"
           : "mid_year"),
       changedAt: String(
         (row as Record<string, unknown>).changedAt ??
-          (row as Record<string, unknown>).changedat ??
-          "",
+        (row as Record<string, unknown>).changedat ??
+        "",
       ),
       changedBy: String(
         (row as Record<string, unknown>).changedBy ??
-          (row as Record<string, unknown>).changedby ??
-          "",
+        (row as Record<string, unknown>).changedby ??
+        "",
       ),
       changedByName: row.changedByName?.trim() || undefined,
       fiscalYearName: row.fiscalYearName,
@@ -354,17 +409,27 @@ export class CurrencyService {
   }
 
   private async getOrCreateSettings(): Promise<CurrencySetting> {
-    const existing = await this.currencySettingRepository.findOne({
+    const existingRows = await this.currencySettingRepository.find({
+      relations: { baseCurrency: true },
       order: { createdAt: "ASC" },
+      take: 1,
     });
+
+    const existing = existingRows[0];
 
     if (existing) {
       return existing;
     }
 
+    const baseCurrency = await this.currencyRepository.findOne({
+      where: { isBase: true },
+      order: { createdAt: "ASC" },
+    });
+
     const created = this.currencySettingRepository.create({
       perBudgetRateFreeze: true,
       invoiceDisplayCurrency: "per_customer_m2",
+      baseCurrencyId: baseCurrency?.id ?? null,
     });
 
     return this.currencySettingRepository.save(created);
@@ -377,9 +442,36 @@ export class CurrencyService {
       id: settings.id,
       perBudgetRateFreeze: settings.perBudgetRateFreeze,
       invoiceDisplayCurrency: settings.invoiceDisplayCurrency,
+      baseCurrencyId: settings.baseCurrencyId ?? null,
+      baseCurrencyCode: settings.baseCurrency?.code,
       createdAt: settings.createdAt,
       updatedAt: settings.updatedAt,
     };
+  }
+
+  private async upsertBaseCurrencySetting(
+    manager: Repository<Currency>["manager"],
+    currencyId: string,
+  ): Promise<void> {
+    const existingRows = await manager.find(CurrencySetting, {
+      order: { createdAt: "ASC" },
+      take: 1,
+    });
+
+    const existing = existingRows[0];
+
+    if (existing) {
+      existing.baseCurrencyId = currencyId;
+      await manager.save(existing);
+      return;
+    }
+
+    const created = manager.create(CurrencySetting, {
+      perBudgetRateFreeze: true,
+      invoiceDisplayCurrency: "per_customer_m2",
+      baseCurrencyId: currencyId,
+    });
+    await manager.save(created);
   }
 
   private normalizeCurrencyDto<T extends Partial<CreateCurrencyDto>>(

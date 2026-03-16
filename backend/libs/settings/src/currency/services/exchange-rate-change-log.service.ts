@@ -116,6 +116,13 @@ export class ExchangeRateChangeLogService {
     return this.findAll({ currencyId, fiscalYearId });
   }
 
+  async findHistoryByCurrency(
+    currencyId: string,
+    fiscalYearId?: string,
+  ): Promise<ExchangeRateChangeLogResponseDto[]> {
+    return this.findAll({ currencyId, fiscalYearId });
+  }
+
   private async requireExchangeRate(exchangeRateId: string): Promise<ExchangeRate> {
     const exchangeRate = await this.exchangeRateRepository.findOne({
       where: { id: exchangeRateId },

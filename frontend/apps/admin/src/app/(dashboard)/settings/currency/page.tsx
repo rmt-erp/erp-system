@@ -105,11 +105,6 @@ export default function CurrencyPage() {
         queryFn: fiscalYearApi.getAll,
     });
 
-    const currenciesQuery = useQuery({
-        queryKey: ["settings", "currencies"],
-        queryFn: currencyApi.getAll,
-    });
-
     const fiscalYears = useMemo(() => {
         const list = fiscalYearsQuery.data ?? [];
         return list
@@ -129,6 +124,12 @@ export default function CurrencyPage() {
     );
 
     const effectiveFiscalYearId = selectedFiscalYearId || activeFiscalYearId;
+
+    const currenciesQuery = useQuery({
+        queryKey: ["settings", "currencies", effectiveFiscalYearId],
+        queryFn: () => currencyApi.getByFiscalYear(effectiveFiscalYearId || undefined),
+        enabled: fiscalYearsQuery.isSuccess,
+    });
 
     const previousFiscalYearId = useMemo(() => {
         if (!effectiveFiscalYearId || fiscalYears.length === 0) return "";
@@ -200,6 +201,7 @@ export default function CurrencyPage() {
         const previousByCurrency = new Map(previousRates.map((rate) => [rate.currencyId, rate]));
 
         return currencies
+            .filter((currency) => !currency.isBase)
             .map((currency) => {
                 const current = currentByCurrency.get(currency.id);
                 const previous = previousByCurrency.get(currency.id);
@@ -215,7 +217,7 @@ export default function CurrencyPage() {
                     previousRate: previous?.rateToNpr,
                 };
             })
-            .sort((a, b) => Number(b.isBase) - Number(a.isBase) || a.code.localeCompare(b.code));
+            .sort((a, b) => a.code.localeCompare(b.code));
     }, [currenciesQuery.data, exchangeRatesQuery.data, previousExchangeRatesQuery.data]);
 
     const logsByCurrencyId = useMemo(() => {
@@ -308,9 +310,7 @@ export default function CurrencyPage() {
                 });
             }
 
-            return exchangeRateApi.override({
-                currencyId: payload.row.id,
-                fiscalYearId: payload.fiscalYearId,
+            return exchangeRateApi.update(payload.row.exchangeRateId, {
                 rateToNpr: payload.rateToNpr,
                 reason: payload.reason,
             });
@@ -333,7 +333,9 @@ export default function CurrencyPage() {
 
     const toggleStatusMutation = useMutation({
         mutationFn: (row: CurrencyTableRow) =>
-            row.isActive ? currencyApi.deactivate(row.id) : currencyApi.activate(row.id),
+            row.isActive
+                ? currencyApi.deactivate(row.id, effectiveFiscalYearId || undefined)
+                : currencyApi.activate(row.id, effectiveFiscalYearId || undefined),
         onSuccess: async (_, row) => {
             await invalidateCurrencyData();
             toast({ title: row.isActive ? "Currency deactivated" : "Currency activated" });
@@ -435,7 +437,7 @@ export default function CurrencyPage() {
         // Inactive currencies are view-only as requested.
         // if (!row.isActive || !canToggleCurrencyStatus) return;
         toggleStatusMutation.mutate(row);
-    }, [canToggleCurrencyStatus, toggleStatusMutation]);
+    }, [canToggleCurrencyStatus, effectiveFiscalYearId, toggleStatusMutation]);
 
     const historyRows = useMemo<RateHistoryItem[]>(
         () => (historyQuery.data ?? []).map((item) => ({ ...item })),
@@ -534,7 +536,7 @@ export default function CurrencyPage() {
                 </section>
             ) : (
                 <CurrencyTable
-                    rows={rows.filter((row) => !row.isBase)}
+                    rows={rows}
                     canManage={canManage}
                     fiscalYearMode={fiscalYearMode}
                     canEditRates={canEditRates}
@@ -546,6 +548,16 @@ export default function CurrencyPage() {
                     onToggleStatus={handleToggleStatus}
                 />
             )}
+
+            {(currenciesQuery.isError || exchangeRatesQuery.isError || logsQuery.isError) ? (
+                <section className="px-4 py-3 surface-panel">
+                    <Alert variant="destructive">
+                        <AlertDescription>
+                            {currenciesQuery.error?.message || exchangeRatesQuery.error?.message || logsQuery.error?.message || "Failed to load currency data."}
+                        </AlertDescription>
+                    </Alert>
+                </section>
+            ) : null}
 
             <section className="px-4 py-3 surface-panel">
                 <p className="mb-3 text-sm font-semibold text-foreground">How Rate Changes Impact Transactions</p>
@@ -655,6 +667,7 @@ export default function CurrencyPage() {
                 fiscalYearLabel={selectedFiscalYearLabel}
                 hasExistingRate={Boolean(editingRow?.exchangeRateId)}
                 requiresReason={requiresOverrideReason}
+                initialRate={editingRow?.currentRate ? Number(editingRow.currentRate) : undefined}
                 rateToNpr={rateToNpr}
                 reason={overrideReason}
                 isSubmitting={setRateMutation.isPending}
