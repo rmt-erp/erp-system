@@ -11,6 +11,6 @@ export const AppDataSource = new DataSource({
   schema: "public",
   synchronize: false,
   logging: true,
-  entities: ["apps/**/*.entity{.ts,.js}", "libs/**/*.entity{.ts,.js}"],
+  entities: ["**/*.entity{.ts,.js}"],
   migrations: ["libs/database/src/migrations/*{.ts,.js}"],
 });
