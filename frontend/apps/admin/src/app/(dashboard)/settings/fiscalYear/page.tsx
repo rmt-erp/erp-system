@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarRange } from "lucide-react";
+import { CalendarRange, RefreshCw } from "lucide-react";
 import { fiscalYearApi } from "@/lib/api/clientApi";
 
 import { ActiveFiscalYear } from "./components/active-fiscal-year";
@@ -18,36 +18,93 @@ export default function FiscalYearPage() {
   const [selectedFyId, setSelectedFyId] = useState<string | undefined>();
   const [showCreate, setShowCreate] = useState(false);
 
-  /* Only need the list to resolve the "selected" FY name + default to active */
-  const { data: years = [], isLoading: isYearsLoading } = useQuery({
+  const {
+    data: years = [],
+    isLoading: isYearsLoading,
+    isError,
+    refetch,
+    isFetching,
+  } = useQuery({
     queryKey: ["fiscal-years"],
     queryFn: fiscalYearApi.getAll,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
   });
 
   const activeFy = years.find((y) => y.isActive);
-  const viewingFyId = selectedFyId || activeFy?.id;
+  const fallbackFy = activeFy ?? years[0];
+
+  useEffect(() => {
+    if (!years.length) return;
+
+    // Auto-select active FY (or first FY) when opening page
+    if (!selectedFyId) {
+      setSelectedFyId(fallbackFy?.id);
+      return;
+    }
+
+    // If selected FY no longer exists, fallback safely
+    const exists = years.some((y) => y.id === selectedFyId);
+    if (!exists) {
+      setSelectedFyId(fallbackFy?.id);
+    }
+  }, [years, selectedFyId, fallbackFy?.id]);
+
+  const viewingFyId = selectedFyId || fallbackFy?.id;
   const viewingFy = years.find((y) => y.id === viewingFyId);
 
   if (isYearsLoading) {
+    return <FiscalYearLoading />;
+  }
+
+  if (isError) {
     return (
-      <FiscalYearLoading />
+      <div className="max-w-5xl pb-10 mx-auto">
+        <div className="p-6 border rounded-xl bg-destructive/5 border-destructive/20">
+          <h2 className="text-base font-semibold">Failed to load fiscal years</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Please check your connection and try again.
+          </p>
+          <button
+            onClick={() => refetch()}
+            className="inline-flex items-center gap-2 px-3 py-2 mt-4 text-sm font-medium border rounded-lg hover:bg-muted"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Retry
+          </button>
+        </div>
+      </div>
     );
   }
+
+  const hasFiscalYear = !!viewingFyId;
 
   return (
     <div className="max-w-5xl pb-10 mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-center gap-2.5">
-        <div className="flex items-center justify-center w-10 h-10 shadow-lg rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 shadow-rose-500/20">
-          <CalendarRange className="w-5 h-5 text-white" />
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-center w-10 h-10 shadow-lg rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 shadow-rose-500/20">
+            <CalendarRange className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+              Fiscal Year & Calendar
+            </h1>
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              Manage operating calendar, accounting periods, and public holidays
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
-            Fiscal Year & Calendar
-          </h1>
-          <p className="text-xs text-muted-foreground sm:text-sm">
-            Manage operating calendar, accounting periods, and public holidays
+
+        <div className="text-right">
+          <p className="text-xs text-muted-foreground">Currently viewing</p>
+          <p className="text-sm font-semibold">
+            {viewingFy?.name ?? "No fiscal year selected"}
           </p>
+          {isFetching && (
+            <p className="text-[11px] text-muted-foreground">Syncing...</p>
+          )}
         </div>
       </div>
 
@@ -58,38 +115,53 @@ export default function FiscalYearPage() {
         onShowCreate={() => setShowCreate(true)}
       />
 
-      {/* 2 — Calendar Config (toggles + DD-MM-YYYY) */}
-      <CalendarConfig isFyClosed={!!viewingFy?.isClosed} />
+      {!hasFiscalYear ? (
+        <div className="p-8 text-center border rounded-xl bg-muted/30">
+          <h3 className="text-base font-semibold">No Fiscal Year found</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Create your first fiscal year to configure calendar, period lock, and holidays.
+          </p>
+          <button
+            onClick={() => setShowCreate(true)}
+            className="px-4 py-2 mt-4 text-sm font-medium border rounded-lg hover:bg-muted"
+          >
+            Create Fiscal Year
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* 2 — Calendar Config */}
+          <CalendarConfig isFyClosed={!!viewingFy?.isClosed} />
 
-      {/* 3 — Period Lock */}
-      <PeriodLockGrid
-        fiscalYearId={viewingFyId}
-        fyName={viewingFy?.name}
-        isFyClosed={!!viewingFy?.isClosed}
-      />
+          {/* 3 — Period Lock */}
+          <PeriodLockGrid
+            fiscalYearId={viewingFyId}
+            fyName={viewingFy?.name}
+            isFyClosed={!!viewingFy?.isClosed}
+          />
 
-      {/* 4 — Year-End Rollover */}
-      <YearEndRollover fiscalYearId={viewingFyId} />
+          {/* 4 — Year-End Rollover */}
+          <YearEndRollover fiscalYearId={viewingFyId} />
 
-      {/* 5 — Working Days */}
-      <WorkingDays
-        fiscalYearId={viewingFyId}
-        isFyClosed={!!viewingFy?.isClosed}
-      />
+          {/* 5 — Working Days */}
+          <WorkingDays
+            fiscalYearId={viewingFyId}
+            isFyClosed={!!viewingFy?.isClosed}
+          />
 
-      {/* 6 — Public Holidays */}
-      <HolidaySection
-        fiscalYearId={viewingFyId}
-        fyName={viewingFy?.name}
-        isFyClosed={!!viewingFy?.isClosed}
-      />
+          {/* 6 — Public Holidays */}
+          <HolidaySection
+            fiscalYearId={viewingFyId}
+            fyName={viewingFy?.name}
+            isFyClosed={!!viewingFy?.isClosed}
+          />
+        </>
+      )}
 
       {/* Create / Edit Modal */}
       <CreateFiscalYearModal
         isOpen={showCreate}
-        onClose={() => {
-          setShowCreate(false);
-        }}
+        onClose={() => setShowCreate(false)}
       />
     </div>
   );
