@@ -28,8 +28,8 @@
         "migration:revert": "npm run typeorm -- migration:revert -d libs/database/src/data-source.ts",
         "seed:permissions": "ts-node -r tsconfig-paths/register ./scripts/seed-permissions.ts",
 
-        "migration:run:prod": "node ./node_modules/typeorm/cli.js migration:run -d dist/libs/database/data-source.js",
-        "migration:revert:prod": "node ./node_modules/typeorm/cli.js migration:revert -d dist/libs/database/data-source.js",
+        "migration:run:prod": "node ./node_modules/typeorm/cli.js migration:run -d libs/database/src/data-source.js",
+        "migration:revert:prod": "node ./node_modules/typeorm/cli.js migration:revert -d libs/database/src/data-source.js",
         "seed:permissions:prod": "node dist/scripts/seed-permissions.js"
     },
     "dependencies": {
