@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Loader2, X, Pencil, Trash2, Plus, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -87,10 +87,13 @@ function ExpenseHeadDialog({
   const set = <K extends keyof CreateExpenseHeadDto>(k: K, v: CreateExpenseHeadDto[K]) =>
     setForm(prev => ({ ...prev, [k]: v }));
 
-  // Reset when dialog opens
+  // ✅ Re-populate form whenever `initial` changes (e.g. different item selected for edit)
+  useEffect(() => {
+    if (open) setForm(initial);
+  }, [open, initial]);
+
   const handleOpenChange = (o: boolean) => {
-    if (o) setForm(initial);
-    else onClose();
+    if (!o) onClose();
   };
 
   const valid = form.name.trim().length > 0;
