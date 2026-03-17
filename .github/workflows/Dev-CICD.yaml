@@ -138,9 +138,9 @@ jobs:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ env.DOCKERHUB_TOKEN }}
 
-      # fe-admin Image
-      - name: build && push fe-admin
-        id: build-push-fe-admin
+      # be-api Image
+      - name: build && push be-api
+        id: build-push-be-api
         uses: docker/build-push-action@v5
         with:
           context: ./backend
