@@ -36,12 +36,12 @@
             "@app/auth/*": [
                 "libs/auth/src/*"
             ],
-            "@app/messaging": [
-                "libs/messaging/src"
-            ],
-            "@app/messaging/*": [
-                "libs/messaging/src/*"
-            ],
+            // "@app/messaging": [
+            //     "libs/messaging/src"
+            // ],
+            // "@app/messaging/*": [
+            //     "libs/messaging/src/*"
+            // ],
             "@app/settings": [
                 "libs/settings/src"
             ],
