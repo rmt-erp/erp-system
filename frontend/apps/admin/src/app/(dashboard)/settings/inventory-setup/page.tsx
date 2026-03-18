@@ -36,6 +36,143 @@ const TABS = [
 
 type TabId = typeof TABS[number]['id'];
 
+// ── Vendor Categories — icon map ──────────────────────────────────────────────
+const CATEGORY_ICON_MAP: Record<string, string> = {
+    hotel:     '🏨',
+    lodge:     '🏨',
+    resort:    '🏨',
+    transport: '🚌',
+    transfer:  '🚌',
+    bus:       '🚌',
+    airline:   '✈️',
+    air:       '✈️',
+    flight:    '✈️',
+    guide:     '🧭',
+    staff:     '🧭',
+    trekking:  '🧭',
+    dmc:       '🌐',
+    receptive: '🌐',
+    activity:  '🎯',
+    adventure: '🎯',
+    permit:    '📋',
+    cruise:    '🚢',
+    boat:      '🚢',
+    train:     '🚂',
+    rail:      '🚂',
+    food:      '🍽️',
+    catering:  '🍽️',
+    restaurant:'🍽️',
+    car:       '🚗',
+    vehicle:   '🚗',
+};
+
+const DEFAULT_ICON = '📦';
+
+function getCategoryIcon(name: string): string {
+    const lower = name.toLowerCase();
+    for (const [key, icon] of Object.entries(CATEGORY_ICON_MAP)) {
+        if (lower.includes(key)) return icon;
+    }
+    return DEFAULT_ICON;
+}
+
+// ── Vendor Categories Tab ─────────────────────────────────────────────────────
+function VendorCategoriesTab() {
+    const { data: items = [], isLoading } = useVendorCategories();
+    const create = useCreateVendorCategory();
+    const remove = useDeleteVendorCategory();
+    const [newName, setNewName] = useState('');
+    const [pending, setPending] = useState(false);
+
+    const handleAdd = async () => {
+        if (!newName.trim()) return;
+        setPending(true);
+        try {
+            await create.mutateAsync(newName.trim());
+            setNewName('');
+            toast.success('Category added');
+        } catch (e: any) {
+            toast.error(e?.response?.data?.message ?? 'Failed to add');
+        } finally {
+            setPending(false);
+        }
+    };
+
+    return (
+        <div className="flex flex-col">
+            <p className="text-sm text-slate-500 mb-5">
+                Categorise your suppliers — hotels, guides, transport, and more.
+            </p>
+
+            {/* Count row */}
+            <div className="flex items-center justify-between mb-4">
+                <span className="text-sm text-slate-500">Vendor categories</span>
+                <span className="text-sm font-medium text-slate-800">
+                    {items.length} {items.length === 1 ? 'category' : 'categories'} configured
+                </span>
+            </div>
+
+            {/* Cards grid */}
+            {isLoading ? (
+                <div className="flex justify-center py-10">
+                    <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
+                </div>
+            ) : items.length === 0 ? (
+                <div className="flex flex-col items-center py-10 gap-2">
+                    <span className="text-2xl">🏷️</span>
+                    <p className="text-sm text-slate-400">No vendor categories yet. Add one below.</p>
+                </div>
+            ) : (
+                <div className="grid grid-cols-2 gap-3 mb-4">
+                    {items.map(item => (
+                        <div
+                            key={item.id}
+                            className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center gap-3 relative group"
+                        >
+                            <div className="w-11 h-11 rounded-[10px] bg-slate-50 border border-slate-100 flex items-center justify-center text-xl shrink-0">
+                                {getCategoryIcon(item.name)}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium text-slate-800 truncate">{item.name}</p>
+                            </div>
+                            <button
+                                onClick={() =>
+                                    remove.mutateAsync(item.id).catch(() => toast.error('Failed to delete'))
+                                }
+                                className="absolute top-2.5 right-2.5 w-6 h-6 flex items-center justify-center rounded-md bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 transition-colors opacity-0 group-hover:opacity-100"
+                            >
+                                <X className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* Add section */}
+            <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50">
+                <p className="text-sm font-medium text-slate-600 mb-3">+ Add Category</p>
+                <div className="flex gap-2">
+                    <Input
+                        placeholder="Category label (e.g. Rafting Operator)"
+                        value={newName}
+                        onChange={e => setNewName(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleAdd()}
+                        className="flex-1 h-9 text-sm border-slate-200 bg-white"
+                    />
+                    <Button
+                        size="sm"
+                        onClick={handleAdd}
+                        disabled={pending || !newName.trim()}
+                        className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium"
+                    >
+                        {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : '+ Add'}
+                    </Button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // ── Simple List Tab ────────────────────────────────────────────────────────────
 function SimpleList({
     title, description, items, isLoading, onCreate, onDelete,
@@ -60,12 +197,10 @@ function SimpleList({
 
     return (
         <div className="flex flex-col">
-            {/* Description */}
             {description && (
                 <p className="text-sm text-slate-500 mb-6">{description}</p>
             )}
 
-            {/* Column headers + inline add row */}
             <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
                 <div className="grid grid-cols-[1fr_44px] gap-3 px-4 py-2.5 border-b border-slate-200">
                     <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
@@ -93,7 +228,6 @@ function SimpleList({
                     </Button>
                 </div>
 
-                {/* Items */}
                 {isLoading ? (
                     <div className="flex justify-center py-10 bg-white">
                         <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
@@ -124,7 +258,6 @@ function SimpleList({
                 )}
             </div>
 
-            {/* Footer save */}
             <div className="flex justify-end pt-2">
                 <Button className="h-10 px-7 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
                     Save Changes
@@ -156,14 +289,12 @@ function MealPlanTab() {
             <p className="text-sm text-slate-500 mb-6">Define meal plan codes used in accommodation packages and itinerary pricing.</p>
 
             <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
-                {/* Header row */}
                 <div className="grid grid-cols-[100px_1fr_120px_44px] gap-4 px-4 py-2.5 border-b border-slate-200">
                     {['Code', 'Name', 'Status', ''].map(h => (
                         <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</span>
                     ))}
                 </div>
 
-                {/* Add row */}
                 <div className="grid grid-cols-[100px_1fr_120px_44px] gap-4 items-center px-4 py-3 bg-white border-b border-slate-200">
                     <Input placeholder="CODE" value={code} onChange={e => setCode(e.target.value.toUpperCase())}
                         maxLength={10} className="h-9 text-sm font-mono border-slate-200 bg-slate-50"
@@ -371,7 +502,6 @@ function SeasonTab() {
             </p>
 
             <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
-                {/* Column headers matching image exactly */}
                 <div className="grid grid-cols-[1fr_1fr_180px_44px] gap-4 px-4 py-2.5 border-b border-slate-200">
                     <div className="flex items-center gap-1.5">
                         <span className="text-base leading-none">🌿</span>
@@ -385,7 +515,6 @@ function SeasonTab() {
                     <span />
                 </div>
 
-                {/* Inline add row */}
                 <div className="grid grid-cols-[1fr_1fr_180px_44px] gap-4 items-center px-4 py-3 bg-white border-b border-slate-200">
                     <Input
                         placeholder="Season name"
@@ -421,7 +550,6 @@ function SeasonTab() {
                     </Button>
                 </div>
 
-                {/* Empty / loading / list */}
                 {isLoading ? (
                     <div className="flex justify-center py-10 bg-white">
                         <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
@@ -552,10 +680,6 @@ function PassengerTypesTab() {
 export default function InventorySetupPage() {
     const [activeTab, setActiveTab] = useState<TabId>('vendor-categories');
 
-    const vendorCats   = useVendorCategories();
-    const createVC     = useCreateVendorCategory();
-    const deleteVC     = useDeleteVendorCategory();
-
     const roomTypes    = useRoomTypes();
     const createRT     = useCreateRoomType();
     const deleteRT     = useDeleteRoomType();
@@ -575,9 +699,7 @@ export default function InventorySetupPage() {
     const renderTab = () => {
         switch (activeTab) {
             case 'vendor-categories':
-                return <SimpleList title="Vendor Categories" description="Categorise your suppliers — hotels, guides, transport, and more." items={vendorCats.data ?? []} isLoading={vendorCats.isLoading}
-                    onCreate={async n => { await createVC.mutateAsync(n); toast.success('Added'); }}
-                    onDelete={async id => { await deleteVC.mutateAsync(id); toast.success('Deleted'); }} />;
+                return <VendorCategoriesTab />;
             case 'room-types':
                 return <SimpleList title="Room Types" description="Define room configurations used across accommodation services." items={roomTypes.data ?? []} isLoading={roomTypes.isLoading}
                     onCreate={async n => { await createRT.mutateAsync(n); toast.success('Added'); }}
@@ -656,10 +778,11 @@ export default function InventorySetupPage() {
                         <div className="flex items-center gap-2 mb-1">
                             <span className="text-base">
                                 {activeTab === 'season-definitions' ? '🌿' :
-                                 activeTab === 'meal-plan-codes' ? '🍽️' :
-                                 activeTab === 'destination-codes' ? '🌍' :
-                                 activeTab === 'world-area-codes' ? '🌐' :
-                                 activeTab === 'passenger-types' ? '👥' : '🏷️'}
+                                 activeTab === 'meal-plan-codes'    ? '🍽️' :
+                                 activeTab === 'destination-codes'  ? '🌍' :
+                                 activeTab === 'world-area-codes'   ? '🌐' :
+                                 activeTab === 'passenger-types'    ? '👥' :
+                                 activeTab === 'vendor-categories'  ? '🏷️' : '🏷️'}
                             </span>
                             <h2 className="text-base font-semibold text-slate-900">{activeTabLabel}</h2>
                         </div>
