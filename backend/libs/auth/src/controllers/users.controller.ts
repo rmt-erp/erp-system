@@ -123,24 +123,24 @@ export class UsersController {
     }
 
 
-    @Post(':id/avatar')
-    @ApiOperation({ summary: 'Upload user avatar' })
-    @ApiConsumes('multipart/form-data')
-    @ApiBody({
-        schema: {
-            type: 'object',
-            properties: { file: { type: 'string', format: 'binary' } },
-        },
-    })
-    @UseInterceptors(FileInterceptor('file'))
-    async uploadAvatar(
-        @Param('id', ParseUUIDPipe) id: string,
-        @UploadedFile() file: Express.Multer.File,
-    ) {
-        // TODO: Upload to storage (local/S3) and get URL
-        const avatarUrl = `/uploads/avatars/${file.filename || file.originalname}`;
-        return this.usersService.updateAvatar(id, avatarUrl);
-    }
+    // @Post(':id/avatar')
+    // @ApiOperation({ summary: 'Upload user avatar' })
+    // @ApiConsumes('multipart/form-data')
+    // @ApiBody({
+    //     schema: {
+    //         type: 'object',
+    //         properties: { file: { type: 'string', format: 'binary' } },
+    //     },
+    // })
+    // @UseInterceptors(FileInterceptor('file'))
+    // async uploadAvatar(
+    //     @Param('id', ParseUUIDPipe) id: string,
+    //     @UploadedFile() file: Express.Multer.File,
+    // ) {
+    //     // TODO: Upload to storage (local/S3) and get URL
+    //     const avatarUrl = `/uploads/avatars/${file.filename || file.originalname}`;
+    //     return this.usersService.updateAvatar(id, avatarUrl);
+    // }
 
     @Post('me/change-password')
     @ApiOperation({ summary: 'Change current user password' })

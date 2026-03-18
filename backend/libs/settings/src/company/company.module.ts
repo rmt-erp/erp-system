@@ -29,6 +29,7 @@ import {
   BrandEmailSignatureController,
   BrandVoucherSettingController,
 } from "./controller/brand-sub-entities.controller";
+import { AuditLogModule } from "../audit-log/audit-log.module";
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import {
       BrandVoucherSetting,
       FiscalYear,
     ]),
+    AuditLogModule,
   ],
   controllers: [
     CompanyController,

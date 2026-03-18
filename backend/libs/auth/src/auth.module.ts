@@ -26,6 +26,7 @@ import { RolePermission } from './entities/role-permission.entity';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
+import { AuditLogModule } from '@app/settings/audit-log/audit-log.module';
 
 @Global()
 @Module({
@@ -49,6 +50,7 @@ import { PermissionsGuard } from './guards/permissions.guard';
             Permission,
             RolePermission,
         ]),
+        AuditLogModule,
     ],
     controllers: [AuthController, UsersController, RolesController],
     providers: [
