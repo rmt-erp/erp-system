@@ -1,34 +1,58 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Query, ParseUUIDPipe } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { VendorsService } from '../services/vendors.service';
+import {
+  Controller, Get, Post, Patch, Delete,
+  Body, Param, Query, ParseUUIDPipe, HttpCode, HttpStatus,
+} from '@nestjs/common';
+import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { VendorService } from '../services/vendors.service';
+import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
+import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
 
 @ApiTags('Vendors')
 @ApiBearerAuth()
-@Controller('vendors')
-export class VendorsController {
-    constructor(private readonly vendorsService: VendorsService) { }
+@Controller('/vendors')
+export class VendorController {
+  constructor(private readonly svc: VendorService) {}
 
-    @Get()
-    @ApiOperation({ summary: 'Get all vendors' })
-    findAll(@Query('page') page?: number, @Query('limit') limit?: number) {
-        return this.vendorsService.findAll(page, limit);
-    }
+  @Get()
+  @RequirePermission('vendors.view')
+  @ApiOperation({ summary: 'List all vendors with optional filters' })
+  list(@Query() query: VendorQueryDto) {
+    return this.svc.list(query);
+  }
 
-    @Get(':id')
-    @ApiOperation({ summary: 'Get vendor by ID' })
-    findOne(@Param('id', ParseUUIDPipe) id: string) {
-        return this.vendorsService.findOne(id);
-    }
+  @Get('stats')
+  @RequirePermission('vendors.view')
+  @ApiOperation({ summary: 'Vendor count grouped by category' })
+  stats() {
+    return this.svc.stats();
+  }
 
-    @Post()
-    @ApiOperation({ summary: 'Create a new vendor' })
-    create(@Body() createVendorDto: any) {
-        return this.vendorsService.create(createVendorDto);
-    }
+  @Get(':id')
+  @RequirePermission('vendors.view')
+  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.svc.findOne(id);
+  }
 
-    @Patch(':id')
-    @ApiOperation({ summary: 'Update a vendor' })
-    update(@Param('id', ParseUUIDPipe) id: string, @Body() updateVendorDto: any) {
-        return this.vendorsService.update(id, updateVendorDto);
-    }
+  @Post()
+  @RequirePermission('vendors.manage')
+  @ApiOperation({ summary: 'Create a new vendor (onboard partner)' })
+  create(@Body() dto: CreateVendorDto) {
+    return this.svc.create(dto);
+  }
+
+  @Patch(':id')
+  @RequirePermission('vendors.manage')
+  update(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateVendorDto,
+  ) {
+    return this.svc.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('vendors.manage')
+  remove(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.svc.remove(id);
+  }
 }

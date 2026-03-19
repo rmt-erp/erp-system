@@ -1,18 +1,21 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { VendorCategory } from '../inventory/entities/inventory.entity';
+import { FinancialPolicy } from '../../../../../libs/settings/src/financial-policy/entities/financial-policy.entity';
 
 // Controllers
-import { VendorsController } from './controllers/vendors.controller';
+import { VendorController } from './controllers/vendors.controller';
 import { ContractsController } from './controllers/contracts.controller';
 import { PurchaseOrdersController } from './controllers/purchase-orders.controller';
+import { PartnerGroupController } from './controllers/partner-group.controller';
 
 // Services
-import { VendorsService } from './services/vendors.service';
+import { VendorService } from './services/vendors.service';
 import { ContractsService } from './services/contracts.service';
 import { PurchaseOrdersService } from './services/purchase-orders.service';
 
 // Entities
-import { Vendor } from './entities/vendor.entity';
+import { Vendor, VendorPartnerGroup } from './entities/vendor.entity';
 import { VendorContact } from './entities/vendor-contact.entity';
 import { VendorDocument } from './entities/vendor-document.entity';
 import { VendorContract } from './entities/vendor-contract.entity';
@@ -22,10 +25,13 @@ import { PurchaseOrderItem } from './entities/purchase-order-item.entity';
 import { VendorInvoice } from './entities/vendor-invoice.entity';
 import { VendorPayment } from './entities/vendor-payment.entity';
 
+
 @Module({
     imports: [
         TypeOrmModule.forFeature([
             Vendor,
+            VendorCategory,
+            VendorPartnerGroup,
             VendorContact,
             VendorDocument,
             VendorContract,
@@ -34,20 +40,22 @@ import { VendorPayment } from './entities/vendor-payment.entity';
             PurchaseOrderItem,
             VendorInvoice,
             VendorPayment,
+            FinancialPolicy,
         ]),
     ],
     controllers: [
-        VendorsController,
+        VendorController,
         ContractsController,
         PurchaseOrdersController,
+        PartnerGroupController,
     ],
     providers: [
-        VendorsService,
+        VendorService,
         ContractsService,
         PurchaseOrdersService,
     ],
     exports: [
-        VendorsService,
+        VendorService,
         ContractsService,
         PurchaseOrdersService,
     ],

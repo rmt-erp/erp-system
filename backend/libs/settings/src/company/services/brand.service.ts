@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Inject,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
@@ -23,7 +24,9 @@ export class BrandService {
   ) {}
 
   private async requireSingleCompany(): Promise<Company> {
-    const companies = await this.companyRepo.find({ order: { createdAt: "ASC" } });
+    const companies = await this.companyRepo.find({
+      order: { createdAt: "ASC" },
+    });
 
     if (companies.length === 0) {
       throw new BadRequestException(
@@ -114,7 +117,9 @@ export class BrandService {
       invoicePrefix: prefix,
     });
 
-    return this.brandRepo.save(brand);
+    const newBrand = await this.brandRepo.save(brand);
+
+    return newBrand;
   }
 
   // Update brand

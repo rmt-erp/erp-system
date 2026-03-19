@@ -141,8 +141,8 @@ export function ActiveFiscalYear({
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center rounded-xl border bg-card p-8">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      <div className="flex items-center justify-center p-8 border rounded-xl bg-card">
+        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
       </div>
     );
   }
@@ -191,14 +191,14 @@ export function ActiveFiscalYear({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/70 bg-card shadow-sm">
-      <div className="flex flex-col gap-4 bg-muted/50 p-5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="overflow-hidden border shadow-sm rounded-xl border-border/70 bg-card">
+      <div className="flex flex-col gap-4 p-5 bg-muted/50 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-10 h-10 shadow-lg rounded-xl bg-primary shadow-primary/20">
-            <CalendarRange className="h-5 w-5 text-white" />
+            <CalendarRange className="w-5 h-5 text-white" />
           </div>
           <div>
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            <p className="text-xs font-medium tracking-wider uppercase text-muted-foreground">
               Active Fiscal Year
             </p>
             <h2 className="text-lg font-bold tracking-tight">
@@ -260,17 +260,17 @@ export function ActiveFiscalYear({
       <div className="overflow-x-auto">
         <table className="w-full min-w-[860px] text-sm">
           <thead>
-            <tr className="border-b bg-card text-left text-xs uppercase tracking-wide text-muted-foreground">
+            <tr className="text-xs tracking-wide text-left uppercase border-b bg-card text-muted-foreground">
               <th className="px-5 py-3 font-medium">Fiscal Year</th>
               <th className="px-5 py-3 font-medium">Date Range</th>
               <th className="px-5 py-3 font-medium">Status</th>
-              <th className="px-5 py-3 text-right font-medium">Actions</th>
+              <th className="px-5 py-3 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {years.length === 0 ? (
               <tr>
-                <td colSpan={4} className="px-5 py-8 text-center text-sm text-muted-foreground">
+                <td colSpan={4} className="px-5 py-8 text-sm text-center text-muted-foreground">
                   No fiscal years yet. Use Add FY to create your first fiscal year.
                 </td>
               </tr>
@@ -329,7 +329,7 @@ export function ActiveFiscalYear({
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="ml-1 h-8 text-xs"
+                        className="h-8 ml-1 text-xs"
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectFy(fy.id);

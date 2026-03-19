@@ -97,34 +97,34 @@ export default function RolesPage() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
-                    <Link href="/settings" className="p-2 rounded-lg hover:bg-muted transition-colors">
-                        <ArrowLeft className="h-5 w-5" />
+                    <Link href="/settings" className="p-2 transition-colors rounded-lg hover:bg-muted">
+                        <ArrowLeft className="w-5 h-5" />
                     </Link>
                     <div>
                         <h1 className="text-2xl font-bold tracking-tight">Roles & Permissions</h1>
-                        <p className="text-muted-foreground text-sm">Manage roles and their access permissions</p>
+                        <p className="text-sm text-muted-foreground">Manage roles and their access permissions</p>
                     </div>
                 </div>
                 <Button onClick={() => setShowCreateModal(true)} className="gap-2">
-                    <Plus className="h-4 w-4" />
+                    <Plus className="w-4 h-4" />
                     Add Role
                 </Button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
                 {/* Roles List */}
                 <div className="surface-panel card-shadow">
                     <div className="p-4 border-b">
-                        <h2 className="font-semibold flex items-center gap-2">
-                            <Shield className="h-4 w-4" />
+                        <h2 className="flex items-center gap-2 font-semibold">
+                            <Shield className="w-4 h-4" />
                             Roles
                         </h2>
                     </div>
                     <div className="p-3">
                         {loading ? (
-                            <div className="text-center py-4 text-muted-foreground text-sm">Loading...</div>
+                            <div className="py-4 text-sm text-center text-muted-foreground">Loading...</div>
                         ) : (
                             <div className="space-y-2">
                                 {roles.map((role) => (
@@ -140,10 +140,10 @@ export default function RolesPage() {
                                     >
                                         <div className="flex items-center justify-between">
                                             <div className="flex-1 min-w-0">
-                                                <div className="font-medium flex items-center gap-2">
+                                                <div className="flex items-center gap-2 font-medium">
                                                     <span className="truncate">{role.displayName}</span>
                                                     {role.isSystem && (
-                                                        <Lock className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                                                        <Lock className="flex-shrink-0 w-3 h-3 text-muted-foreground" />
                                                     )}
                                                 </div>
                                                 <div className="text-xs text-muted-foreground">{role.name}</div>
@@ -153,14 +153,14 @@ export default function RolesPage() {
                                                     variant="ghost"
                                                     size="sm"
                                                     onClick={(e) => { e.stopPropagation(); handleDelete(role.id); }}
-                                                    className="h-7 w-7 p-0 text-destructive hover:text-destructive flex-shrink-0"
+                                                    className="flex-shrink-0 p-0 h-7 w-7 text-destructive hover:text-destructive"
                                                 >
-                                                    <Trash2 className="h-4 w-4" />
+                                                    <Trash2 className="w-4 h-4" />
                                                 </Button>
                                             )}
                                         </div>
                                         {role.description && (
-                                            <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{role.description}</p>
+                                            <p className="mt-1 text-xs text-muted-foreground line-clamp-2">{role.description}</p>
                                         )}
                                     </div>
                                 ))}
@@ -172,8 +172,8 @@ export default function RolesPage() {
                 {/* Permissions View */}
                 <div className="surface-panel card-shadow lg:col-span-2">
                     <div className="p-4 border-b">
-                        <h2 className="font-semibold flex items-center gap-2">
-                            <Lock className="h-4 w-4" />
+                        <h2 className="flex items-center gap-2 font-semibold">
+                            <Lock className="w-4 h-4" />
                             {selectedRole ? `Permissions for ${selectedRole.displayName}` : 'Select a Role'}
                         </h2>
                     </div>
@@ -181,12 +181,12 @@ export default function RolesPage() {
                         {selectedRole ? (
                             <div className="space-y-4">
                                 {Object.entries(permissions).map(([module, perms]) => (
-                                    <div key={module} className="rounded-lg border p-4">
-                                        <h3 className="font-medium capitalize mb-3 flex items-center gap-2">
+                                    <div key={module} className="p-4 border rounded-lg">
+                                        <h3 className="flex items-center gap-2 mb-3 font-medium capitalize">
                                             <span className="w-2 h-2 rounded-full bg-primary" />
                                             {module}
                                         </h3>
-                                        <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                                        <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
                                             {perms.map((perm) => {
                                                 const hasPermission = selectedRole.permissions?.some(p => p.id === perm.id);
                                                 return (
@@ -200,9 +200,9 @@ export default function RolesPage() {
                                                         )}
                                                     >
                                                         {hasPermission ? (
-                                                            <Check className="h-4 w-4 flex-shrink-0" />
+                                                            <Check className="flex-shrink-0 w-4 h-4" />
                                                         ) : (
-                                                            <X className="h-4 w-4 flex-shrink-0 opacity-50" />
+                                                            <X className="flex-shrink-0 w-4 h-4 opacity-50" />
                                                         )}
                                                         <span className="truncate">{perm.displayName}</span>
                                                     </div>
@@ -213,8 +213,8 @@ export default function RolesPage() {
                                 ))}
                             </div>
                         ) : (
-                            <div className="text-center py-12 text-muted-foreground">
-                                <Shield className="h-12 w-12 mx-auto mb-4 opacity-30" />
+                            <div className="py-12 text-center text-muted-foreground">
+                                <Shield className="w-12 h-12 mx-auto mb-4 opacity-30" />
                                 <p>Select a role to view its permissions</p>
                             </div>
                         )}
@@ -310,7 +310,7 @@ function RoleForm({
     return (
         <form onSubmit={handleSubmit} className="space-y-4">
             {error && (
-                <div className="bg-destructive/10 text-destructive p-3 rounded-lg text-sm">
+                <div className="p-3 text-sm rounded-lg bg-destructive/10 text-destructive">
                     {error}
                 </div>
             )}
@@ -346,8 +346,8 @@ function RoleForm({
             </div>
 
             <div>
-                <label className="block text-sm font-medium mb-2">Permissions</label>
-                <div className="space-y-3 max-h-64 overflow-y-auto border rounded-lg p-3">
+                <label className="block mb-2 text-sm font-medium">Permissions</label>
+                <div className="p-3 space-y-3 overflow-y-auto border rounded-lg max-h-64">
                     {Object.entries(permissions).map(([module, perms]) => {
                         const permIds = perms.map(p => p.id);
                         const allSelected = permIds.every(id => formData.permissionIds.includes(id));
@@ -355,7 +355,7 @@ function RoleForm({
 
                         return (
                             <div key={module}>
-                                <label className="flex items-center gap-2 cursor-pointer mb-2">
+                                <label className="flex items-center gap-2 mb-2 cursor-pointer">
                                     <input
                                         type="checkbox"
                                         checked={allSelected}
@@ -363,7 +363,7 @@ function RoleForm({
                                         onChange={() => toggleModule(module, perms)}
                                         className="rounded"
                                     />
-                                    <span className="font-medium text-sm capitalize">{module}</span>
+                                    <span className="text-sm font-medium capitalize">{module}</span>
                                 </label>
                                 <div className="grid grid-cols-2 gap-1.5 pl-6">
                                     {perms.map(perm => (

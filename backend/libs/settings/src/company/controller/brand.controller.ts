@@ -15,7 +15,9 @@ export class BrandController {
   constructor(private readonly brandService: BrandService) {}
 
   @Post()
-  createBrand(@Body() createBrandDto: CreateBrandDto) {
+  createBrand(
+    @Body() createBrandDto: CreateBrandDto,
+  ) {
     return this.brandService.createBrand(createBrandDto);
   }
 
@@ -30,10 +32,7 @@ export class BrandController {
   }
 
   @Patch(":id")
-  updateBrand(
-    @Param("id") id: string,
-    @Body() updateBrandDto: UpdateBrandDto,
-  ) {
+  updateBrand(@Param("id") id: string, @Body() updateBrandDto: UpdateBrandDto) {
     return this.brandService.updateBrand(id, updateBrandDto);
   }
 
