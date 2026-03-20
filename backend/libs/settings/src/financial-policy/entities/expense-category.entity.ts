@@ -10,7 +10,7 @@ export enum CommissionType {
     TIERED     = 'tiered',
 }
 
-@Entity({ schema: 'auth_schema', name: 'expense_categories' })
+@Entity({ name: 'expense_categories' })
 export class ExpenseCategory {
     @PrimaryGeneratedColumn('uuid')
     id: string;

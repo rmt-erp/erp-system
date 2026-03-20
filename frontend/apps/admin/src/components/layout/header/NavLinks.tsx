@@ -25,7 +25,7 @@ export const NavLinks = memo(function NavLinks({
   };
 
   return (
-    <nav className="hidden md:flex h-11 items-center gap-0.5 flex-1">
+    <nav className="hidden md:flex h-11 items-center gap-4  flex-1 ">
       {navLinks.map((nav) => (
         <div
           key={nav.id}
@@ -39,8 +39,8 @@ export const NavLinks = memo(function NavLinks({
             className={cn(
               "flex h-8 items-center rounded-lg px-3 text-[12.5px] font-medium transition-all duration-200",
               isNavActive(nav)
-                ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-sm"
-                : "text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                ? "bg-primary/80 text-primary-foreground shadow-sm"
+                : "text-foreground/75 hover:bg-primary/10 hover:text-primary",
             )}
           >
             {nav.name}

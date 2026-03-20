@@ -1,13 +1,18 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Briefcase } from "lucide-react";
-import { format } from "date-fns";
-import { Button } from "@/components/ui/button";
-import { useToast } from "@/hooks/use-toast";
-import { fiscalSettingApi, fiscalYearApi, holidayApi } from "@/lib/api/clientApi";
-import { PermissionWrapper } from "@/components/permission-wrapper";
 import { useState, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { Loader2, Briefcase } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Can } from "@/components/can";
+import { useToast } from "@/hooks/use-toast";
+import {
+  fiscalSettingApi,
+  fiscalYearApi,
+  holidayApi,
+} from "@/lib/api/clientApi";
 
 const DAYS = [
   { label: "Sun", value: 0 },
@@ -31,6 +36,7 @@ export function WorkingDays({
   const { toast } = useToast();
   const qc = useQueryClient();
 
+  // ── Data ───────────────────────────────────────────────────────
   const { data: serverSettings, isLoading } = useQuery({
     queryKey: ["fiscal-settings"],
     queryFn: fiscalSettingApi.get,
@@ -52,6 +58,7 @@ export function WorkingDays({
     fiscalYearId && activeFiscalYearId && fiscalYearId === activeFiscalYearId,
   );
 
+  // ── Local state ────────────────────────────────────────────────
   const [workingDays, setWorkingDays] = useState<number[]>([]);
   const [dirty, setDirty] = useState(false);
 
@@ -61,8 +68,10 @@ export function WorkingDays({
     }
   }, [serverSettings]);
 
+  // ── Mutation ───────────────────────────────────────────────────
   const updateSettings = useMutation({
-    mutationFn: (days: number[]) => fiscalSettingApi.update({ workingDays: days }),
+    mutationFn: (days: number[]) =>
+      fiscalSettingApi.update({ workingDays: days }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["fiscal-settings"] });
       toast({ title: "Working days updated" });
@@ -76,11 +85,13 @@ export function WorkingDays({
       }),
   });
 
+  // ── Handlers ───────────────────────────────────────────────────
   const toggle = (day: number) => {
     if (isFyClosed) {
       toast({
         title: "Fiscal year is closed",
-        description: "Working day settings are read-only while viewing a closed fiscal year.",
+        description:
+          "Working day settings are read-only while viewing a closed fiscal year.",
       });
       return;
     }
@@ -91,18 +102,20 @@ export function WorkingDays({
     setDirty(true);
   };
 
+  // ── Calendar helpers ───────────────────────────────────────────
   const today = new Date();
   const monthYearLabel = format(today, "MMMM yyyy");
   const year = today.getFullYear();
   const month = today.getMonth();
   const monthStart = new Date(year, month, 1);
   const monthEnd = new Date(year, month + 1, 0);
-  const leadingBlankDays = monthStart.getDay();
+  const leadingBlanks = monthStart.getDay();
   const totalDays = monthEnd.getDate();
   const holidayDateKeys = new Set(
     holidays.map((h) => format(new Date(h.dateAd), "yyyy-MM-dd")),
   );
 
+  // ── Render ─────────────────────────────────────────────────────
   return (
     <section className="overflow-hidden border shadow-sm rounded-xl bg-card">
       {/* Header */}
@@ -112,32 +125,35 @@ export function WorkingDays({
             <Briefcase className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold">Working Days</h2>
+            <h2 className="text-sm font-semibold">Working days</h2>
             <p className="text-[11px] text-muted-foreground">
               Select office working days (standard: Sun–Fri)
             </p>
           </div>
         </div>
-        {isFyClosed && (
-          <span className="rounded-md border border-red-500/20 bg-red-500/10 px-2 py-1 text-[10px] font-medium text-red-700 dark:text-red-300">
-            FY Closed: Read-only
-          </span>
-        )}
-        {dirty && !isFyClosed && (
-          <PermissionWrapper requiredRole="super_admin">
-            <Button
-              size="sm"
-              onClick={() => updateSettings.mutate(workingDays)}
-              disabled={updateSettings.isPending}
-              className="h-8 text-xs"
-            >
-              {updateSettings.isPending && (
-                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              )}
-              Save
-            </Button>
-          </PermissionWrapper>
-        )}
+
+        <div className="flex items-center gap-2">
+          {isFyClosed && (
+            <span className="rounded-md border border-red-500/20 bg-red-500/10 px-2 py-1 text-[10px] font-medium text-red-700 dark:text-red-300">
+              FY closed: read-only
+            </span>
+          )}
+          {dirty && !isFyClosed && (
+            <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+              <Button
+                size="sm"
+                onClick={() => updateSettings.mutate(workingDays)}
+                disabled={updateSettings.isPending}
+                className="h-8 text-xs"
+              >
+                {updateSettings.isPending && (
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                )}
+                Save
+              </Button>
+            </Can>
+          )}
+        </div>
       </div>
 
       {/* Body */}
@@ -147,40 +163,61 @@ export function WorkingDays({
             <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <PermissionWrapper requiredRole="super_admin">
+          <>
+            {/* Day toggles — visible to all, interactive for settings.manage */}
             <div className="flex flex-wrap gap-2">
               {DAYS.map((day) => {
                 const isActive = workingDays.includes(day.value);
                 return (
-                  <Button
+                  <Can
                     key={day.value}
-                    type="button"
-                    variant={isActive ? "default" : "outline"}
-                    size="sm"
-                    className={`h-9 rounded-full px-5 text-xs ${
-                      isActive ? "bg-emerald-500 hover:opacity-90" : ""
-                    }`}
-                    onClick={() => toggle(day.value)}
-                    disabled={isFyClosed}
+                    permissions={["fiscalYear.manage", "settings.manage"]}
+                    fallback={
+                      // Read-only pill for viewers
+                      <span
+                        className={`inline-flex h-9 items-center rounded-full px-5 text-xs border ${
+                          isActive
+                            ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/20 dark:text-emerald-300"
+                            : "bg-muted text-muted-foreground border-border"
+                        }`}
+                      >
+                        {day.label}
+                      </span>
+                    }
                   >
-                    {day.label}
-                  </Button>
+                    <Button
+                      type="button"
+                      variant={isActive ? "default" : "outline"}
+                      size="sm"
+                      className={`h-9 rounded-full px-5 text-xs ${
+                        isActive ? "bg-emerald-500 hover:opacity-90" : ""
+                      }`}
+                      onClick={() => toggle(day.value)}
+                      disabled={isFyClosed}
+                    >
+                      {day.label}
+                    </Button>
+                  </Can>
                 );
               })}
             </div>
+
             <p className="mt-3 text-xs text-muted-foreground">
               {workingDays.length} working day
-              {workingDays.length !== 1 ? "s" : ""} per week &middot;{" "}
+              {workingDays.length !== 1 ? "s" : ""} per week ·{" "}
               {7 - workingDays.length} off
             </p>
 
+            {/* Month calendar preview */}
             {showCurrentMonthCalendar ? (
               <div className="p-3 mt-4 border rounded-xl bg-muted/20">
                 <div className="flex items-center justify-between mb-3">
                   <p className="text-xs font-semibold tracking-wider uppercase text-muted-foreground">
-                    Working Calendar
+                    Working calendar
                   </p>
-                  <p className="text-xs font-medium text-foreground">{monthYearLabel}</p>
+                  <p className="text-xs font-medium text-foreground">
+                    {monthYearLabel}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground">
@@ -190,8 +227,8 @@ export function WorkingDays({
                     </div>
                   ))}
 
-                  {Array.from({ length: leadingBlankDays }).map((_, idx) => (
-                    <div key={`blank-${idx}`} className="bg-transparent rounded-md h-9" />
+                  {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                    <div key={`blank-${idx}`} className="rounded-md h-9" />
                   ))}
 
                   {Array.from({ length: totalDays }).map((_, index) => {
@@ -199,26 +236,23 @@ export function WorkingDays({
                     const date = new Date(year, month, dayNum);
                     const weekday = date.getDay();
                     const dateKey = format(date, "yyyy-MM-dd");
-                    const isWorkingDay = workingDays.includes(weekday);
-                    const isSaturday = weekday === 6;
+                    const isWorking = workingDays.includes(weekday);
                     const isHoliday = holidayDateKeys.has(dateKey);
-                    const isOffDay = !isWorkingDay;
+                    const isOff = !isWorking;
 
                     return (
                       <div
                         key={`day-${dayNum}`}
                         className={`flex h-9 items-center justify-center rounded-md text-xs font-medium ${
-                          isHoliday || isOffDay
+                          isHoliday || isOff
                             ? "bg-red-500 text-white"
                             : "bg-background text-foreground"
                         }`}
                         title={
                           isHoliday
                             ? "Holiday"
-                            : isOffDay
-                              ? isSaturday
-                                ? "Saturday (Off day)"
-                                : "Off day"
+                            : isOff
+                              ? "Off day"
                               : "Working day"
                         }
                       >
@@ -231,20 +265,17 @@ export function WorkingDays({
                 <div className="mt-3 flex items-center gap-4 text-[11px] text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-sm bg-red-500" />
-                    Off day (from working day setup)
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-2.5 w-2.5 rounded-sm bg-red-500" />
-                    Holiday
+                    Off day / holiday
                   </span>
                 </div>
               </div>
             ) : (
               <div className="p-3 mt-4 text-xs border border-dashed rounded-xl bg-muted/20 text-muted-foreground">
-                Current month calendar preview is shown only for the active fiscal year.
+                Current month calendar preview is shown only for the active
+                fiscal year.
               </div>
             )}
-          </PermissionWrapper>
+          </>
         )}
       </div>
     </section>

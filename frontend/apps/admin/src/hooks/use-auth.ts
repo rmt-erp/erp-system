@@ -1,33 +1,28 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useAuthStore } from '@/store/auth.store';
 
-interface AuthUser {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  roles: string[];
-}
-
-function getUserFromCookie(): AuthUser | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|; )user=([^;]*)/);
-  if (!match) return null;
-  try {
-    return JSON.parse(decodeURIComponent(match[1]));
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * Main auth hook — reads from Zustand store.
+ * Use this anywhere you need user info or permission checks.
+ *
+ * @example
+ * const { user, hasPermission, isSuperAdmin } = useAuth();
+ * if (hasPermission('settings.manage')) { ... }
+ */
 export function useAuth() {
-  const user = useMemo(() => getUserFromCookie(), []);
+  const user           = useAuthStore((s) => s.user);
+  const hasRole        = useAuthStore((s) => s.hasRole);
+  const hasPermission  = useAuthStore((s) => s.hasPermission);
+  const isSuperAdmin   = useAuthStore((s) => s.isSuperAdmin);
 
-  const hasRole = (role: string) => user?.roles?.includes(role) ?? false;
-  const isSuperAdmin = hasRole('super_admin');
-  const isFinanceAdmin = hasRole('finance_admin');
-  const canEdit = isSuperAdmin;
-
-  return { user, hasRole, isSuperAdmin, isFinanceAdmin, canEdit };
+  return {
+    user,
+    hasRole,
+    hasPermission,
+    isSuperAdmin:    isSuperAdmin(),
+    isFinanceManager: hasRole('finance_manager'),
+    // canEdit kept for backwards compat with existing components
+    canEdit: isSuperAdmin(),
+  };
 }

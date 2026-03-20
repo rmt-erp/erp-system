@@ -17,6 +17,11 @@ export class GetAuditLogsDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  role?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   entityId?: string;
 
   @ApiPropertyOptional({
@@ -66,6 +71,10 @@ export class CreateAuditLogDto {
   @IsOptional()
   @IsString()
   userName?: string;
+
+  @IsOptional()
+  @IsString()
+  role?: string;
 
   @IsEnum(AuditActionType)
   actionType: AuditActionType;

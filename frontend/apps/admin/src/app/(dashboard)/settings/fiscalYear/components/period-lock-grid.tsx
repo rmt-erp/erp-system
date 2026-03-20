@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Lock, Unlock, Loader2, ShieldCheck, RotateCcw } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Can } from "@/components/can";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { accountingPeriodApi, fiscalSettingApi } from "@/lib/api/clientApi";
 import { formatDateForDisplay } from "@/lib/date-format";
-import { PermissionWrapper } from "@/components/permission-wrapper";
 
 interface PeriodLockGridProps {
   fiscalYearId?: string;
@@ -25,10 +26,15 @@ export function PeriodLockGrid({
   const { toast } = useToast();
   const { user } = useAuth();
   const qc = useQueryClient();
+
   const autoLockInProgressRef = useRef(false);
   const autoLockProcessedFyRef = useRef<string | null>(null);
 
-  const queryKey = useMemo(() => ["accounting-periods", fiscalYearId ?? ""], [fiscalYearId]);
+  // ── Data ───────────────────────────────────────────────────────
+  const queryKey = useMemo(
+    () => ["accounting-periods", fiscalYearId ?? ""],
+    [fiscalYearId],
+  );
 
   const { data: periods = [], isLoading } = useQuery({
     queryKey,
@@ -40,11 +46,14 @@ export function PeriodLockGrid({
     queryKey: ["fiscal-settings"],
     queryFn: fiscalSettingApi.get,
   });
+
   const isAutoLockEnabled = Boolean(fiscalSettings?.lockPreviousPeriods);
 
+  // ── Local state ────────────────────────────────────────────────
   const [lockingId, setLockingId] = useState<string>();
   const [lockingAll, setLockingAll] = useState(false);
 
+  // ── Mutations ──────────────────────────────────────────────────
   const closePeriod = useMutation({
     mutationFn: ({ id, closedBy }: { id: string; closedBy: string }) =>
       accountingPeriodApi.closePeriod(id, closedBy),
@@ -90,11 +99,13 @@ export function PeriodLockGrid({
       }),
   });
 
+  // ── Handlers ───────────────────────────────────────────────────
   const handleLock = (id: string) => {
     if (isFyClosed) {
       toast({
         title: "Fiscal year is closed",
-        description: "Period lock changes are disabled for closed fiscal years.",
+        description:
+          "Period lock changes are disabled for closed fiscal years.",
       });
       return;
     }
@@ -106,7 +117,8 @@ export function PeriodLockGrid({
     if (isFyClosed) {
       toast({
         title: "Fiscal year is closed",
-        description: "Period lock changes are disabled for closed fiscal years.",
+        description:
+          "Period lock changes are disabled for closed fiscal years.",
       });
       return;
     }
@@ -118,7 +130,8 @@ export function PeriodLockGrid({
     if (isFyClosed) {
       toast({
         title: "Fiscal year is closed",
-        description: "All periods are treated as locked in a closed fiscal year.",
+        description:
+          "All periods are treated as locked in a closed fiscal year.",
       });
       return;
     }
@@ -146,11 +159,12 @@ export function PeriodLockGrid({
     }
   };
 
+  // ── Derived counts ─────────────────────────────────────────────
+  const now = new Date();
   const lockedCount = periods.filter((p) => p.status === "CLOSED").length;
   const openCount = periods.filter((p) => p.status === "OPEN").length;
   const displayLockedCount = isFyClosed ? periods.length : lockedCount;
   const displayOpenCount = isFyClosed ? 0 : openCount;
-  const now = new Date();
   const currentPeriod = periods.find(
     (p) => new Date(p.startDate) <= now && now <= new Date(p.endDate),
   );
@@ -159,6 +173,7 @@ export function PeriodLockGrid({
   ).length;
   const displayPastOpenCount = isFyClosed ? 0 : pastOpenCount;
 
+  // ── Auto-lock effect ───────────────────────────────────────────
   useEffect(() => {
     if (!fiscalYearId || isFyClosed || isLoading) return;
     if (!isAutoLockEnabled) return;
@@ -168,23 +183,25 @@ export function PeriodLockGrid({
     const openPast = periods.filter(
       (p) => p.status === "OPEN" && new Date(p.endDate) < new Date(),
     );
-
     if (openPast.length === 0) {
       autoLockProcessedFyRef.current = fiscalYearId;
       return;
     }
 
     autoLockInProgressRef.current = true;
-
     (async () => {
       try {
         for (const period of openPast) {
-          await accountingPeriodApi.closePeriod(period.id, user?.id ?? "system");
+          await accountingPeriodApi.closePeriod(
+            period.id,
+            user?.id ?? "system",
+          );
         }
-
         qc.invalidateQueries({ queryKey });
         toast({
-          title: `Auto-locked ${openPast.length} past period${openPast.length !== 1 ? "s" : ""}`,
+          title: `Auto-locked ${openPast.length} past period${
+            openPast.length !== 1 ? "s" : ""
+          }`,
         });
       } catch (e: unknown) {
         toast({
@@ -209,6 +226,7 @@ export function PeriodLockGrid({
     toast,
   ]);
 
+  // ── Render ─────────────────────────────────────────────────────
   return (
     <section className="overflow-hidden border shadow-sm rounded-xl bg-card">
       {/* Header */}
@@ -219,29 +237,36 @@ export function PeriodLockGrid({
           </div>
           <div>
             <h2 className="text-sm font-semibold">
-              Period Lock {fyName ? `\u2014 ${fyName}` : ""}
+              Period lock{fyName ? ` — ${fyName}` : ""}
             </h2>
             <p className="text-[11px] text-muted-foreground">
-              {displayLockedCount} locked &middot; {displayOpenCount} open of {periods.length}{" "}
-              periods
+              {displayLockedCount} locked · {displayOpenCount} open of{" "}
+              {periods.length} periods
             </p>
           </div>
         </div>
+
         <div className="flex items-center gap-2">
-          <Badge variant="outline" className="border-sky-500/20 bg-sky-500/10 text-[10px] text-sky-700 dark:text-sky-300">
+          <Badge
+            variant="outline"
+            className="border-sky-500/20 bg-sky-500/10 text-[10px] text-sky-700 dark:text-sky-300"
+          >
             <Lock className="mr-0.5 h-2.5 w-2.5" /> {displayLockedCount} locked
           </Badge>
           <Badge variant="secondary" className="text-[10px]">
             <Unlock className="mr-0.5 h-2.5 w-2.5" /> {displayOpenCount} open
           </Badge>
           {!isFyClosed && isAutoLockEnabled && (
-            <Badge variant="outline" className="text-[10px] border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+            <Badge
+              variant="outline"
+              className="text-[10px] border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+            >
               Auto-lock enabled
             </Badge>
           )}
           {isFyClosed && (
             <Badge variant="destructive" className="text-[10px]">
-              FY Closed
+              FY closed
             </Badge>
           )}
         </div>
@@ -263,7 +288,7 @@ export function PeriodLockGrid({
             <p className="mt-3 text-sm text-muted-foreground">
               No accounting periods found.
             </p>
-            <PermissionWrapper requiredRole="super_admin">
+            <Can permissions={["fiscalYear.manage", "settings.manage"]}>
               <Button
                 size="sm"
                 className="mt-3"
@@ -275,13 +300,13 @@ export function PeriodLockGrid({
                 ) : (
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                 )}
-                Generate Periods
+                Generate periods
               </Button>
-            </PermissionWrapper>
+            </Can>
           </div>
         ) : (
           <>
-            {/* Grid */}
+            {/* Period grid */}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
               {periods.map((p, i) => {
                 const isCurrent = currentPeriod?.id === p.id;
@@ -304,7 +329,7 @@ export function PeriodLockGrid({
                         ? "border-primary bg-primary/5 ring-2 ring-primary/20 shadow-sm"
                         : isEffectivelyLocked
                           ? "border-border bg-[#100C08]"
-                          : "border-border bg-card hover:border-[var(--color-muted-foreground)] hover:shadow-sm"
+                          : "border-border bg-card hover:border-muted-foreground hover:shadow-sm"
                     } ${!isBusy ? "cursor-pointer" : "cursor-default"}`}
                   >
                     {isBusy ? (
@@ -322,7 +347,7 @@ export function PeriodLockGrid({
                           {p.name}
                         </span>
                         <span className="text-[9px] text-muted-foreground">
-                          {formatDateForDisplay(p.startDate)} &ndash;{" "}
+                          {formatDateForDisplay(p.startDate)} –{" "}
                           {formatDateForDisplay(p.endDate)}
                         </span>
                         <span
@@ -339,7 +364,7 @@ export function PeriodLockGrid({
                           {isEffectivelyLocked ? (
                             <>
                               <Lock className="h-2.5 w-2.5" />
-                              {isFyClosed ? "Locked (FY Closed)" : "Locked"}
+                              {isFyClosed ? "Locked (FY closed)" : "Locked"}
                             </>
                           ) : isCurrent ? (
                             <>
@@ -373,16 +398,18 @@ export function PeriodLockGrid({
             </div>
 
             {/* Footer */}
-            <PermissionWrapper requiredRole="super_admin">
+            <Can permissions={["fiscalYear.manage", "settings.manage"]}>
               <div className="flex flex-col gap-2 pt-4 mt-4 border-t sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-muted-foreground">
                   {isFyClosed
                     ? "This fiscal year is closed. Period operations are locked."
                     : !isAutoLockEnabled
-                    ? "Auto-lock of past periods is disabled in fiscal settings."
-                    : displayPastOpenCount > 0
-                    ? `${displayPastOpenCount} past period${displayPastOpenCount !== 1 ? "s" : ""} still unlocked`
-                    : "All past periods are locked"}
+                      ? "Auto-lock of past periods is disabled in fiscal settings."
+                      : displayPastOpenCount > 0
+                        ? `${displayPastOpenCount} past period${
+                            displayPastOpenCount !== 1 ? "s" : ""
+                          } still unlocked`
+                        : "All past periods are locked"}
                 </p>
                 {isAutoLockEnabled && displayPastOpenCount > 0 && (
                   <Button
@@ -397,15 +424,14 @@ export function PeriodLockGrid({
                     ) : (
                       <Lock className="mr-1.5 h-3.5 w-3.5" />
                     )}
-                    Lock All Past Periods
+                    Lock all past periods
                   </Button>
                 )}
               </div>
-            </PermissionWrapper>
+            </Can>
           </>
         )}
       </div>
-
     </section>
   );
 }

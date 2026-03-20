@@ -1,4 +1,4 @@
-import { CurrentUser } from "@app/auth";
+import { CurrentUser, RequirePermission } from "@app/auth";
 import {
   Body,
   Controller,
@@ -9,7 +9,7 @@ import {
   Post,
   Query,
 } from "@nestjs/common";
-import { ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import {
   CreateCurrencyDto,
   SetCurrencyRateDto,
@@ -21,8 +21,10 @@ import { CurrencySettingService } from "../services/currency-setting.service";
 import { CurrencyFiscalYearService } from "../services/currency-fiscal-year.service";
 import { ExchangeRateService } from "../services/exchange-rate.service";
 import { FiscalYearService } from "../../fiscalYear/services/fiscal-year.service";
+import { PERMISSIONS } from "libs/shared/permissions";
 
 @ApiTags("Settings")
+@ApiBearerAuth()
 @Controller(["settings/currency", "settings/currencies", "currencies", "currency"])
 export class CurrencyController {
   constructor(
@@ -34,6 +36,8 @@ export class CurrencyController {
   ) { }
 
   @Post()
+  @ApiOperation({ summary: "Create a new currency" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   async create(
     @Body() createCurrencyDto: CreateCurrencyDto,
     @CurrentUser("id") userId: string,
@@ -65,6 +69,8 @@ export class CurrencyController {
   }
 
   @Get()
+  @ApiOperation({ summary: "Get all currencies" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.VIEW)
   findAll(
     @Query("fy") fiscalYearId?: string,
     @Query("fiscalYearId") fiscalYearIdAlt?: string,
@@ -73,21 +79,29 @@ export class CurrencyController {
   }
 
   @Get("additional-settings")
+  @ApiOperation({ summary: "Get currency settings" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.VIEW)
   getSettings() {
     return this.currencySettingService.getSettings();
   }
 
   @Patch("additional-settings")
+  @ApiOperation({ summary: "Update currency settings" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   updateSettings(@Body() dto: UpdateCurrencySettingDto) {
     return this.currencySettingService.updateSettings(dto);
   }
 
   @Get(":id")
+  @ApiOperation({ summary: "Get a currency by ID" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.VIEW)
   findOne(@Param("id") id: string) {
     return this.currencyService.findOne(id);
   }
 
   @Patch(":id")
+  @ApiOperation({ summary: "Update a currency by ID" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   update(
     @Param("id") id: string,
     @Body() updateCurrencyDto: UpdateCurrencyDto,
@@ -96,6 +110,8 @@ export class CurrencyController {
   }
 
   @Patch(":id/activate")
+  @ApiOperation({ summary: "Activate a currency" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   activate(
     @Param("id") id: string,
     @Query("fiscalYearId") fiscalYearId?: string,
@@ -114,6 +130,8 @@ export class CurrencyController {
   }
 
   @Patch(":id/deactivate")
+  @ApiOperation({ summary: "Deactivate a currency" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   deactivate(
     @Param("id") id: string,
     @Query("fiscalYearId") fiscalYearId?: string,
@@ -132,6 +150,8 @@ export class CurrencyController {
   }
 
   @Post(":id/rate")
+  @ApiOperation({ summary: "Set a currency rate" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   async setRate(
     @Param("id") id: string,
     @Body() dto: SetCurrencyRateDto,
@@ -164,11 +184,15 @@ export class CurrencyController {
   }
 
   @Get(":id/rate-log")
+  @ApiOperation({ summary: "Get a currency rate log" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.VIEW)
   getRateLog(@Param("id") id: string, @Query("fy") fiscalYearId?: string) {
     return this.currencyService.getRateLog(id, fiscalYearId);
   }
 
   @Delete(":id")
+  @ApiOperation({ summary: "Delete a currency" })
+  @RequirePermission(PERMISSIONS.SETTINGS.CURRENCY.MANAGE)
   remove(@Param("id") id: string) {
     return this.currencyService.remove(id);
   }

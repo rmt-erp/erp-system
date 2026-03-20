@@ -4,7 +4,7 @@ import { APP_GUARD } from "@nestjs/core";
 
 // Shared Libraries
 import { DatabaseModule } from "@app/database";
-import { AuthModule, JwtAuthGuard } from "@app/auth";
+import { AuthModule, JwtAuthGuard, PermissionsGuard } from "@app/auth";
 import { CommonModule } from "@app/common";
 
 // Feature Modules
@@ -48,6 +48,10 @@ import { RequestContextMiddleware } from "@app/settings/audit-log/request-contex
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: PermissionsGuard,
     },
   ],
 })

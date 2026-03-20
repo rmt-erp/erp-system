@@ -3,14 +3,22 @@ import {
   NotFoundException,
   ConflictException,
   BadRequestException,
+  Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { In, Repository } from "typeorm";
 import { FiscalYear } from "../entities/fiscal-year.entity";
 import { CreateFiscalYearDto } from "../dto/fiscal-year.dto";
+import { PlanFiscalYearDto } from "../dto/plan-fiscal-year.dto";
+import { CurrencyFiscalYear } from "../../currency/entities/currency-fiscal-year.entity";
+import { CurrencyExchangeRate } from "../../currency/entities/exchange-rate.entity";
+import { FinancialPolicy } from "../../financial-policy/entities/financial-policy.entity";
+import { Currency } from "../../currency/entities/currency.entity";
 
 @Injectable()
 export class FiscalYearService {
+  private readonly logger = new Logger(FiscalYearService.name);
+
   constructor(
     @InjectRepository(FiscalYear)
     private readonly fiscalYearRepo: Repository<FiscalYear>,
@@ -75,6 +83,57 @@ export class FiscalYearService {
     return fiscalYear;
   }
 
+  // FIND ONE
+  async findOne(id: string): Promise<FiscalYear> {
+    const fiscalYear = await this.fiscalYearRepo.findOne({
+      where: { id },
+      relations: ["accountingPeriods", "holidays"],
+    });
+
+    if (!fiscalYear) {
+      throw new NotFoundException("Fiscal year not found");
+    }
+
+    return fiscalYear;
+  }
+
+  // UPDATE
+  async update(
+    id: string,
+    dto: Partial<CreateFiscalYearDto>,
+  ): Promise<FiscalYear> {
+    const fiscalYear = await this.findOne(id);
+
+    if (fiscalYear.isActive || fiscalYear.isClosed) {
+      throw new BadRequestException(
+        "Only planned fiscal years can be updated. Active or closed years cannot be modified.",
+      );
+    }
+
+    if (dto.startDateAd && dto.endDateAd) {
+      if (new Date(dto.startDateAd) >= new Date(dto.endDateAd)) {
+        throw new BadRequestException("Start date must be before end date");
+      }
+
+      // Overlap check excluding self
+      const query = this.fiscalYearRepo
+        .createQueryBuilder("fy")
+        .where("(fy.startDateAd <= :end AND fy.endDateAd >= :start)", {
+          start: dto.startDateAd,
+          end: dto.endDateAd,
+        })
+        .andWhere("fy.id != :id", { id });
+
+      const overlapping = await query.getOne();
+      if (overlapping) {
+        throw new ConflictException("Fiscal year overlaps with existing one");
+      }
+    }
+
+    Object.assign(fiscalYear, dto);
+    return this.fiscalYearRepo.save(fiscalYear);
+  }
+
   // ACTIVATE
   async activate(id: string): Promise<void> {
     const fiscalYear = await this.fiscalYearRepo.findOne({ where: { id } });
@@ -108,4 +167,209 @@ export class FiscalYearService {
     await this.fiscalYearRepo.save(fiscalYear);
   }
 
+  // ── PLAN (Atomic — auto-detects create vs update by FY name) ───────────
+  async planFiscalYear(
+    dto: PlanFiscalYearDto,
+    userId: string,
+  ): Promise<FiscalYear> {
+    const { fiscalYearId, name, startDateAd, endDateAd, currencies, policy } =
+      dto;
+
+    // 1. Basic date validation
+    if (new Date(startDateAd) >= new Date(endDateAd)) {
+      throw new BadRequestException("Start date must be before end date");
+    }
+
+    const uniqueCurrencyIds = [
+      ...new Set(currencies.map((currency) => currency.currencyId)),
+    ];
+    if (uniqueCurrencyIds.length !== currencies.length) {
+      throw new BadRequestException(
+        "Duplicate currencies are not allowed in plan payload",
+      );
+    }
+
+    this.logger.log(
+      `Plan FY request received: name=${name}, fiscalYearId=${fiscalYearId ?? "new"}, currencyCount=${currencies.length}`,
+    );
+
+    return this.fiscalYearRepo.manager.transaction(async (manager) => {
+      const fiscalYearRepository = manager.getRepository(FiscalYear);
+      const currencyRepository = manager.getRepository(Currency);
+
+      // 2. Resolve existing FY by id > name > exact date window
+      let existingFy: FiscalYear | null = null;
+
+      if (fiscalYearId) {
+        existingFy = await fiscalYearRepository.findOne({
+          where: { id: fiscalYearId },
+        });
+
+        if (!existingFy) {
+          throw new NotFoundException("Fiscal year to update was not found");
+        }
+      }
+
+      if (!existingFy) {
+        existingFy = await fiscalYearRepository.findOne({ where: { name } });
+      }
+
+      if (!existingFy) {
+        existingFy = await fiscalYearRepository
+          .createQueryBuilder("fy")
+          .where("fy.startDateAd = :startDateAd", { startDateAd })
+          .andWhere("fy.endDateAd = :endDateAd", { endDateAd })
+          .getOne();
+      }
+
+      if (existingFy) {
+        if (existingFy.isActive) {
+          throw new BadRequestException(
+            "Active fiscal year cannot be modified",
+          );
+        }
+        if (existingFy.isClosed) {
+          throw new BadRequestException(
+            "Closed fiscal year cannot be modified",
+          );
+        }
+      }
+
+      const existingFyId = existingFy?.id;
+
+      // 3. Overlap check (exclude self if updating)
+      const overlapQuery = fiscalYearRepository
+        .createQueryBuilder("fy")
+        .where("(fy.startDateAd <= :end AND fy.endDateAd >= :start)", {
+          start: startDateAd,
+          end: endDateAd,
+        });
+
+      if (existingFyId) {
+        overlapQuery.andWhere("fy.id != :id", { id: existingFyId });
+      }
+
+      const overlapping = await overlapQuery.getOne();
+      if (overlapping) {
+        throw new ConflictException(
+          `Fiscal year overlaps with existing "${overlapping.name}"`,
+        );
+      }
+
+      // 4. Validate and normalize currency selection
+      const currencyRows = uniqueCurrencyIds.length
+        ? await currencyRepository.find({
+            where: { id: In(uniqueCurrencyIds) },
+          })
+        : [];
+
+      if (currencyRows.length !== uniqueCurrencyIds.length) {
+        throw new BadRequestException(
+          "One or more selected currencies do not exist",
+        );
+      }
+
+      const baseCurrencyIds = new Set(
+        currencyRows
+          .filter((currency) => currency.isBase)
+          .map((currency) => currency.id),
+      );
+
+      const nonBaseCurrencies = currencies.filter(
+        (currency) => !baseCurrencyIds.has(currency.currencyId),
+      );
+
+      if (nonBaseCurrencies.length !== currencies.length) {
+        this.logger.warn(
+          `Base currencies were provided in plan payload and ignored for FY=${name}`,
+        );
+      }
+
+      let fiscalYear: FiscalYear;
+
+      if (existingFyId) {
+        // UPDATE existing planned FY
+        await manager.update(FiscalYear, existingFyId, {
+          name,
+          startDateAd: new Date(startDateAd),
+          endDateAd: new Date(endDateAd),
+        });
+        fiscalYear = await manager.findOneOrFail(FiscalYear, {
+          where: { id: existingFyId },
+        });
+
+        // Clean old linked data (order matters: rates first, then mappings)
+        await manager.delete(CurrencyExchangeRate, {
+          fiscalYearId: existingFyId,
+        });
+        await manager.delete(CurrencyFiscalYear, {
+          fiscalYearId: existingFyId,
+        });
+        await manager.delete(FinancialPolicy, { fiscalYearId: existingFyId });
+
+        this.logger.log(
+          `Updated planned FY base record: ${fiscalYear.name} (${fiscalYear.id})`,
+        );
+      } else {
+        // CREATE new FY
+        fiscalYear = manager.create(FiscalYear, {
+          name,
+          startDateAd: new Date(startDateAd),
+          endDateAd: new Date(endDateAd),
+          isActive: false,
+          isClosed: false,
+        });
+        fiscalYear = await manager.save(fiscalYear);
+
+        this.logger.log(
+          `Created new planned FY: ${fiscalYear.name} (${fiscalYear.id})`,
+        );
+      }
+
+      const fyId = fiscalYear.id;
+
+      // Bulk-insert CurrencyFiscalYear mappings (excluding base currency)
+      if (nonBaseCurrencies.length > 0) {
+        const cfyEntities = nonBaseCurrencies.map((c) =>
+          manager.create(CurrencyFiscalYear, {
+            fiscalYearId: fyId,
+            currencyId: c.currencyId,
+            isActive: c.isActive,
+          }),
+        );
+        await manager.save(cfyEntities);
+
+        // Bulk-insert ExchangeRate records (only active, excluding base)
+        const rateEntities = nonBaseCurrencies
+          .filter((c) => c.isActive && c.rateToNpr > 0)
+          .map((c) =>
+            manager.create(CurrencyExchangeRate, {
+              fiscalYearId: fyId,
+              currencyId: c.currencyId,
+              rateToNpr: c.rateToNpr,
+              createdBy: userId,
+            }),
+          );
+        if (rateEntities.length > 0) {
+          await manager.save(rateEntities);
+        }
+      }
+
+      // Insert FinancialPolicy
+      const policyEntity = manager.create(FinancialPolicy, {
+        fiscalYearId: fyId,
+        tdsRate: policy.tdsRate,
+        vatRate: policy.vatRate,
+        paymentTermsDays: policy.paymentTermsDays,
+        defaultCommissionPct: policy.defaultCommissionPct,
+      });
+      await manager.save(policyEntity);
+
+      this.logger.log(
+        `Plan FY transaction committed: fyId=${fyId}, currencies=${nonBaseCurrencies.length}`,
+      );
+
+      return fiscalYear;
+    });
+  }
 }

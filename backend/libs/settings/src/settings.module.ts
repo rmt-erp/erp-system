@@ -12,6 +12,9 @@ import { ExchangeRate } from "./currency/entities/exchange-rate.entity";
 import { ExchangeRateChangeLog } from "./currency/entities/exchange-rate-change-log.entity";
 import { ExpenseHead } from "./expense-heads/entities/expense-heads.entity";
 import { AuditLogModule } from "./audit-log/audit-log.module";
+import { FinancialPolicy } from "./financial-policy/entities/financial-policy.entity";
+import { ExpenseCategory } from "./financial-policy/entities/expense-category.entity";
+import { CostCentre } from "./financial-policy/entities/cost-centre.entity";
 
 @Module({
   imports: [
@@ -22,6 +25,9 @@ import { AuditLogModule } from "./audit-log/audit-log.module";
       ExchangeRate,
       ExchangeRateChangeLog,
       ExpenseHead,
+      FinancialPolicy,
+      ExpenseCategory,
+      CostCentre,
     ]),
     FiscalYearModule,
     CompanyModule,
@@ -29,6 +35,7 @@ import { AuditLogModule } from "./audit-log/audit-log.module";
     FinancialPolicyModule,
     ExpenseHeadModule,
     AuditLogModule,
+    ExpenseHeadModule,
   ],
   exports: [
     FiscalYearModule,
@@ -36,6 +43,7 @@ import { AuditLogModule } from "./audit-log/audit-log.module";
     CurrencyModule,
     FinancialPolicyModule,
     AuditLogModule,
+    ExpenseHeadModule,
   ],
 })
 export class SettingsModule {}

@@ -11,16 +11,17 @@ import {
 import { AuditLogService } from "./audit-log.service";
 import { RequestContextService } from "./request-context.service";
 import { AuditActionType } from "./audit-log.entity";
+import { Injectable } from "@nestjs/common";
 
+@Injectable()
 @EventSubscriber()
 export class AuditLogSubscriber implements EntitySubscriberInterface {
   constructor(
-    dataSource: DataSource,
+    private dataSource: DataSource,
     private readonly auditService: AuditLogService,
     private readonly context: RequestContextService,
   ) {
-    // Register subscriber with TypeORM
-    dataSource.subscribers.push(this);
+    this.dataSource.subscribers.push(this);
   }
 
   // Listen to all entities
@@ -50,6 +51,7 @@ export class AuditLogSubscriber implements EntitySubscriberInterface {
   // After INSERT
   async afterInsert(event: InsertEvent<any>) {
     if (this.shouldSkip(event)) return;
+    console.log(event.metadata.tableName);
 
     await this.auditService.createLog({
       actionType: AuditActionType.CREATE,
@@ -57,6 +59,7 @@ export class AuditLogSubscriber implements EntitySubscriberInterface {
       entityId: event.entity?.id,
       afterState: event.entity,
       userId: this.context.get("userId"),
+      role: this.context.get("role"),
       userName: this.context.get("userName"),
       metadata: {
         ip: this.context.get("ip"),
@@ -73,6 +76,7 @@ export class AuditLogSubscriber implements EntitySubscriberInterface {
       actionType: AuditActionType.UPDATE,
       entityType: event.metadata.name,
       entityId: event.entity?.id,
+      role: this.context.get("role"),
       beforeState: event.databaseEntity,
       afterState: event.entity,
       userId: this.context.get("userId"),
@@ -92,6 +96,7 @@ export class AuditLogSubscriber implements EntitySubscriberInterface {
       actionType: AuditActionType.DELETE,
       entityType: event.metadata.name,
       entityId: event.databaseEntity?.id,
+      role: this.context.get("role"),
       beforeState: event.databaseEntity,
       userId: this.context.get("userId"),
       userName: this.context.get("userName"),

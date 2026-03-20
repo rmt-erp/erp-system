@@ -76,6 +76,7 @@ import { AuditLogModule } from '@app/settings/audit-log/audit-log.module';
         PermissionSeederService,
         JwtModule,
         PassportModule,
+        TypeOrmModule
     ],
 })
 export class AuthModule { }

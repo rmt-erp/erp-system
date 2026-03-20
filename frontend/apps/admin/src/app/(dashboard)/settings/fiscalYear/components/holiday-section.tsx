@@ -12,14 +12,15 @@ import {
   X,
   Pencil,
 } from "lucide-react";
+
 import { Holiday } from "@travel-erp/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DatePickerInput } from "@/components/ui/date-picker-input";
+import { Can } from "@/components/can";
 import { useToast } from "@/hooks/use-toast";
 import { holidayApi } from "@/lib/api/clientApi";
 import { formatDateForDisplay } from "@/lib/date-format";
-import { PermissionWrapper } from "@/components/permission-wrapper";
 
 interface HolidaySectionProps {
   fiscalYearId?: string;
@@ -34,21 +35,31 @@ export function HolidaySection({
 }: HolidaySectionProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
-
   const queryKey = ["holidays", fiscalYearId ?? "all"];
 
+  // ── Data ───────────────────────────────────────────────────────
   const { data: holidays = [], isLoading } = useQuery({
     queryKey,
     queryFn: () => holidayApi.getAll(fiscalYearId),
     enabled: !!fiscalYearId,
   });
 
+  // ── Form state ─────────────────────────────────────────────────
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [description, setDescription] = useState("");
   const [editingHoliday, setEditingHoliday] = useState<Holiday | null>(null);
 
+  const resetForm = () => {
+    setName("");
+    setDate("");
+    setDescription("");
+    setEditingHoliday(null);
+    setShowForm(false);
+  };
+
+  // ── Mutations ──────────────────────────────────────────────────
   const createHoliday = useMutation({
     mutationFn: (dto: {
       name: string;
@@ -104,14 +115,7 @@ export function HolidaySection({
       }),
   });
 
-  const resetForm = () => {
-    setName("");
-    setDate("");
-    setDescription("");
-    setEditingHoliday(null);
-    setShowForm(false);
-  };
-
+  // ── Handlers ───────────────────────────────────────────────────
   const handleSubmit = () => {
     if (!name.trim() || !date) return;
     if (isFyClosed) {
@@ -121,7 +125,6 @@ export function HolidaySection({
       });
       return;
     }
-
     if (editingHoliday) {
       updateHoliday.mutate({
         id: editingHoliday.id,
@@ -156,10 +159,10 @@ export function HolidaySection({
     setShowForm(true);
   };
 
+  // ── Sorted + grouped holidays ──────────────────────────────────
   const sorted = [...holidays].sort(
     (a, b) => new Date(a.dateAd).getTime() - new Date(b.dateAd).getTime(),
   );
-
   const grouped = sorted.reduce<Record<string, Holiday[]>>((acc, h) => {
     const month = format(new Date(h.dateAd), "MMMM yyyy");
     if (!acc[month]) acc[month] = [];
@@ -175,6 +178,7 @@ export function HolidaySection({
     }
   };
 
+  // ── Render ─────────────────────────────────────────────────────
   return (
     <section className="overflow-hidden border shadow-sm rounded-xl bg-card">
       {/* Header */}
@@ -185,7 +189,7 @@ export function HolidaySection({
           </div>
           <div>
             <h2 className="text-sm font-semibold">
-              Public Holidays {fyName ? `\u2014 ${fyName}` : ""}
+              Public holidays{fyName ? ` — ${fyName}` : ""}
             </h2>
             <p className="text-[11px] text-muted-foreground">
               {holidays.length} holiday{holidays.length !== 1 ? "s" : ""}{" "}
@@ -193,7 +197,8 @@ export function HolidaySection({
             </p>
           </div>
         </div>
-        <PermissionWrapper requiredRole="super_admin">
+
+        <Can permissions={["fiscalYear.manage", "settings.manage"]}>
           <Button
             size="sm"
             variant={showForm ? "secondary" : "outline"}
@@ -204,7 +209,6 @@ export function HolidaySection({
             }}
             className="h-8 text-xs"
             disabled={isFyClosed}
-            title={isFyClosed ? "Fiscal year is closed" : undefined}
           >
             {showForm ? (
               <>
@@ -213,27 +217,27 @@ export function HolidaySection({
             ) : (
               <>
                 <Plus className="mr-1.5 h-3.5 w-3.5" />
-                {isFyClosed ? "FY Closed" : "Add Holiday"}
+                {isFyClosed ? "FY closed" : "Add holiday"}
               </>
             )}
           </Button>
-        </PermissionWrapper>
+        </Can>
       </div>
 
-      {/* Add / Edit form */}
+      {/* Add / edit form */}
       {showForm && (
         <div className="p-4 border-b bg-amber-50/30 dark:bg-amber-950/10">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
             <div className="sm:col-span-4">
               <label className="block mb-1 text-xs font-medium text-muted-foreground">
-                Holiday Name *
+                Holiday name *
               </label>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Dashain"
                 disabled={isFyClosed}
-                className="w-full px-3 text-sm transition-shadow border rounded-lg outline-none h-9 bg-background focus:ring-2 focus:ring-primary/20"
+                className="w-full px-3 text-sm border rounded-lg outline-none h-9 bg-background focus:ring-2 focus:ring-primary/20"
               />
             </div>
             <div className="sm:col-span-3">
@@ -244,7 +248,6 @@ export function HolidaySection({
                 value={date}
                 onChange={setDate}
                 disabled={isFyClosed}
-                className="w-full px-3 text-sm transition-shadow border rounded-lg outline-none h-9 bg-background focus:ring-2 focus:ring-primary/20"
               />
             </div>
             <div className="sm:col-span-3">
@@ -256,31 +259,33 @@ export function HolidaySection({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Optional note"
                 disabled={isFyClosed}
-                className="w-full px-3 text-sm transition-shadow border rounded-lg outline-none h-9 bg-background focus:ring-2 focus:ring-primary/20"
+                className="w-full px-3 text-sm border rounded-lg outline-none h-9 bg-background focus:ring-2 focus:ring-primary/20"
               />
             </div>
             <div className="flex items-end sm:col-span-2">
-              <Button
-                size="sm"
-                onClick={handleSubmit}
-                disabled={
-                  isFyClosed ||
-                  createHoliday.isPending ||
-                  updateHoliday.isPending ||
-                  !name.trim() ||
-                  !date
-                }
-                className="w-full h-9"
-              >
-                {createHoliday.isPending || updateHoliday.isPending ? (
-                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                ) : editingHoliday ? (
-                  <Pencil className="mr-1.5 h-3.5 w-3.5" />
-                ) : (
-                  <Plus className="mr-1.5 h-3.5 w-3.5" />
-                )}
-                {editingHoliday ? "Update" : "Add"}
-              </Button>
+              <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+                <Button
+                  size="sm"
+                  onClick={handleSubmit}
+                  disabled={
+                    isFyClosed ||
+                    createHoliday.isPending ||
+                    updateHoliday.isPending ||
+                    !name.trim() ||
+                    !date
+                  }
+                  className="w-full h-9"
+                >
+                  {createHoliday.isPending || updateHoliday.isPending ? (
+                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  ) : editingHoliday ? (
+                    <Pencil className="mr-1.5 h-3.5 w-3.5" />
+                  ) : (
+                    <Plus className="mr-1.5 h-3.5 w-3.5" />
+                  )}
+                  {editingHoliday ? "Update" : "Add"}
+                </Button>
+              </Can>
             </div>
           </div>
         </div>
@@ -302,22 +307,21 @@ export function HolidaySection({
             <p className="mt-3 text-sm text-muted-foreground">
               No holidays added yet for this fiscal year.
             </p>
-            {!showForm && (
-              <PermissionWrapper requiredRole="super_admin">
+            <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+              {!showForm && (
                 <Button
                   size="sm"
                   variant="outline"
                   className="mt-3"
                   onClick={() => {
-                    if (isFyClosed) return;
-                    setShowForm(true);
+                    if (!isFyClosed) setShowForm(true);
                   }}
                   disabled={isFyClosed}
                 >
-                  <Plus className="mr-1.5 h-3.5 w-3.5" /> Add First Holiday
+                  <Plus className="mr-1.5 h-3.5 w-3.5" /> Add first holiday
                 </Button>
-              </PermissionWrapper>
-            )}
+              )}
+            </Can>
           </div>
         ) : (
           <div className="space-y-4">
@@ -357,11 +361,13 @@ export function HolidaySection({
                           </div>
                           <p className="text-[11px] text-muted-foreground">
                             {fmtShort(h.dateAd)}
-                            {h.description ? ` \u2022 ${h.description}` : ""}
+                            {h.description ? ` · ${h.description}` : ""}
                           </p>
                         </div>
+
+                        {/* Edit / delete only for settings.manage + open FY */}
                         {!isFyClosed && (
-                          <PermissionWrapper requiredRole="super_admin">
+                          <Can permissions={["fiscalYear.manage", "settings.manage"]}>
                             <div className="flex items-center gap-1">
                               <button
                                 onClick={() => handleEditClick(h)}
@@ -381,7 +387,7 @@ export function HolidaySection({
                                 )}
                               </button>
                             </div>
-                          </PermissionWrapper>
+                          </Can>
                         )}
                       </div>
                     );

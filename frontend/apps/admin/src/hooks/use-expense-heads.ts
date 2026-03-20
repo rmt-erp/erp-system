@@ -1,13 +1,14 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   expenseHeadApi,
   ExpenseHead,
   CreateExpenseHeadDto,
   UpdateExpenseHeadDto,
-} from '@/lib/api/expense-heads';
+} from "@/lib/api/expense-heads";
+import { usePermission } from "./use-permission";
 
-const QK = 'expense-heads';
+const QK = "expense-heads";
 
 // ── Queries ───────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,7 @@ export function useCreateExpenseHead() {
     mutationFn: (dto: CreateExpenseHeadDto) => expenseHeadApi.create(dto),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [QK] });
-      toast.success('Expense head created');
+      toast.success("Expense head created");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -47,7 +48,7 @@ export function useUpdateExpenseHead() {
       expenseHeadApi.update(id, dto),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [QK] });
-      toast.success('Expense head updated');
+      toast.success("Expense head updated");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -59,7 +60,7 @@ export function useDeleteExpenseHead() {
     mutationFn: (id: string) => expenseHeadApi.remove(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [QK] });
-      toast.success('Expense head deleted');
+      toast.success("Expense head deleted");
     },
     onError: (e: Error) => toast.error(e.message),
   });

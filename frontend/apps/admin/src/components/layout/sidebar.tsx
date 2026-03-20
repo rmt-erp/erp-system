@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { useSidebar } from "@/components/providers/sidebar-context";
 import {
-  LayoutDashboard,
   Users,
   Package,
   CalendarCheck,
@@ -19,6 +18,7 @@ import {
   X,
   LucideIcon,
   Plane,
+  LayoutDashboard,
 } from "lucide-react";
 
 interface NavItem {

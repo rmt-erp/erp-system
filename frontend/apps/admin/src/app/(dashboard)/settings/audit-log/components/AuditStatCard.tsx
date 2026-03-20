@@ -17,24 +17,24 @@ function StatCard({
   loading?: boolean;
 }) {
   return (
-    <div className="px-5 py-4 border rounded-xl border-border bg-card">
+    <div className="px-5 py-4 surface-panel card-shadow">
       <div className="flex items-start justify-between">
         <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
           {label}
         </p>
-        <div className="flex items-center justify-center rounded-lg h-7 w-7 bg-muted">
-          <Icon className="h-3.5 w-3.5 text-foreground" />
+        <div className="flex items-center justify-center rounded-lg h-7 w-7 bg-muted/50 border border-border/50">
+          <Icon className="h-3.5 w-3.5 text-muted-foreground" />
         </div>
       </div>
       <p
         className={cn(
-          "mt-2 text-lg font-bold tabular-nums text-foreground transition-opacity",
+          "mt-2 text-xl font-bold tabular-nums text-foreground transition-opacity tracking-tight",
           loading && "opacity-40",
         )}
       >
         {loading ? "—" : value.toLocaleString()}
       </p>
-      {sub && <p className="mt-0.5 text-[11px] text-muted-foreground">{sub}</p>}
+      {sub && <p className="mt-1 text-[11px] text-muted-foreground/80">{sub}</p>}
     </div>
   );
 }
