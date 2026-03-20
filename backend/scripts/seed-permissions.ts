@@ -19,6 +19,8 @@ async function bootstrap() {
     // Step 1 — Seed all permissions and roles from permissions.yml
     await seeder.seedFromYaml();
 
+    await seeder.seedInventoryCategories();
+
     // Step 2 — Create the one-and-only superadmin user (idempotent / unique)
     await seeder.seedSuperAdmin();
 
