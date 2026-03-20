@@ -5,7 +5,7 @@ import {
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { VendorService } from '../services/vendors.service';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
-import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission } from '../../auth/src/decorators/permissions.decorator';
 
 @ApiTags('Vendors')
 @ApiBearerAuth()

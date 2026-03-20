@@ -79,6 +79,7 @@ import {
         InventoryService,
     ],
     exports: [
+        TypeOrmModule,
         HotelsService,
         VehiclesService,
         GuidesService,

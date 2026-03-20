@@ -11,8 +11,8 @@ import { CommonModule } from "@app/common";
 import { CrmModule } from "./modules/crm/crm.module";
 import { PackagesModule } from "./modules/packages/packages.module";
 import { BookingsModule } from "./modules/bookings/bookings.module";
-import { InventoryModule } from "./modules/inventory/inventory.module";
-import { VendorsModule } from "./modules/vendors/vendors.module";
+import { InventoryModule } from "../../../libs/inventory/inventory.module";
+import { VendorsModule } from "../../../libs/vendors/vendors.module";
 import { DocumentsModule } from "./modules/documents/documents.module";
 import { SettingsModule } from "@app/settings";
 

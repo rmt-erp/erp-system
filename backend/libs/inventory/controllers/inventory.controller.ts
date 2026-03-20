@@ -12,8 +12,9 @@ import {
     CreateWorldAreaCodeDto, UpdateWorldAreaCodeDto,
     CreateSeasonDto, UpdateSeasonDto,
     UpsertPassengerThresholdDto,
+    ReorderItemsDto,
 } from '../dto/inventory.dto';
-import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission } from '../../auth/src/decorators/permissions.decorator';
 
 const BASE = '/inventory';
 const UUID = new ParseUUIDPipe();
@@ -50,6 +51,9 @@ export class InventoryController {
     @Delete('room-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteRoomType(@Param('id', UUID) id: string) { return this.svc.roomTypes.remove(id); }
 
+    @Post('room-types/reorder') @RequirePermission('settings.manage')
+    reorderRoomTypes(@Body() dto: ReorderItemsDto) { return this.svc.roomTypes.reorder(dto.ids); }
+
     // ── Vehicle Types ─────────────────────────────────────────────────────────
     @Get('vehicle-types')    @RequirePermission('settings.view')
     getVehicleTypes() { return this.svc.vehicleTypes.findAll(); }
@@ -62,6 +66,9 @@ export class InventoryController {
 
     @Delete('vehicle-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteVehicleType(@Param('id', UUID) id: string) { return this.svc.vehicleTypes.remove(id); }
+
+    @Post('vehicle-types/reorder') @RequirePermission('settings.manage')
+    reorderVehicleTypes(@Body() dto: ReorderItemsDto) { return this.svc.vehicleTypes.reorder(dto.ids); }
 
     // ── Permit Types ──────────────────────────────────────────────────────────
     @Get('permit-types')    @RequirePermission('settings.view')
@@ -76,6 +83,9 @@ export class InventoryController {
     @Delete('permit-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deletePermitType(@Param('id', UUID) id: string) { return this.svc.permitTypes.remove(id); }
 
+    @Post('permit-types/reorder') @RequirePermission('settings.manage')
+    reorderPermitTypes(@Body() dto: ReorderItemsDto) { return this.svc.permitTypes.reorder(dto.ids); }
+
     // ── Product Types ─────────────────────────────────────────────────────────
     @Get('product-types')    @RequirePermission('settings.view')
     getProductTypes() { return this.svc.productTypes.findAll(); }
@@ -88,6 +98,9 @@ export class InventoryController {
 
     @Delete('product-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteProductType(@Param('id', UUID) id: string) { return this.svc.productTypes.remove(id); }
+
+    @Post('product-types/reorder') @RequirePermission('settings.manage')
+    reorderProductTypes(@Body() dto: ReorderItemsDto) { return this.svc.productTypes.reorder(dto.ids); }
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
     @Get('meal-plans')    @RequirePermission('settings.view')
@@ -127,6 +140,9 @@ export class InventoryController {
 
     @Delete('world-area-codes/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteWorldAreaCode(@Param('id', UUID) id: string) { return this.svc.deleteWorldAreaCode(id); }
+
+    @Post('world-area-codes/reorder') @RequirePermission('settings.manage')
+    reorderWorldAreaCodes(@Body() dto: ReorderItemsDto) { return this.svc.reorderWorldAreaCodes(dto.ids); }
 
     // ── Seasons ───────────────────────────────────────────────────────────────
     @Get('seasons')    @RequirePermission('settings.view')

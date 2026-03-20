@@ -10,6 +10,13 @@ import { Permission } from '../entities/permission.entity';
 import { RolePermission } from '../entities/role-permission.entity';
 import { User } from '../entities/user.entity';
 import { UserRole } from '../entities/user-role.entity';
+import {
+    VendorCategory,
+    RoomType,
+    VehicleType,
+    MealPlanCode,
+    PermitType,
+} from '../../../inventory/entities/inventory.entity';
 
 interface PermissionConfig {
     name: string;
@@ -31,6 +38,67 @@ interface PermissionsYaml {
     roles: RoleConfig[];
 }
 
+// ── Vendor category seed data ─────────────────────────────────────────────────
+// "CORE" categories are built-in and cannot be deleted from the UI.
+// "CUSTOM" categories are user-managed.
+interface VendorCategorySeed {
+    name: string;
+    sortOrder: number;
+}
+
+const VENDOR_CATEGORY_SEEDS: VendorCategorySeed[] = [
+    { name: 'Hotel / Lodge',     sortOrder: 0 },
+    { name: 'Transport',         sortOrder: 1 },
+    { name: 'Airline',           sortOrder: 2 },
+    { name: 'Guide / Staff',     sortOrder: 3 },
+    { name: 'DMC / Receptive',   sortOrder: 4 },
+    { name: 'Activity',          sortOrder: 5 },
+    { name: 'Miscellaneous',     sortOrder: 6 },
+];
+
+// ── Room type seed data ───────────────────────────────────────────────────────
+const ROOM_TYPE_SEEDS = [
+    { name: 'Single',  sortOrder: 0 },
+    { name: 'Double',  sortOrder: 1 },
+    { name: 'Twin',    sortOrder: 2 },
+    { name: 'Triple',  sortOrder: 3 },
+    { name: 'Family',  sortOrder: 4 },
+    { name: 'Suite',   sortOrder: 5 },
+    { name: 'FOC',     sortOrder: 6 },
+];
+
+// ── Vehicle type seed data ────────────────────────────────────────────────────
+const VEHICLE_TYPE_SEEDS = [
+    { name: 'Car (1-3 Pax)',       sortOrder: 0 },
+    { name: 'Van (4-7 Pax)',       sortOrder: 1 },
+    { name: 'Hi-Ace (7-12 Pax)',   sortOrder: 2 },
+    { name: 'Coaster (14-20 Pax)', sortOrder: 3 },
+    { name: 'Bus (28+ Pax)',       sortOrder: 4 },
+    { name: '4WD',                 sortOrder: 5 },
+    { name: 'Helicopter',          sortOrder: 6 },
+];
+
+// ── Meal plan code seed data ──────────────────────────────────────────────────
+const MEAL_PLAN_SEEDS = [
+    { code: 'BB', name: 'Bed & Breakfast', sortOrder: 0 },
+    { code: 'HB', name: 'Half Board',      sortOrder: 1 },
+    { code: 'FB', name: 'Full Board',      sortOrder: 2 },
+    { code: 'AI', name: 'All Inclusive',   sortOrder: 3 },
+    { code: 'RO', name: 'Room Only',       sortOrder: 4 },
+];
+
+// ── Permit type seed data ─────────────────────────────────────────────────────
+const PERMIT_TYPE_SEEDS = [
+    { name: 'TIMS Card',               sortOrder: 0 },
+    { name: 'Sagarmatha NP',           sortOrder: 1 },
+    { name: 'Annapurna CA',            sortOrder: 2 },
+    { name: 'Langtang NP',             sortOrder: 3 },
+    { name: 'Upper Mustang Restricted',sortOrder: 4 },
+    { name: 'Kanchenjunga CA',         sortOrder: 5 },
+    { name: 'Manaslu CA',              sortOrder: 6 },
+    { name: 'Special Permit',          sortOrder: 7 },
+];
+
 @Injectable()
 export class PermissionSeederService {
     private readonly logger = new Logger(PermissionSeederService.name);
@@ -46,6 +114,16 @@ export class PermissionSeederService {
         private readonly userRepository: Repository<User>,
         @InjectRepository(UserRole)
         private readonly userRoleRepository: Repository<UserRole>,
+        @InjectRepository(VendorCategory)
+        private readonly vendorCategoryRepository: Repository<VendorCategory>,
+        @InjectRepository(RoomType)
+        private readonly roomTypeRepository: Repository<RoomType>,
+        @InjectRepository(VehicleType)
+        private readonly vehicleTypeRepository: Repository<VehicleType>,
+        @InjectRepository(MealPlanCode)
+        private readonly mealPlanCodeRepository: Repository<MealPlanCode>,
+        @InjectRepository(PermitType)
+        private readonly permitTypeRepository: Repository<PermitType>,
     ) {}
 
     async seedFromYaml(): Promise<void> {
@@ -77,14 +155,12 @@ export class PermissionSeederService {
             });
 
             if (existing) {
-                // Update existing
                 await this.permissionRepository.update(existing.id, {
                     displayName: perm.displayName,
                     module: perm.module,
                     action: perm.action,
                 });
             } else {
-                // Create new
                 await this.permissionRepository.save({
                     name: perm.name,
                     displayName: perm.displayName,
@@ -105,14 +181,12 @@ export class PermissionSeederService {
             });
 
             if (role) {
-                // Update existing role
                 await this.roleRepository.update(role.id, {
                     displayName: roleConfig.displayName,
                     description: roleConfig.description,
                     isSystem: roleConfig.isSystem,
                 });
             } else {
-                // Create new role
                 role = await this.roleRepository.save({
                     name: roleConfig.name,
                     displayName: roleConfig.displayName,
@@ -155,21 +229,18 @@ export class PermissionSeederService {
 
         for (const pattern of permissionConfig) {
             if (pattern.endsWith('.*')) {
-                // Wildcard: e.g., "crm.*" matches all crm permissions
                 const prefix = pattern.slice(0, -2);
                 const matches = allPermissions.filter((p) =>
                     p.name.startsWith(prefix + '.'),
                 );
                 resolved.push(...matches);
             } else if (pattern.includes('*.')) {
-                // Module wildcard with action: e.g., "inventory.*.view"
                 const [module, , action] = pattern.split('.');
                 const matches = allPermissions.filter(
                     (p) => p.module === module && p.action === action,
                 );
                 resolved.push(...matches);
             } else {
-                // Exact match
                 const match = allPermissions.find((p) => p.name === pattern);
                 if (match) resolved.push(match);
             }
@@ -177,6 +248,110 @@ export class PermissionSeederService {
 
         // Remove duplicates
         return [...new Map(resolved.map((p) => [p.id, p])).values()];
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // Inventory: Lookup Data
+    // ──────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Master entry point — seeds all inventory lookup tables in order.
+     * Idempotent: safe to run on every deploy.
+     */
+    async seedInventoryCategories(): Promise<void> {
+        this.logger.log('─── Inventory Lookup Seeding ─────────────────────────');
+        await this.seedSimpleList('Vendor Categories', this.vendorCategoryRepository, VENDOR_CATEGORY_SEEDS);
+        await this.seedSimpleList('Room Types',        this.roomTypeRepository,        ROOM_TYPE_SEEDS);
+        await this.seedSimpleList('Vehicle Types',     this.vehicleTypeRepository,     VEHICLE_TYPE_SEEDS);
+        await this.seedSimpleList('Permit Types',      this.permitTypeRepository,      PERMIT_TYPE_SEEDS);
+        await this.seedMealPlanCodes();
+        this.logger.log('─── Inventory Lookup Seeding Complete ────────────────');
+    }
+
+    /**
+     * Generic helper for simple name-only lookup tables
+     * (VendorCategory, RoomType, VehicleType, PermitType).
+     *
+     * Matches on `name` (including soft-deleted rows).
+     * Restores soft-deleted rows rather than inserting a duplicate.
+     */
+    private async seedSimpleList(
+        label: string,
+        repo: Repository<{ id: string; name: string; sortOrder: number; isActive: boolean; deletedAt?: Date }>,
+        seeds: Array<{ name: string; sortOrder: number }>,
+    ): Promise<void> {
+        let created = 0;
+        let skipped = 0;
+
+        for (const seed of seeds) {
+            const existing = await repo.findOne({
+                where: { name: seed.name } as any,
+                withDeleted: true,
+            });
+
+            if (existing) {
+                if (existing.deletedAt) {
+                    await repo.restore(existing.id);
+                    await repo.update(existing.id, { sortOrder: seed.sortOrder, isActive: true } as any);
+                    this.logger.log(`  ♻️   [${label}] Restored: ${seed.name}`);
+                    created++;
+                } else {
+                    skipped++;
+                }
+                continue;
+            }
+
+            await repo.save(repo.create({ name: seed.name, sortOrder: seed.sortOrder, isActive: true } as any));
+            this.logger.log(`  ✅  [${label}] Created: ${seed.name}`);
+            created++;
+        }
+
+        this.logger.log(`  📋  ${label} — created/restored: ${created}, skipped: ${skipped}`);
+    }
+
+    /**
+     * Seeds meal plan codes (code + name).
+     * Matches on `code` (unique) — also checks soft-deleted rows.
+     */
+    private async seedMealPlanCodes(): Promise<void> {
+        let created = 0;
+        let skipped = 0;
+
+        for (const seed of MEAL_PLAN_SEEDS) {
+            const existing = await this.mealPlanCodeRepository.findOne({
+                where: { code: seed.code },
+                withDeleted: true,
+            });
+
+            if (existing) {
+                if (existing.deletedAt) {
+                    await this.mealPlanCodeRepository.restore(existing.id);
+                    await this.mealPlanCodeRepository.update(existing.id, {
+                        name: seed.name,
+                        sortOrder: seed.sortOrder,
+                        isActive: true,
+                    });
+                    this.logger.log(`  ♻️   [Meal Plans] Restored: ${seed.code} — ${seed.name}`);
+                    created++;
+                } else {
+                    skipped++;
+                }
+                continue;
+            }
+
+            await this.mealPlanCodeRepository.save(
+                this.mealPlanCodeRepository.create({
+                    code: seed.code,
+                    name: seed.name,
+                    sortOrder: seed.sortOrder,
+                    isActive: true,
+                }),
+            );
+            this.logger.log(`  ✅  [Meal Plans] Created: ${seed.code} — ${seed.name}`);
+            created++;
+        }
+
+        this.logger.log(`  📋  Meal Plan Codes — created/restored: ${created}, skipped: ${skipped}`);
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -195,10 +370,6 @@ export class PermissionSeederService {
      *    SUPERADMIN_PASSWORD     (default: ChangeMe@1234!)
      *    SUPERADMIN_FIRST_NAME   (default: Super)
      *    SUPERADMIN_LAST_NAME    (default: Admin)
-     *
-     * The user receives:
-     *  - `super_admin` role → all permissions via `permissions: '*'`
-     *  - `isEmailVerified = true`, `isActive = true`
      */
     async seedSuperAdmin(): Promise<void> {
         this.logger.log('─── Superadmin Seeding ───────────────────────────────');
@@ -270,7 +441,7 @@ export class PermissionSeederService {
         const userRole = this.userRoleRepository.create({
             userId: savedUser.id,
             roleId: superAdminRole.id,
-            assignedBy: savedUser.id, // self-assigned during bootstrap
+            assignedBy: savedUser.id,
         });
 
         await this.userRoleRepository.save(userRole);

@@ -16,12 +16,16 @@ import {
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
-function makeSimpleService<T extends { id: string; name: string; sortOrder: number; isActive: boolean; deletedAt?: Date }>(
-    repo: Repository<T>,
-    entityLabel: string,
-) {
+function makeSimpleService<T extends {
+    id: string;
+    name: string;
+    sortOrder: number;
+    isActive: boolean;
+    deletedAt?: Date;
+}>(repo: Repository<T>, entityLabel: string) {
     return {
-        findAll: () => repo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } as any }),
+        findAll: () =>
+            repo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } as any }),
 
         async create(dto: CreateNamedItemDto): Promise<T> {
             const count = await repo.count();
@@ -41,30 +45,44 @@ function makeSimpleService<T extends { id: string; name: string; sortOrder: numb
             if (!item) throw new NotFoundException(`${entityLabel} not found`);
             await repo.softDelete(id);
         },
+
+        /**
+         * Reorder — receives the full ordered list of IDs from the frontend
+         * after a drag-and-drop and maps each position to its new sortOrder.
+         * Runs in parallel — no transaction needed since sortOrder conflicts
+         * are resolved by the final saved state.
+         */
+        async reorder(ids: string[]): Promise<void> {
+            await Promise.all(
+                ids.map((id, index) =>
+                    repo.update(id as any, { sortOrder: index } as any),
+                ),
+            );
+        },
     };
 }
 
 @Injectable()
 export class InventoryService {
     constructor(
-        @InjectRepository(VendorCategory)   private vendorCatRepo: Repository<VendorCategory>,
-        @InjectRepository(RoomType)         private roomTypeRepo: Repository<RoomType>,
-        @InjectRepository(VehicleType)      private vehicleTypeRepo: Repository<VehicleType>,
-        @InjectRepository(PermitType)       private permitTypeRepo: Repository<PermitType>,
-        @InjectRepository(ProductType)      private productTypeRepo: Repository<ProductType>,
-        @InjectRepository(MealPlanCode)     private mealPlanRepo: Repository<MealPlanCode>,
-        @InjectRepository(DestinationCode)  private destCodeRepo: Repository<DestinationCode>,
-        @InjectRepository(WorldAreaCode)    private worldAreaRepo: Repository<WorldAreaCode>,
-        @InjectRepository(SeasonDefinition) private seasonRepo: Repository<SeasonDefinition>,
+        @InjectRepository(VendorCategory)   private vendorCatRepo:    Repository<VendorCategory>,
+        @InjectRepository(RoomType)         private roomTypeRepo:      Repository<RoomType>,
+        @InjectRepository(VehicleType)      private vehicleTypeRepo:   Repository<VehicleType>,
+        @InjectRepository(PermitType)       private permitTypeRepo:    Repository<PermitType>,
+        @InjectRepository(ProductType)      private productTypeRepo:   Repository<ProductType>,
+        @InjectRepository(MealPlanCode)     private mealPlanRepo:      Repository<MealPlanCode>,
+        @InjectRepository(DestinationCode)  private destCodeRepo:      Repository<DestinationCode>,
+        @InjectRepository(WorldAreaCode)    private worldAreaRepo:      Repository<WorldAreaCode>,
+        @InjectRepository(SeasonDefinition) private seasonRepo:        Repository<SeasonDefinition>,
         @InjectRepository(PassengerTypeThreshold) private paxThresholdRepo: Repository<PassengerTypeThreshold>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
-    readonly vendorCategories = makeSimpleService(this.vendorCatRepo, 'Vendor category');
-    readonly roomTypes        = makeSimpleService(this.roomTypeRepo, 'Room type');
-    readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo, 'Vehicle type');
-    readonly permitTypes      = makeSimpleService(this.permitTypeRepo, 'Permit type');
-    readonly productTypes     = makeSimpleService(this.productTypeRepo, 'Product type');
+    readonly vendorCategories = makeSimpleService(this.vendorCatRepo,    'Vendor category');
+    readonly roomTypes        = makeSimpleService(this.roomTypeRepo,      'Room type');
+    readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo,   'Vehicle type');
+    readonly permitTypes      = makeSimpleService(this.permitTypeRepo,    'Permit type');
+    readonly productTypes     = makeSimpleService(this.productTypeRepo,   'Product type');
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
     getMealPlans() { return this.mealPlanRepo.find({ order: { sortOrder: 'ASC' } }); }
@@ -91,7 +109,9 @@ export class InventoryService {
     }
 
     // ── Destination Codes ─────────────────────────────────────────────────────
-    getDestinationCodes() { return this.destCodeRepo.find({ order: { sortOrder: 'ASC', code: 'ASC' } }); }
+    getDestinationCodes() {
+        return this.destCodeRepo.find({ order: { sortOrder: 'ASC', code: 'ASC' } });
+    }
 
     async createDestinationCode(dto: CreateDestinationCodeDto) {
         const exists = await this.destCodeRepo.findOne({ where: { code: dto.code }, withDeleted: true });
@@ -114,7 +134,9 @@ export class InventoryService {
     }
 
     // ── World Area Codes ──────────────────────────────────────────────────────
-    getWorldAreaCodes() { return this.worldAreaRepo.find({ order: { sortOrder: 'ASC' } }); }
+    getWorldAreaCodes() {
+        return this.worldAreaRepo.find({ order: { sortOrder: 'ASC' } });
+    }
 
     async createWorldAreaCode(dto: CreateWorldAreaCodeDto) {
         const exists = await this.worldAreaRepo.findOne({ where: { code: dto.code }, withDeleted: true });
@@ -132,6 +154,12 @@ export class InventoryService {
 
     async deleteWorldAreaCode(id: string) {
         await this.worldAreaRepo.softDelete(id);
+    }
+
+    async reorderWorldAreaCodes(ids: string[]): Promise<void> {
+        await Promise.all(
+            ids.map((id, index) => this.worldAreaRepo.update(id, { sortOrder: index })),
+        );
     }
 
     // ── Season Definitions ────────────────────────────────────────────────────
@@ -154,23 +182,25 @@ export class InventoryService {
     }
 
     // ── Passenger Thresholds ──────────────────────────────────────────────────
-    getPassengerThresholds() { return this.paxThresholdRepo.find({ order: { minPax: 'ASC' } }); }
+    getPassengerThresholds() {
+        return this.paxThresholdRepo.find({ order: { minPax: 'ASC' } });
+    }
 
     async upsertPassengerThreshold(dto: UpsertPassengerThresholdDto) {
         const existing = await this.paxThresholdRepo.findOne({ where: { category: dto.category } });
         if (existing) {
-            // Explicitly assign only the fields we want to update — never overwrite id
             existing.minPax      = dto.minPax;
             existing.maxPax      = dto.maxPax ?? null;
             existing.description = dto.description ?? null;
             return this.paxThresholdRepo.save(existing);
         }
-        const created = this.paxThresholdRepo.create({
-            category:    dto.category,
-            minPax:      dto.minPax,
-            maxPax:      dto.maxPax ?? null,
-            description: dto.description ?? null,
-        });
-        return this.paxThresholdRepo.save(created);
+        return this.paxThresholdRepo.save(
+            this.paxThresholdRepo.create({
+                category:    dto.category,
+                minPax:      dto.minPax,
+                maxPax:      dto.maxPax ?? null,
+                description: dto.description ?? null,
+            }),
+        );
     }
 }

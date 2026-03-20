@@ -1,7 +1,7 @@
 // dto/inventory.dto.ts
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
-    IsIn, Length, Min, Max, Matches,
+    IsIn, Length, Min, Max, Matches, IsArray, IsUUID,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -16,6 +16,15 @@ export class UpdateNamedItemDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+// ── Reorder ───────────────────────────────────────────────────────────────────
+// Accepts an ordered array of UUIDs; the service maps index → sortOrder.
+export class ReorderItemsDto {
+    @ApiProperty({ type: [String], description: 'Ordered array of item UUIDs' })
+    @IsArray()
+    @IsUUID('4', { each: true })
+    ids: string[];
 }
 
 // ── Meal Plan ─────────────────────────────────────────────────────────────────
@@ -87,12 +96,10 @@ export class UpdateSeasonDto {
 export class UpsertPassengerThresholdDto {
     @ApiProperty({ example: 'FIT' }) @IsIn(['FIT', 'GIT']) category: string;
     @ApiProperty({ example: 1 }) @Transform(toNum) @IsInt() @Min(1) minPax: number;
-    // null sent from frontend must become undefined so @IsOptional skips @IsInt
     @ApiPropertyOptional({ example: 5 })
     @Transform(({ value }) => (value === null || value === '' ? undefined : Number(value)))
     @IsOptional() @IsInt() @Min(1)
     maxPax?: number;
-    // allow empty string
     @ApiPropertyOptional()
     @Transform(({ value }) => (value === null ? undefined : value))
     @IsOptional() @IsString() @Length(0, 255)
