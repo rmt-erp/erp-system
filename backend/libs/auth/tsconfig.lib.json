@@ -7,5 +7,10 @@
     "outDir": "../../dist/libs/auth",
     "skipLibCheck": true
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  "references": [
+    { "path": "../common" },
+    { "path": "../database" },
+    { "path": "../inventory" },
+  ]
 }

@@ -36,6 +36,10 @@
             "@app/auth/*": [
                 "libs/auth/src/*"
             ],
+            "@app/inventory": ["libs/inventory"],
+            "@app/inventory/*": ["libs/inventory/*"],
+            "@app/vendors": ["libs/vendors"],
+            "@app/vendors/*": ["libs/vendors/*"],
             // "@app/messaging": [
             //     "libs/messaging/src"
             // ],

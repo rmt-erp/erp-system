@@ -1,15 +1,8 @@
 {
   "extends": "./tsconfig.lib.json",
-  "compilerOptions": {
-    "rootDir": "../../",
-    "baseUrl": ".",
-    "paths": {
-      "@inventory/*": ["../../libs/inventory/src/*"],
-      "@auth/*": ["./src/*"]
-    }
-  },
-  "include": [
-    "src/**/*",
-    "../../libs/**/*"
+  "references": [
+    { "path": "../common" },
+    { "path": "../database" },
+    { "path": "../inventory" },
   ]
 }

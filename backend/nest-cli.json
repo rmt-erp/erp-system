@@ -46,6 +46,24 @@
                 "tsConfigPath": "libs/auth/tsconfig.lib.json"
             }
         },
+        "inventory": {
+            "type": "library",
+            "root": "libs/inventory",
+            "entryFile": "index",
+            "sourceRoot": "libs/inventory/src",
+            "compilerOptions": {
+                "tsConfigPath": "libs/inventory/tsconfig.lib.json"
+            }
+        },
+        "vendors": {
+            "type": "library",
+            "root": "libs/vendors",
+            "entryFile": "index",
+            "sourceRoot": "libs/vendors/src",
+            "compilerOptions": {
+                "tsConfigPath": "libs/vendors/tsconfig.lib.json"
+            }
+        },
         "messaging": {
             "type": "library",
             "root": "libs/messaging",

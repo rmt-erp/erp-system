@@ -4,6 +4,8 @@
     { "path": "libs/auth" },
     { "path": "libs/common" },
     { "path": "libs/database" },
-    { "path": "libs/settings" }
+    { "path": "libs/settings" },
+    { "path": "libs/inventory" },
+    { "path": "libs/vendors" }
   ]
 }
