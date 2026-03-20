@@ -1,3 +1,5 @@
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import CompanyBrandsPage from "./components/CompanyBrandsPage";
 
 export const metadata = {
@@ -6,5 +8,19 @@ export const metadata = {
 };
 
 export default function BrandsSettingsPage() {
-  return <CompanyBrandsPage />;
+  return (
+    <Can
+      permissions={["settings.view", "brands.view"]}
+      fallback={
+        <div className="flex min-h-[60vh] items-center justify-center p-8">
+          <AccessDeniedFallback
+            mode="inline"
+            action="view company & brand settings"
+          />
+        </div>
+      }
+    >
+      <CompanyBrandsPage />
+    </Can>
+  );
 }

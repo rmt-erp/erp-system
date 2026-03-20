@@ -8,6 +8,7 @@ import {
   CreateHolidayDto,
   YearEndRollover,
   CreateYearEndRolloverDto,
+  PlanFiscalYearPayload,
 } from "@travel-erp/types";
 import { apiClient } from "./client";
 
@@ -16,9 +17,22 @@ export const fiscalYearApi = {
   getAll: () =>
     apiClient.get<FiscalYear[]>("/settings/fiscal-years").then((r) => r.data),
 
+  getById: (id: string) =>
+    apiClient.get<FiscalYear>(`/settings/fiscal-years/${id}`).then((r) => r.data),
+
   create: (dto: CreateFiscalYearDto) =>
     apiClient
       .post<FiscalYear>("/settings/fiscal-years", dto)
+      .then((r) => r.data),
+
+  update: (id: string, dto: Partial<CreateFiscalYearDto>) =>
+    apiClient
+      .patch<FiscalYear>(`/settings/fiscal-years/${id}`, dto)
+      .then((r) => r.data),
+
+  plan: (payload: PlanFiscalYearPayload) =>
+    apiClient
+      .post<FiscalYear>("/settings/fiscal-years/plan", payload)
       .then((r) => r.data),
 
   activate: (id: string) =>
@@ -110,5 +124,40 @@ export const yearEndRolloverApi = {
   getHistory: () =>
     apiClient
       .get<YearEndRollover[]>("/settings/year-end-rollovers/history")
+      .then((r) => r.data),
+};
+
+/* ───── Currency & Exchange Rates ───── */
+export const currencyApi = {
+  getAll: (fiscalYearId?: string) =>
+    apiClient
+      .get<any[]>("/settings/currency", {
+        params: { fiscalYearId },
+      })
+      .then((r) => r.data),
+
+  setRate: (currencyId: string, rateToNpr: number, fiscalYearId?: string) =>
+    apiClient
+      .post(`/settings/currency/${currencyId}/rate`, {
+        rateToNpr,
+        fiscalYearId,
+      })
+      .then((r) => r.data),
+};
+
+/* ───── Financial Policy ───── */
+export const financialPolicyApi = {
+  get: (fiscalYearId?: string) =>
+    apiClient
+      .get<any>("/settings/financial-policy", {
+        params: { fiscalYearId },
+      })
+      .then((r) => r.data),
+
+  update: (dto: any, fiscalYearId?: string) =>
+    apiClient
+      .put<any>("/settings/financial-policy", dto, {
+        params: { fiscalYearId },
+      })
       .then((r) => r.data),
 };

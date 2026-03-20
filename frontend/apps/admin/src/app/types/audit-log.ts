@@ -13,6 +13,7 @@ export interface AuditLog {
   id: string;
   userId: string;
   userName: string | null;
+  role: string;
   actionType: AuditActionType;
   entityType: string;
   entityId: string | null;
@@ -40,8 +41,7 @@ export interface AuditLogStats {
 export interface AuditLogFilters {
   actionType?: AuditActionType | "";
   entityType?: string;
-  entityId?: string;
-  userId?: string;
+  role?: string;
   dateFrom?: string;
   dateTo?: string;
   page?: number;

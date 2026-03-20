@@ -3,7 +3,7 @@ import {
     CreateDateColumn, UpdateDateColumn, DeleteDateColumn,
 } from 'typeorm';
 
-@Entity({ schema: 'auth_schema', name: 'cost_centres' })
+@Entity({name: 'cost_centres' })
 export class CostCentre {
     @PrimaryGeneratedColumn('uuid')
     id: string;

@@ -169,7 +169,7 @@ export default function ProfilePage() {
         <div className="space-y-6 max-w-2xl">
             {/* Header */}
             <div className="flex items-center gap-4">
-                <Link href="/settings" className="p-2 rounded-lg hover:bg-muted transition-colors">
+                <Link href="/dashboard" className="p-2 rounded-lg hover:bg-muted transition-colors">
                     <ArrowLeft className="h-5 w-5" />
                 </Link>
                 <div>

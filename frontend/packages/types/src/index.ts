@@ -240,3 +240,59 @@ export interface CreateYearEndRolloverDto {
   nextFiscalYearId: string;
   notes?: string;
 }
+
+// Plan Fiscal Year Wizard types
+export interface FiscalYearData {
+  fiscalYear: string;
+  startDate: string;
+  endDate: string;
+  dateDisplayFormat: string;
+}
+
+export interface ExchangeRate {
+  currencyId?: string;
+  currency: string;
+  code: string;
+  flag: string;
+  previousRate: number;
+  rate: number;
+  isActive: boolean;
+}
+
+export interface FinancePolicyData {
+  tdsRate: string;
+  vatRate: string;
+  paymentTermsDays: string;
+  defaultCommissionPct: string;
+  invoicePrefix: string;
+  receiptPrefix: string;
+  budgetPrefix: string;
+  extraSalesPrefix: string;
+}
+
+export interface PlanWizardStoreState {
+  step: number;
+  yearData: FiscalYearData;
+  rates: ExchangeRate[];
+  policy: FinancePolicyData;
+  hydrated: boolean;
+}
+
+// Payload for POST /settings/fiscal-years/plan
+export interface PlanFiscalYearPayload {
+  fiscalYearId?: string;
+  name: string;
+  startDateAd: string;
+  endDateAd: string;
+  currencies: {
+    currencyId: string;
+    isActive: boolean;
+    rateToNpr: number;
+  }[];
+  policy: {
+    tdsRate: number;
+    vatRate: number;
+    paymentTermsDays: number;
+    defaultCommissionPct: number;
+  };
+}

@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
-import { LayoutGrid, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { NavLink } from "@/app/types/types";
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
 import { memo } from "react";
+import { RMTLogo } from "./Logo";
 
 interface MegaMenuProps {
   hoveredNav: NavLink;
@@ -30,7 +31,7 @@ export const MegaMenu = memo(function MegaMenu({
       <div className="flex items-stretch max-w-full px-4 py-5 mx-auto lg:px-6">
         <div className="flex w-[200px] shrink-0 flex-col gap-4 pr-5">
           <div className="flex items-center justify-center w-10 h-10 shadow-md rounded-xl bg-primary shadow-primary/20">
-            <LayoutGrid className="w-5 h-5 text-white" />
+            <RMTLogo collapsed />
           </div>
 
           <div>

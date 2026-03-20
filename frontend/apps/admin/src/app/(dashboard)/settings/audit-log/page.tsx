@@ -11,6 +11,8 @@ import { AuditStatCards } from "./components/AuditStatCard";
 import { AuditLogFiltersBar } from "./components/AuditLogFiltersBar";
 import { AuditLogTable } from "./components/AuditLogTable";
 import type { AuditLogFilters } from "@/app/types/audit-log";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
 export default function AuditLogPage() {
   const qc = useQueryClient();
@@ -28,56 +30,65 @@ export default function AuditLogPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background/50">
       {/* Header */}
-      <div className="sticky top-0 z-10 border-b border-border bg-background/95 backdrop-blur">
-        <div className="flex items-center justify-between max-w-6xl px-6 py-4 mx-auto">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-muted">
-              <ShieldCheck className="w-4 h-4 text-foreground" />
-            </div>
-            <div>
-              <h1 className="text-sm font-semibold text-foreground">
-                Audit Logs
-              </h1>
-              <p className="text-[11px] text-muted-foreground">
-                {data
-                  ? `${data.total.toLocaleString()} total events`
-                  : "Loading…"}
-              </p>
-            </div>
+      <Can
+        permissions={["settings.view", "audit_log.view"]}
+        fallback={
+          <div className="flex min-h-[60vh] items-center justify-center p-8">
+            <AccessDeniedFallback mode="inline" action="view audit logs" />
           </div>
+        }
+      >
+        <div className="sticky top-0 z-10 border-b border-border/60 bg-background/80 backdrop-blur-md">
+          <div className="flex items-center justify-between max-w-6xl px-6 py-4 mx-auto">
+            <div className="flex items-center gap-4">
+              <div className="flex items-center justify-center w-10 h-10 border rounded-xl bg-primary/10 border-primary/20">
+                <ShieldCheck className="w-5 h-5 text-primary" />
+              </div>
+              <div>
+                <h1 className="text-base font-bold tracking-tight text-foreground">
+                  Audit Logs
+                </h1>
+                <p className="text-xs text-muted-foreground/80">
+                  {data
+                    ? `${data.total.toLocaleString()} security events tracked`
+                    : "Loading activity…"}
+                </p>
+              </div>
+            </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={refresh}
-            disabled={isFetching}
-            className="gap-1.5 text-xs"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
-            />
-            Refresh
-          </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={refresh}
+              disabled={isFetching}
+              className="gap-2 px-4 text-xs h-9 border-border/60 hover:bg-muted/50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+              />
+              Refresh
+            </Button>
+          </div>
         </div>
-      </div>
 
-      <main className="max-w-6xl px-6 py-8 mx-auto space-y-6">
-        {/* Stats */}
-        <AuditStatCards />
+        <main className="max-w-6xl px-6 py-8 mx-auto space-y-6">
+          {/* Stats */}
+          <AuditStatCards />
 
-        {/* Filters */}
-        <AuditLogFiltersBar filters={filters} onChange={setFilters} />
+          {/* Filters */}
+          <AuditLogFiltersBar filters={filters} onChange={setFilters} />
 
-        {/* Table */}
-        <AuditLogTable
-          data={data}
-          isLoading={isLoading}
-          filters={filters}
-          onPageChange={(page) => setFilters((f) => ({ ...f, page }))}
-        />
-      </main>
+          {/* Table */}
+          <AuditLogTable
+            data={data}
+            isLoading={isLoading}
+            filters={filters}
+            onPageChange={(page) => setFilters((f) => ({ ...f, page }))}
+          />
+        </main>
+      </Can>
     </div>
   );
 }

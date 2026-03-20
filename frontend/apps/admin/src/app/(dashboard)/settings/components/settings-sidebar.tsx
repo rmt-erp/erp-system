@@ -13,7 +13,8 @@ const statusColors: Record<string, string> = {
   info: "border border-sky-500/20 bg-sky-500/10 text-sky-700 dark:text-sky-300",
   warning:
     "border border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-  error: "border border-red-500/20 bg-red-500/10 text-red-700 dark:text-red-300",
+  error:
+    "border border-red-500/20 bg-red-500/10 text-red-700 dark:text-red-300",
   neutral: "border border-border/70 bg-muted/60 text-muted-foreground",
 };
 

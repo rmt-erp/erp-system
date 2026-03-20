@@ -1,3 +1,4 @@
+import { RMTLogo } from "@/components/layout/header/Logo";
 import {
   LayoutGrid,
   Calendar,
@@ -36,7 +37,7 @@ export const sidebarGroups: SidebarGroup[] = [
         label: "Settings Overview",
         sublabel: "All sections",
         href: "/settings",
-        icon: LayoutGrid,
+        icon: RMTLogo,
       },
     ],
   },

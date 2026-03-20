@@ -1,7 +1,7 @@
 // services/financial-policy.service.ts
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, IsNull } from 'typeorm';
 import { FinancialPolicy } from '../entities/financial-policy.entity';
 import { CostCentre } from '../entities/cost-centre.entity';
 import { ExpenseCategory } from '../entities/expense-category.entity';
@@ -21,20 +21,41 @@ export class FinancialPolicyService {
         private readonly expenseCategoryRepo: Repository<ExpenseCategory>,
     ) {}
 
-    // ── Policy (singleton) ───────────────────────────────────────────────────
-
-    async getPolicy(): Promise<FinancialPolicy> {
-        let policy = await this.policyRepo.findOne({ where: {} });
+    // ── Policy (per FY or global) ────────────────────────────────────────────
+    
+    async getPolicy(fiscalYearId?: string): Promise<FinancialPolicy> {
+        let policy = await this.policyRepo.findOne({
+            where: { fiscalYearId: fiscalYearId || IsNull() }
+        });
+        
         if (!policy) {
-            policy = this.policyRepo.create();
+            // Fetch global policy as default
+            const globalPolicy = await this.policyRepo.findOne({ where: { fiscalYearId: IsNull() } });
+            
+            policy = this.policyRepo.create({
+                ...globalPolicy,
+                id: undefined, // ensure new id
+                fiscalYearId: fiscalYearId || null,
+            });
             policy = await this.policyRepo.save(policy);
         }
         return policy;
     }
 
-    async updatePolicy(dto: UpdateFinancialPolicyDto): Promise<FinancialPolicy> {
-        let policy = await this.policyRepo.findOne({ where: {} });
-        if (!policy) policy = this.policyRepo.create();
+    async updatePolicy(dto: UpdateFinancialPolicyDto, fiscalYearId?: string): Promise<FinancialPolicy> {
+        let policy = await this.policyRepo.findOne({
+            where: { fiscalYearId: fiscalYearId || IsNull() }
+        });
+        
+        if (!policy) {
+             const globalPolicy = await this.policyRepo.findOne({ where: { fiscalYearId: IsNull() } });
+             policy = this.policyRepo.create({
+                ...globalPolicy,
+                id: undefined,
+                fiscalYearId: fiscalYearId || null,
+             });
+        }
+        
         Object.assign(policy, dto);
         return this.policyRepo.save(policy);
     }

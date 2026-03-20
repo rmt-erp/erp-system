@@ -30,7 +30,6 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
       throw err || new Error("Unauthorized");
     }
 
-
     const request = context.switchToHttp().getRequest();
 
     // ✅ NOW user is GUARANTEED
@@ -39,6 +38,8 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
       "userName",
       `${user.firstName ?? ""} ${user.lastName ?? ""}`,
     );
+
+    this.contextService.set("role", user.roles[0]);
 
     this.contextService.set("ip", request.ip);
     this.contextService.set("userAgent", request.headers["user-agent"]);

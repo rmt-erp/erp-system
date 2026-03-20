@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Loader2, RefreshCw, ArrowRightLeft } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Can } from "@/components/can";
 import { useToast } from "@/hooks/use-toast";
 import { fiscalYearApi, yearEndRolloverApi } from "@/lib/api/clientApi";
-import { PermissionWrapper } from "@/components/permission-wrapper";
 
 interface YearEndRolloverProps {
   fiscalYearId?: string;
@@ -18,6 +19,7 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
 
+  // ── Data ───────────────────────────────────────────────────────
   const { data: years = [] } = useQuery({
     queryKey: ["fiscal-years"],
     queryFn: fiscalYearApi.getAll,
@@ -28,11 +30,14 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
     queryFn: yearEndRolloverApi.getHistory,
   });
 
+  // ── Derived state ──────────────────────────────────────────────
   const [nextFyId, setNextFyId] = useState("");
 
   const activeFy = years.find((y) => y.isActive);
   const viewedFy = years.find((y) => y.id === fiscalYearId);
-  const isPlanningFy = Boolean(viewedFy && !viewedFy.isActive && !viewedFy.isClosed);
+  const isPlanningFy = Boolean(
+    viewedFy && !viewedFy.isActive && !viewedFy.isClosed,
+  );
 
   const nextFyOptions = useMemo(
     () => years.filter((y) => !y.isClosed && !y.isActive),
@@ -49,10 +54,10 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
       setNextFyId("");
       return;
     }
-
     setNextFyId((prev) => (prev ? prev : fiscalYearId));
   }, [isPlanningFy, fiscalYearId]);
 
+  // ── Mutation ───────────────────────────────────────────────────
   const executeRollover = useMutation({
     mutationFn: () =>
       yearEndRolloverApi.execute({
@@ -81,6 +86,7 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
     }
   };
 
+  // ── Render ─────────────────────────────────────────────────────
   return (
     <section className="rounded-xl border bg-card shadow-sm overflow-hidden">
       {/* Header */}
@@ -90,9 +96,9 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
             <ArrowRightLeft className="h-4 w-4 text-blue-600 dark:text-blue-400" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold">Year-End Rollover</h2>
+            <h2 className="text-sm font-semibold">Year-end rollover</h2>
             <p className="text-[11px] text-muted-foreground">
-              Auto-carry Receivables & Payables balances
+              Auto-carry receivables & payables balances
             </p>
           </div>
         </div>
@@ -100,16 +106,18 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
 
       {/* Body */}
       <div className="p-5 space-y-5">
-        {/* Execute rollover (planning FY only, source is always active FY) */}
+        {/* Execute rollover — settings.manage + planning FY only */}
         {isPlanningFy && (
-          <PermissionWrapper requiredRole="super_admin">
+          <Can permissions={["fiscalYear.manage", "settings.manage"]}>
             <div className="rounded-lg border p-4 bg-muted/20">
               <p className="text-sm font-medium mb-1">
-                Execute Rollover from{" "}
-                <span className="text-primary">{activeFy?.name ?? "No active FY"}</span>
+                Execute rollover from{" "}
+                <span className="text-primary">
+                  {activeFy?.name ?? "No active FY"}
+                </span>
               </p>
               <p className="text-xs text-muted-foreground mb-3">
-                Rollover source is restricted to active fiscal year only.
+                Rollover source is restricted to the active fiscal year only.
               </p>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                 <div className="flex-1">
@@ -121,7 +129,7 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
                     onChange={(e) => setNextFyId(e.target.value)}
                     className="w-full h-9 px-3 text-sm border rounded-lg bg-background"
                   >
-                    <option value="">Select next fiscal year...</option>
+                    <option value="">Select next fiscal year…</option>
                     {nextFyOptions.map((fy) => (
                       <option key={fy.id} value={fy.id}>
                         {fy.name}
@@ -140,7 +148,7 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  Execute Rollover
+                  Execute rollover
                 </Button>
               </div>
               {!activeFy && (
@@ -149,13 +157,13 @@ export function YearEndRollover({ fiscalYearId }: YearEndRolloverProps) {
                 </p>
               )}
             </div>
-          </PermissionWrapper>
+          </Can>
         )}
 
-        {/* History */}
+        {/* Rollover history — visible to settings.view */}
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-            Rollover History
+            Rollover history
           </p>
           {historyLoading ? (
             <div className="flex justify-center py-6">

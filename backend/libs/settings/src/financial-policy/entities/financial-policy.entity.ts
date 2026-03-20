@@ -1,13 +1,22 @@
-// entities/financial-policy.entity.ts
 import {
     Entity, PrimaryGeneratedColumn, Column,
     CreateDateColumn, UpdateDateColumn,
+    ManyToOne, JoinColumn, Index,
 } from 'typeorm';
+import { FiscalYear } from '../../fiscalYear/entities/fiscal-year.entity';
 
-@Entity({ schema: 'auth_schema', name: 'financial_policy' })
+@Entity({ name: 'financial_policy' })
 export class FinancialPolicy {
     @PrimaryGeneratedColumn('uuid')
     id: string;
+
+    @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+    @Index({ unique: true })
+    fiscalYearId: string | null;
+
+    @ManyToOne(() => FiscalYear, { onDelete: 'CASCADE', nullable: true })
+    @JoinColumn({ name: 'fiscal_year_id' })
+    fiscalYear: FiscalYear | null;
 
     // ── Tax Rates ─────────────────────────────────────
     @Column({ name: 'tds_rate', type: 'decimal', precision: 5, scale: 2, default: 15 })

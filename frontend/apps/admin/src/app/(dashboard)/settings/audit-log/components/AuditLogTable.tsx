@@ -27,14 +27,14 @@ function relative(date: string): string {
 
 function TableSkeleton() {
   return (
-    <div className="divide-y divide-border">
+    <div className="divide-y divide-border/60">
       {Array.from({ length: 8 }).map((_, i) => (
         <div key={i} className="flex items-center gap-4 px-4 py-3">
-          <Skeleton className="w-16 h-5 rounded-md" />
-          <Skeleton className="h-4 w-28" />
-          <Skeleton className="w-20 h-4 ml-auto" />
-          <Skeleton className="w-16 h-4" />
-          <Skeleton className="rounded-lg h-7 w-7" />
+          <Skeleton className="w-16 h-5 rounded-md bg-muted/50" />
+          <Skeleton className="h-4 w-28 bg-muted/50" />
+          <Skeleton className="w-20 h-4 ml-auto bg-muted/50" />
+          <Skeleton className="w-16 h-4 bg-muted/50" />
+          <Skeleton className="rounded-lg h-7 w-7 bg-muted/50" />
         </div>
       ))}
     </div>
@@ -61,9 +61,9 @@ export function AuditLogTable({
 
   return (
     <>
-      <div className="overflow-hidden border rounded-xl border-border bg-card">
+      <div className="overflow-hidden surface-panel card-shadow">
         {/* Table header */}
-        <div className="hidden sm:grid grid-cols-[120px_1fr_140px_120px_40px] items-center gap-3 border-b border-border bg-muted/40 px-4 py-2.5">
+        <div className="hidden sm:grid grid-cols-[120px_1fr_140px_120px_40px] items-center gap-3 border-b border-border/60 bg-muted/30 px-4 py-2.5">
           {["Action", "Entity", "User", "Time", ""].map((h) => (
             <span
               key={h}
@@ -90,14 +90,14 @@ export function AuditLogTable({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border/60">
             {data.data.map((log) => (
               <div
                 key={log.id}
                 className={cn(
                   "group grid grid-cols-1 sm:grid-cols-[120px_1fr_140px_120px_40px]",
-                  "items-center gap-2 sm:gap-3 px-4 py-3 transition-colors",
-                  "hover:bg-muted/30 cursor-pointer",
+                  "items-center gap-2 sm:gap-3 px-4 py-3 transition-all duration-200",
+                  "hover:bg-muted/50 cursor-pointer",
                 )}
                 onClick={() => setSelected(log)}
               >
@@ -120,9 +120,17 @@ export function AuditLogTable({
                   <div className="flex items-center justify-center w-5 h-5 rounded-full shrink-0 bg-muted">
                     <User className="w-3 h-3 text-muted-foreground" />
                   </div>
-                  <span className="text-xs truncate text-muted-foreground">
-                    {log.userName ?? log.userId.slice(0, 8) + "…"}
-                  </span>
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-xs truncate text-muted-foreground leading-none">
+                      {log.userName ?? log.userId.slice(0, 8) + "…"}
+                    </span>
+
+                    {log.role && (
+                      <span className="self-start text-[10px] font-medium leading-none px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border">
+                        {log.role}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div

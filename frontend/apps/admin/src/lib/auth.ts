@@ -1,92 +1,87 @@
-// API configuration
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+import { apiClient } from "@/lib/api/client";
+import { useAuthStore, AuthUser } from "@/store/auth.store";
 
 export interface LoginCredentials {
-    email: string;
-    password: string;
+  email: string;
+  password: string;
 }
 
 export interface AuthResponse {
-    accessToken: string;
-    refreshToken: string;
-    expiresIn: number;
-    user: {
-        id: string;
-        email: string;
-        firstName: string;
-        lastName: string;
-        roles: string[];
-    };
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  user: {
+    id: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    avatarUrl: string | null;
+    roles: string[];
+  };
 }
 
-export interface AuthError {
-    message: string;
-    statusCode: number;
+export type UserProfile = AuthUser;
+
+export async function login(
+  credentials: LoginCredentials,
+): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>(
+    "/auth/login",
+    credentials,
+  );
+  return data;
 }
 
-export async function login(credentials: LoginCredentials): Promise<AuthResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/login`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(credentials),
+export async function getProfile(): Promise<UserProfile> {
+  const { data } = await apiClient.get<UserProfile>("/auth/profile");
+  return data;
+}
+
+export async function refreshTokens(
+  refreshToken: string,
+): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>("/auth/refresh", {
+    refreshToken,
+  });
+  return data;
+}
+
+/**
+ * Called right after login succeeds.
+ * 1. Stores access + refresh tokens in cookies
+ * 2. Fetches /auth/profile to get full permissions list
+ * 3. Hydrates the Zustand store (which also syncs to cookie for middleware)
+ */
+export async function setAuthCookies(tokens: AuthResponse): Promise<void> {
+  const expires = new Date(Date.now() + tokens.expiresIn * 1000).toUTCString();
+
+  // Store raw tokens for apiClient interceptor
+  document.cookie = `token=${tokens.accessToken}; path=/; expires=${expires}`;
+  document.cookie = `refreshToken=${tokens.refreshToken}; path=/; max-age=${7 * 24 * 60 * 60}`;
+
+  // Fetch profile (apiClient interceptor picks up the token cookie above)
+  try {
+    const profile = await getProfile();
+    useAuthStore.getState().setUser(profile);
+  } catch {
+    // Fallback: store basic user info without permissions
+    useAuthStore.getState().setUser({
+      ...tokens.user,
+      permissions: [],
     });
-
-    if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.message || 'Login failed');
-    }
-
-    return response.json();
+  }
 }
 
-export async function refreshTokens(refreshToken: string): Promise<AuthResponse> {
-    const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken }),
-    });
-
-    if (!response.ok) {
-        throw new Error('Token refresh failed');
-    }
-
-    return response.json();
-}
-
-export async function getProfile(accessToken: string) {
-    const response = await fetch(`${API_BASE_URL}/auth/profile`, {
-        headers: {
-            'Authorization': `Bearer ${accessToken}`,
-        },
-    });
-
-    if (!response.ok) {
-        throw new Error('Failed to get profile');
-    }
-
-    return response.json();
-}
-
-// Cookie utilities
-export function setAuthCookies(tokens: AuthResponse) {
-    const expires = new Date(Date.now() + tokens.expiresIn * 1000).toUTCString();
-    document.cookie = `token=${tokens.accessToken}; path=/; expires=${expires}`;
-    document.cookie = `refreshToken=${tokens.refreshToken}; path=/; max-age=${7 * 24 * 60 * 60}`; // 7 days
-    document.cookie = `user=${JSON.stringify(tokens.user)}; path=/; expires=${expires}`;
-}
-
-export function clearAuthCookies() {
-    document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-    document.cookie = 'refreshToken=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-    document.cookie = 'user=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+export function clearAuthCookies(): void {
+  const expired = "expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  document.cookie = `token=; path=/; ${expired}`;
+  document.cookie = `refreshToken=; path=/; ${expired}`;
+  document.cookie = `auth-store=; path=/; ${expired}`;
+  useAuthStore.getState().clearUser();
 }
 
 export function getTokenFromCookie(): string | null {
-    if (typeof document === 'undefined') return null;
-    const match = document.cookie.match(/(?:^|; )token=([^;]*)/);
-    return match ? match[1] : null;
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|; )token=([^;]*)/);
+  return match ? match[1] : null;
 }

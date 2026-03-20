@@ -6,33 +6,33 @@ const CONFIG: Record<AuditActionType, { label: string; classes: string }> = {
   [AuditActionType.CREATE]: {
     label: "Create",
     classes:
-      "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-900/20 dark:text-emerald-400",
+      "bg-emerald-500/10 text-emerald-600 ring-emerald-600/20 dark:bg-emerald-500/10 dark:text-emerald-400",
   },
   [AuditActionType.UPDATE]: {
     label: "Update",
     classes:
-      "bg-blue-50 text-blue-700 ring-blue-600/20 dark:bg-blue-900/20 dark:text-blue-400",
+      "bg-blue-500/10 text-blue-600 ring-blue-600/20 dark:bg-blue-500/10 dark:text-blue-400",
   },
   [AuditActionType.DELETE]: {
     label: "Delete",
     classes:
-      "bg-red-50 text-red-700 ring-red-600/20 dark:bg-red-900/20 dark:text-red-400",
+      "bg-red-500/10 text-red-600 ring-red-600/20 dark:bg-red-500/10 dark:text-red-400",
   },
 
   [AuditActionType.EXPORT]: {
     label: "Export",
     classes:
-      "bg-amber-50 text-amber-700 ring-amber-600/20 dark:bg-amber-900/20 dark:text-amber-400",
+      "bg-amber-500/10 text-amber-600 ring-amber-600/20 dark:bg-amber-500/10 dark:text-amber-400",
   },
   [AuditActionType.APPROVE]: {
     label: "Approve",
     classes:
-      "bg-teal-50 text-teal-700 ring-teal-600/20 dark:bg-teal-900/20 dark:text-teal-400",
+      "bg-teal-500/10 text-teal-600 ring-teal-600/20 dark:bg-teal-500/10 dark:text-teal-400",
   },
   [AuditActionType.REJECT]: {
     label: "Reject",
     classes:
-      "bg-orange-50 text-orange-700 ring-orange-600/20 dark:bg-orange-900/20 dark:text-orange-400",
+      "bg-orange-500/10 text-orange-600 ring-orange-600/20 dark:bg-orange-500/10 dark:text-orange-400",
   },
 };
 

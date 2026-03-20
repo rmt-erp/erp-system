@@ -2,7 +2,7 @@
 import {
     IsNumber, IsBoolean, IsString, IsInt, IsEnum,
     Min, Max, IsOptional, Length, Matches,
-    ValidateNested, IsArray, IsIn,
+    ValidateNested, IsArray, IsIn, IsUUID,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -24,6 +24,12 @@ export class CommissionTierDto {
 }
 
 export class UpdateFinancialPolicyDto {
+    @IsOptional() @IsUUID()
+    id?: string;
+
+    @IsOptional() @IsUUID()
+    fiscalYearId?: string;
+
     // ── Tax
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100)
     tdsRate?: number;

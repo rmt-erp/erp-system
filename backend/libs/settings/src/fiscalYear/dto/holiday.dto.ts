@@ -1,3 +1,4 @@
+import { Type } from "class-transformer";
 import { IsDate, IsOptional, IsString, IsUUID } from "class-validator";
 
 export class CreateHolidayDto {
@@ -5,6 +6,7 @@ export class CreateHolidayDto {
   name: string;
 
   @IsDate()
+  @Type(() => Date)
   date: Date;
 
   @IsOptional()

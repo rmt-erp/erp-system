@@ -25,7 +25,7 @@ export class AuditLogService {
   }
 
   async getLogs(filters: GetAuditLogsDto): Promise<PaginatedAuditLogs> {
-    const { page = 1, limit = 20, dateFrom, dateTo, ...rest } = filters;
+    const { page = 1, limit = 20, dateFrom, dateTo, search, ...rest } = filters;
     const skip = (page - 1) * limit;
 
     const query = this.auditLogRepository
@@ -34,46 +34,29 @@ export class AuditLogService {
       .skip(skip)
       .take(limit);
 
-    // Global search — matches any of entityType, entityId, userName
-    if (rest.search) {
+    if (search) {
+      const searchTerm = `%${search}%`;
       query.andWhere(
-        `(
-          audit_log.entityType ILIKE :search OR
-          audit_log.entityId   ILIKE :search OR
-          audit_log.userName   ILIKE :search OR
-          audit_log.userId     ILIKE :search
-        )`,
-        { search: `%${rest.search}%` },
+        `(audit_log.entityType ILIKE :searchTerm
+        OR audit_log.userName ILIKE :searchTerm)`,
+        { searchTerm },
       );
     }
 
-    // Exact enum match — no partial needed
-    if (rest.actionType) {
+    if (rest.actionType && rest.actionType !== ("all" as any)) {
       query.andWhere("audit_log.actionType = :actionType", {
         actionType: rest.actionType,
       });
     }
 
-    // Partial case-insensitive match on entityType
     if (rest.entityType) {
       query.andWhere("audit_log.entityType ILIKE :entityType", {
         entityType: `%${rest.entityType}%`,
       });
     }
 
-    // Partial case-insensitive match on entityId
-    if (rest.entityId) {
-      query.andWhere("audit_log.entityId ILIKE :entityId", {
-        entityId: `%${rest.entityId}%`,
-      });
-    }
-
-    // Partial match on userId OR userName so searching a name works too
-    if (rest.userId) {
-      query.andWhere(
-        "(audit_log.userId ILIKE :userSearch OR audit_log.userName ILIKE :userSearch)",
-        { userSearch: `%${rest.userId}%` },
-      );
+    if (rest.role) {
+      query.andWhere("audit_log.role = :role", { role: rest.role });
     }
 
     if (dateFrom) {
@@ -83,12 +66,9 @@ export class AuditLogService {
     }
 
     if (dateTo) {
-      // Include the full dateTo day by pushing to end of that day
       const end = new Date(dateTo);
       end.setHours(23, 59, 59, 999);
-      query.andWhere("audit_log.createdAt <= :dateTo", {
-        dateTo: end,
-      });
+      query.andWhere("audit_log.createdAt <= :dateTo", { dateTo: end });
     }
 
     const [data, total] = await query.getManyAndCount();

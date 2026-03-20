@@ -73,21 +73,22 @@ export function AuditLogDiffDrawer({ log, open, onClose }: Props) {
         </SheetHeader>
 
         {/* Meta */}
-        <div className="p-4 mb-6 space-y-2 border rounded-xl border-border bg-muted/40">
+        <div className="p-4 mb-6 space-y-3 surface-panel bg-muted/30">
           {[
             ["Log ID", log.id],
             ["User", log.userName ?? log.userId],
+            ["Role", log.role || "user"],
             ["Timestamp", new Date(log.createdAt).toLocaleString()],
             log.metadata?.ip && ["IP", log.metadata.ip],
             log.metadata?.userAgent && ["User Agent", log.metadata.userAgent],
           ]
             .filter(Boolean)
             .map(([label, value]) => (
-              <div key={label as string} className="flex gap-3 text-xs">
-                <span className="w-24 shrink-0 text-muted-foreground">
+              <div key={label as string} className="flex gap-4 text-xs">
+                <span className="w-24 shrink-0 text-muted-foreground/80 font-medium">
                   {label}
                 </span>
-                <span className="font-mono break-all text-foreground">
+                <span className="font-mono break-all text-foreground/90">
                   {value as string}
                 </span>
               </div>
@@ -95,42 +96,42 @@ export function AuditLogDiffDrawer({ log, open, onClose }: Props) {
         </div>
 
         {hasDiff ? (
-          <div className="space-y-4">
+          <div className="space-y-6">
             {/* Changed fields */}
             {changed.length > 0 && (
               <div>
-                <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
                   Changed ({changed.length})
                 </p>
-                <div className="overflow-hidden border divide-y divide-border rounded-xl border-border">
+                <div className="overflow-hidden border divide-y divide-border/60 rounded-xl border-border/60 shadow-sm">
                   {changed.map((d) => (
                     <div key={d.key} className="bg-card">
-                      <div className="px-3 py-1.5 bg-muted/50">
-                        <span className="text-[11px] font-semibold text-foreground">
+                      <div className="px-3 py-1.5 bg-muted/30 border-b border-border/40">
+                        <span className="text-[11px] font-bold text-foreground/80 tracking-tight">
                           {d.key}
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 divide-x divide-border">
+                      <div className="grid grid-cols-2 divide-x divide-border/60">
                         <div
                           className={cn(
-                            "px-3 py-2 text-xs min-w-0 overflow-hidden",
+                            "px-3 py-2.5 text-xs min-w-0 overflow-hidden transition-colors",
                             d.before !== undefined &&
-                              "bg-red-50/50 dark:bg-red-900/10",
+                              "bg-red-500/[0.03] dark:bg-red-500/[0.05]",
                           )}
                         >
-                          <p className="mb-1 text-[9px] font-bold uppercase tracking-wider text-red-500">
+                          <p className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-red-500/80">
                             Before
                           </p>
                           <JsonValue value={d.before} />
                         </div>
                         <div
                           className={cn(
-                            "px-3 py-2 text-xs min-w-0 overflow-hidden",
+                            "px-3 py-2.5 text-xs min-w-0 overflow-hidden transition-colors",
                             d.after !== undefined &&
-                              "bg-emerald-50/50 dark:bg-emerald-900/10",
+                              "bg-emerald-500/[0.03] dark:bg-emerald-500/[0.05]",
                           )}
                         >
-                          <p className="mb-1 text-[9px] font-bold uppercase tracking-wider text-emerald-600">
+                          <p className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-emerald-600/80">
                             After
                           </p>
                           <JsonValue value={d.after} />

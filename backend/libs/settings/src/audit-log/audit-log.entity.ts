@@ -24,12 +24,15 @@ export class AuditLog {
   @PrimaryGeneratedColumn("uuid")
   id: string;
 
-  @Column({ name: "user_id", type: "uuid"})
+  @Column({ name: "user_id", type: "uuid" })
   userId: string;
 
   /** Display name snapshot — avoids JOIN on every read */
   @Column({ name: "user_name", nullable: true })
   userName: string;
+
+  @Column({ name: "role", nullable: true })
+  role: string;
 
   @Column({
     name: "action_type",

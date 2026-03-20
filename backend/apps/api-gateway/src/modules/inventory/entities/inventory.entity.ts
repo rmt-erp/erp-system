@@ -6,7 +6,7 @@ import {
 
 // ── Simple draggable list items ───────────────────────────────────────────────
 
-@Entity({ schema: 'auth_schema', name: 'vendor_categories' })
+@Entity({ schema: 'inventory_schema', name: 'vendor_categories' })
 export class VendorCategory {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -17,7 +17,7 @@ export class VendorCategory {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'auth_schema', name: 'room_types' })
+@Entity({ schema: 'inventory_schema', name: 'room_types' })
 export class RoomType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -28,7 +28,7 @@ export class RoomType {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'auth_schema', name: 'vehicle_types' })
+@Entity({ schema: 'inventory_schema', name: 'vehicle_types' })
 export class VehicleType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -39,7 +39,7 @@ export class VehicleType {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'auth_schema', name: 'permit_types' })
+@Entity({ schema: 'inventory_schema', name: 'permit_types' })
 export class PermitType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -50,7 +50,7 @@ export class PermitType {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'auth_schema', name: 'product_types' })
+@Entity({ schema: 'inventory_schema', name: 'product_types' })
 export class ProductType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -62,7 +62,7 @@ export class ProductType {
 }
 
 // ── Meal Plan Codes (code + name) ─────────────────────────────────────────────
-@Entity({ schema: 'auth_schema', name: 'meal_plan_codes' })
+@Entity({ schema: 'inventory_schema', name: 'meal_plan_codes' })
 export class MealPlanCode {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 10, unique: true }) code: string;
@@ -75,7 +75,7 @@ export class MealPlanCode {
 }
 
 // ── Destination Codes ─────────────────────────────────────────────────────────
-@Entity({ schema: 'auth_schema', name: 'destination_codes' })
+@Entity({ schema: 'inventory_schema', name: 'destination_codes' })
 export class DestinationCode {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 10, unique: true }) code: string;
@@ -89,7 +89,7 @@ export class DestinationCode {
 }
 
 // ── World Area Codes ──────────────────────────────────────────────────────────
-@Entity({ schema: 'auth_schema', name: 'world_area_codes' })
+@Entity({ schema: 'inventory_schema', name: 'world_area_codes' })
 export class WorldAreaCode {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 10, unique: true }) code: string;
@@ -102,7 +102,7 @@ export class WorldAreaCode {
 }
 
 // ── Season Definitions ────────────────────────────────────────────────────────
-@Entity({ schema: 'auth_schema', name: 'season_definitions' })
+@Entity({ schema: 'inventory_schema', name: 'season_definitions' })
 export class SeasonDefinition {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
@@ -116,7 +116,7 @@ export class SeasonDefinition {
 }
 
 // ── Passenger Type Thresholds ─────────────────────────────────────────────────
-@Entity({ schema: 'auth_schema', name: 'passenger_type_thresholds' })
+@Entity({ schema: 'inventory_schema', name: 'passenger_type_thresholds' })
 export class PassengerTypeThreshold {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 50, unique: true }) category: string; // FIT | GIT — unique, only one row per category

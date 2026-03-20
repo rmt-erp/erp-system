@@ -1,3 +1,4 @@
+// auth/services/auth.service.ts
 import {
   Injectable,
   UnauthorizedException,
@@ -12,6 +13,7 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { User } from "../entities/user.entity";
 import { UserSession } from "../entities/user-session.entity";
+import { RolePermission } from "../entities/role-permission.entity";
 import { RegisterDto, LoginDto } from "../dto/auth.dto";
 
 export interface JwtPayload {
@@ -36,13 +38,33 @@ export interface TokenResponse {
   };
 }
 
+export interface UserProfile {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  avatarUrl: string | null;
+  phone: string | null;
+  isActive: boolean;
+  isEmailVerified: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  roles: string[];
+  permissions: string[];
+}
+
 @Injectable()
 export class AuthService {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+
     @InjectRepository(UserSession)
     private readonly sessionRepository: Repository<UserSession>,
+
+    @InjectRepository(RolePermission)
+    private readonly rolePermissionRepository: Repository<RolePermission>,
+
     private readonly jwtService: JwtService,
   ) {}
 
@@ -52,26 +74,18 @@ export class AuthService {
       relations: ["userRoles", "userRoles.role"],
     });
 
-    if (!user || !user.isActive) {
-      return null;
-    }
+    if (!user || !user.isActive) return null;
 
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-    if (!isPasswordValid) {
-      return null;
-    }
+    if (!isPasswordValid) return null;
 
     return user;
   }
 
   async login(loginDto: LoginDto): Promise<TokenResponse> {
     const user = await this.validateUser(loginDto.email, loginDto.password);
+    if (!user) throw new UnauthorizedException("Invalid credentials");
 
-    if (!user) {
-      throw new UnauthorizedException("Invalid credentials");
-    }
-
-    // Update last login
     user.lastLoginAt = new Date();
     await this.userRepository.save(user);
 
@@ -83,9 +97,7 @@ export class AuthService {
       where: { email: registerDto.email },
     });
 
-    if (existingUser) {
-      throw new ConflictException("Email already registered");
-    }
+    if (existingUser) throw new ConflictException("Email already registered");
 
     const passwordHash = await bcrypt.hash(registerDto.password, 10);
     const verificationToken = crypto.randomBytes(32).toString("hex");
@@ -100,10 +112,6 @@ export class AuthService {
     });
 
     const savedUser = await this.userRepository.save(user);
-
-    // TODO: Send verification email
-    // await this.sendVerificationEmail(savedUser.email, verificationToken);
-
     return this.generateTokens(savedUser);
   }
 
@@ -118,12 +126,11 @@ export class AuthService {
         relations: ["userRoles", "userRoles.role"],
       });
 
-      if (!user || !user.isActive) {
+      if (!user || !user.isActive)
         throw new UnauthorizedException("Invalid refresh token");
-      }
 
       return this.generateTokens(user);
-    } catch (error) {
+    } catch {
       throw new UnauthorizedException("Invalid refresh token");
     }
   }
@@ -136,40 +143,57 @@ export class AuthService {
     );
   }
 
-  async getProfile(userId: string): Promise<User> {
+  // ==========================================
+  // Profile — returns roles + permissions
+  // ==========================================
+
+  async getProfile(userId: string): Promise<UserProfile> {
     const user = await this.userRepository.findOne({
       where: { id: userId },
       relations: ["userRoles", "userRoles.role"],
     });
 
-    if (!user) {
-      throw new UnauthorizedException("User not found");
-    }
+    if (!user) throw new UnauthorizedException("User not found");
 
-    return user;
+    const permissions = await this.resolvePermissions(
+      user.userRoles.map((ur) => ur.roleId),
+    );
+
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      avatarUrl: user.avatarUrl,
+      phone: user.phone,
+      isActive: user.isActive,
+      isEmailVerified: user.isEmailVerified,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
+      roles: user.userRoles
+        .map((ur) => ur.role?.name)
+        .filter(Boolean) as string[],
+      permissions,
+    };
   }
 
   // ==========================================
-  // Forgot Password
+  // Forgot / Reset Password
   // ==========================================
 
   async forgotPassword(email: string): Promise<{ message: string }> {
     const user = await this.userRepository.findOne({ where: { email } });
 
     if (!user) {
-      // Don't reveal if email exists
       return { message: "If the email exists, a reset link has been sent" };
     }
 
     const resetToken = crypto.randomBytes(32).toString("hex");
-    const resetTokenExpiry = new Date(Date.now() + 3600000); // 1 hour
-
     user.passwordResetToken = resetToken;
-    user.passwordResetExpiry = resetTokenExpiry;
+    user.passwordResetExpiry = new Date(Date.now() + 3_600_000); // 1 hour
     await this.userRepository.save(user);
 
     // TODO: Send reset email
-    // await this.sendPasswordResetEmail(email, resetToken);
     console.log(`Password reset token for ${email}: ${resetToken}`);
 
     return { message: "If the email exists, a reset link has been sent" };
@@ -205,21 +229,14 @@ export class AuthService {
 
   async sendVerificationEmail(userId: string): Promise<{ message: string }> {
     const user = await this.userRepository.findOne({ where: { id: userId } });
-
-    if (!user) {
-      throw new NotFoundException("User not found");
-    }
-
-    if (user.isEmailVerified) {
-      return { message: "Email already verified" };
-    }
+    if (!user) throw new NotFoundException("User not found");
+    if (user.isEmailVerified) return { message: "Email already verified" };
 
     const verificationToken = crypto.randomBytes(32).toString("hex");
     user.emailVerificationToken = verificationToken;
     await this.userRepository.save(user);
 
     // TODO: Send verification email
-    // await this.sendVerificationEmail(user.email, verificationToken);
     console.log(`Verification token for ${user.email}: ${verificationToken}`);
 
     return { message: "Verification email sent" };
@@ -230,9 +247,7 @@ export class AuthService {
       where: { emailVerificationToken: token },
     });
 
-    if (!user) {
-      throw new BadRequestException("Invalid verification token");
-    }
+    if (!user) throw new BadRequestException("Invalid verification token");
 
     user.isEmailVerified = true;
     user.emailVerificationToken = "";
@@ -242,11 +257,31 @@ export class AuthService {
   }
 
   // ==========================================
-  // Token Generation
+  // Helpers
   // ==========================================
 
+  private async resolvePermissions(roleIds: string[]): Promise<string[]> {
+    if (!roleIds.length) return [];
+
+    const rolePermissions = await this.rolePermissionRepository.find({
+      where: roleIds.map((roleId) => ({ roleId })),
+      relations: ["permission"],
+    });
+
+    return [
+      ...new Set(
+        rolePermissions
+          .map((rp) => rp.permission?.name)
+          .filter(Boolean) as string[],
+      ),
+    ];
+  }
+
   private async generateTokens(user: User): Promise<TokenResponse> {
-    const roles = user.userRoles?.map((ur) => ur.role?.name) || [];
+    const roles =
+      (user.userRoles
+        ?.map((ur) => ur.role?.name)
+        .filter(Boolean) as string[]) || [];
 
     const payload: JwtPayload = {
       sub: user.id,
@@ -262,12 +297,10 @@ export class AuthService {
       expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || "7d",
     });
 
-    console.log("console, by me", accessToken, refreshToken, user);
-
     return {
       accessToken,
       refreshToken,
-      expiresIn: 86400, // 1 day in seconds
+      expiresIn: 86400,
       user: {
         id: user.id,
         email: user.email,
