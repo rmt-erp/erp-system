@@ -7,6 +7,9 @@ import { Vendor, VendorStatus, VendorTier } from '../entities/vendor.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
 
+// ── Category prefix map ───────────────────────────────────────────────────────
+// Keys are the bare names WITHOUT emoji — strippedCategoryName() is applied
+// before lookup so both "Hotel / Lodge" and "🏨 Hotel / Lodge" hit 'HTL'.
 const CATEGORY_PREFIXES: Record<string, string> = {
   'Hotel / Lodge':   'HTL',
   'Transport':       'TRN',
@@ -16,6 +19,75 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Activity':        'ACT',
   'Miscellaneous':   'MSC',
 };
+
+// Strip a leading emoji (and any trailing whitespace after it) from a string.
+// Works for both "🏨 Hotel / Lodge" → "Hotel / Lodge"
+// and plain "Hotel / Lodge" → "Hotel / Lodge" (no-op).
+function strippedCategoryName(name: string): string {
+  return name.replace(/^\p{Emoji_Presentation}\s*/u, '').trim();
+}
+
+// ── JSONB array sanitizer ─────────────────────────────────────────────────────
+// The frontend occasionally sends Array instances with named string properties
+// instead of plain objects. This happens when form state uses:
+//   Object.assign([], item)  or  rows[i]['key'] = val
+// on an Array instead of a plain object literal.
+//
+// JSON.stringify silently drops named properties on Arrays, so PostgreSQL ends
+// up storing empty objects: [{}, {}, ...] — correct count, empty values.
+//
+// This function detects the pattern via Object.keys() and converts each item
+// to a plain object by copying all own enumerable string keys.
+//
+//   Bug input:  [ Array { name: 'Breakfast', nettRate: 3 }, ... ]
+//   Fixed:      [ { name: 'Breakfast', nettRate: 3 }, ... ]
+function sanitizeJsonbArray(value: any[] | null | undefined): any[] | null {
+  if (!value || !Array.isArray(value)) return value ?? null;
+
+  const result = value
+    .map(item => {
+      if (item === null || item === undefined) return null;
+
+      // Already a plain object — pass through unchanged
+      if (!Array.isArray(item) && typeof item === 'object') return item;
+
+      // Array instance with named string properties (the bug case)
+      if (Array.isArray(item)) {
+        const keys = Object.keys(item); // string keys only, NOT numeric indices
+        if (keys.length === 0) return null; // truly empty array artefact — drop
+        const obj: Record<string, any> = {};
+        for (const k of keys) obj[k] = (item as any)[k];
+        return obj;
+      }
+
+      return null;
+    })
+    .filter(Boolean);
+
+  return result.length ? result : null;
+}
+
+// JSONB column names that need sanitizing before every save
+const JSONB_FIELDS = [
+  'roomTypeRates',
+  'mealExtraServices',
+  'childPricing',
+  'marketPricing',
+  'rateSeasons',
+  'cancellationPolicy',
+  'inclusionTags',
+  'additionalProducts',
+] as const;
+
+function sanitizeVendorPayload<T extends Partial<CreateVendorDto>>(dto: T): T {
+  const out = { ...dto };
+  for (const field of JSONB_FIELDS) {
+    if (field in out) {
+      (out as any)[field] = sanitizeJsonbArray((out as any)[field]);
+    }
+  }
+  return out;
+}
 
 // ── Normalize JSONB sub-arrays to always use camelCase keys ──────────────────
 // PostgreSQL stores JSONB exactly as inserted; if the frontend sent camelCase
@@ -107,13 +179,15 @@ export class VendorService {
     return normalizeVendor(vendor);
   }
 
-  // Also expose hotel vendors specifically for Hotel Inventory page
+  // Expose hotel vendors for the Hotel Inventory page.
+  // Uses ILIKE '%Hotel / Lodge%' so it matches both the plain name
+  // ("Hotel / Lodge") and the emoji-prefixed seeded name ("🏨 Hotel / Lodge").
   async listHotels(): Promise<Vendor[]> {
     const qb = this.vendorRepo
       .createQueryBuilder('v')
       .leftJoinAndSelect('v.category', 'cat')
       .where('v.deleted_at IS NULL')
-      .andWhere('cat.name = :name', { name: 'Hotel / Lodge' })
+      .andWhere('cat.name ILIKE :name', { name: '%Hotel / Lodge%' })
       .andWhere('v.status = :status', { status: 'active' })
       .orderBy('v.name', 'ASC');
     return (await qb.getMany()).map(normalizeVendor);
@@ -122,19 +196,27 @@ export class VendorService {
   async create(dto: CreateVendorDto): Promise<Vendor> {
     const category = await this.categoryRepo.findOne({ where: { id: dto.categoryId } });
     if (!category) throw new NotFoundException('Category not found');
+
+    // Sanitize JSONB fields — fixes Array-with-named-props serialization bug
+    const clean = sanitizeVendorPayload(dto);
+
     const code = await this.generateCode(category.name);
     const vendor = this.vendorRepo.create({
-      ...dto,
+      ...clean,
       code,
-      status: (dto.status ?? 'pending') as VendorStatus,
-      tier:   (dto.tier   ?? 'Primary') as VendorTier,
+      status: (clean.status ?? 'pending') as VendorStatus,
+      tier:   (clean.tier   ?? 'Primary') as VendorTier,
     });
     return normalizeVendor(await this.vendorRepo.save(vendor));
   }
 
   async update(id: string, dto: UpdateVendorDto): Promise<Vendor> {
     const vendor = await this.findOne(id);
-    Object.assign(vendor, dto);
+
+    // Sanitize JSONB fields — fixes Array-with-named-props serialization bug
+    const clean = sanitizeVendorPayload(dto);
+
+    Object.assign(vendor, clean);
     return normalizeVendor(await this.vendorRepo.save(vendor));
   }
 
@@ -144,16 +226,21 @@ export class VendorService {
   }
 
   private async generateCode(categoryName: string): Promise<string> {
-    const prefix = CATEGORY_PREFIXES[categoryName] ?? 'MSC';
+    // Strip leading emoji before looking up the prefix key so that
+    // "🏨 Hotel / Lodge" and "Hotel / Lodge" both resolve to 'HTL'.
+    const stripped = strippedCategoryName(categoryName);
+    const prefix   = CATEGORY_PREFIXES[stripped] ?? 'MSC';
+
     const count = await this.vendorRepo
       .createQueryBuilder('v')
       .leftJoin('v.category', 'cat')
-      .where('cat.name = :name', { name: categoryName })
+      .where('cat.name ILIKE :name', { name: `%${stripped}%` })
       .withDeleted()
       .getCount();
-    const seq = String(count + 1).padStart(3, '0');
+
+    const seq       = String(count + 1).padStart(3, '0');
     const candidate = `${prefix}-${seq}`;
-    const exists = await this.vendorRepo.findOne({ where: { code: candidate }, withDeleted: true });
+    const exists    = await this.vendorRepo.findOne({ where: { code: candidate }, withDeleted: true });
     if (exists) return `${prefix}-${String(count + 2).padStart(3, '0')}`;
     return candidate;
   }

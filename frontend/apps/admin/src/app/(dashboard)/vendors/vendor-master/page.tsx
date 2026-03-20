@@ -9,6 +9,20 @@ import { vendorApi, fetchVendorCategories, partnerGroupApi } from '@/lib/api/ven
 import type { Vendor, VendorCategory, CategoryStat } from '../../../types/vendor';
 import { AddVendorDialog, PartnerGroupsModal } from '@/components/AddVendorDailog';
 
+// ── Partner group shape (matches backend entity) ──────────────────────────────
+interface PartnerGroup {
+  id:             string;
+  categoryId:     string;
+  name:           string;
+  color:          string | null;
+  description:    string | null;
+  baseCommPct:    number;
+  payTermsDays:   number;
+  creditLimitNpr: number;
+  code:           string | null;
+  sortOrder:      number;
+}
+
 const CAT_META: Record<string, { emoji: string; bg: string }> = {
   'Hotel / Lodge':   { emoji: '🏨', bg: 'bg-sky-50' },
   'Transport':       { emoji: '🚐', bg: 'bg-emerald-50' },
@@ -18,8 +32,14 @@ const CAT_META: Record<string, { emoji: string; bg: string }> = {
   'Activity':        { emoji: '🎯', bg: 'bg-rose-50' },
   'Miscellaneous':   { emoji: '📦', bg: 'bg-stone-100' },
 };
+
+// Strip leading emoji from seeded names e.g. "🏨 Hotel / Lodge" → "Hotel / Lodge"
+function stripEmoji(name: string): string {
+  return name.replace(/^\p{Emoji_Presentation}\s*/u, '').trim();
+}
+
 const metaFor = (name: string) =>
-  CAT_META[name] ?? { emoji: '🏢', bg: 'bg-stone-100' };
+  CAT_META[stripEmoji(name)] ?? { emoji: '🏢', bg: 'bg-stone-100' };
 
 function TierBadge({ tier }: { tier: string }) {
   const s: Record<string, string> = {
@@ -86,7 +106,7 @@ function StatCard({ category, count, onClick }: { category: VendorCategory; coun
     <button onClick={onClick} className={cn('rounded-xl p-5 flex flex-col items-center gap-2 transition-all hover:shadow-md hover:scale-[1.02] active:scale-100', meta.bg)}>
       <span className="text-3xl select-none">{meta.emoji}</span>
       <span className="text-4xl font-bold text-stone-800 leading-none tabular-nums">{count}</span>
-      <span className="text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">{category.name}</span>
+      <span className="text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">{stripEmoji(category.name)}</span>
     </button>
   );
 }
@@ -103,6 +123,21 @@ function InfoRow({ label, value, valueClass }: { label: string; value: React.Rea
 
 function VendorDetail({ vendor }: { vendor: Vendor }) {
   const [activeTab, setActiveTab] = useState<'overview'|'rates'|'documents'|'products'>('overview');
+
+  // ── Fetch partner group to get baseCommPct for the Commission stat ─────────
+  const [partnerGroup, setPartnerGroup] = useState<PartnerGroup | null>(null);
+
+  useEffect(() => {
+    setPartnerGroup(null);
+    if (!vendor.partnerGroupId) return;
+
+    partnerGroupApi.listByCat(vendor.categoryId)
+      .then((groups: PartnerGroup[]) => {
+        setPartnerGroup(groups.find(g => g.id === vendor.partnerGroupId) ?? null);
+      })
+      .catch(() => setPartnerGroup(null));
+  }, [vendor.id, vendor.partnerGroupId, vendor.categoryId]);
+
   const meta = metaFor(vendor.category.name);
 
   // Contract expiry calculation
@@ -169,7 +204,7 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                 </span>
               )}
               <span className="flex items-center gap-1 text-xs text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
-                🏢 {vendor.category.name}
+                🏢 {stripEmoji(vendor.category.name)}
               </span>
               <span className={cn(
                 'flex items-center gap-1 text-xs px-2 py-0.5 rounded font-semibold',
@@ -194,12 +229,13 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
         {/* ── Stats bar ─────────────────────────────────────────────────────── */}
         <div className="grid grid-cols-6 gap-0 mt-4 border border-stone-200 rounded-xl overflow-hidden bg-stone-50">
           {[
-            { icon: BarChart3,  label: 'YTD BOOKINGS',   value: '—',                          sub: '' },
-            { icon: DollarSign, label: 'YTD SPEND',      value: '—',                          sub: '' },
-            { icon: Tag,        label: 'COMMISSION',     value: '—',                          sub: '' },
-            { icon: Clock,      label: 'PAY TERMS',      value: vendor.paymentTerms ?? '—',   sub: '' },
-            { icon: CreditCard, label: 'CURRENCY',       value: vendor.currency,              sub: '' },
-            { icon: FileText,   label: 'DOCS UPLOADED',  value: `${docsUploaded}/5`,          sub: '' },
+            { icon: BarChart3,  label: 'YTD BOOKINGS',  value: '—' },
+            { icon: DollarSign, label: 'YTD SPEND',     value: '—' },
+            // Commission comes from partnerGroup.baseCommPct; falls back to '—'
+            { icon: Tag,        label: 'COMMISSION',    value: partnerGroup != null ? `${partnerGroup.baseCommPct}%` : '—' },
+            { icon: Clock,      label: 'PAY TERMS',     value: vendor.paymentTerms ?? '—' },
+            { icon: CreditCard, label: 'CURRENCY',      value: vendor.currency },
+            { icon: FileText,   label: 'DOCS UPLOADED', value: `${docsUploaded}/5` },
           ].map(({ icon: Icon, label, value }, i, arr) => (
             <div key={label} className={cn('flex flex-col items-center justify-center py-3 px-2 text-center', i < arr.length - 1 && 'border-r border-stone-200')}>
               <Icon className="w-4 h-4 text-stone-400 mb-1" />
@@ -241,7 +277,7 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                 </div>
                 <InfoRow label="Legal Entity"    value={vendor.name} />
                 <InfoRow label="Vendor Code"     value={<span className="font-mono">{vendor.code}</span>} />
-                <InfoRow label="Category"        value={vendor.category.name} />
+                <InfoRow label="Category"        value={stripEmoji(vendor.category.name)} />
                 <InfoRow label="Region"          value={vendor.city ? `${vendor.city}` : '—'} />
                 <InfoRow label="Address"         value={vendor.address ?? '—'} />
                 <InfoRow label="Star Rating"     value={
@@ -249,7 +285,18 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                     ? <span>{'★'.repeat(vendor.starRating)}<span className="text-stone-200">{'★'.repeat(5 - vendor.starRating)}</span> ({vendor.starRating}-star)</span>
                     : '—'
                 } />
-                <InfoRow label="Partner Group"   value={vendor.partnerGroupName ?? '—'} />
+                <InfoRow label="Partner Group" value={
+                  vendor.partnerGroupName
+                    ? <span className="flex items-center justify-end gap-1.5">
+                        <span>{vendor.partnerGroupName}</span>
+                        {partnerGroup?.baseCommPct != null && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-violet-100 text-violet-700 rounded-full">
+                            {partnerGroup.baseCommPct}% comm.
+                          </span>
+                        )}
+                      </span>
+                    : '—'
+                } />
                 <InfoRow label="Primary / Secondary" value={
                   <span className={cn('font-semibold', vendor.tier === 'Primary' ? 'text-blue-600' : 'text-amber-600')}>
                     🛡️ {vendor.tier}
@@ -291,6 +338,16 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                     : <span className="flex items-center gap-1 text-red-500 font-semibold"><span>✕</span> No</span>
                 } />
                 <InfoRow label="Currency"        value={vendor.currency} />
+                {/* Commission + pay terms from partner group if available */}
+                {partnerGroup && (
+                  <>
+                    <InfoRow label="Commission"   value={`${partnerGroup.baseCommPct}%`} />
+                    <InfoRow label="Group Pay Terms" value={`Net ${partnerGroup.payTermsDays} days`} />
+                    {partnerGroup.creditLimitNpr > 0 && (
+                      <InfoRow label="Credit Limit" value={`NPR ${partnerGroup.creditLimitNpr.toLocaleString()}`} />
+                    )}
+                  </>
+                )}
               </div>
 
               {/* Contract Terms */}
@@ -626,7 +683,7 @@ export default function VendorsPage() {
 
   const chips = useMemo(() => [
     { id: null, label: 'All', count: vendors.length, emoji: null },
-    ...categories.map(cat => ({ id: cat.id, label: cat.name, count: countMap.get(cat.id) ?? 0, emoji: metaFor(cat.name).emoji })),
+    ...categories.map(cat => ({ id: cat.id, label: stripEmoji(cat.name), count: countMap.get(cat.id) ?? 0, emoji: metaFor(cat.name).emoji })),
   ], [vendors.length, categories, countMap]);
 
   const filtered = useMemo(() => vendors.filter(v => {
@@ -664,7 +721,7 @@ export default function VendorsPage() {
 
   return (
     <div className="flex h-screen bg-stone-100">
-      {/* ── Left pane (toolbar lives here so it only spans sidebar width) ── */}
+      {/* ── Left pane ── */}
       <div className="w-[360px] shrink-0 flex flex-col border-r border-stone-200 bg-white">
         {/* ── Toolbar ── */}
         {bulkMode && checkedIds.size > 0 ? (
@@ -690,55 +747,55 @@ export default function VendorsPage() {
             </Button>
           </div>
         )}
-          <div className="px-3 pt-3 pb-2 border-b border-stone-100">
-            <div className="relative">
-              <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-400" />
-              <Input className="pl-8 h-8 text-sm bg-stone-50 border-stone-200" placeholder="Search by name, code or city…"
-                value={search} onChange={e => setSearch(e.target.value)} />
-            </div>
+        <div className="px-3 pt-3 pb-2 border-b border-stone-100">
+          <div className="relative">
+            <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-400" />
+            <Input className="pl-8 h-8 text-sm bg-stone-50 border-stone-200" placeholder="Search by name, code or city…"
+              value={search} onChange={e => setSearch(e.target.value)} />
           </div>
+        </div>
 
-          <div className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-stone-100">
-            {chips.map(chip => {
-              const active = chip.id === activeCategoryId;
-              return (
-                <button key={chip.id ?? '__all__'}
-                  onClick={() => { setActiveCategoryId(chip.id); setSelectedVendor(null); }}
-                  className={cn('flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-full border transition-colors',
-                    active ? 'bg-stone-900 text-white border-stone-900' : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50')}>
-                  {chip.emoji && <span className="text-xs">{chip.emoji}</span>}
-                  {chip.label} {chip.count}
-                </button>
-              );
-            })}
+        <div className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-stone-100">
+          {chips.map(chip => {
+            const active = chip.id === activeCategoryId;
+            return (
+              <button key={chip.id ?? '__all__'}
+                onClick={() => { setActiveCategoryId(chip.id); setSelectedVendor(null); }}
+                className={cn('flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-full border transition-colors',
+                  active ? 'bg-stone-900 text-white border-stone-900' : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50')}>
+                {chip.emoji && <span className="text-xs">{chip.emoji}</span>}
+                {chip.label} {chip.count}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Select all row (bulk mode) */}
+        {bulkMode && filtered.length > 0 && (
+          <div className="flex items-center gap-3 px-3 py-2 bg-stone-50 border-b border-stone-100">
+            <input type="checkbox" checked={allChecked} onChange={toggleAll}
+              className="w-4 h-4 accent-stone-900 cursor-pointer rounded" />
+            <span className="text-xs text-stone-500">Select all ({filtered.length})</span>
           </div>
+        )}
 
-          {/* Select all row (bulk mode) */}
-          {bulkMode && filtered.length > 0 && (
-            <div className="flex items-center gap-3 px-3 py-2 bg-stone-50 border-b border-stone-100">
-              <input type="checkbox" checked={allChecked} onChange={toggleAll}
-                className="w-4 h-4 accent-stone-900 cursor-pointer rounded" />
-              <span className="text-xs text-stone-500">Select all ({filtered.length})</span>
-            </div>
-          )}
-
-          <div className="flex-1 overflow-y-auto">
-            {loading ? (
-              <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
-            ) : filtered.length === 0 ? (
-              <div className="flex items-center justify-center h-24 text-stone-400 text-sm">No vendors found</div>
-            ) : filtered.map(v => (
-              <VendorRow
-                key={v.id}
-                vendor={v}
-                selected={selectedVendor?.id === v.id}
-                checked={checkedIds.has(v.id)}
-                bulkMode={bulkMode}
-                onSelect={() => setSelectedVendor(v)}
-                onCheck={(val) => toggleOne(v.id, val)}
-              />
-            ))}
-          </div>
+        <div className="flex-1 overflow-y-auto">
+          {loading ? (
+            <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
+          ) : filtered.length === 0 ? (
+            <div className="flex items-center justify-center h-24 text-stone-400 text-sm">No vendors found</div>
+          ) : filtered.map(v => (
+            <VendorRow
+              key={v.id}
+              vendor={v}
+              selected={selectedVendor?.id === v.id}
+              checked={checkedIds.has(v.id)}
+              bulkMode={bulkMode}
+              onSelect={() => setSelectedVendor(v)}
+              onCheck={(val) => toggleOne(v.id, val)}
+            />
+          ))}
+        </div>
       </div>
 
       {/* ── Right pane ── */}
