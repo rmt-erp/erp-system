@@ -25,8 +25,8 @@ import { RolePermission } from './entities/role-permission.entity';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
-import { MealPlanCode, PermitType, RoomType, VehicleType, VendorCategory } from 'apps/api-gateway/src/modules/inventory/entities/inventory.entity';
-
+import { VendorCategory, RoomType, VehicleType, MealPlanCode, PermitType }
+  from '@app/inventory/entities/inventory.entity';
 // ✅ No longer imports AuditLogModule — RequestContextService is now in CommonModule (@Global)
 // This breaks the auth ↔ settings circular dependency
 

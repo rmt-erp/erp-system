@@ -24,7 +24,15 @@
             "@app/auth": ["libs/auth/src"],
             "@app/auth/*": ["libs/auth/src/*"],
             "@app/settings": ["libs/settings/src"],
-            "@app/settings/*": ["libs/settings/src/*"]
+            "@app/settings/*": ["libs/settings/src/*"],
+            "@app/inventory": ["apps/api-gateway/src/modules/inventory"],
+            "@app/inventory/*": ["apps/api-gateway/src/modules/inventory/*"]
         }
-    }
+    },
+    "include": [
+        "apps/**/*",
+        "libs/**/*",
+        "scripts/**/*"
+    ],
+    "exclude": ["node_modules", "dist", "**/*.spec.ts"]
 }
