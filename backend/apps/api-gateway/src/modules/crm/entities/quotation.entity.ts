@@ -111,6 +111,6 @@ export class Quotation {
     updatedAt: Date;
 
     // Relations
-    @OneToMany(() => QuotationItem, (item) => item.quotation)
+    @OneToMany(() => QuotationItem,(item: any) => item.quotation)
     items: QuotationItem[];
 }

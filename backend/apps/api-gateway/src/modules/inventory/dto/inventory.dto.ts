@@ -89,12 +89,12 @@ export class UpsertPassengerThresholdDto {
     @ApiProperty({ example: 1 }) @Transform(toNum) @IsInt() @Min(1) minPax: number;
     // null sent from frontend must become undefined so @IsOptional skips @IsInt
     @ApiPropertyOptional({ example: 5 })
-    @Transform(({ value }) => (value === null || value === '' ? undefined : Number(value)))
+    @Transform(({ value }: { value: any }) => (value === null || value === '' ? undefined : Number(value)))
     @IsOptional() @IsInt() @Min(1)
     maxPax?: number;
     // allow empty string
     @ApiPropertyOptional()
-    @Transform(({ value }) => (value === null ? undefined : value))
+    @Transform(({ value }: { value: any }) => (value === null ? undefined : value))
     @IsOptional() @IsString() @Length(0, 255)
     description?: string;
 }

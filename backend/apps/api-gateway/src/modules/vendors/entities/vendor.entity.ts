@@ -4,7 +4,7 @@ import {
   CreateDateColumn, UpdateDateColumn, DeleteDateColumn,
 } from 'typeorm';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
-import { FinancialPolicy } from '../../../../../../libs/settings/src/financial-policy/entities/financial-policy.entity';
+import { FinancialPolicy } from '@app/settings';
 
 export type VendorStatus = 'active' | 'inactive' | 'pending';
 export type VendorTier   = 'Primary' | 'Secondary' | 'Tertiary';

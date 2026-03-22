@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { VendorCategory } from '../inventory/entities/inventory.entity';
-import { FinancialPolicy } from '../../../../../libs/settings/src/financial-policy/entities/financial-policy.entity';
+import { FinancialPolicy } from '@app/settings';
 
 // Controllers
 import { VendorController } from './controllers/vendors.controller';

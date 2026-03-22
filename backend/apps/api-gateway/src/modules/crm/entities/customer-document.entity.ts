@@ -40,7 +40,7 @@ export class CustomerDocument {
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
     createdAt: Date;
 
-    @ManyToOne(() => Customer, (customer) => customer.documents)
+    @ManyToOne(() => Customer,(customer: any) => customer.documents)
     @JoinColumn({ name: 'customer_id' })
     customer: Customer;
 }

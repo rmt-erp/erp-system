@@ -10,12 +10,12 @@ export class SetCurrencyRateDto {
   @IsOptional()
   fiscalYearId?: string;
 
-  @Transform(({ value }) => Number(value))
+  @Transform(({ value }: { value: any }) => Number(value))
   @IsNumber({ maxDecimalPlaces: 4 })
   @Min(0.0001)
   rateToNpr: number;
 
-  @Transform(({ value }) => value?.trim())
+  @Transform(({ value }: { value: any }) => value?.trim())
   @IsOptional()
   @IsString()
   @MaxLength(500)

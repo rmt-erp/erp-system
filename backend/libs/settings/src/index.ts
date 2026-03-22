@@ -54,7 +54,6 @@ export * from "./currency/services/exchange-rate-change-log.service";
 export * from "./expense-heads/expense-heads.service";
 export * from "./financial-policy/services/financial-policy.service";
 export * from "./audit-log/audit-log.service";
-export * from "./audit-log/request-context.service";
 
 // DTOs
 export * from "./company/dto/company.dto";

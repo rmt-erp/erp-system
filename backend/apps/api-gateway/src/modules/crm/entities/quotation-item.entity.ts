@@ -37,7 +37,7 @@ export class QuotationItem {
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
     createdAt: Date;
 
-    @ManyToOne(() => Quotation, (quotation) => quotation.items)
+    @ManyToOne(() => Quotation,(quotation: any) => quotation.items)
     @JoinColumn({ name: 'quotation_id' })
     quotation: Quotation;
 }

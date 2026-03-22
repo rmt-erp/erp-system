@@ -36,7 +36,8 @@ export function LoginForm() {
     setError(null);
     try {
       const response = await login({ email, password });
-      setAuthCookies(response);
+      // ✅ MUST await — sets auth-store cookie that middleware reads
+      await setAuthCookies(response);
       router.push(callbackUrl);
       router.refresh();
     } catch (err) {

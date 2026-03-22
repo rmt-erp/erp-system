@@ -12,7 +12,7 @@ import { FiscalYearService } from "../services/fiscal-year.service";
 import { CreateFiscalYearDto } from "../dto/fiscal-year.dto";
 import { PlanFiscalYearDto } from "../dto/plan-fiscal-year.dto";
 import { RequirePermission, CurrentUser } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

@@ -1,6 +1,6 @@
 // auth/decorators/permissions.decorator.ts
 import { SetMetadata } from '@nestjs/common';
-import { PermissionKey } from 'libs/shared/permissions';
+import { PermissionKey } from '@app/common';
 
 export const PERMISSIONS_KEY = 'permissions';
 export const OWNER_CHECK_KEY = 'ownerCheck';

@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { ExchangeRateChangeLogResponseDto } from "../dto/exchange-rate-change-log.dto";
 import { ExchangeRateChangeLogService } from "../services/exchange-rate-change-log.service";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

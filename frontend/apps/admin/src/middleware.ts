@@ -41,6 +41,7 @@ export function middleware(request: NextRequest) {
   }
 
   // ── Permission check for protected modules ─────────────────────
+  // ── Permission check for protected modules ─────────────────────
   if (token) {
     const matched = Object.entries(ROUTE_PERMISSIONS).find(([route]) =>
       pathname.startsWith(route),
@@ -52,23 +53,20 @@ export function middleware(request: NextRequest) {
       try {
         const authCookie = request.cookies.get("auth-store")?.value;
 
-        // No auth-store cookie means store was never hydrated → re-login
-        if (!authCookie) {
-          return NextResponse.redirect(new URL("/login", request.url));
-        }
+        // No auth-store yet (still hydrating) → allow through, let client handle it
+        if (!authCookie) return NextResponse.next(); // ← was redirecting to /login
 
         const { state } = JSON.parse(decodeURIComponent(authCookie));
         const roles: string[] = state?.user?.roles ?? [];
         const permissions: string[] = state?.user?.permissions ?? [];
 
-        // super_admin bypasses all permission checks
         if (roles.includes("super_admin")) return NextResponse.next();
 
         if (!permissions.includes(requiredPermission)) {
           return NextResponse.redirect(new URL("/403", request.url));
         }
       } catch {
-        return NextResponse.redirect(new URL("/login", request.url));
+        return NextResponse.next(); // ← was redirecting to /login
       }
     }
   }

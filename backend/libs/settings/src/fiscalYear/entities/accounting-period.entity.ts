@@ -22,7 +22,7 @@ export class AccountingPeriod {
   @Column({ name: "fiscal_year_id", type: "uuid" })
   fiscalYearId: string;
 
-  @ManyToOne(() => FiscalYear, (fy) => fy.accountingPeriods, {
+  @ManyToOne(() => FiscalYear,(fy: any) => fy.accountingPeriods, {
     onDelete: "CASCADE",
   })
   @JoinColumn({ name: "fiscal_year_id" })

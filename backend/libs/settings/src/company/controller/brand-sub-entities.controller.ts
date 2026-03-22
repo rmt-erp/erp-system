@@ -21,7 +21,7 @@ import {
   UpsertBrandVoucherSettingDto,
 } from "../dto/brand-sub-entities.dto";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 
 // ============================================================================

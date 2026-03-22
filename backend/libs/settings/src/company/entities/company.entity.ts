@@ -39,7 +39,7 @@ export class Company {
   @Column({ type: "varchar", length: 255, nullable: true })
   website: string;
 
-  @OneToMany(() => Brand, (brand) => brand.company)
+  @OneToMany(() => Brand,(brand: any) => brand.company)
   brands: Brand[];
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })

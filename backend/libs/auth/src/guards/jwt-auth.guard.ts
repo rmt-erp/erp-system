@@ -1,11 +1,15 @@
-import { Injectable, ExecutionContext } from "@nestjs/common";
-import { AuthGuard } from "@nestjs/passport";
-import { Reflector } from "@nestjs/core";
-import { RequestContextService } from "@app/settings/audit-log/request-context.service";
-import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
+import {
+  Injectable,
+  ExecutionContext,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
+import { Reflector } from '@nestjs/core';
+import { RequestContextService } from '@app/common';
+import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 @Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {
+export class JwtAuthGuard extends AuthGuard('jwt') {
   constructor(
     private reflector: Reflector,
     private readonly contextService: RequestContextService,
@@ -24,25 +28,29 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
     return super.canActivate(context);
   }
 
-  // ✅ THIS IS THE FIX
-  handleRequest(err: any, user: any, info: any, context: ExecutionContext) {
+  handleRequest<TUser = any>(
+    err: any,
+    user: TUser,
+    _info: any,
+    context: ExecutionContext,
+  ): TUser {
+    // ✅ Throw UnauthorizedException (401) — not bare Error (500)
     if (err || !user) {
-      throw err || new Error("Unauthorized");
+      throw err || new UnauthorizedException('Invalid or missing access token');
     }
 
     const request = context.switchToHttp().getRequest();
+    const typedUser = user as any;
 
-    // ✅ NOW user is GUARANTEED
-    this.contextService.set("userId", user.id || user.sub);
+    // Populate request context for audit logging
+    this.contextService.set('userId', typedUser.id ?? typedUser.sub);
     this.contextService.set(
-      "userName",
-      `${user.firstName ?? ""} ${user.lastName ?? ""}`,
+      'userName',
+      `${typedUser.firstName ?? ''} ${typedUser.lastName ?? ''}`.trim(),
     );
-
-    this.contextService.set("role", user.roles[0]);
-
-    this.contextService.set("ip", request.ip);
-    this.contextService.set("userAgent", request.headers["user-agent"]);
+    this.contextService.set('role', typedUser.roles?.[0] ?? '');
+    this.contextService.set('ip', request.ip);
+    this.contextService.set('userAgent', request.headers['user-agent'] ?? '');
 
     return user;
   }

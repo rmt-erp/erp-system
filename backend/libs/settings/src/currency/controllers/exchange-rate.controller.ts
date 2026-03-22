@@ -19,7 +19,7 @@ import {
 } from "../dto/exchange-rate.dto";
 import { ExchangeRateChangeLogService } from "../services/exchange-rate-change-log.service";
 import { ExchangeRateService } from "../services/exchange-rate.service";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

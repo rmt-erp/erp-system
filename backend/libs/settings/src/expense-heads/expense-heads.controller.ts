@@ -14,7 +14,7 @@ import { ExpenseHeadService } from './expense-heads.service';
 import { CreateExpenseHeadDto, UpdateExpenseHeadDto } from './dto/expense-heads.dto';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequirePermission } from '@app/auth';
-import { PERMISSIONS } from 'libs/shared/permissions';
+import { PERMISSIONS } from '@app/common';
 
 @ApiTags('Settings')
 @ApiBearerAuth()

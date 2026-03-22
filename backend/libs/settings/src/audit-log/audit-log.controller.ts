@@ -15,8 +15,8 @@ import {
 } from "@nestjs/swagger";
 import { AuditLogService } from "./audit-log.service";
 import { CreateAuditLogDto, GetAuditLogsDto } from "./audit-log.dto";
-import { RequirePermission } from "libs/auth/src/decorators/permissions.decorator";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { RequirePermission } from "@app/auth";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Audit Logs")
 @ApiBearerAuth()

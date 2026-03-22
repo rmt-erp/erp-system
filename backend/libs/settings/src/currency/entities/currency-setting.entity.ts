@@ -34,7 +34,7 @@ export class CurrencySetting {
     @Column({ name: "base_currency_id", type: "uuid", nullable: true })
     baseCurrencyId: string | null;
 
-    @ManyToOne(() => Currency, (currency) => currency.baseCurrencySettings, {
+    @ManyToOne(() => Currency,(currency: any) => currency.baseCurrencySettings, {
         nullable: true,
         onDelete: "SET NULL",
     })

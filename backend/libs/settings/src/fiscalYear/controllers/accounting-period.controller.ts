@@ -2,7 +2,7 @@ import { Controller, Get, Post, Body, Param, Patch } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { AccountingPeriodService } from "../services/accounting-period.service";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

@@ -1,5 +1,4 @@
 import { Module, Global } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -26,57 +25,64 @@ import { RolePermission } from './entities/role-permission.entity';
 
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
-import { AuditLogModule } from '@app/settings/audit-log/audit-log.module';
+import { MealPlanCode, PermitType, RoomType, VehicleType, VendorCategory } from 'apps/api-gateway/src/modules/inventory/entities/inventory.entity';
+
+// ✅ No longer imports AuditLogModule — RequestContextService is now in CommonModule (@Global)
+// This breaks the auth ↔ settings circular dependency
 
 @Global()
 @Module({
-    imports: [
-        PassportModule.register({ defaultStrategy: 'jwt' }),
-        JwtModule.registerAsync({
-            imports: [ConfigModule],
-            useFactory: (configService: ConfigService) => ({
-                secret: configService.get('JWT_SECRET', 'super-secret-key'),
-                signOptions: {
-                    expiresIn: configService.get('JWT_EXPIRES_IN', '1d'),
-                },
-            }),
-            inject: [ConfigService],
-        }),
-        TypeOrmModule.forFeature([
-            User,
-            Role,
-            UserRole,
-            UserSession,
-            Permission,
-            RolePermission,
-        ]),
-        AuditLogModule,
-    ],
-    controllers: [AuthController, UsersController, RolesController],
-    providers: [
-        {
-            provide: APP_GUARD,
-            useClass: JwtAuthGuard,
+  imports: [
+    PassportModule.register({ defaultStrategy: 'jwt' }),
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.getOrThrow<string>('JWT_SECRET'),
+        signOptions: {
+          expiresIn: configService.get<string>('JWT_EXPIRES_IN', '1d'),
         },
-        {
-            provide: APP_GUARD,
-            useClass: PermissionsGuard,
-        },
-        AuthService,
-        UsersService,
-        RolesService,
-        PermissionSeederService,
-        JwtStrategy,
-        LocalStrategy,
-    ],
-    exports: [
-        AuthService,
-        UsersService,
-        RolesService,
-        PermissionSeederService,
-        JwtModule,
-        PassportModule,
-        TypeOrmModule
-    ],
+      }),
+      inject: [ConfigService],
+    }),
+    TypeOrmModule.forFeature([
+      User,
+      Role,
+      UserRole,
+      UserSession,
+      Permission,
+      RolePermission,
+      // ✅ Add these to satisfy PermissionSeederService dependencies
+      RoomType,
+      VehicleType,
+      MealPlanCode,
+      PermitType,
+      VendorCategory,
+    ]),
+
+
+    // ✅ AuditLogModule removed — RequestContextService comes from CommonModule (global)
+  ],
+  controllers: [AuthController, UsersController, RolesController],
+  providers: [
+    JwtAuthGuard,
+    PermissionsGuard,
+    AuthService,
+    UsersService,
+    RolesService,
+    PermissionSeederService,
+    JwtStrategy,
+    LocalStrategy,
+  ],
+  exports: [
+    JwtAuthGuard,
+    PermissionsGuard,
+    AuthService,
+    UsersService,
+    RolesService,
+    PermissionSeederService,
+    JwtModule,
+    PassportModule,
+    TypeOrmModule,
+  ],
 })
-export class AuthModule { }
+export class AuthModule {}

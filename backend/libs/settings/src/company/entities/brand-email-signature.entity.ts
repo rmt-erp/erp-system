@@ -14,7 +14,7 @@ export class BrandEmailSignature{
     htmlSignature:string;
 
 
-    @OneToOne(() => Brand, (brand) => brand.emailSignature)
+    @OneToOne(() => Brand,(brand: any) => brand.emailSignature)
     @JoinColumn({ name: "brand_id" })
     brand: Brand;
 

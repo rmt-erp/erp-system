@@ -20,7 +20,7 @@ export class BrandTerms {
   @Column({ name: "terms_text", type: "text" })
   termText: string;
 
-  @OneToOne(() => Brand, (brand) => brand.brandTerms)
+  @OneToOne(() => Brand,(brand: any) => brand.brandTerms)
   @JoinColumn({ name: "brand_id" })
   brand: Brand;
 

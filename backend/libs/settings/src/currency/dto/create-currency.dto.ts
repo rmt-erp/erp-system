@@ -12,13 +12,13 @@ import {
 } from "class-validator";
 
 export class CreateCurrencyDto {
-    @Transform(({ value }) => value?.trim())
+    @Transform(({ value }: { value: any }) => value?.trim())
     @IsString()
     @IsNotEmpty()
     @MaxLength(100)
     name!: string;
 
-    @Transform(({ value }) => value?.trim()?.toUpperCase())
+    @Transform(({ value }: { value: any }) => value?.trim()?.toUpperCase())
     @IsString()
     @IsNotEmpty()
     @MaxLength(5)
@@ -37,7 +37,7 @@ export class CreateCurrencyDto {
     @IsOptional()
     fiscalYearId?: string;
 
-    @Transform(({ value }) => (typeof value === "undefined" ? value : Number(value)))
+    @Transform(({ value }: { value: any }) => (typeof value === "undefined" ? value : Number(value)))
     @IsNumber({ maxDecimalPlaces: 4 })
     @Min(0.0001)
     @IsOptional()

@@ -1,0 +1,1 @@
+{"version":3,"file":"permissions.decorator.d.ts","sourceRoot":"","sources":["permissions.decorator.ts"],"names":[],"mappings":"AAEA,OAAO,EAAE,aAAa,EAAE,MAAM,aAAa,CAAC;AAE5C,eAAO,MAAM,eAAe,gBAAgB,CAAC;AAC7C,eAAO,MAAM,eAAe,eAAe,CAAC;AAS5C,eAAO,MAAM,iBAAiB,GAAI,GAAG,aAAa,aAAa,EAAE,qDACtB,CAAC;AAU5C,eAAO,MAAM,SAAS,GAAI,mBAAmB,CAAC,GAAG,EAAE,GAAG,KAAK,MAAM,qDAChB,CAAC"}

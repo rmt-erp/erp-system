@@ -271,8 +271,8 @@ export class FiscalYearService {
 
       const baseCurrencyIds = new Set(
         currencyRows
-          .filter((currency) => currency.isBase)
-          .map((currency) => currency.id),
+          .filter((currency: any) => currency.isBase)
+          .map((currency: any) => currency.id),
       );
 
       const nonBaseCurrencies = currencies.filter(

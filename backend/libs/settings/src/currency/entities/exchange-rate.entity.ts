@@ -30,14 +30,14 @@ export class CurrencyExchangeRate {
   @Column({ name: "currency_id", type: "uuid", nullable: false })
   currencyId!: string;
 
-  @ManyToOne(() => Currency, (currency) => currency.exchangeRates, {
+  @ManyToOne(() => Currency,(currency: any) => currency.exchangeRates, {
     nullable: false,
     onDelete: "CASCADE",
   })
   @JoinColumn({ name: "currency_id", referencedColumnName: "id" })
   currency!: Currency;
 
-  @ManyToOne(() => FiscalYear, (fiscalYear) => fiscalYear.exchangeRates, {
+  @ManyToOne(() => FiscalYear,(fiscalYear: any) => fiscalYear.exchangeRates, {
     nullable: false,
     onDelete: "CASCADE",
   })
@@ -46,7 +46,7 @@ export class CurrencyExchangeRate {
 
   @ManyToOne(
     () => CurrencyFiscalYear,
-    (currencyFiscalYear) => currencyFiscalYear.exchangeRates,
+    (currencyFiscalYear: any) => currencyFiscalYear.exchangeRates,
     {
       nullable: false,
       onDelete: "CASCADE",
@@ -58,7 +58,7 @@ export class CurrencyExchangeRate {
   ])
   currencyFiscalYear!: CurrencyFiscalYear;
 
-  @OneToMany(() => CurrencyExchangeRateChangeLog, (changeLog) => changeLog.exchangeRate)
+  @OneToMany(() => CurrencyExchangeRateChangeLog,(changeLog: any) => changeLog.exchangeRate)
   changeLogs!: CurrencyExchangeRateChangeLog[];
 
   @Column({ name: "rate_to_npr", type: "decimal", precision: 10, scale: 4, nullable: false })

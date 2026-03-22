@@ -29,21 +29,21 @@ export class CurrencyFiscalYear {
   @Column({ name: "currency_id", type: "uuid" })
   currencyId!: string;
 
-  @ManyToOne(() => Currency, (currency) => currency.fiscalYearConfigs, {
+  @ManyToOne(() => Currency,(currency: any) => currency.fiscalYearConfigs, {
     nullable: false,
     onDelete: "CASCADE",
   })
   @JoinColumn({ name: "currency_id", referencedColumnName: "id" })
   currency!: Currency;
 
-  @ManyToOne(() => FiscalYear, (fiscalYear) => fiscalYear.currencyFiscalYears, {
+  @ManyToOne(() => FiscalYear,(fiscalYear: any) => fiscalYear.currencyFiscalYears, {
     nullable: false,
     onDelete: "CASCADE",
   })
   @JoinColumn({ name: "fiscal_year_id", referencedColumnName: "id" })
   fiscalYear!: FiscalYear;
 
-  @OneToMany(() => CurrencyExchangeRate, (exchangeRate) => exchangeRate.currencyFiscalYear)
+  @OneToMany(() => CurrencyExchangeRate,(exchangeRate: any) => exchangeRate.currencyFiscalYear)
   exchangeRates!: CurrencyExchangeRate[];
 
   @Column({ name: "is_active", default: true })

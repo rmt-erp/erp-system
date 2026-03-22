@@ -13,7 +13,7 @@ import {
     CreateSeasonDto, UpdateSeasonDto,
     UpsertPassengerThresholdDto,
 } from '../dto/inventory.dto';
-import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission } from '@app/auth';
 
 const BASE = '/inventory';
 const UUID = new ParseUUIDPipe();

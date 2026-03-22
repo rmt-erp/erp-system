@@ -31,6 +31,6 @@ export class Role {
     @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
     updatedAt: Date;
 
-    @OneToMany(() => UserRole, (userRole) => userRole.role)
+    @OneToMany(() => UserRole,(userRole: any) => userRole.role)
     userRoles: UserRole[];
 }

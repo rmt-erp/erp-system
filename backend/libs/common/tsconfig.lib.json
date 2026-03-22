@@ -1,17 +1,3 @@
 {
-    "extends": "../../tsconfig.json",
-    "compilerOptions": {
-        "declaration": true,
-        "composite": true,
-        "outDir": "../../dist/libs/common"
-    },
-    "include": [
-        "src/**/*"
-    ],
-    "exclude": [
-        "node_modules",
-        "dist",
-        "test",
-        "**/*spec.ts"
-    ]
+    "extends": "../../tsconfig.libs.json"
 }

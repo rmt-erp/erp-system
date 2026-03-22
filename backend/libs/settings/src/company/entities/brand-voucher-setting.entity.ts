@@ -29,7 +29,7 @@ export class BrandVoucherSetting {
   @Column({ name: "show_bank_details", default: true })
   showBankDetails: boolean;
 
-  @OneToOne(() => Brand, (brand) => brand.voucherSetting)
+  @OneToOne(() => Brand,(brand: any) => brand.voucherSetting)
   @JoinColumn({ name: "brand_id" })
   brand: Brand;
 

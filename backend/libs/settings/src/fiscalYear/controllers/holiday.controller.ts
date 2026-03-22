@@ -12,7 +12,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { HolidayService } from "../services/holiday.service";
 import { CreateHolidayDto } from "../dto/holiday.dto";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

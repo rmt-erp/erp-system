@@ -22,7 +22,7 @@ export class CurrencyExchangeRateChangeLog {
   @Column({ name: "exchange_rate_id", type: "uuid", nullable: false })
   exchangeRateId!: string;
 
-  @ManyToOne(() => CurrencyExchangeRate, (exchangeRate) => exchangeRate.changeLogs, {
+  @ManyToOne(() => CurrencyExchangeRate,(exchangeRate: any) => exchangeRate.changeLogs, {
     nullable: false,
     onDelete: "CASCADE",
   })

@@ -1,9 +1,15 @@
 {
-  "files": [],
-  "references": [
-    { "path": "libs/auth" },
-    { "path": "libs/common" },
-    { "path": "libs/database" },
-    { "path": "libs/settings" }
-  ]
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "declaration": true,
+        "declarationMap": true,
+        "outDir": "./dist"
+    },
+    "include": [
+        "libs/common/src/**/*",
+        "libs/database/src/**/*",
+        "libs/auth/src/**/*",
+        "libs/settings/src/**/*"
+    ],
+    "exclude": ["node_modules", "dist", "**/*.spec.ts"]
 }

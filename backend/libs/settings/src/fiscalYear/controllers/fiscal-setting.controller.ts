@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags, ApiOperation } from "@nestjs/swagger";
 import { FiscalSettingService } from "../services/fiscal-setting.service";
 import { UpdateFiscalSettingDto } from "../dto/fiscal-setting.dto";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

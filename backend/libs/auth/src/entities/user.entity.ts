@@ -64,7 +64,7 @@ export class User {
     @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz', nullable: true })
     deletedAt: Date;
 
-    @OneToMany(() => UserRole, (userRole) => userRole.user)
+    @OneToMany(() => UserRole,(userRole: any) => userRole.user)
     userRoles: UserRole[];
 
     // Virtual properties

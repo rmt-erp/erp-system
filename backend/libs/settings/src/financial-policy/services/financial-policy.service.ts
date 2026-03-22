@@ -39,7 +39,7 @@ export class FinancialPolicyService {
             });
             policy = await this.policyRepo.save(policy);
         }
-        return policy;
+        return policy!;
     }
 
     async updatePolicy(dto: UpdateFinancialPolicyDto, fiscalYearId?: string): Promise<FinancialPolicy> {

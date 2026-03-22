@@ -16,7 +16,7 @@ export class Holiday {
   @Column({ name: "fiscal_year_id", type: "uuid" })
   fiscalYearId: string;
 
-  @ManyToOne(() => FiscalYear, (fy) => fy.holidays)
+  @ManyToOne(() => FiscalYear,(fy: any) => fy.holidays)
   @JoinColumn({ name: "fiscal_year_id" })
   fiscalYear: FiscalYear;
 

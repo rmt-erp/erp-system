@@ -50,7 +50,7 @@ export class CustomerFamilyMember {
     @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
     updatedAt: Date;
 
-    @ManyToOne(() => Customer, (customer) => customer.familyMembers)
+    @ManyToOne(() => Customer,(customer: any) => customer.familyMembers)
     @JoinColumn({ name: 'customer_id' })
     customer: Customer;
 }

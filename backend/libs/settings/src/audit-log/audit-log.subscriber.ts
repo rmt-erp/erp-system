@@ -1,5 +1,3 @@
-// audit-log.subscriber.ts
-
 import {
   EventSubscriber,
   EntitySubscriberInterface,
@@ -7,103 +5,98 @@ import {
   UpdateEvent,
   RemoveEvent,
   DataSource,
-} from "typeorm";
-import { AuditLogService } from "./audit-log.service";
-import { RequestContextService } from "./request-context.service";
-import { AuditActionType } from "./audit-log.entity";
-import { Injectable } from "@nestjs/common";
+} from 'typeorm';
+import { AuditLogService } from './audit-log.service';
+import { RequestContextService } from './request-context.service';
+import { AuditActionType } from './audit-log.entity';
+import { Injectable, Logger } from '@nestjs/common';
+
+type AuditEvent = InsertEvent<any> | UpdateEvent<any> | RemoveEvent<any>;
 
 @Injectable()
 @EventSubscriber()
 export class AuditLogSubscriber implements EntitySubscriberInterface {
+  private readonly logger = new Logger(AuditLogSubscriber.name);
+
+  // Tables / schemas to exclude from audit logging
+  private readonly SKIP_TABLES = new Set(['audit_log', 'user_sessions']);
+  private readonly SKIP_SCHEMAS = new Set(['auth_schema']);
+
   constructor(
-    private dataSource: DataSource,
+    private readonly dataSource: DataSource,
     private readonly auditService: AuditLogService,
     private readonly context: RequestContextService,
   ) {
     this.dataSource.subscribers.push(this);
   }
 
-  // Listen to all entities
-  listenTo(): Function | string {
+  listenTo() {
     return Object;
   }
 
-  // Helper: skip tables you don't want to audit
-  private shouldSkip(
-    event: InsertEvent<any> | UpdateEvent<any> | RemoveEvent<any>,
-  ): boolean {
+  private shouldSkip(event: AuditEvent): boolean {
     const schema = event.metadata.schema;
     const table = event.metadata.tableName;
-
-    // Debug (IMPORTANT - do this once)
-    console.log("SCHEMA:", schema, "TABLE:", table);
-
-    // ✅ Skip audit log table
-    if (table === "audit_log") return true;
-
-    // ✅ Skip auth schema (safe check)
-    if (schema && schema === "auth_schema") return true;
-
+    if (this.SKIP_TABLES.has(table)) return true;
+    if (schema && this.SKIP_SCHEMAS.has(schema)) return true;
     return false;
   }
 
-  // After INSERT
+  private getContext() {
+    return {
+      userId: this.context.get('userId') as string,
+      role: this.context.get('role') as string,
+      userName: this.context.get('userName') as string,
+      metadata: {
+        ip: this.context.get('ip') as string,
+        userAgent: this.context.get('userAgent') as string,
+      },
+    };
+  }
+
   async afterInsert(event: InsertEvent<any>) {
     if (this.shouldSkip(event)) return;
-    console.log(event.metadata.tableName);
-
-    await this.auditService.createLog({
-      actionType: AuditActionType.CREATE,
-      entityType: event.metadata.name,
-      entityId: event.entity?.id,
-      afterState: event.entity,
-      userId: this.context.get("userId"),
-      role: this.context.get("role"),
-      userName: this.context.get("userName"),
-      metadata: {
-        ip: this.context.get("ip"),
-        userAgent: this.context.get("userAgent"),
-      },
-    });
+    try {
+      await this.auditService.createLog({
+        actionType: AuditActionType.CREATE,
+        entityType: event.metadata.name,
+        entityId: event.entity?.id,
+        afterState: event.entity,
+        ...this.getContext(),
+      });
+    } catch (err) {
+      this.logger.error('Failed to write audit log on insert', err);
+    }
   }
 
-  // After UPDATE
   async afterUpdate(event: UpdateEvent<any>) {
     if (this.shouldSkip(event)) return;
-
-    await this.auditService.createLog({
-      actionType: AuditActionType.UPDATE,
-      entityType: event.metadata.name,
-      entityId: event.entity?.id,
-      role: this.context.get("role"),
-      beforeState: event.databaseEntity,
-      afterState: event.entity,
-      userId: this.context.get("userId"),
-      userName: this.context.get("userName"),
-      metadata: {
-        ip: this.context.get("ip"),
-        userAgent: this.context.get("userAgent"),
-      },
-    });
+    try {
+      await this.auditService.createLog({
+        actionType: AuditActionType.UPDATE,
+        entityType: event.metadata.name,
+        entityId: event.entity?.id,
+        beforeState: event.databaseEntity,
+        afterState: event.entity,
+        ...this.getContext(),
+      });
+    } catch (err) {
+      this.logger.error('Failed to write audit log on update', err);
+    }
   }
 
-  // After DELETE
   async afterRemove(event: RemoveEvent<any>) {
     if (this.shouldSkip(event)) return;
-
-    await this.auditService.createLog({
-      actionType: AuditActionType.DELETE,
-      entityType: event.metadata.name,
-      entityId: event.databaseEntity?.id,
-      role: this.context.get("role"),
-      beforeState: event.databaseEntity,
-      userId: this.context.get("userId"),
-      userName: this.context.get("userName"),
-      metadata: {
-        ip: this.context.get("ip"),
-        userAgent: this.context.get("userAgent"),
-      },
-    });
+    try {
+      await this.auditService.createLog({
+        actionType: AuditActionType.DELETE,
+        entityType: event.metadata.name,
+        entityId: event.databaseEntity?.id,
+        beforeState: event.databaseEntity,
+        ...this.getContext(),
+      });
+    } catch (err) {
+      this.logger.error('Failed to write audit log on delete', err);
+    }
   }
 }

@@ -9,18 +9,21 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-background">
-      <Header />
-      <main className="w-full max-w-full">
-        <Suspense
-          fallback={
-            <div className="p-4 text-sm text-muted-foreground">Loading...</div>
-          }
-        >
-          <AuthProvider>{children}</AuthProvider>
-        </Suspense>
-        <Toaster richColors position="top-right" />
-      </main>
-    </div>
+    // ✅ AuthProvider wraps everything — hydrates store before Header renders nav
+    <AuthProvider>
+      <div className="min-h-screen bg-background">
+        <Header />
+        <main className="w-full max-w-full">
+          <Suspense
+            fallback={
+              <div className="p-4 text-sm text-muted-foreground">Loading...</div>
+            }
+          >
+            {children}
+          </Suspense>
+          <Toaster richColors position="top-right" />
+        </main>
+      </div>
+    </AuthProvider>
   );
 }

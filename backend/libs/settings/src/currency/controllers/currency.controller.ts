@@ -21,7 +21,7 @@ import { CurrencySettingService } from "../services/currency-setting.service";
 import { CurrencyFiscalYearService } from "../services/currency-fiscal-year.service";
 import { ExchangeRateService } from "../services/exchange-rate.service";
 import { FiscalYearService } from "../../fiscalYear/services/fiscal-year.service";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

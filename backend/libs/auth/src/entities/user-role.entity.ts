@@ -26,11 +26,11 @@ export class UserRole {
     @Column({ name: 'assigned_by', type: 'uuid', nullable: true })
     assignedBy: string;
 
-    @ManyToOne(() => User, (user) => user.userRoles)
+    @ManyToOne(() => User,(user: any) => user.userRoles)
     @JoinColumn({ name: 'user_id' })
     user: User;
 
-    @ManyToOne(() => Role, (role) => role.userRoles)
+    @ManyToOne(() => Role,(role: any) => role.userRoles)
     @JoinColumn({ name: 'role_id' })
     role: Role;
 }

@@ -3,7 +3,7 @@ import { ApiOperation, ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { YearEndRolloverService } from "../services/year-end-rollover.service";
 import { CreateYearEndRolloverDto } from "../dto/year-end-rollover.dto";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Settings")
 @ApiBearerAuth()

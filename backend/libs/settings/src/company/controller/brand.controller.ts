@@ -11,7 +11,7 @@ import { BrandService } from "../services/brand.service";
 import { CreateBrandDto, UpdateBrandDto } from "../dto/brand.dto";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("Brands")
 @ApiBearerAuth()

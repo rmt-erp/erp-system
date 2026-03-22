@@ -4,7 +4,7 @@
     "sourceRoot": "apps/api-gateway/src",
     "compilerOptions": {
         "deleteOutDir": true,
-        "webpack": true,
+        "webpack": false,
         "tsConfigPath": "apps/api-gateway/tsconfig.app.json"
     },
     "monorepo": true,
@@ -15,54 +15,35 @@
             "root": "apps/api-gateway",
             "entryFile": "main",
             "sourceRoot": "apps/api-gateway/src",
-            "compilerOptions": {
-                "tsConfigPath": "apps/api-gateway/tsconfig.app.json"
-            }
+            "compilerOptions": { "tsConfigPath": "apps/api-gateway/tsconfig.app.json" }
         },
         "common": {
             "type": "library",
             "root": "libs/common",
             "entryFile": "index",
             "sourceRoot": "libs/common/src",
-            "compilerOptions": {
-                "tsConfigPath": "libs/common/tsconfig.lib.json"
-            }
+            "compilerOptions": { "tsConfigPath": "libs/common/tsconfig.lib.json" }
         },
         "database": {
             "type": "library",
             "root": "libs/database",
             "entryFile": "index",
             "sourceRoot": "libs/database/src",
-            "compilerOptions": {
-                "tsConfigPath": "libs/database/tsconfig.lib.json"
-            }
+            "compilerOptions": { "tsConfigPath": "libs/database/tsconfig.lib.json" }
         },
         "auth": {
             "type": "library",
             "root": "libs/auth",
             "entryFile": "index",
             "sourceRoot": "libs/auth/src",
-            "compilerOptions": {
-                "tsConfigPath": "libs/auth/tsconfig.lib.json"
-            }
-        },
-        "messaging": {
-            "type": "library",
-            "root": "libs/messaging",
-            "entryFile": "index",
-            "sourceRoot": "libs/messaging/src",
-            "compilerOptions": {
-                "tsConfigPath": "libs/messaging/tsconfig.lib.json"
-            }
+            "compilerOptions": { "tsConfigPath": "libs/auth/tsconfig.lib.json" }
         },
         "settings": {
             "type": "library",
             "root": "libs/settings",
             "entryFile": "index",
             "sourceRoot": "libs/settings/src",
-            "compilerOptions": {
-                "tsConfigPath": "libs/settings/tsconfig.lib.json"
-            }
+            "compilerOptions": { "tsConfigPath": "libs/settings/tsconfig.lib.json" }
         }
     }
 }

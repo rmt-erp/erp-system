@@ -181,3 +181,33 @@ export class CustomerFilterDto {
     @IsOptional()
     limit?: number = 20;
 }
+
+export class CreateFamilyMemberDto {
+  @ApiProperty({ example: 'Jane' })
+  @IsString()
+  firstName: string;
+
+  @ApiProperty({ example: 'Doe' })
+  @IsString()
+  lastName: string;
+
+  @ApiPropertyOptional({ example: 'Spouse' })
+  @IsString()
+  @IsOptional()
+  relationship?: string;
+
+  @ApiPropertyOptional()
+  @IsDateString()
+  @IsOptional()
+  dateOfBirth?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  passportNumber?: string;
+
+  @ApiPropertyOptional()
+  @IsDateString()
+  @IsOptional()
+  passportExpiryDate?: string;
+}

@@ -10,13 +10,13 @@ import {
 } from "class-validator";
 
 export class UpdateExchangeRateDto {
-    @Transform(({ value }) => Number(value))
+    @Transform(({ value }: { value: any }) => Number(value))
     @IsNumber({ maxDecimalPlaces: 4 })
     @IsNotEmpty()
     @Min(0.0001)
     rateToNpr!: number;
 
-    @Transform(({ value }) => value?.trim())
+    @Transform(({ value }: { value: any }) => value?.trim())
     @IsString()
     @IsOptional()
     @MaxLength(500)

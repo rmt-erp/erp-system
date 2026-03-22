@@ -10,8 +10,8 @@ import {
     UpdateFinancialPolicyDto, CreateCostCentreDto, UpdateCostCentreDto,
     CreateExpenseCategoryDto, UpdateExpenseCategoryDto,
 } from '../dto/financial-policy.dto';
-import { RequirePermission } from '../../../../auth/src/decorators/permissions.decorator';
-import { PERMISSIONS } from 'libs/shared/permissions';
+import { RequirePermission } from '@app/auth';
+import { PERMISSIONS } from '@app/common';
 
 @ApiTags('Financial Policy')
 @ApiBearerAuth()

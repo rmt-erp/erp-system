@@ -13,7 +13,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger'
 import { LeadsService } from '../services/leads.service';
 import { CreateLeadDto, UpdateLeadDto, LeadFilterDto } from '../dto/lead.dto';
 import { CurrentUser } from '@app/auth';
-import { RequirePermission, OwnerOnly } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission, OwnerOnly } from '@app/auth';
 
 
 @ApiTags('CRM - Leads')

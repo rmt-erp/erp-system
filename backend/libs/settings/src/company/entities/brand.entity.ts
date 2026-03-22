@@ -66,23 +66,23 @@ export class Brand {
   @Column({ name: "is_active", default: true })
   isActive: boolean;
 
-  @ManyToOne(() => Company, (company) => company.brands)
+  @ManyToOne(() => Company,(company: any) => company.brands)
   @JoinColumn({ name: "company_id" })
   company: Company;
 
-  @OneToMany(() => BrandBank, (brandBank) => brandBank.brand)
+  @OneToMany(() => BrandBank,(brandBank: any) => brandBank.brand)
   banks: BrandBank[];
 
-  @OneToOne(() => BrandTerms, (brandTerms) => brandTerms.brand)
+  @OneToOne(() => BrandTerms,(brandTerms: any) => brandTerms.brand)
   brandTerms: BrandTerms;
 
   @OneToOne(
     () => BrandEmailSignature,
-    (brandEmailSignature) => brandEmailSignature.brand,
+    (brandEmailSignature: any) => brandEmailSignature.brand,
   )
   emailSignature: BrandEmailSignature;
 
-  @OneToOne(() => BrandVoucherSetting, (brandVoucherSetting) => brandVoucherSetting.brand)
+  @OneToOne(() => BrandVoucherSetting,(brandVoucherSetting: any) => brandVoucherSetting.brand)
   voucherSetting: BrandVoucherSetting;
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })

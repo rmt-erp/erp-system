@@ -34,16 +34,16 @@ export class FiscalYear {
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;
 
-  @OneToMany(() => AccountingPeriod, (ap) => ap.fiscalYear)
+  @OneToMany(() => AccountingPeriod,(ap: any) => ap.fiscalYear)
   accountingPeriods: AccountingPeriod[];
 
-  @OneToMany(() => Holiday, (h) => h.fiscalYear)
+  @OneToMany(() => Holiday,(h: any) => h.fiscalYear)
   holidays: Holiday[];
 
-  @OneToMany(() => CurrencyFiscalYear, (currencyFiscalYear) => currencyFiscalYear.fiscalYear)
+  @OneToMany(() => CurrencyFiscalYear,(currencyFiscalYear: any) => currencyFiscalYear.fiscalYear)
   currencyFiscalYears: CurrencyFiscalYear[];
 
-  @OneToMany(() => CurrencyExchangeRate, (exchangeRate) => exchangeRate.fiscalYear)
+  @OneToMany(() => CurrencyExchangeRate,(exchangeRate: any) => exchangeRate.fiscalYear)
   exchangeRates: CurrencyExchangeRate[];
 
   @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })

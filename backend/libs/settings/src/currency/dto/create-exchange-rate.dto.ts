@@ -10,7 +10,7 @@ export class CreateExchangeRateDto {
     @IsNotEmpty()
     currencyId!: string;
 
-    @Transform(({ value }) => Number(value))
+    @Transform(({ value }: { value: any }) => Number(value))
     @IsNumber({ maxDecimalPlaces: 4 })
     @IsNotEmpty()
     @Min(0.0001)

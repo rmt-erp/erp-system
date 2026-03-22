@@ -5,7 +5,7 @@ import {
   ExchangeRateChangeLogResponseDto,
 } from "../dto/exchange-rate-change-log.dto";
 import { ExchangeRateChangeLogService } from "../services/exchange-rate-change-log.service";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 import { RequirePermission } from "@app/auth";
 
 @ApiTags("Settings")

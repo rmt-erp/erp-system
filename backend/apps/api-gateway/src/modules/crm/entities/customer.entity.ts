@@ -160,9 +160,9 @@ export class Customer {
     updatedAt: Date;
 
     // Relations
-    @OneToMany(() => CustomerFamilyMember, (member) => member.customer)
+    @OneToMany(() => CustomerFamilyMember,(member: any) => member.customer)
     familyMembers: CustomerFamilyMember[];
 
-    @OneToMany(() => CustomerDocument, (doc) => doc.customer)
+    @OneToMany(() => CustomerDocument,(doc: any) => doc.customer)
     documents: CustomerDocument[];
 }

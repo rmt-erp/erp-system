@@ -10,7 +10,6 @@
         "sourceMap": true,
         "outDir": "./dist",
         "baseUrl": "./",
-        "incremental": true,
         "skipLibCheck": true,
         "strictNullChecks": true,
         "noImplicitAny": true,
@@ -18,36 +17,14 @@
         "forceConsistentCasingInFileNames": true,
         "noFallthroughCasesInSwitch": true,
         "paths": {
-            "@app/common": [
-                "libs/common/src"
-            ],
-            "@app/common/*": [
-                "libs/common/src/*"
-            ],
-            "@app/database": [
-                "libs/database/src"
-            ],
-            "@app/database/*": [
-                "libs/database/src/*"
-            ],
-            "@app/auth": [
-                "libs/auth/src"
-            ],
-            "@app/auth/*": [
-                "libs/auth/src/*"
-            ],
-            // "@app/messaging": [
-            //     "libs/messaging/src"
-            // ],
-            // "@app/messaging/*": [
-            //     "libs/messaging/src/*"
-            // ],
-            "@app/settings": [
-                "libs/settings/src"
-            ],
-            "@app/settings/*": [
-                "libs/settings/src/*"
-            ]
+            "@app/common": ["libs/common/src"],
+            "@app/common/*": ["libs/common/src/*"],
+            "@app/database": ["libs/database/src"],
+            "@app/database/*": ["libs/database/src/*"],
+            "@app/auth": ["libs/auth/src"],
+            "@app/auth/*": ["libs/auth/src/*"],
+            "@app/settings": ["libs/settings/src"],
+            "@app/settings/*": ["libs/settings/src/*"]
         }
     }
 }

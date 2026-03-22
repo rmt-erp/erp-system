@@ -52,7 +52,7 @@ export class BrandBank {
   @UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
   updatedAt: Date;
 
-  @ManyToOne(() => Brand, (brand) => brand.banks)
+  @ManyToOne(() => Brand,(brand: any) => brand.banks)
   @JoinColumn({ name: "brand_id" })
   brand: Brand;
 }

@@ -98,7 +98,7 @@ export class CustomersService {
         await this.customerRepository.remove(customer);
     }
 
-    async addFamilyMember(customerId: string, memberData: Partial<CustomerFamilyMember>): Promise<CustomerFamilyMember> {
+    async addFamilyMember(customerId: string, memberData: Record<string, any>): Promise<CustomerFamilyMember> {
         await this.findOne(customerId);
 
         const member = this.familyMemberRepository.create({

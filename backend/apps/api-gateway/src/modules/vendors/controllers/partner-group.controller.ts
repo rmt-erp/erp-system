@@ -6,7 +6,7 @@ import { Repository } from 'typeorm';
 import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { CreatePartnerGroupDto, UpdatePartnerGroupDto } from '../dto/partner-group.dto';
 import { NotFoundException } from '@nestjs/common';
-import { RequirePermission } from '../../../../../../libs/auth/src/decorators/permissions.decorator';
+import { RequirePermission } from '@app/auth';
 
 @ApiTags('Vendor Partner Groups')
 @ApiBearerAuth()

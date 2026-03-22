@@ -28,13 +28,13 @@ export class Currency {
   isActive!: boolean;
 
 
-  @OneToMany(() => CurrencyExchangeRate, (exchangeRate) => exchangeRate.currency)
+  @OneToMany(() => CurrencyExchangeRate,(exchangeRate: any) => exchangeRate.currency)
   exchangeRates!: CurrencyExchangeRate[];
 
-  @OneToMany(() => CurrencyFiscalYear, (currencyFiscalYear) => currencyFiscalYear.currency)
+  @OneToMany(() => CurrencyFiscalYear,(currencyFiscalYear: any) => currencyFiscalYear.currency)
   fiscalYearConfigs!: CurrencyFiscalYear[];
 
-  @OneToMany(() => CurrencySetting, (currencySetting) => currencySetting.baseCurrency)
+  @OneToMany(() => CurrencySetting,(currencySetting: any) => currencySetting.baseCurrency)
   baseCurrencySettings!: CurrencySetting[];
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })

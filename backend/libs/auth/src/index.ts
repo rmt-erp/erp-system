@@ -26,3 +26,4 @@ export * from './decorators/permissions.decorator';
 
 // DTOs
 export * from './dto/auth.dto';
+export * from './dto/roles.dto';

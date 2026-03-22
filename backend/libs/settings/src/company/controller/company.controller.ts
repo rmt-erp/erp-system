@@ -3,7 +3,7 @@ import { CompanyService } from "../services/company.service";
 import { CreateCompanyDto, UpdateCompanyDto } from "../dto/company.dto";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { RequirePermission } from "@app/auth";
-import { PERMISSIONS } from "libs/shared/permissions";
+import { PERMISSIONS } from "@app/common";
 
 @ApiTags("company")
 @ApiBearerAuth()

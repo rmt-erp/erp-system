@@ -25,31 +25,39 @@ export const useAuthStore = create<AuthState>()(
     (set, get) => ({
       user: null,
 
-      setUser: (user) => set({ user }),
+      setUser: (user) =>
+        set({
+          user: {
+            ...user,
+            roles: user.roles ?? [],
+            permissions: user.permissions ?? [],
+          },
+        }),
 
       clearUser: () => set({ user: null }),
 
       hasPermission: (permission) => {
         const { user } = get();
         if (!user) return false;
-        if (user.roles.includes("super_admin")) return true;
-        return user.permissions.includes(permission);
+        const roles = user.roles ?? [];
+        const permissions = user.permissions ?? [];
+        if (roles.includes("super_admin")) return true;
+        return permissions.includes(permission);
       },
 
       hasRole: (role) => {
         const { user } = get();
         if (!user) return false;
-        return user.roles.includes(role);
+        return (user.roles ?? []).includes(role);
       },
 
       isSuperAdmin: () => {
         const { user } = get();
-        return user?.roles.includes("super_admin") ?? false;
+        return (user?.roles ?? []).includes("super_admin");
       },
     }),
     {
       name: "auth-store",
-      // Persist to cookie so Next.js middleware can read it server-side
       storage: createJSONStorage(() => ({
         getItem: (key) => {
           if (typeof document === "undefined") return null;
@@ -60,7 +68,7 @@ export const useAuthStore = create<AuthState>()(
         },
         setItem: (key, value) => {
           if (typeof document === "undefined") return;
-          const maxAge = 7 * 24 * 60 * 60; // 7 days
+          const maxAge = 7 * 24 * 60 * 60;
           document.cookie = `${key}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}`;
         },
         removeItem: (key) => {
