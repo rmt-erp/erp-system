@@ -176,7 +176,12 @@ export class PermissionSeederService {
         where: { name: roleConfig.name },
       });
 
+      const isExistingRole = !!role;
+
       if (role) {
+        // Update role metadata only — do NOT touch permissions for existing roles.
+        // Permissions may have been customised by an admin via the matrix UI;
+        // overwriting them here would silently discard those changes.
         await this.roleRepository.update(role.id, {
           displayName: roleConfig.displayName,
           description: roleConfig.description,
@@ -191,23 +196,30 @@ export class PermissionSeederService {
         });
       }
 
-      await this.rolePermissionRepository.delete({ roleId: role!.id });
+      // Only seed default permissions for brand-new roles.
+      // Existing roles keep whatever permissions are already in the DB so that
+      // changes made through the Roles & Permissions matrix are preserved.
+      if (!isExistingRole) {
+        const permissionsToAssign = this.resolvePermissions(
+          roleConfig.permissions,
+          allPermissions,
+        );
 
-      const permissionsToAssign = this.resolvePermissions(
-        roleConfig.permissions,
-        allPermissions,
-      );
+        for (const perm of permissionsToAssign) {
+          await this.rolePermissionRepository.save({
+            roleId: role!.id,
+            permissionId: perm.id,
+          });
+        }
 
-      for (const perm of permissionsToAssign) {
-        await this.rolePermissionRepository.save({
-          roleId: role!.id,
-          permissionId: perm.id,
-        });
+        this.logger.log(
+          `Role "${roleConfig.name}" created with ${permissionsToAssign.length} default permissions`,
+        );
+      } else {
+        this.logger.log(
+          `Role "${roleConfig.name}" already exists — metadata updated, permissions preserved`,
+        );
       }
-
-      this.logger.log(
-        `Role "${roleConfig.name}" assigned ${permissionsToAssign.length} permissions`,
-      );
     }
   }
 

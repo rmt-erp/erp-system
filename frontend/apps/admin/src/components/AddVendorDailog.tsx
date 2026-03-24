@@ -82,6 +82,15 @@ const PREFIXES: Record<string, string> = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// FIX: helper — convert empty strings to undefined so the backend's
+// ValidationPipe (whitelist + forbidNonWhitelisted) doesn't receive empty
+// strings in optional string fields, which would persist "" to the DB.
+// ─────────────────────────────────────────────────────────────────────────────
+function strOrUndef(v: string): string | undefined {
+  return v.trim() !== '' ? v.trim() : undefined;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Step indicator
 // ─────────────────────────────────────────────────────────────────────────────
 function StepIndicator({ current }: { current: number }) {
@@ -377,7 +386,7 @@ function Step3({ data, globalTdsRate, onChange }: { data: S3; globalTdsRate: num
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STEP 4 — Products & Rates (full accordion design)
+// STEP 4 — Products & Rates
 // ─────────────────────────────────────────────────────────────────────────────
 interface S4 {
   roomTypeRates: RoomTypeRate[];
@@ -403,7 +412,6 @@ const TIERS = [
 
 function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k: keyof S4, v: any) => void; inventoryRoomTypes: RoomTypeInventory[] }) {
 
-  // ── Room Categories ──────────────────────────────────────────────────────
   const addRoomType = (name?: string) => {
     onChange('roomTypeRates', [
       ...data.roomTypeRates,
@@ -411,7 +419,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
     ]);
   };
 
-  // Room types already added (to avoid duplicates from inventory quick-add)
   const addedRoomNames = new Set(data.roomTypeRates.map(r => r.roomTypeName));
   const removeRoomType = (i: number) => onChange('roomTypeRates', data.roomTypeRates.filter((_,j)=>j!==i));
   const setRoomName = (i: number, v: string) => {
@@ -425,7 +432,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
     onChange('roomTypeRates', updated);
   };
 
-  // ── Meals & Extra Services ───────────────────────────────────────────────
   const [mealTab, setMealTab] = useState<'All'|'Meal'|'Logistics'|'Wellness'|'Activity'|'Other'>('All');
   const [customName, setCustomName] = useState('');
 
@@ -449,28 +455,24 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
     ? MEAL_SERVICE_TEMPLATES
     : MEAL_SERVICE_TEMPLATES.filter(t => t.cat === mealTab);
 
-  // ── Child Pricing ────────────────────────────────────────────────────────
   const addBracket = () => onChange('childPricing', [...data.childPricing, { label:'Child', ageFrom:3, ageTo:11, fitPct:50, gitPct:50 }]);
   const removeBracket = (i:number) => onChange('childPricing', data.childPricing.filter((_,j)=>j!==i));
   const setBracket = (i:number, k:keyof ChildBracket, v:any) => {
     const updated=[...data.childPricing]; updated[i]={...updated[i],[k]:v}; onChange('childPricing',updated);
   };
 
-  // ── Rate Seasons ─────────────────────────────────────────────────────────
   const addSeason = () => onChange('rateSeasons', [...data.rateSeasons, { name:'', dateFrom:'', dateTo:'', multiplier:1 }]);
   const removeSeason = (i:number) => onChange('rateSeasons', data.rateSeasons.filter((_,j)=>j!==i));
   const setSeason = (i:number, k:keyof RateSeason, v:any) => {
     const updated=[...data.rateSeasons]; updated[i]={...updated[i],[k]:v}; onChange('rateSeasons',updated);
   };
 
-  // ── Cancellation ─────────────────────────────────────────────────────────
   const addCancelTier = () => onChange('cancellationPolicy', [...data.cancellationPolicy, { daysBeforeArrival:0, chargePct:100, note:'' }]);
   const removeCancelTier = (i:number) => onChange('cancellationPolicy', data.cancellationPolicy.filter((_,j)=>j!==i));
   const setCancelTier = (i:number, k:keyof CancellationTier, v:any) => {
     const updated=[...data.cancellationPolicy]; updated[i]={...updated[i],[k]:v}; onChange('cancellationPolicy',updated);
   };
 
-  // ── Inclusions ───────────────────────────────────────────────────────────
   const DEFAULT_TAGS = ['Breakfast','Wi-Fi','Airport Transfer','Tour Guide','Entrance Fees','Lunch','Dinner','Taxes'];
   const toggleTag = (label:string) => {
     const existing = data.inclusionTags.find(t=>t.label===label);
@@ -491,7 +493,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
 
   return (
     <div className="space-y-3">
-      {/* ── Room & Meal Rate Card header ── */}
       <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-xl border border-blue-100">
         <span className="text-lg">🗂️</span>
         <div>
@@ -500,9 +501,7 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         </div>
       </div>
 
-      {/* ── Room Categories & Tiered Rates ── */}
       <Section emoji="🛏️" title="Room Categories & Tiered Rates" badge={`${data.roomTypeRates.length} types`}>
-        {/* Quick-add from inventory room types */}
         {inventoryRoomTypes.length > 0 && (
           <div className="mb-4">
             <p className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-2">⚡ Quick Add from Inventory</p>
@@ -570,9 +569,7 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         </div>
       </Section>
 
-      {/* ── Meals & Extra Services ── */}
       <Section emoji="🍽️" title="Meals & Extra Services" badge={data.mealExtraServices.length>0?`${data.mealExtraServices.length} items`:undefined} defaultOpen={false}>
-        {/* Quick add tabs */}
         <div className="mb-3">
           <div className="flex items-center gap-1.5 mb-2">
             <span className="text-xs font-semibold text-stone-600">⚡ Quick Add from Templates</span>
@@ -611,7 +608,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
           </div>
         </div>
 
-        {/* Services table */}
         {data.mealExtraServices.length > 0 && (
           <div className="border border-stone-200 rounded-lg overflow-hidden">
             <table className="w-full text-sm">
@@ -659,7 +655,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         )}
       </Section>
 
-      {/* ── Child Pricing Policy ── */}
       <Section emoji="👶" title="Child Pricing Policy" badge={data.childPricing.length>0?`${data.childPricing.length} brackets`:undefined} defaultOpen={false}>
         <button type="button" onClick={addBracket}
           className="mb-3 text-xs bg-stone-900 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">
@@ -684,7 +679,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         ))}
       </Section>
 
-      {/* ── Market-Specific Pricing ── */}
       <Section emoji="🌍" title="Market-Specific Pricing" badge={data.marketPricingEnabled?'ON':'OFF'} defaultOpen={false}>
         <div className="flex items-center gap-3 mb-3">
           <button type="button" onClick={()=>onChange('marketPricingEnabled',!data.marketPricingEnabled)}
@@ -714,7 +708,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         )}
       </Section>
 
-      {/* ── Rate Seasons ── */}
       <Section emoji="📅" title="Rate Seasons" badge={data.rateSeasons.length>0?`${data.rateSeasons.length} seasons`:undefined} defaultOpen={false}>
         <button type="button" onClick={addSeason} className="mb-3 text-xs bg-stone-900 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">+ Add Season</button>
         {data.rateSeasons.map((s,i)=>(
@@ -735,7 +728,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         ))}
       </Section>
 
-      {/* ── Cancellation & Payment Policy ── */}
       <Section emoji="📋" title="Cancellation & Payment Policy" defaultOpen={false}>
         <button type="button" onClick={addCancelTier} className="mb-3 text-xs bg-stone-900 text-white px-3 py-1.5 rounded-lg hover:bg-stone-700">+ Add Tier</button>
         {data.cancellationPolicy.map((t,i)=>(
@@ -755,7 +747,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         ))}
       </Section>
 
-      {/* ── Inclusions & Exclusions ── */}
       <Section emoji="✅" title="Inclusions & Exclusions"
         badge={`${data.inclusionTags.filter(t=>t.included).length} tags`} defaultOpen={false}>
         <div className="flex flex-wrap gap-2">
@@ -773,7 +764,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         </div>
       </Section>
 
-      {/* ── Supplements & FOC ── */}
       <Section emoji="💰" title="Supplements & FOC" defaultOpen={false}>
         <div className="grid grid-cols-3 gap-3">
           {([
@@ -792,7 +782,6 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         </div>
       </Section>
 
-      {/* ── Additional Products & Services ── */}
       <div className="border border-stone-200 rounded-xl overflow-hidden">
         <div className="px-4 py-3 bg-stone-50 border-b border-stone-100">
           <p className="text-sm font-semibold text-stone-800">Additional Products &amp; Services</p>
@@ -907,6 +896,8 @@ function PartnerGroupsModal({ open, onClose, categories }: {
   const [groups, setGroups] = useState<Record<string, PartnerGroup[]>>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  // FIX: surface save errors to the user instead of silently swallowing them
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -949,9 +940,13 @@ function PartnerGroupsModal({ open, onClose, categories }: {
 
   const saveAll = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await partnerGroupApi.saveAll(groups);
       onClose();
+    } catch (e: any) {
+      // FIX: was silently swallowing errors — now surfaces the real message
+      setSaveError(e instanceof Error ? e.message : 'Failed to save groups. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -970,7 +965,6 @@ function PartnerGroupsModal({ open, onClose, categories }: {
             </div>
             <button onClick={onClose} className="text-stone-400 hover:text-stone-700"><X className="w-5 h-5" /></button>
           </div>
-          {/* Category tabs */}
           <div className="flex flex-wrap gap-2 mt-4">
             {categories.map(cat => {
               const meta = CATEGORY_META[cat.name] ?? { emoji:'🏢', bg:'bg-stone-100' };
@@ -1009,16 +1003,7 @@ function PartnerGroupsModal({ open, onClose, categories }: {
                       <X className="w-4 h-4" />
                     </button>
                     <div className="flex items-center gap-2 mb-3">
-                      <div className="relative">
-                        <div className="w-4 h-4 rounded-full cursor-pointer border border-stone-200" style={{ background: g.color }} />
-                        {/* Color picker inline */}
-                        <div className="absolute top-5 left-0 z-10 bg-white border border-stone-200 rounded-lg p-2 shadow-lg hidden group-hover:flex flex-wrap gap-1 w-28">
-                          {GROUP_COLORS.map(c=>(
-                            <button key={c} type="button" onClick={()=>updateGroup(g.id,'color',c)}
-                              className="w-5 h-5 rounded-full border border-stone-200" style={{background:c}} />
-                          ))}
-                        </div>
-                      </div>
+                      <div className="w-4 h-4 rounded-full border border-stone-200" style={{ background: g.color }} />
                       <input value={g.name} onChange={e=>updateGroup(g.id,'name',e.target.value)}
                         className="flex-1 font-semibold text-stone-800 text-sm bg-transparent border-b border-transparent hover:border-stone-300 focus:border-stone-500 focus:outline-none pb-0.5" />
                       <span className="text-[10px] bg-stone-100 px-1.5 py-0.5 rounded font-mono text-stone-600">{g.code}</span>
@@ -1057,10 +1042,16 @@ function PartnerGroupsModal({ open, onClose, categories }: {
         </div>
 
         <div className="flex items-center justify-between px-6 py-4 border-t border-stone-100 flex-shrink-0">
-          <button type="button" onClick={addGroup}
-            className="flex items-center gap-1.5 text-sm font-medium text-stone-700 border border-stone-200 px-4 py-2 rounded-lg hover:bg-stone-50 transition-colors">
-            <Plus className="w-4 h-4" /> Add Group
-          </button>
+          <div className="flex flex-col gap-1">
+            <button type="button" onClick={addGroup}
+              className="flex items-center gap-1.5 text-sm font-medium text-stone-700 border border-stone-200 px-4 py-2 rounded-lg hover:bg-stone-50 transition-colors">
+              <Plus className="w-4 h-4" /> Add Group
+            </button>
+            {/* FIX: show save errors in the modal footer */}
+            {saveError && (
+              <p className="text-xs text-red-600 max-w-xs">{saveError}</p>
+            )}
+          </div>
           <button type="button" onClick={saveAll} disabled={saving}
             className="bg-stone-900 hover:bg-stone-700 text-white text-sm font-medium px-5 py-2 rounded-lg transition-colors disabled:opacity-40">
             {saving ? 'Saving…' : 'Save Changes'}
@@ -1106,7 +1097,6 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
 
   useEffect(() => {
     if (!open) return;
-    // Fetch categories, financial policy TDS, and inventory room types in parallel
     Promise.all([
       fetchVendorCategories().catch(() => []),
       inventoryApi.getFinancialPolicy().catch(() => null),
@@ -1118,7 +1108,6 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
     });
   }, [open]);
 
-  // Fetch partner groups when category changes
   useEffect(() => {
     if (!catId) { setPartnerGroups([]); return; }
     partnerGroupApi.listByCat(catId).then(setPartnerGroups).catch(() => setPartnerGroups([]));
@@ -1141,15 +1130,39 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
     setSaving(true); setError(null);
     try {
       const grp = partnerGroups.find(g => g.id === partnerGrpId);
+
+      // FIX: strip empty strings → undefined so the backend doesn't receive ""
+      // for optional string fields, which would persist empty strings to the DB
+      // and can trip @IsString() + @MinLength validators on some fields.
       const payload: any = {
         categoryId: catId,
-        partnerGroupId: partnerGrpId || undefined,
+        partnerGroupId:   strOrUndef(partnerGrpId),
         partnerGroupName: grp?.name || undefined,
-        ...s2,
-        starRating: s2.starRating || undefined,
-        ...s3,
-        tdsRateOverride: s3.tdsApplicable ? (s3.tdsRateOverride || undefined) : undefined,
-        internalRating: s3.internalRating || undefined,
+
+        // Step 2
+        name:          s2.name.trim(),
+        contactPerson: strOrUndef(s2.contactPerson),
+        position:      strOrUndef(s2.position),
+        phone:         strOrUndef(s2.phone),
+        whatsapp:      strOrUndef(s2.whatsapp),
+        email:         strOrUndef(s2.email),
+        city:          strOrUndef(s2.city),
+        address:       strOrUndef(s2.address),
+        starRating:    s2.starRating || undefined,
+
+        // Step 3
+        vatPan:           strOrUndef(s3.vatPan),
+        tdsApplicable:    s3.tdsApplicable,
+        tdsRateOverride:  s3.tdsApplicable ? (s3.tdsRateOverride || undefined) : undefined,
+        bankName:         strOrUndef(s3.bankName),
+        accountNumber:    strOrUndef(s3.accountNumber),
+        contractStart:    strOrUndef(s3.contractStart),
+        contractEnd:      strOrUndef(s3.contractEnd),
+        paymentTerms:     strOrUndef(s3.paymentTerms),
+        currency:         strOrUndef(s3.currency),
+        internalRating:   s3.internalRating || undefined,
+
+        // Step 4
         roomTypeRates:        s4.roomTypeRates.length        ? s4.roomTypeRates        : undefined,
         mealExtraServices:    s4.mealExtraServices.length    ? s4.mealExtraServices    : undefined,
         childPricing:         s4.childPricing.length         ? s4.childPricing         : undefined,
@@ -1161,12 +1174,17 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
         extraBedRate:         s4.extraBedRate                || undefined,
         focEveryNRooms:       s4.focEveryNRooms              || undefined,
         additionalProducts:   s4.additionalProducts.length   ? s4.additionalProducts   : undefined,
+
+        // Step 5 docs
         ...docs,
       };
+
       await vendorApi.create(payload);
       onSuccess(); close();
     } catch (e: any) {
-      setError(e?.response?.data?.message ?? 'Failed to create vendor.');
+      // FIX: apiClient interceptor converts Axios errors to plain Error objects,
+      // so e.message holds the real server message — NOT e.response.data.message
+      setError(e instanceof Error ? e.message : 'Failed to create vendor.');
     } finally {
       setSaving(false);
     }
@@ -1179,7 +1197,6 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
       <div className="fixed inset-0 z-50 flex items-center justify-center">
         <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={close} />
         <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl mx-4 flex flex-col max-h-[90vh] overflow-hidden">
-          {/* Header */}
           <div className="px-6 pt-5 pb-3 flex-shrink-0">
             <div className="flex items-start justify-between">
               <div>
@@ -1194,7 +1211,6 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
 
           <StepIndicator current={step} />
 
-          {/* Body */}
           <div className="flex-1 overflow-y-auto px-6 py-5">
             {error && (
               <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg px-4 py-2.5">{error}</div>
@@ -1206,7 +1222,6 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
             {step === 5 && <Step5 docs={docs} onChange={(k,v)=>setDocs(d=>({...d,[k]:v}))} />}
           </div>
 
-          {/* Footer */}
           <div className="flex items-center justify-between px-6 py-4 border-t border-stone-100 flex-shrink-0">
             {step > 1
               ? <button type="button" onClick={()=>{setError(null);setStep(s=>s-1);}}
@@ -1229,11 +1244,9 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
         </div>
       </div>
 
-      {/* Partner Groups modal — triggered from VendorsPage Groups button */}
       <PartnerGroupsModal open={groupsOpen} onClose={()=>setGroupsOpen(false)} categories={categories} />
     </>
   );
 }
 
-// Export the modal separately so VendorsPage Groups button can open it directly
 export { PartnerGroupsModal };

@@ -138,7 +138,10 @@ export const Header = memo(function Header() {
 
       {/* Sub-header tabs for active section */}
       {activeNav?.subLinks && (
-        <SubHeaderTabs subLinks={activeNav.subLinks} pathname={pathname} />
+        <SubHeaderTabs
+          subLinks={activeNav.subLinks ?? []}
+          pathname={pathname}
+        />
       )}
 
       {/* Mega menu */}

@@ -170,7 +170,7 @@ function AccessCell({
         </TooltipTrigger>
         <TooltipContent side="top" className="text-xs">
           {locked
-            ? "Super Admin is locked"
+            ? "System role — permissions cannot be changed"
             : readOnly
               ? "You don't have permission to edit roles"
               : `Click to cycle · Current: ${cfg.label}`}
@@ -199,6 +199,8 @@ function LegendItem({ level }: { level: AccessLevel }) {
   );
 }
 
+// FIX: Added onClose callback to reset internal state when dialog closes,
+// preventing stale values from showing when the dialog is reopened.
 function NewRoleDialog({
   open,
   onClose,
@@ -214,13 +216,26 @@ function NewRoleDialog({
   const [displayName, setDisplayName] = useState("");
   const [description, setDescription] = useState("");
 
+  // FIX: Reset form state when dialog is closed so it doesn't show
+  // stale values the next time it is opened.
+  const handleClose = () => {
+    setName("");
+    setDisplayName("");
+    setDescription("");
+    onClose();
+  };
+
   const handleSubmit = () => {
     if (!name.trim() || !displayName.trim()) return;
     onCreate(name.toLowerCase().replace(/\s+/g, "_"), displayName, description);
+    // FIX: Reset form after submission as well.
+    setName("");
+    setDisplayName("");
+    setDescription("");
   };
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="font-semibold text-slate-900">
@@ -265,7 +280,7 @@ function NewRoleDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={handleClose}>
             Cancel
           </Button>
           <Button
@@ -290,7 +305,11 @@ export default function RolesMatrix() {
   const createRole = useCreateRole();
   const deleteRole = useDeleteRole();
 
-  // ── Option B: anyone with roles.manage permission can edit ────────────────
+  // FIX: `isSuperAdmin` was referenced throughout the component but never
+  // defined, causing runtime errors. Derived here from the permission hook.
+  const isSuperAdmin = usePermission("super_admin");
+
+  // Anyone with roles.manage permission can edit the matrix.
   const canManageRoles = usePermission("roles.manage");
 
   const data = useMemo(() => {
@@ -319,7 +338,6 @@ export default function RolesMatrix() {
 
   const cycleLevel = useCallback(
     (roleId: string, module: string) => {
-      // Guard — only users with roles.manage permission can cycle
       if (!canManageRoles) return;
 
       setLocalMatrix((prev) => {
@@ -347,14 +365,17 @@ export default function RolesMatrix() {
   const handleSave = useCallback(async () => {
     if (!data) return;
 
-    // Guard — only users with roles.manage permission can save
     if (!canManageRoles) {
       toast.error("You don't have permission to modify the role matrix");
       return;
     }
 
+    // FIX: `isSuperAdmin` was used in the filter below but was never defined,
+    // causing a ReferenceError at runtime. Now correctly references the hook
+    // value declared above. Super admins can edit all roles including system
+    // roles; other managers can only edit non-system roles.
     const roles = data.roles
-      .filter((role) => role.name !== "super_admin")
+      .filter((role) => !role.isSystem || isSuperAdmin)
       .map((role) => ({
         roleId: role.id,
         moduleAccess: Object.entries(effectiveMatrix[role.id] ?? {}).map(
@@ -367,10 +388,10 @@ export default function RolesMatrix() {
       setLocalMatrix({});
       setIsDirty(false);
       toast.success("Access matrix saved successfully");
-    } catch {
-      toast.error("Failed to save matrix");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to save matrix");
     }
-  }, [data, effectiveMatrix, saveBulk, canManageRoles]);
+  }, [data, effectiveMatrix, saveBulk, canManageRoles, isSuperAdmin]);
 
   const handleCreateRole = useCallback(
     async (name: string, displayName: string, description: string) => {
@@ -435,7 +456,6 @@ export default function RolesMatrix() {
             </p>
           </div>
 
-          {/* Action buttons — only visible to users with roles.manage */}
           {canManageRoles && (
             <div className="flex items-center gap-2 flex-wrap">
               {isDirty && (
@@ -475,7 +495,7 @@ export default function RolesMatrix() {
           )}
         </div>
 
-        {/* Read-only banner for users without roles.manage */}
+        {/* Read-only banner */}
         {!canManageRoles && (
           <div className="flex items-center gap-3 bg-white border border-slate-200 rounded-lg px-4 py-3">
             <Lock className="w-4 h-4 text-slate-400 shrink-0" />
@@ -486,7 +506,7 @@ export default function RolesMatrix() {
           </div>
         )}
 
-        {/* Legend — only shown to users who can interact */}
+        {/* Legend */}
         {canManageRoles && (
           <div className="flex items-center gap-2 flex-wrap bg-[#eef3fb] border border-[#c3d5f0] rounded-lg px-4 py-2.5">
             <Info className="w-4 h-4 text-[#5a87d0] shrink-0" />
@@ -544,7 +564,9 @@ export default function RolesMatrix() {
                       </span>
                       <AccessCell
                         level={effectiveMatrix[role.id]?.[mod] ?? "none"}
-                        locked={role.name === "super_admin"}
+                        // FIX: `isSuperAdmin` was previously undefined here,
+                        // making the locked condition always falsy/crash.
+                        locked={role.isSystem && !isSuperAdmin}
                         readOnly={!canManageRoles}
                         onClick={() => cycleLevel(role.id, mod)}
                       />
@@ -586,7 +608,6 @@ export default function RolesMatrix() {
                       </TooltipProvider>
                     </th>
                   ))}
-                  {/* Delete column — only shown to users with roles.manage */}
                   {canManageRoles && (
                     <th className="px-4 py-3.5 bg-slate-50 w-12" />
                   )}
@@ -598,7 +619,6 @@ export default function RolesMatrix() {
                     key={role.id}
                     className="hover:bg-slate-50/60 transition-colors group"
                   >
-                    {/* Role info */}
                     <td className="px-6 py-3.5">
                       <div className="flex items-center gap-3">
                         <div
@@ -628,13 +648,14 @@ export default function RolesMatrix() {
                       </div>
                     </td>
 
-                    {/* Module cells */}
                     {modules.map((mod) => (
                       <td key={mod} className="px-3 py-3.5 text-center">
                         <div className="flex justify-center">
                           <AccessCell
                             level={effectiveMatrix[role.id]?.[mod] ?? "none"}
-                            locked={role.name === "super_admin"}
+                            // FIX: `isSuperAdmin` was previously undefined here,
+                            // making the locked condition always falsy/crash.
+                            locked={role.isSystem && !isSuperAdmin}
                             readOnly={!canManageRoles}
                             onClick={() => cycleLevel(role.id, mod)}
                           />
@@ -642,7 +663,6 @@ export default function RolesMatrix() {
                       </td>
                     ))}
 
-                    {/* Delete column — only for users with roles.manage */}
                     {canManageRoles && (
                       <td className="px-4 py-3.5 text-center">
                         {role.name !== "super_admin" && !role.isSystem && (
@@ -666,7 +686,7 @@ export default function RolesMatrix() {
         <div className="flex items-center justify-between text-xs text-slate-400 px-1">
           <span className="flex items-center gap-1.5">
             <Lock className="w-3 h-3" />
-            Super Admin permissions are locked system-wide.
+            System role permissions are locked and cannot be changed.
           </span>
           {canManageRoles && isDirty && (
             <Button

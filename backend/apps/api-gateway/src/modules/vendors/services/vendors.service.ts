@@ -18,8 +18,6 @@ const CATEGORY_PREFIXES: Record<string, string> = {
 };
 
 // ── Normalize JSONB sub-arrays to always use camelCase keys ──────────────────
-// PostgreSQL stores JSONB exactly as inserted; if the frontend sent camelCase
-// the DB has camelCase. This normalizer is a safety net for any snake_case data.
 function normalizeMealServices(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   return arr.map(s => ({
@@ -107,7 +105,6 @@ export class VendorService {
     return normalizeVendor(vendor);
   }
 
-  // Also expose hotel vendors specifically for Hotel Inventory page
   async listHotels(): Promise<Vendor[]> {
     const qb = this.vendorRepo
       .createQueryBuilder('v')
@@ -129,13 +126,18 @@ export class VendorService {
       status: (dto.status ?? 'pending') as VendorStatus,
       tier:   (dto.tier   ?? 'Primary') as VendorTier,
     });
-    return normalizeVendor(await this.vendorRepo.save(vendor));
+    const saved = await this.vendorRepo.save(vendor);
+    // FIX: reload with category relation so the returned object always has category populated.
+    // Without this, vendor.category is null in the response which crashes the frontend
+    // with "can't access property 'name', vendor.category is null".
+    return this.findOne(saved.id);
   }
 
   async update(id: string, dto: UpdateVendorDto): Promise<Vendor> {
     const vendor = await this.findOne(id);
     Object.assign(vendor, dto);
-    return normalizeVendor(await this.vendorRepo.save(vendor));
+    const saved = await this.vendorRepo.save(vendor);
+    return this.findOne(saved.id);
   }
 
   async remove(id: string): Promise<void> {
@@ -143,18 +145,44 @@ export class VendorService {
     await this.vendorRepo.softDelete(id);
   }
 
+  /**
+   * FIX: generateCode now loops until it finds a genuinely free code slot.
+   *
+   * The original implementation only checked ONE fallback (count+2). If a burst
+   * of concurrent creates caused count+1 AND count+2 to both be taken by the
+   * time the third call checked, PostgreSQL would still throw a unique-constraint
+   * violation ("A record with this value already exists").
+   *
+   * The fix: keep incrementing the sequence number until we find a slot that
+   * doesn't exist in the DB. We cap the loop at 200 iterations to prevent an
+   * infinite loop in the unlikely event the table is huge.
+   */
   private async generateCode(categoryName: string): Promise<string> {
     const prefix = CATEGORY_PREFIXES[categoryName] ?? 'MSC';
-    const count = await this.vendorRepo
+
+    // Start from (total count including soft-deleted) + 1 so we don't reuse
+    // codes that were assigned to deleted vendors.
+    const base = await this.vendorRepo
       .createQueryBuilder('v')
       .leftJoin('v.category', 'cat')
       .where('cat.name = :name', { name: categoryName })
       .withDeleted()
       .getCount();
-    const seq = String(count + 1).padStart(3, '0');
-    const candidate = `${prefix}-${seq}`;
-    const exists = await this.vendorRepo.findOne({ where: { code: candidate }, withDeleted: true });
-    if (exists) return `${prefix}-${String(count + 2).padStart(3, '0')}`;
-    return candidate;
+
+    let seq = base + 1;
+    const MAX_TRIES = 200;
+
+    for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+      const candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
+      const exists = await this.vendorRepo.findOne({
+        where: { code: candidate },
+        withDeleted: true,
+      });
+      if (!exists) return candidate;
+      seq++;
+    }
+
+    // Absolute fallback — use a timestamp suffix to guarantee uniqueness
+    return `${prefix}-${Date.now()}`;
   }
 }

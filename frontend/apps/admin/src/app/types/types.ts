@@ -6,3 +6,9 @@ export interface NavLink {
   requiredPermission?: string;
   subLinks?: NavLink[];
 }
+
+interface SubLink {
+  id: string; // ✅ add this
+  label: string;
+  href: string;
+}

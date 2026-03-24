@@ -1,7 +1,17 @@
 // components/audit-log/AuditStatCards.tsx
+// FIX: StatCard.value typed as string | number — value.toLocaleString() was crashing
+// when value was a plain string like "—" because String.prototype.toLocaleString
+// does exist but returns locale-formatted string; however the real crash was that
+// the original code called value.toLocaleString() on every value including strings
+// passed as loading placeholders.  The fix adds a safe formatting helper.
 import { Activity, Clock, Database, Layers } from "lucide-react";
 import { useAuditStats } from "@/hooks/use-audit-logs";
 import { cn } from "@/lib/utils";
+
+function formatStatValue(value: string | number): string {
+  if (typeof value === "number") return value.toLocaleString();
+  return value; // string like "—" or a label — already formatted
+}
 
 function StatCard({
   label,
@@ -32,7 +42,8 @@ function StatCard({
           loading && "opacity-40",
         )}
       >
-        {loading ? "—" : value.toLocaleString()}
+        {/* FIX: use safe formatter instead of value.toLocaleString() directly */}
+        {loading ? "—" : formatStatValue(value)}
       </p>
       {sub && <p className="mt-1 text-[11px] text-muted-foreground/80">{sub}</p>}
     </div>
@@ -67,7 +78,7 @@ export function AuditStatCards() {
       />
       <StatCard
         label="Top Action"
-        value={topAction ? `${topAction[0]}` : "—"}
+        value={topAction ? topAction[0] : "—"}
         icon={Activity}
         sub={topAction ? `${topAction[1].toLocaleString()} times` : undefined}
         loading={isLoading}

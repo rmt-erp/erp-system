@@ -44,7 +44,7 @@ function VendorRow({ vendor, selected, checked, bulkMode, onSelect, onCheck }: {
   vendor: Vendor; selected: boolean; checked: boolean; bulkMode: boolean;
   onSelect: () => void; onCheck: (v: boolean) => void;
 }) {
-  const meta = metaFor(vendor.category.name);
+  const meta = metaFor(vendor.category?.name ?? '');
   return (
     <div className={cn(
       'flex items-center gap-0 border-b border-stone-100 transition-colors hover:bg-stone-50',
@@ -103,7 +103,7 @@ function InfoRow({ label, value, valueClass }: { label: string; value: React.Rea
 
 function VendorDetail({ vendor }: { vendor: Vendor }) {
   const [activeTab, setActiveTab] = useState<'overview'|'rates'|'documents'|'products'>('overview');
-  const meta = metaFor(vendor.category.name);
+  const meta = metaFor(vendor.category?.name ?? '');
 
   // Contract expiry calculation
   const contractEndDate  = vendor.contractEnd ? new Date(vendor.contractEnd) : null;
@@ -169,7 +169,7 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                 </span>
               )}
               <span className="flex items-center gap-1 text-xs text-stone-500 bg-stone-100 px-2 py-0.5 rounded">
-                🏢 {vendor.category.name}
+                🏢 {vendor.category?.name ?? '—'}
               </span>
               <span className={cn(
                 'flex items-center gap-1 text-xs px-2 py-0.5 rounded font-semibold',
@@ -241,7 +241,7 @@ function VendorDetail({ vendor }: { vendor: Vendor }) {
                 </div>
                 <InfoRow label="Legal Entity"    value={vendor.name} />
                 <InfoRow label="Vendor Code"     value={<span className="font-mono">{vendor.code}</span>} />
-                <InfoRow label="Category"        value={vendor.category.name} />
+                <InfoRow label="Category"        value={vendor.category?.name ?? '—'} />
                 <InfoRow label="Region"          value={vendor.city ? `${vendor.city}` : '—'} />
                 <InfoRow label="Address"         value={vendor.address ?? '—'} />
                 <InfoRow label="Star Rating"     value={

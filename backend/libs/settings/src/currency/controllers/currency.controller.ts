@@ -1,5 +1,6 @@
 import { CurrentUser, RequirePermission } from "@app/auth";
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -33,7 +34,7 @@ export class CurrencyController {
     private readonly currencyFiscalYearService: CurrencyFiscalYearService,
     private readonly exchangeRateService: ExchangeRateService,
     private readonly fiscalYearService: FiscalYearService,
-  ) { }
+  ) {}
 
   @Post()
   @ApiOperation({ summary: "Create a new currency" })
@@ -52,8 +53,16 @@ export class CurrencyController {
           : undefined;
 
     if (typeof initialRateToNpr === "number") {
-      const activeFy = await this.fiscalYearService.getActive();
-      const fiscalYearId = createCurrencyDto.fiscalYearId || activeFy.id;
+      // FIX: only call getActive() as a fallback when fiscalYearId was NOT provided.
+      // Previously getActive() was always called and threw "No active fiscal year found"
+      // when no FY had isActive=true — even if the frontend explicitly passed a fiscalYearId.
+      let fiscalYearId = createCurrencyDto.fiscalYearId;
+      if (!fiscalYearId) {
+        // No FY in the request — try to fall back to the active one.
+        // If none is active this throws and the client gets a meaningful error.
+        const activeFy = await this.fiscalYearService.getActive();
+        fiscalYearId = activeFy.id;
+      }
 
       await this.exchangeRateService.create(
         {
@@ -157,8 +166,13 @@ export class CurrencyController {
     @Body() dto: SetCurrencyRateDto,
     @CurrentUser("id") userId: string,
   ) {
-    const fiscalYearId =
-      dto.fiscalYearId || (await this.fiscalYearService.getActive()).id;
+    // FIX: same pattern — only fall back to getActive() when fiscalYearId not provided.
+    let fiscalYearId = dto.fiscalYearId;
+    if (!fiscalYearId) {
+      const activeFy = await this.fiscalYearService.getActive();
+      fiscalYearId = activeFy.id;
+    }
+
     const existing = await this.exchangeRateService.findByFiscalYearAndCurrency(
       fiscalYearId,
       id,

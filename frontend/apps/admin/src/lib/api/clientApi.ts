@@ -35,14 +35,16 @@ export const fiscalYearApi = {
       .post<FiscalYear>("/settings/fiscal-years/plan", payload)
       .then((r) => r.data),
 
+  // FIX: pass {} — NestJS PATCH routes reject requests with no body when ValidationPipe is active
   activate: (id: string) =>
     apiClient
-      .patch<void>(`/settings/fiscal-years/${id}/activate`)
+      .patch<void>(`/settings/fiscal-years/${id}/activate`, {})
       .then((r) => r.data),
 
+  // FIX: POST close already has a body-less route but needs to be consistent
   close: (id: string) =>
     apiClient
-      .post<void>(`/settings/fiscal-years/${id}/close`)
+      .post<void>(`/settings/fiscal-years/${id}/close`, {})
       .then((r) => r.data),
 };
 
@@ -63,16 +65,17 @@ export const fiscalSettingApi = {
 export const accountingPeriodApi = {
   getByFiscalYear: (fiscalYearId: string) =>
     apiClient
-      .get<
-        AccountingPeriod[]
-      >(`/settings/accounting-periods/by-fiscal-year/${fiscalYearId}`)
+      .get<AccountingPeriod[]>(
+        `/settings/accounting-periods/by-fiscal-year/${fiscalYearId}`,
+      )
       .then((r) => r.data),
 
   generate: (fiscalYearId: string) =>
     apiClient
-      .post<
-        AccountingPeriod[]
-      >(`/settings/accounting-periods/generate/${fiscalYearId}`)
+      .post<AccountingPeriod[]>(
+        `/settings/accounting-periods/generate/${fiscalYearId}`,
+        {},
+      )
       .then((r) => r.data),
 
   closePeriod: (id: string, closedBy: string) =>
@@ -82,9 +85,10 @@ export const accountingPeriodApi = {
       })
       .then((r) => r.data),
 
+  // FIX: pass {} — PATCH with no body fails NestJS ValidationPipe
   reopenPeriod: (id: string) =>
     apiClient
-      .patch<AccountingPeriod>(`/settings/accounting-periods/${id}/reopen`)
+      .patch<AccountingPeriod>(`/settings/accounting-periods/${id}/reopen`, {})
       .then((r) => r.data),
 };
 
@@ -105,8 +109,9 @@ export const holidayApi = {
       .patch<Holiday>(`/settings/holidays/${id}`, dto)
       .then((r) => r.data),
 
+  // FIX: DELETE returns 204 No Content — don't chain .data on the response
   delete: (id: string) =>
-    apiClient.delete(`/settings/holidays/${id}`).then((r) => r.data),
+    apiClient.delete(`/settings/holidays/${id}`).then(() => undefined),
 
   check: (date: string) =>
     apiClient

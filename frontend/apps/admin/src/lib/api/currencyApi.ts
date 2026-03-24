@@ -236,16 +236,18 @@ export const currencyApi = {
       })
       .then((r) => r.data),
 
+  // FIX: pass {} instead of undefined — NestJS ValidationPipe rejects missing body on PATCH
   activate: (id: string, fiscalYearId?: string) =>
     apiClient
-      .patch<CurrencyDto>(`/settings/currency/${id}/activate`, undefined, {
+      .patch<CurrencyDto>(`/settings/currency/${id}/activate`, {}, {
         params: fiscalYearId ? { fiscalYearId } : undefined,
       })
       .then((r) => r.data),
 
+  // FIX: pass {} instead of undefined
   deactivate: (id: string, fiscalYearId?: string) =>
     apiClient
-      .patch<CurrencyDto>(`/settings/currency/${id}/deactivate`, undefined, {
+      .patch<CurrencyDto>(`/settings/currency/${id}/deactivate`, {}, {
         params: fiscalYearId ? { fiscalYearId } : undefined,
       })
       .then((r) => r.data),

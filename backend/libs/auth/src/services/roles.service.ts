@@ -35,120 +35,92 @@ const MODULE_PERMISSION_MAP: Record<string, string[]> = {
   M6: ["documents.", "reports."],
 };
 
-// LEVEL_PERMISSION_SUFFIXES — what permissions each level grants per module
+// LEVEL_PERMISSION_SUFFIXES — what permissions each level grants per module.
+// ALL names here MUST exactly match entries in config/permissions.yml / the DB.
 const LEVEL_PERMISSION_SUFFIXES: Record<
   string,
   Record<AccessLevel, string[]>
-> =
- {
-  // 🔹 M0 — SETTINGS (GLOBAL CONTROL)
+> = {
+  // 🔹 M0 — SETTINGS & ADMIN
   M0: {
     [AccessLevel.FULL]: [
       "settings.view",
       "settings.manage",
-
       "users.view",
-      "users.create",
-      "users.update",
-      "users.delete",
-
+      "users.manage",
       "roles.view",
       "roles.manage",
-
-      "fiscalYear.view",
-      "fiscalYear.manage",
-
-      "currency.view",
-      "currency.manage",
-
-      "expenseHeads.view",
-      "expenseHeads.manage",
-
-      "brands.view",
-      "brands.manage",
-      "company.manage",
-
-      "financialPolicy.view",
-      "financialPolicy.manage",
     ],
     [AccessLevel.READ]: [
       "settings.view",
       "users.view",
       "roles.view",
-      "fiscalYear.view",
-      "currency.view",
-      "expenseHeads.view",
-      "brands.view",
-      "financialPolicy.view",
     ],
     [AccessLevel.OWN]: [],
     [AccessLevel.ENTER]: [],
     [AccessLevel.NONE]: [],
   },
 
-  // 🔹 M1 — VENDORS & RESOURCES
+  // 🔹 M1 — VENDOR & RESOURCE MANAGEMENT
   M1: {
     [AccessLevel.FULL]: [
       "vendors.view",
       "vendors.create",
-      "vendors.update",
+      "vendors.edit",
       "vendors.delete",
-
+      "vendors.po.create",
+      "vendors.po.approve",
+      "vendors.payments",
       "inventory.hotels.view",
       "inventory.hotels.manage",
-
-      "inventory.transport.view",
-      "inventory.transport.manage",
-
+      "inventory.vehicles.view",
+      "inventory.vehicles.manage",
       "inventory.guides.view",
       "inventory.guides.manage",
-
-      "rateCards.manage",
-      "contracts.manage",
-
-      "po.create",
-      "po.view",
-      "po.approve",
+      "inventory.activities.view",
+      "inventory.activities.manage",
     ],
     [AccessLevel.READ]: [
       "vendors.view",
       "inventory.hotels.view",
-      "inventory.transport.view",
+      "inventory.vehicles.view",
       "inventory.guides.view",
-      "po.view",
+      "inventory.activities.view",
     ],
     [AccessLevel.OWN]: [
       "vendors.view",
-      "vendors.update_own",
-      "po.create",
-      "po.view",
+      "vendors.edit",
+      "vendors.po.create",
     ],
-    [AccessLevel.ENTER]: ["vendors.create"],
+    [AccessLevel.ENTER]: [
+      "vendors.create",
+      "vendors.view",
+    ],
     [AccessLevel.NONE]: [],
   },
 
-  // 🔹 M2 — SALES & PACKAGES
+  // 🔹 M2 — SALES & PACKAGE MANAGEMENT
   M2: {
     [AccessLevel.FULL]: [
       "crm.leads.view",
       "crm.leads.create",
-      "crm.leads.update",
+      "crm.leads.edit",
       "crm.leads.delete",
-
       "crm.customers.view",
-      "crm.customers.manage",
-
+      "crm.customers.create",
+      "crm.customers.edit",
+      "crm.customers.delete",
       "crm.quotations.view",
       "crm.quotations.create",
-      "crm.quotations.update",
-      "crm.quotations.send",
-
+      "crm.quotations.edit",
+      "crm.quotations.delete",
+      "crm.quotations.approve",
       "packages.view",
       "packages.create",
-      "packages.update",
+      "packages.edit",
       "packages.delete",
-
-      "seriesTemplates.manage",
+      "packages.publish",
+      "packages.pricing",
     ],
     [AccessLevel.READ]: [
       "crm.leads.view",
@@ -158,92 +130,147 @@ const LEVEL_PERMISSION_SUFFIXES: Record<
     ],
     [AccessLevel.OWN]: [
       "crm.leads.view",
-      "crm.leads.update_own",
+      "crm.leads.edit_own",
       "crm.quotations.view",
-      "crm.quotations.update_own",
-      "crm.quotations.send",
+      "crm.quotations.edit_own",
     ],
-    [AccessLevel.ENTER]: ["crm.leads.create", "crm.quotations.create"],
+    [AccessLevel.ENTER]: [
+      "crm.leads.create",
+      "crm.leads.view",
+      "crm.quotations.create",
+      "crm.quotations.view",
+    ],
     [AccessLevel.NONE]: [],
   },
 
-  // 🔹 M3 — BOOKINGS
+  // 🔹 M3 — BOOKING & RESERVATION SYSTEM
   M3: {
     [AccessLevel.FULL]: [
       "bookings.view",
       "bookings.create",
-      "bookings.update",
+      "bookings.edit",
       "bookings.cancel",
-
-      "passengers.manage",
-
-      "invoice.generate",
-      "invoice.view",
-
-      "payments.collect",
-      "payments.view",
+      "bookings.delete",
+      "bookings.vendors.view",
+      "bookings.vendors.manage",
+      "bookings.payments",
+      "bookings.refunds",
     ],
-    [AccessLevel.READ]: ["bookings.view", "invoice.view", "payments.view"],
-    [AccessLevel.OWN]: ["bookings.view", "bookings.update_own"],
-    [AccessLevel.ENTER]: ["bookings.create", "passengers.manage"],
+    [AccessLevel.READ]: [
+      "bookings.view",
+      "bookings.vendors.view",
+      "bookings.payments",
+    ],
+    [AccessLevel.OWN]: [
+      "bookings.view",
+      "bookings.edit",
+    ],
+    [AccessLevel.ENTER]: [
+      "bookings.create",
+      "bookings.view",
+    ],
     [AccessLevel.NONE]: [],
   },
 
-  // 🔹 M4 — FINANCE
+  // 🔹 M4 — FINANCIAL MANAGEMENT
   M4: {
     [AccessLevel.FULL]: [
       "finance.view",
-      "finance.manage",
-
-      "budgets.manage",
-      "tds.manage",
-
-      "reconciliation.perform",
-
-      "accounts.receivable",
-      "accounts.payable",
-
-      "reports.finance",
-    ],
-    [AccessLevel.READ]: ["finance.view", "reports.finance"],
-    [AccessLevel.OWN]: [],
-    [AccessLevel.ENTER]: ["finance.view", "payments.record", "receipts.enter"],
-    [AccessLevel.NONE]: [],
-  },
-
-  // 🔹 M5 — STAFF & GUIDE
-  M5: {
-    [AccessLevel.FULL]: [
-      "staff.view",
-      "staff.create",
-      "staff.update",
-      "staff.delete",
-
-      "staff.assign",
-      "staff.availability.manage",
-
-      "staff.payments",
-    ],
-    [AccessLevel.READ]: ["staff.view", "staff.availability.view"],
-    [AccessLevel.OWN]: ["staff.view", "staff.availability.update_own"],
-    [AccessLevel.ENTER]: ["staff.assign"],
-    [AccessLevel.NONE]: [],
-  },
-
-  // 🔹 M6 — DOCUMENTS & ANALYTICS
-  M6: {
-    [AccessLevel.FULL]: [
-      "documents.generate",
-      "documents.view",
-
+      "finance.budgets.view",
+      "finance.budgets.manage",
+      "finance.invoices.view",
+      "finance.invoices.manage",
+      "finance.payments.view",
+      "finance.payments.manage",
+      "finance.payments.approve",
+      "finance.tds.view",
+      "finance.tds.manage",
+      "finance.reconciliation.view",
+      "finance.reconciliation.manage",
+      "finance.receipts.enter",
       "reports.view",
       "reports.export",
-
-      "analytics.view",
     ],
-    [AccessLevel.READ]: ["documents.view", "reports.view"],
+    [AccessLevel.READ]: [
+      "finance.view",
+      "finance.budgets.view",
+      "finance.invoices.view",
+      "finance.payments.view",
+      "finance.tds.view",
+      "finance.reconciliation.view",
+      "reports.view",
+    ],
     [AccessLevel.OWN]: [],
-    [AccessLevel.ENTER]: ["documents.generate"],
+    [AccessLevel.ENTER]: [
+      "finance.view",
+      "finance.receipts.enter",
+      "finance.payments.view",
+    ],
+    [AccessLevel.NONE]: [],
+  },
+
+  // 🔹 M5 — GUIDE & STAFF MANAGEMENT
+  M5: {
+    [AccessLevel.FULL]: [
+      "guides.view",
+      "guides.create",
+      "guides.edit",
+      "guides.delete",
+      "guides.roster.view",
+      "guides.roster.manage",
+      "guides.assignments.view",
+      "guides.assignments.manage",
+      "guides.availability.view",
+      "guides.availability.manage",
+      "operations.view",
+      "operations.manage",
+      "operations.vouchers.view",
+      "operations.vouchers.create",
+      "operations.vouchers.edit",
+      "operations.vouchers.delete",
+    ],
+    [AccessLevel.READ]: [
+      "guides.view",
+      "guides.roster.view",
+      "guides.assignments.view",
+      "guides.availability.view",
+      "operations.view",
+      "operations.vouchers.view",
+    ],
+    [AccessLevel.OWN]: [
+      "guides.view",
+      "guides.availability.view",
+      "guides.availability.manage",
+    ],
+    [AccessLevel.ENTER]: [
+      "guides.assignments.manage",
+      "guides.view",
+      "operations.vouchers.create",
+      "operations.vouchers.view",
+    ],
+    [AccessLevel.NONE]: [],
+  },
+
+  // 🔹 M6 — DOCUMENT MANAGEMENT & ANALYTICS
+  M6: {
+    [AccessLevel.FULL]: [
+      "documents.view",
+      "documents.generate",
+      "documents.templates",
+      "reports.view",
+      "reports.dashboards.view",
+      "reports.export",
+    ],
+    [AccessLevel.READ]: [
+      "documents.view",
+      "reports.view",
+      "reports.dashboards.view",
+    ],
+    [AccessLevel.OWN]: [],
+    [AccessLevel.ENTER]: [
+      "documents.generate",
+      "documents.view",
+    ],
     [AccessLevel.NONE]: [],
   },
 };
@@ -341,6 +368,7 @@ export class RolesService {
   ): Promise<any> {
     const role = await this.roleRepository.findOne({ where: { id: roleId } });
     if (!role) throw new NotFoundException("Role not found");
+
 
     const permissionNames = new Set<string>();
 
@@ -475,11 +503,13 @@ export class RolesService {
     if (!levels) return AccessLevel.NONE;
 
     // Check from most to least permissive, skip levels with no permissions defined
+    // FIX: check READ before ENTER — ENTER perms are often a subset of READ perms,
+    // so checking ENTER first caused READ-level roles to reload as ENTER after save.
     for (const level of [
       AccessLevel.FULL,
-      AccessLevel.ENTER,
-      AccessLevel.OWN,
       AccessLevel.READ,
+      AccessLevel.OWN,
+      AccessLevel.ENTER,
     ]) {
       const required = levels[level];
       // Skip levels that have no permissions mapped (Own/Enter for most modules)

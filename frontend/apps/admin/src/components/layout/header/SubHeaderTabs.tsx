@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-import { SubLink } from "@/app/types/types";
+import { NavLink } from "@/app/types/types";
 import { memo } from "react";
 
 interface SubHeaderTabsProps {
-  subLinks: SubLink[];
+  subLinks: NavLink[];
   pathname: string;
 }
 

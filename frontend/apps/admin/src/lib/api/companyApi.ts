@@ -23,6 +23,8 @@ export type BrandDto = {
   email?: string;
   website?: string;
   logoUrl?: string;
+  // FIX: backend DTO field is letterHeadUrl (entity) mapped from letterheadUrl (DTO input)
+  // The response from the backend uses letterHeadUrl, but when sending to the backend use letterheadUrl
   letterHeadUrl?: string;
   isActive: boolean;
   banks?: BrandBankDto[];
@@ -55,6 +57,7 @@ export type CreateBrandPayload = {
   email?: string;
   website?: string;
   logoUrl?: string;
+  // FIX: backend CreateBrandDto uses `letterheadUrl` (lowercase h) — was wrongly `letterHeadUrl`
   letterheadUrl?: string;
   isActive?: boolean;
 };
@@ -106,7 +109,9 @@ export const brandApi = {
   updateBrand: (id: string, payload: UpdateBrandPayload) =>
     apiClient.patch<BrandDto>(`/brands/${id}`, payload).then((r) => r.data),
 
-  deleteBrand: (id: string) => apiClient.delete<void>(`/brands/${id}`),
+  // FIX: DELETE returns 204 No Content — don't try to read .data
+  deleteBrand: (id: string) =>
+    apiClient.delete<void>(`/brands/${id}`).then(() => undefined),
 
   setBrandStatus: (id: string, isActive: boolean) =>
     apiClient.patch<BrandDto>(`/brands/${id}/status`, { isActive }).then((r) => r.data),
@@ -124,11 +129,13 @@ export const brandBankApi = {
       .patch<BrandBankDto>(`/brands/${brandId}/banks/${bankId}`, payload)
       .then((r) => r.data),
 
+  // FIX: DELETE returns 204 No Content
   deleteBank: (brandId: string, bankId: string) =>
-    apiClient.delete<void>(`/brands/${brandId}/banks/${bankId}`),
+    apiClient.delete<void>(`/brands/${brandId}/banks/${bankId}`).then(() => undefined),
 
+  // FIX: pass {} — PATCH with no body fails NestJS ValidationPipe
   setDefaultBank: (brandId: string, bankId: string) =>
     apiClient
-      .patch<BrandBankDto>(`/brands/${brandId}/banks/${bankId}/default`)
+      .patch<BrandBankDto>(`/brands/${brandId}/banks/${bankId}/default`, {})
       .then((r) => r.data),
 };

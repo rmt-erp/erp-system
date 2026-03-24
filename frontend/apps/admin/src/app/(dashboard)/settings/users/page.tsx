@@ -29,11 +29,9 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
-  // Add / Edit dialog
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRowData | null>(null);
 
-  // Reset password confirm
   const [resetTarget, setResetTarget] = useState<UserRowData | null>(null);
   const [isResetting, setIsResetting] = useState(false);
 
@@ -43,7 +41,18 @@ export default function UsersPage() {
       const res = await fetch(`${API_URL}/users`, {
         headers: { Authorization: `Bearer ${getToken()}` },
       });
-      if (res.ok) setUsers(await res.json());
+      if (res.ok) {
+        const body = await res.json();
+        // FIX: the backend wraps every response in { success, statusCode, data, timestamp }
+        // setUsers(await res.json()) was setting users to the envelope object, not the array.
+        // Unwrap: if the response has a `data` array use it, otherwise fall back to the body itself.
+        const rows: UserRowData[] = Array.isArray(body)
+          ? body
+          : Array.isArray(body?.data)
+            ? body.data
+            : [];
+        setUsers(rows);
+      }
     } catch (e) {
       console.error("Failed to fetch users:", e);
     } finally {
@@ -98,69 +107,63 @@ export default function UsersPage() {
       u.isActive ? "Active" : "Inactive",
     ]);
     const csv = [header, ...body]
-      .map((row) => row.map((v) => `"${v}"`).join(","))
+      .map((row) => row.map((cell) => `"${cell}"`).join(","))
       .join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const blob = new Blob([csv], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.setAttribute("download", "users.csv");
-    document.body.appendChild(a);
+    a.download = "users.csv";
     a.click();
-    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
-  // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <Can
-      permissions={["settings.view", "users.view"]}
+      permissions={["users.view"]}
       fallback={
         <div className="flex min-h-[60vh] items-center justify-center p-8">
-          <AccessDeniedFallback mode="inline" action="view user management" />
+          <AccessDeniedFallback mode="inline" action="view users" />
         </div>
       }
     >
-      <div className="flex max-w-5xl flex-col gap-6">
-        {/* ── Page header ───────────────────────────────────────────────────── */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-5">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              Users
+            <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+              System Users
             </h1>
-            <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span>Section 2.4a</span>
-              <span className="h-1 w-1 rounded-full bg-muted-foreground/40" />
-              <span>Active system users</span>
-            </div>
+            <p className="text-xs text-muted-foreground sm:text-sm">
+              Manage user accounts, roles and access
+            </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <Can permissions={["settings.manage", "users.create"]}>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={handleExport}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export Users
-              </Button>
-            </Can>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExport}
+              className="gap-2 text-xs h-9"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export
+            </Button>
 
-            <Can permissions={["settings.manage", "users.create"]}>
+            <Can permissions={["users.manage"]}>
               <Button
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
                 onClick={openCreate}
+                className="gap-2 h-9 bg-[#1e3a5f] hover:bg-[#162d4a] text-white"
               >
-                <Plus className="h-3.5 w-3.5" /> Add User
+                <Plus className="h-3.5 w-3.5" />
+                Add User
               </Button>
             </Can>
           </div>
         </div>
 
-        {/* ── User table ────────────────────────────────────────────────────── */}
+        {/* Table */}
         <UserTable
           users={users}
           loading={loading}
@@ -169,45 +172,35 @@ export default function UsersPage() {
           onEdit={openEdit}
           onResetPassword={setResetTarget}
         />
-      </div>
 
-      {/* ── Add / Edit dialog ──────────────────────────────────────────────── */}
-      <Can permissions={["settings.manage", "users.create"]}>
-        <Dialog
-          open={dialogOpen}
-          onOpenChange={(open) => !open && closeDialog()}
-        >
-          <DialogContent className="sm:max-w-lg">
+        {/* Add / Edit Dialog */}
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent className="max-w-lg">
             <DialogHeader>
-              <DialogTitle className="text-base font-semibold">
-                {editingUser ? "Edit User" : "Invite User"}
+              <DialogTitle>
+                {editingUser ? "Edit User" : "Add New User"}
               </DialogTitle>
             </DialogHeader>
             <UserForm
               user={editingUser}
+              onSave={handleSaved}   // ✅ correct
               onClose={closeDialog}
-              onSave={handleSaved}
             />
           </DialogContent>
         </Dialog>
-      </Can>
 
-      {/* ── Reset password confirm ─────────────────────────────────────────── */}
-      <ConfirmDialog
-        open={Boolean(resetTarget)}
-        variant="warning"
-        title="Reset password?"
-        description={
-          resetTarget
-            ? `A reset link will be sent to ${resetTarget.email}. They will need to set a new password.`
-            : undefined
-        }
-        confirmLabel="Send Reset Link"
-        cancelLabel="Cancel"
-        isLoading={isResetting}
-        onConfirm={handleResetConfirmed}
-        onCancel={() => setResetTarget(null)}
-      />
+        {/* Reset password confirm */}
+        {resetTarget && (
+          <ConfirmDialog
+            open={!!resetTarget}
+            title="Reset Password"
+            description={`Send a password reset link to ${resetTarget.email}?`}
+            confirmLabel={isResetting ? "Sending…" : "Send Reset Link"}
+            onConfirm={handleResetConfirmed}
+            onCancel={() => setResetTarget(null)}
+          />
+        )}
+      </div>
     </Can>
   );
 }

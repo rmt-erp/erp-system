@@ -1,60 +1,90 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Plus, Download, X, ChevronLeft, ChevronRight, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Plus, X, ChevronLeft, ChevronRight, AlertCircle, Save } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { apiClient } from '@/lib/api/client';
 import { vendorApi, fetchVendorCategories } from '@/lib/api/vendorApi';
 import type { Vendor, VendorCategory } from '../../../types/vendor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
-interface RoomInventory {
-  id: string;
-  vendorId: string;
-  roomType: string;
-  code: string | null;
+
+// RoomInventory is derived from vendor.roomTypeRates JSONB.
+// We add local fields (totalRooms, contractedRooms, bookedRooms) that are
+// stored back to the vendor via PATCH /vendors/:id { roomTypeRates }.
+interface RoomRow {
+  // Stable key — either the roomTypeName (unique per vendor) used as identifier
+  roomTypeName: string;
+  code: string;
   totalRooms: number;
   contractedRooms: number;
   bookedRooms: number;
+  // Original rate data preserved for round-trip
+  nettPayable: Record<string, number>;
+  fit:         Record<string, number>;
+  git:         Record<string, number>;
 }
 
+// Blackouts are UI-only (no backend endpoint exists). They are stored in
+// component state and reset when switching hotels. Future work: add a backend
+// endpoint at POST/DELETE /vendors/:id/blackouts.
 interface BlackoutDate {
-  id: string;
-  vendorId: string;
-  date: string;
-  reason: string | null;
+  id: string;   // locally generated uuid
+  date: string; // YYYY-MM-DD
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// API — fetch ALL hotel vendors (active + pending + inactive)
-// ─────────────────────────────────────────────────────────────────────────────
-async function fetchHotelVendors(): Promise<Vendor[]> {
-  const cats: VendorCategory[] = await fetchVendorCategories();
-  const hotelCat = cats.find(c => c.name === 'Hotel / Lodge');
-  if (!hotelCat) return [];
-  // No status filter — show all statuses
-  return vendorApi.list({ categoryId: hotelCat.id });
-}
-
-const hotelApi = {
-  rooms:        (vendorId: string) => apiClient.get<RoomInventory[]>('/hotel-inventory/rooms', { params: { vendorId } }).then(r => r.data),
-  upsertRoom:   (data: any)        => apiClient.put('/hotel-inventory/rooms', data).then(r => r.data),
-  deleteRoom:   (id: string)       => apiClient.delete(`/hotel-inventory/rooms/${id}`),
-  blackouts:    (vendorId: string) => apiClient.get<BlackoutDate[]>('/hotel-inventory/blackouts', { params: { vendorId } }).then(r => r.data),
-  addBlackout:  (vendorId: string, date: string) => apiClient.post('/hotel-inventory/blackouts', { vendorId, date }).then(r => r.data),
-  deleteBlackout: (id: string)     => apiClient.delete(`/hotel-inventory/blackouts/${id}`),
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Constants
+// Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 const ROOM_CODES: Record<string, string> = {
   Single: 'SGL', Double: 'DBL', Twin: 'TWN', Triple: 'TPL',
   Suite: 'SUT', Family: 'FAM', Deluxe: 'DLX', Standard: 'STD',
 };
 const codeFor = (name: string) => ROOM_CODES[name] ?? name.slice(0, 3).toUpperCase();
+
+/**
+ * Convert vendor.roomTypeRates JSONB → RoomRow[].
+ * roomTypeRates is an array of { roomTypeName, nettPayable, fit, git }.
+ * We map it to RoomRow adding totalRooms / contractedRooms / bookedRooms
+ * (defaults 0 unless the vendor object carries them via a custom field).
+ */
+function vendorToRooms(vendor: Vendor): RoomRow[] {
+  const rates = (vendor as any).roomTypeRates ?? [];
+  return (rates as any[]).map((r: any) => ({
+    roomTypeName:    r.roomTypeName ?? '',
+    code:            r.code ?? codeFor(r.roomTypeName ?? ''),
+    totalRooms:      r.totalRooms      ?? 0,
+    contractedRooms: r.contractedRooms ?? 0,
+    bookedRooms:     r.bookedRooms     ?? 0,
+    nettPayable:     r.nettPayable ?? {},
+    fit:             r.fit         ?? {},
+    git:             r.git         ?? {},
+  }));
+}
+
+/** Convert RoomRow[] back to the shape stored in vendor.roomTypeRates. */
+function roomsToRates(rows: RoomRow[]) {
+  return rows.map(r => ({
+    roomTypeName:    r.roomTypeName,
+    code:            r.code,
+    totalRooms:      r.totalRooms,
+    contractedRooms: r.contractedRooms,
+    bookedRooms:     r.bookedRooms,
+    nettPayable:     r.nettPayable,
+    fit:             r.fit,
+    git:             r.git,
+  }));
+}
+
+// FIX: fetch hotel vendors via vendorApi (the correct, existing endpoint).
+// Previously the page used /hotel-inventory/rooms which does not exist.
+async function fetchHotelVendors(): Promise<Vendor[]> {
+  const cats: VendorCategory[] = await fetchVendorCategories();
+  const hotelCat = cats.find(c => c.name === 'Hotel / Lodge');
+  if (!hotelCat) return [];
+  return vendorApi.list({ categoryId: hotelCat.id });
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Occupancy bar
@@ -74,26 +104,26 @@ function OccupancyBar({ pct }: { pct: number }) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Add Room Modal
 // ─────────────────────────────────────────────────────────────────────────────
-function AddRoomModal({ vendorId, onSave, onClose }: {
-  vendorId: string; onSave: (r: RoomInventory) => void; onClose: () => void;
+function AddRoomModal({ existingNames, onSave, onClose }: {
+  existingNames: Set<string>;
+  onSave: (r: RoomRow) => void;
+  onClose: () => void;
 }) {
   const [form, setForm] = useState({ roomType: '', code: '', totalRooms: '', contractedRooms: '', bookedRooms: '' });
-  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
 
-  const submit = async () => {
-    if (!form.roomType.trim()) return;
-    setSaving(true);
-    try {
-      const saved = await hotelApi.upsertRoom({
-        vendorId,
-        roomType: form.roomType,
-        code: form.code || codeFor(form.roomType),
-        totalRooms:      parseInt(form.totalRooms)      || 0,
-        contractedRooms: parseInt(form.contractedRooms) || 0,
-        bookedRooms:     parseInt(form.bookedRooms)     || 0,
-      });
-      onSave(saved);
-    } finally { setSaving(false); }
+  const submit = () => {
+    const name = form.roomType.trim();
+    if (!name) { setErr('Room type name is required.'); return; }
+    if (existingNames.has(name)) { setErr('This room type already exists for this hotel.'); return; }
+    onSave({
+      roomTypeName:    name,
+      code:            form.code.trim() || codeFor(name),
+      totalRooms:      parseInt(form.totalRooms)      || 0,
+      contractedRooms: parseInt(form.contractedRooms) || 0,
+      bookedRooms:     parseInt(form.bookedRooms)     || 0,
+      nettPayable: {}, fit: {}, git: {},
+    });
   };
 
   return (
@@ -104,10 +134,11 @@ function AddRoomModal({ vendorId, onSave, onClose }: {
           <h3 className="text-sm font-semibold text-stone-900">Add Room Type</h3>
           <button onClick={onClose} className="text-stone-400 hover:text-stone-600"><X className="w-4 h-4" /></button>
         </div>
+        {err && <p className="text-xs text-red-600 mb-3 bg-red-50 border border-red-200 rounded px-3 py-2">{err}</p>}
         <div className="space-y-3">
           {[
             { label: 'Room Type *', key: 'roomType' as const, ph: 'e.g. Single, Double…' },
-            { label: 'Short Code',  key: 'code'     as const, ph: 'e.g. SGL' },
+            { label: 'Short Code',  key: 'code'     as const, ph: 'e.g. SGL (auto if blank)' },
           ].map(({ label, key, ph }) => (
             <div key={key}>
               <label className="block text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">{label}</label>
@@ -133,9 +164,9 @@ function AddRoomModal({ vendorId, onSave, onClose }: {
         </div>
         <div className="flex justify-end gap-2 mt-5">
           <button onClick={onClose} className="px-4 py-2 text-sm border border-stone-200 rounded-lg text-stone-600 hover:bg-stone-50">Cancel</button>
-          <button onClick={submit} disabled={saving || !form.roomType.trim()}
+          <button onClick={submit} disabled={!form.roomType.trim()}
             className="px-4 py-2 text-sm bg-stone-900 text-white rounded-lg hover:bg-stone-700 disabled:opacity-40">
-            {saving ? 'Saving…' : 'Add Room'}
+            Add Room
           </button>
         </div>
       </div>
@@ -144,27 +175,18 @@ function AddRoomModal({ vendorId, onSave, onClose }: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Booking Calendar
+// Booking Calendar (UI-only — blackout state lives in component memory)
 // ─────────────────────────────────────────────────────────────────────────────
-function BookingCalendar({ blackouts, onAdd, onRemove }: {
-  blackouts: BlackoutDate[];
-  onAdd: (date: string) => void;
-  onRemove: (id: string) => void;
+function BookingCalendar({ blackouts, onToggle }: {
+  blackouts: Set<string>;
+  onToggle: (date: string) => void;
 }) {
   const [current, setCurrent] = useState(new Date());
   const year  = current.getFullYear();
   const month = current.getMonth();
   const firstDay    = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const blackoutSet = new Set(blackouts.map(b => b.date));
-  const blackoutMap = new Map(blackouts.map(b => [b.date, b.id]));
   const monthLabel  = current.toLocaleString('default', { month: 'long', year: 'numeric' });
-
-  const toggle = (day: number) => {
-    const d = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    const id = blackoutMap.get(d);
-    if (id) onRemove(id); else onAdd(d);
-  };
 
   const cells: (number | null)[] = [];
   for (let i = 0; i < firstDay; i++) cells.push(null);
@@ -172,7 +194,6 @@ function BookingCalendar({ blackouts, onAdd, onRemove }: {
 
   return (
     <div className="bg-white rounded-xl border border-stone-200 p-5">
-      {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-sm font-semibold text-stone-800">Booking Calendar — {monthLabel}</h3>
         <div className="flex gap-1">
@@ -186,23 +207,19 @@ function BookingCalendar({ blackouts, onAdd, onRemove }: {
           </button>
         </div>
       </div>
-
-      {/* Day headers */}
       <div className="grid grid-cols-7 mb-1">
         {['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => (
           <div key={d} className="text-center text-[10px] font-bold text-stone-400 py-1">{d}</div>
         ))}
       </div>
-
-      {/* Day cells */}
       <div className="grid grid-cols-7 gap-0.5">
         {cells.map((day, i) => {
           if (!day) return <div key={i} />;
-          const dateStr  = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const isBlack  = blackoutSet.has(dateStr);
-          const isToday  = new Date().toISOString().slice(0, 10) === dateStr;
+          const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          const isBlack = blackouts.has(dateStr);
+          const isToday = new Date().toISOString().slice(0, 10) === dateStr;
           return (
-            <button key={i} onClick={() => toggle(day)}
+            <button key={i} onClick={() => onToggle(dateStr)}
               className={cn(
                 'text-center text-xs py-1.5 rounded transition-colors font-medium leading-none',
                 isBlack  ? 'bg-red-50 text-red-600 border border-red-200 hover:bg-red-100' :
@@ -219,7 +236,7 @@ function BookingCalendar({ blackouts, onAdd, onRemove }: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Info row helper
+// Info row
 // ─────────────────────────────────────────────────────────────────────────────
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -236,61 +253,95 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 export default function HotelInventoryPage() {
   const [hotels,      setHotels]      = useState<Vendor[]>([]);
   const [activeHotel, setActiveHotel] = useState<Vendor | null>(null);
-  const [rooms,       setRooms]       = useState<RoomInventory[]>([]);
-  const [blackouts,   setBlackouts]   = useState<BlackoutDate[]>([]);
-  const [loading,     setLoading]     = useState(true);
-  const [addRoomOpen, setAddRoomOpen] = useState(false);
+  const [rooms,       setRooms]       = useState<RoomRow[]>([]);
+  // FIX: blackouts are stored locally (no /hotel-inventory/blackouts endpoint on backend)
+  const [blackouts,   setBlackouts]   = useState<Set<string>>(new Set());
   const [newBlackout, setNewBlackout] = useState('');
+  const [loading,     setLoading]     = useState(true);
+  const [saving,      setSaving]      = useState(false);
+  const [saveError,   setSaveError]   = useState<string | null>(null);
+  const [addRoomOpen, setAddRoomOpen] = useState(false);
+  const [dirty,       setDirty]       = useState(false);
 
-  // Load all hotel vendors (all statuses)
+  // Load all hotel vendors on mount
   useEffect(() => {
     fetchHotelVendors()
-      .then(h => { setHotels(h); if (h.length) setActiveHotel(h[0]); })
+      .then(h => {
+        setHotels(h);
+        if (h.length) setActiveHotel(h[0]);
+      })
       .finally(() => setLoading(false));
   }, []);
 
-  // Load rooms + blackouts when hotel changes
+  // When active hotel changes, derive rooms from vendor.roomTypeRates
   useEffect(() => {
     if (!activeHotel) return;
-    setRooms([]); setBlackouts([]);
-    Promise.all([
-      hotelApi.rooms(activeHotel.id),
-      hotelApi.blackouts(activeHotel.id),
-    ]).then(([r, b]) => { setRooms(r); setBlackouts(b); });
+    // FIX: rooms are derived from vendor.roomTypeRates JSONB, not from a
+    // /hotel-inventory/rooms endpoint which does not exist on the backend.
+    setRooms(vendorToRooms(activeHotel));
+    setBlackouts(new Set());
+    setDirty(false);
+    setSaveError(null);
   }, [activeHotel?.id]);
 
-  const handleAddRoom = (room: RoomInventory) => {
-    setRooms(prev => {
-      const idx = prev.findIndex(r => r.id === room.id);
-      return idx >= 0 ? prev.map((r, i) => i === idx ? room : r) : [...prev, room];
-    });
+  // ── Persist rooms back to the vendor via PATCH /vendors/:id ──────────────
+  const saveRooms = useCallback(async (updatedRooms: RoomRow[]) => {
+    if (!activeHotel) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      // FIX: use vendorApi.update (PATCH /vendors/:id) to persist room data
+      // back into the vendor's roomTypeRates JSONB column.
+      const updated = await vendorApi.update(activeHotel.id, {
+        roomTypeRates: roomsToRates(updatedRooms) as any,
+      });
+      // Sync the local hotel list so the vendor object stays fresh
+      setHotels(prev => prev.map(h => h.id === updated.id ? updated : h));
+      setActiveHotel(updated);
+      setDirty(false);
+    } catch (e: any) {
+      setSaveError(e instanceof Error ? e.message : 'Failed to save rooms.');
+    } finally {
+      setSaving(false);
+    }
+  }, [activeHotel]);
+
+  // ── Room operations ──────────────────────────────────────────────────────
+  const handleAddRoom = (room: RoomRow) => {
+    const next = [...rooms, room];
+    setRooms(next);
+    setDirty(true);
     setAddRoomOpen(false);
   };
 
-  const handleDeleteRoom = async (id: string) => {
-    await hotelApi.deleteRoom(id);
-    setRooms(prev => prev.filter(r => r.id !== id));
+  const handleDeleteRoom = (name: string) => {
+    const next = rooms.filter(r => r.roomTypeName !== name);
+    setRooms(next);
+    setDirty(true);
   };
 
-  const handleRoomChange = async (room: RoomInventory, key: keyof RoomInventory, val: number) => {
-    const updated = { ...room, [key]: val };
-    setRooms(prev => prev.map(r => r.id === room.id ? updated : r));
-    await hotelApi.upsertRoom({ vendorId: room.vendorId, roomType: room.roomType, code: room.code, [key]: val });
+  const handleRoomChange = (name: string, key: keyof RoomRow, val: number) => {
+    const next = rooms.map(r => r.roomTypeName === name ? { ...r, [key]: val } : r);
+    setRooms(next);
+    setDirty(true);
   };
 
-  const handleAddBlackout = async (date: string) => {
-    if (!activeHotel || !date) return;
-    if (blackouts.find(b => b.date === date)) return; // already exists
-    const b = await hotelApi.addBlackout(activeHotel.id, date);
-    setBlackouts(prev => [...prev, b].sort((a, z) => a.date.localeCompare(z.date)));
+  // ── Blackout operations (UI-only) ─────────────────────────────────────────
+  const toggleBlackout = (date: string) => {
+    setBlackouts(prev => {
+      const next = new Set(prev);
+      if (next.has(date)) next.delete(date); else next.add(date);
+      return next;
+    });
   };
 
-  const handleRemoveBlackout = async (id: string) => {
-    await hotelApi.deleteBlackout(id);
-    setBlackouts(prev => prev.filter(b => b.id !== id));
+  const addBlackoutManual = () => {
+    if (!newBlackout) return;
+    toggleBlackout(newBlackout);
+    setNewBlackout('');
   };
 
-  // ── Derived ──────────────────────────────────────────────────────────────
+  // ── Derived ───────────────────────────────────────────────────────────────
   const totalBooked      = rooms.reduce((s, r) => s + r.bookedRooms, 0);
   const totalContracted  = rooms.reduce((s, r) => s + r.contractedRooms, 0);
   const totalAvailable   = rooms.reduce((s, r) => s + Math.max(0, r.contractedRooms - r.bookedRooms), 0);
@@ -299,6 +350,9 @@ export default function HotelInventoryPage() {
   const contractEndDate = activeHotel?.contractEnd ? new Date(activeHotel.contractEnd) : null;
   const contractDays    = contractEndDate ? Math.ceil((contractEndDate.getTime() - Date.now()) / 86400000) : null;
   const contractExpired = contractDays !== null && contractDays < 0;
+
+  const existingRoomNames = new Set(rooms.map(r => r.roomTypeName));
+  const blackoutList = Array.from(blackouts).sort();
 
   // ── Loading / empty states ────────────────────────────────────────────────
   if (loading) return (
@@ -321,34 +375,42 @@ export default function HotelInventoryPage() {
         <div className="flex items-start justify-between mb-6">
           <div>
             <h1 className="text-2xl font-bold text-stone-900 tracking-tight">Hotel Inventory</h1>
-            <p className="text-sm text-stone-400 mt-0.5 font-light">Section 3.3 · Room allocation, availability &amp; blackout dates</p>
+            <p className="text-sm text-stone-400 mt-0.5 font-light">Section 3.3 · Room allocation & availability</p>
           </div>
           <div className="flex items-center gap-2.5">
-            <button className="flex items-center gap-1.5 text-sm px-5 py-2 border border-stone-300 rounded-xl bg-white hover:bg-stone-50 text-stone-700 font-medium shadow-sm transition-colors">
-              Export
-            </button>
-            <button onClick={() => setAddRoomOpen(true)}
-              className="flex items-center gap-1.5 text-sm px-5 py-2 bg-stone-900 hover:bg-stone-700 text-white rounded-xl font-medium shadow-sm transition-colors">
-              <Plus className="w-4 h-4" /> Add Hotel
-            </button>
+            {dirty && (
+              <button
+                onClick={() => saveRooms(rooms)}
+                disabled={saving}
+                className="flex items-center gap-1.5 text-sm px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow-sm transition-colors disabled:opacity-50">
+                <Save className="w-4 h-4" />
+                {saving ? 'Saving…' : 'Save Changes'}
+              </button>
+            )}
           </div>
         </div>
+
+        {saveError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-2.5">
+            {saveError}
+          </div>
+        )}
 
         {/* ── Hotel tabs ───────────────────────────────────────────────────── */}
         <div className="flex items-center gap-2 flex-wrap">
           {hotels.map(h => {
             const active = activeHotel?.id === h.id;
-            const statusColor =
-              h.status === 'active'   ? '' :
-              h.status === 'pending'  ? 'ring-1 ring-amber-300' :
-                                        'ring-1 ring-red-300 opacity-70';
+            const statusRing =
+              h.status === 'active'  ? '' :
+              h.status === 'pending' ? 'ring-1 ring-amber-300' :
+                                       'ring-1 ring-red-300 opacity-70';
             return (
-              <button key={h.id} onClick={() => setActiveHotel(h)}
+              <button key={h.id} onClick={() => { if (dirty) saveRooms(rooms); setActiveHotel(h); }}
                 className={cn(
                   'flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 text-sm font-medium transition-all shadow-sm',
                   active
                     ? 'bg-stone-900 text-white border-stone-900'
-                    : `bg-white text-stone-700 border-stone-200 hover:border-stone-400 ${statusColor}`,
+                    : `bg-white text-stone-700 border-stone-200 hover:border-stone-400 ${statusRing}`,
                 )}>
                 <span className="text-base leading-none">🏨</span>
                 <span>{h.name}</span>
@@ -357,7 +419,6 @@ export default function HotelInventoryPage() {
                     {'★'.repeat(h.starRating)}
                   </span>
                 ) : null}
-                {/* Status indicator dot for non-active */}
                 {h.status !== 'active' && (
                   <span className={cn(
                     'text-[9px] font-bold px-1.5 py-0.5 rounded-full leading-none',
@@ -386,14 +447,14 @@ export default function HotelInventoryPage() {
                   <h2 className="text-sm font-semibold text-stone-800">
                     Room Types &amp; Capacity — {activeHotel.name}
                   </h2>
-                  <p className="text-xs text-stone-400 mt-0.5 font-light">Contracted allotment vs total inventory</p>
+                  <p className="text-xs text-stone-400 mt-0.5 font-light">Contracted allotment vs total inventory · edits auto-saved on tab switch</p>
                 </div>
 
                 <table className="w-full">
                   <thead>
                     <tr className="border-b border-stone-100">
                       <th className="text-left px-6 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Room Type</th>
-                      <th className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Total Rooms</th>
+                      <th className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Total</th>
                       <th className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Contracted</th>
                       <th className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Booked</th>
                       <th className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Available</th>
@@ -405,7 +466,7 @@ export default function HotelInventoryPage() {
                     {rooms.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="px-6 py-10 text-center text-stone-400 text-sm">
-                          No room types added yet.
+                          No room types added yet. Click "+ Add Room Type" below.
                         </td>
                       </tr>
                     ) : rooms.map(room => {
@@ -413,18 +474,17 @@ export default function HotelInventoryPage() {
                       const occ      = room.contractedRooms > 0 ? Math.round((room.bookedRooms / room.contractedRooms) * 100) : 0;
                       const availClr = avail === 0 ? 'text-red-500 font-bold' : avail <= 2 ? 'text-amber-500 font-bold' : 'text-emerald-600 font-bold';
                       return (
-                        <tr key={room.id} className="border-b border-stone-50 hover:bg-stone-50/60 group transition-colors">
+                        <tr key={room.roomTypeName} className="border-b border-stone-50 hover:bg-stone-50/60 group transition-colors">
                           <td className="px-6 py-4">
-                            <p className="text-sm font-semibold text-stone-800">{room.roomType}</p>
-                            <p className="text-[10px] font-mono text-stone-400 mt-0.5">{room.code ?? codeFor(room.roomType)}</p>
+                            <p className="text-sm font-semibold text-stone-800">{room.roomTypeName}</p>
+                            <p className="text-[10px] font-mono text-stone-400 mt-0.5">{room.code || codeFor(room.roomTypeName)}</p>
                           </td>
-                          {/* Inline-editable number cells */}
                           {(['totalRooms', 'contractedRooms', 'bookedRooms'] as const).map(key => (
                             <td key={key} className="px-4 py-4">
                               <input type="number" min={0}
                                 value={room[key] === 0 ? '' : room[key]}
                                 placeholder="0"
-                                onChange={e => handleRoomChange(room, key, parseInt(e.target.value) || 0)}
+                                onChange={e => handleRoomChange(room.roomTypeName, key, parseInt(e.target.value) || 0)}
                                 className="w-14 text-sm text-stone-700 font-medium bg-transparent text-center border-b border-transparent hover:border-stone-300 focus:border-stone-600 focus:outline-none transition-colors tabular-nums"
                               />
                             </td>
@@ -436,7 +496,7 @@ export default function HotelInventoryPage() {
                             <OccupancyBar pct={occ} />
                           </td>
                           <td className="pr-4 py-4">
-                            <button onClick={() => handleDeleteRoom(room.id)}
+                            <button onClick={() => handleDeleteRoom(room.roomTypeName)}
                               className="opacity-0 group-hover:opacity-100 text-stone-300 hover:text-red-400 transition-all">
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -446,7 +506,6 @@ export default function HotelInventoryPage() {
                     })}
                   </tbody>
 
-                  {/* Totals footer */}
                   {rooms.length > 0 && (
                     <tfoot>
                       <tr className="border-t-2 border-stone-100 bg-stone-50/50">
@@ -462,7 +521,6 @@ export default function HotelInventoryPage() {
                   )}
                 </table>
 
-                {/* Add room type link */}
                 <div className="px-6 py-3 border-t border-stone-50">
                   <button onClick={() => setAddRoomOpen(true)}
                     className="flex items-center gap-1.5 text-xs text-stone-400 hover:text-stone-700 font-medium transition-colors">
@@ -472,21 +530,15 @@ export default function HotelInventoryPage() {
               </div>
 
               {/* Booking Calendar */}
-              <BookingCalendar
-                blackouts={blackouts}
-                onAdd={handleAddBlackout}
-                onRemove={handleRemoveBlackout}
-              />
+              <BookingCalendar blackouts={blackouts} onToggle={toggleBlackout} />
             </div>
 
             {/* ── RIGHT: Hotel Info + Blackout Dates ── */}
             <div className="space-y-4">
 
-              {/* Hotel Info card */}
               <div className="bg-white rounded-2xl border border-stone-200 shadow-sm p-5">
                 <h3 className="text-sm font-semibold text-stone-800 mb-4">Hotel Info</h3>
                 <div>
-                  {/* Star rating */}
                   <InfoRow label="Star Rating" value={
                     activeHotel.starRating ? (
                       <span className="text-amber-400 text-base leading-none">
@@ -494,15 +546,8 @@ export default function HotelInventoryPage() {
                       </span>
                     ) : '—'
                   } />
-
-                  {/* Check-in / Check-out */}
                   <InfoRow label="Check-in"  value={<span className="font-mono font-bold">14:00</span>} />
                   <InfoRow label="Check-out" value={<span className="font-mono font-bold">12:00</span>} />
-
-                  {/* Cancellation policy from contract */}
-                  <InfoRow label="Cancellation" value="48 hrs before arrival" />
-
-                  {/* Status */}
                   <InfoRow label="Status" value={
                     <span className={cn(
                       'flex items-center gap-1 text-xs font-semibold',
@@ -512,24 +557,14 @@ export default function HotelInventoryPage() {
                       ● {activeHotel.status.toUpperCase()}
                     </span>
                   } />
-
-                  {/* Vendor code */}
                   <InfoRow label="Vendor Code" value={<span className="font-mono text-xs">{activeHotel.code}</span>} />
-
-                  {/* City */}
                   {activeHotel.city && <InfoRow label="Region" value={activeHotel.city} />}
-
-                  {/* Contact person */}
                   {activeHotel.contactPerson && <InfoRow label="Contact" value={activeHotel.contactPerson} />}
-
-                  {/* Phone */}
                   {activeHotel.phone && (
                     <InfoRow label="Phone" value={
                       <a href={`tel:${activeHotel.phone}`} className="hover:text-stone-900">{activeHotel.phone}</a>
                     } />
                   )}
-
-                  {/* Email */}
                   {activeHotel.email && (
                     <InfoRow label="Email" value={
                       <a href={`mailto:${activeHotel.email}`} className="text-blue-600 hover:underline truncate max-w-[140px] block">
@@ -537,8 +572,6 @@ export default function HotelInventoryPage() {
                       </a>
                     } />
                   )}
-
-                  {/* Partner group */}
                   {activeHotel.partnerGroupName && (
                     <InfoRow label="Partner Group" value={
                       <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-violet-100 text-violet-700 rounded-full">
@@ -546,8 +579,6 @@ export default function HotelInventoryPage() {
                       </span>
                     } />
                   )}
-
-                  {/* Contract end */}
                   {contractEndDate && (
                     <InfoRow label="Contract End" value={
                       <span className={contractExpired ? 'text-red-600 font-semibold' : contractDays! <= 30 ? 'text-amber-600 font-semibold' : ''}>
@@ -555,8 +586,6 @@ export default function HotelInventoryPage() {
                       </span>
                     } />
                   )}
-
-                  {/* Contract expiry warning */}
                   {contractDays !== null && (contractExpired || contractDays <= 30) && (
                     <div className={cn(
                       'mt-2 text-[10px] font-semibold px-3 py-2 rounded-lg',
@@ -565,37 +594,32 @@ export default function HotelInventoryPage() {
                       ⚠ {contractExpired ? `Contract expired ${Math.abs(contractDays)} days ago` : `Contract expires in ${contractDays} days`}
                     </div>
                   )}
-
-                  {/* VAT / PAN */}
                   {activeHotel.vatPan && <InfoRow label="VAT/PAN" value={<span className="font-mono text-xs">{activeHotel.vatPan}</span>} />}
-
-                  {/* Currency */}
-                  <InfoRow label="Currency" value={activeHotel.currency || 'NPR'} />
-
-                  {/* Payment terms */}
-                  {activeHotel.paymentTerms && <InfoRow label="Payment Terms" value={activeHotel.paymentTerms} />}
+                  <InfoRow label="Currency" value={(activeHotel as any).currency || 'NPR'} />
+                  {(activeHotel as any).paymentTerms && <InfoRow label="Payment Terms" value={(activeHotel as any).paymentTerms} />}
                 </div>
-
-                {/* Notes */}
-                {activeHotel.notes && (
+                {(activeHotel as any).notes && (
                   <div className="mt-4 pt-3 border-t border-stone-100">
                     <p className="text-[10px] font-bold text-amber-600 uppercase tracking-wider mb-1">Internal Note</p>
-                    <p className="text-xs text-stone-600 leading-relaxed">{activeHotel.notes}</p>
+                    <p className="text-xs text-stone-600 leading-relaxed">{(activeHotel as any).notes}</p>
                   </div>
                 )}
               </div>
 
-              {/* Blackout Dates card */}
+              {/* Blackout Dates card — UI-only (no backend endpoint) */}
               <div className="bg-white rounded-2xl border border-stone-200 shadow-sm p-5">
-                <h3 className="text-sm font-semibold text-stone-800 mb-4">Blackout Dates</h3>
+                <div className="flex items-center justify-between mb-3">
+                  <h3 className="text-sm font-semibold text-stone-800">Blackout Dates</h3>
+                  <span className="text-[10px] text-stone-400 bg-stone-100 px-2 py-0.5 rounded-full">session only</span>
+                </div>
 
-                {blackouts.length > 0 ? (
+                {blackoutList.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5 mb-4">
-                    {blackouts.map(b => (
-                      <span key={b.id}
+                    {blackoutList.map(date => (
+                      <span key={date}
                         className="flex items-center gap-1 text-xs px-2.5 py-1 bg-red-50 border border-red-200 text-red-700 rounded-full font-medium">
-                        {b.date}
-                        <button onClick={() => handleRemoveBlackout(b.id)}
+                        {date}
+                        <button onClick={() => toggleBlackout(date)}
                           className="text-red-400 hover:text-red-700 ml-0.5 leading-none">×</button>
                       </span>
                     ))}
@@ -604,17 +628,16 @@ export default function HotelInventoryPage() {
                   <p className="text-xs text-stone-400 mb-4">No blackout dates. Click calendar dates or add below.</p>
                 )}
 
-                {/* Quick add date */}
                 <div className="flex items-center gap-2">
                   <input type="date" value={newBlackout}
                     onChange={e => setNewBlackout(e.target.value)}
                     className="flex-1 border border-stone-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-stone-300"
                   />
                   <button
-                    onClick={() => { handleAddBlackout(newBlackout); setNewBlackout(''); }}
+                    onClick={addBlackoutManual}
                     disabled={!newBlackout}
                     className="flex items-center gap-1 text-xs font-medium text-stone-600 border border-stone-200 rounded-lg px-3 py-1.5 hover:bg-stone-50 disabled:opacity-40 transition-colors whitespace-nowrap">
-                    <Plus className="w-3 h-3" /> Add Blackout
+                    <Plus className="w-3 h-3" /> Add
                   </button>
                 </div>
               </div>
@@ -627,7 +650,7 @@ export default function HotelInventoryPage() {
       {/* Add Room Modal */}
       {addRoomOpen && activeHotel && (
         <AddRoomModal
-          vendorId={activeHotel.id}
+          existingNames={existingRoomNames}
           onSave={handleAddRoom}
           onClose={() => setAddRoomOpen(false)}
         />

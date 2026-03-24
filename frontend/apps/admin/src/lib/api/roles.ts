@@ -61,9 +61,21 @@ export const useSaveBulkMatrix = () => {
     return useMutation({
         mutationFn: async (roles: RoleMatrixEntry[]) => {
             const { data } = await apiClient.post('/roles/matrix/bulk', { roles });
+            console.log('data', data);
             return data;
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: ['roles'] }),
+        onSuccess: (data) => {
+            // Invalidate both query keys so the matrix UI and roles list both
+            // reflect the saved state immediately without a manual page refresh.
+            qc.invalidateQueries({ queryKey: ['roles'] });
+            qc.invalidateQueries({ queryKey: ['roles', 'matrix'] });
+
+            // Optionally hydrate the cache directly with the response data
+            // so the matrix re-renders instantly without a network round-trip.
+            if (data) {
+                qc.setQueryData(['roles', 'matrix'], data);
+            }
+        },
     });
 };
 
@@ -74,7 +86,13 @@ export const useUpdateRoleMatrix = () => {
             const { data } = await apiClient.patch(`/roles/${roleId}/matrix`, { moduleAccess });
             return data;
         },
-        onSuccess: () => qc.invalidateQueries({ queryKey: ['roles'] }),
+        onSuccess: (data) => {
+            qc.invalidateQueries({ queryKey: ['roles'] });
+            qc.invalidateQueries({ queryKey: ['roles', 'matrix'] });
+            if (data) {
+                qc.setQueryData(['roles', 'matrix'], data);
+            }
+        },
     });
 };
 
@@ -92,9 +110,9 @@ export const useCreateRole = () => {
 export const useDeleteRole = () => {
     const qc = useQueryClient();
     return useMutation({
+        // FIX: backend @Delete returns 204 No Content — do NOT destructure .data from the response
         mutationFn: async (roleId: string) => {
-            const { data } = await apiClient.delete(`/roles/${roleId}`);
-            return data;
+            await apiClient.delete(`/roles/${roleId}`);
         },
         onSuccess: () => qc.invalidateQueries({ queryKey: ['roles'] }),
     });

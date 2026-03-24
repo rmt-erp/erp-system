@@ -15,7 +15,7 @@ async function bootstrap() {
   const allowedOrigins = [
     process.env.CORS_ORIGIN,
     "http://localhost:3005",
-    "https://admin-dev-rmt.quarkinfotech.com/"
+    "https://admin-dev-rmt.quarkinfotech.com"
   ]
     .filter((origin): origin is string => !!origin) // remove undefined or empty strings
     .map(origin => origin.trim()); // remove accidental spaces
