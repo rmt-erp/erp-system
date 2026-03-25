@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
-import type { VendorCategory } from '../../../types/vendor';
+import type { VendorCategory } from '../../../../types/vendor';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }

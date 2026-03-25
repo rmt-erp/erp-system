@@ -1,9 +1,6 @@
 version: '3.8'
 
 services:
-  # ===========================================
-  # PostgreSQL Database
-  # ===========================================
   postgres:
     image: postgres:16-alpine
     container_name: travel-erp-postgres
@@ -25,9 +22,6 @@ services:
     networks:
       - travel-erp-network
 
-  # ===========================================
-  # Redis Cache
-  # ===========================================
   redis:
     image: redis:7-alpine
     container_name: travel-erp-redis
@@ -45,9 +39,6 @@ services:
     networks:
       - travel-erp-network
 
-  # ===========================================
-  # RabbitMQ Message Queue
-  # ===========================================
   rabbitmq:
     image: rabbitmq:3.12-management-alpine
     container_name: travel-erp-rabbitmq
@@ -56,8 +47,8 @@ services:
       RABBITMQ_DEFAULT_USER: travel_erp
       RABBITMQ_DEFAULT_PASS: travel_erp_rabbit_2024
     ports:
-      - "5672:5672"    # AMQP
-      - "15672:15672"  # Management UI
+      - "5672:5672"
+      - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -68,9 +59,6 @@ services:
     networks:
       - travel-erp-network
 
-  # ===========================================
-  # Nginx Reverse Proxy
-  # ===========================================
   nginx:
     image: nginx:alpine
     container_name: travel-erp-nginx
@@ -80,7 +68,7 @@ services:
       - "443:443"
     volumes:
       - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./infrastructure/nginx/ssl:/etc/nginx/ssl:ro
+      - ./infrastructure/nginx/ssl:/etc/nginx/ssl:ro   # must exist
     depends_on:
       - api-gateway
       - admin-frontend
@@ -89,9 +77,6 @@ services:
     profiles:
       - production
 
-  # ===========================================
-  # API Gateway (NestJS Backend)
-  # ===========================================
   api-gateway:
     build:
       context: ./backend
@@ -102,18 +87,38 @@ services:
     environment:
       NODE_ENV: development
       APP_PORT: 3001
+      # Database
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USERNAME: travel_erp
       DB_PASSWORD: travel_erp_secret_2024
       DB_DATABASE: travel_erp
+      DB_SCHEMA: public
+      DB_SYNCHRONIZE: "false"
+      DB_LOGGING: "true"
+      # Redis
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      # RabbitMQ
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USER: travel_erp
       RABBITMQ_PASSWORD: travel_erp_rabbit_2024
+      RABBITMQ_VHOST: /
+      # JWT — FIX: refresh vars added
       JWT_SECRET: dev-jwt-secret-change-in-production
+      JWT_EXPIRES_IN: 1d
+      JWT_REFRESH_SECRET: dev-jwt-refresh-secret-change-in-production
+      JWT_REFRESH_EXPIRES_IN: 7d
+      # CORS — FIX: points to frontend port exposed to browser
+      CORS_ORIGIN: "http://localhost:3000"
+      # OSS
+      OSS_REGION: oss-ap-southeast-1
+      OSS_ACCESS_KEY_ID: your_access_key_id
+      OSS_ACCESS_KEY_SECRET: your_access_key_secret
+      OSS_BUCKET: travel-erp-files
+      OSS_ENDPOINT: https://oss-ap-southeast-1.aliyuncs.com
     ports:
       - "3001:3001"
     volumes:
@@ -129,9 +134,6 @@ services:
     networks:
       - travel-erp-network
 
-  # ===========================================
-  # Admin Dashboard (Next.js Frontend)
-  # ===========================================
   admin-frontend:
     build:
       context: ./frontend
@@ -141,9 +143,7 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
     ports:
-      - "3000:3000"
-    # Note: No bind mount - container uses built-in files with Next.js 14.0.4
-    # For hot reload, rebuild with: docker compose up -d --build admin-frontend
+      - "3005:3005"
     depends_on:
       - api-gateway
     networks:
@@ -151,15 +151,10 @@ services:
 
 volumes:
   postgres_data:
-    driver: local
   redis_data:
-    driver: local
   rabbitmq_data:
-    driver: local
   backend_node_modules:
-    driver: local
   frontend_node_modules:
-    driver: local
 
 networks:
   travel-erp-network:
