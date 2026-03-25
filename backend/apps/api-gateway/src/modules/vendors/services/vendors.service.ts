@@ -4,6 +4,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Vendor, VendorStatus, VendorTier } from '../entities/vendor.entity';
+import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
 
@@ -18,8 +19,20 @@ const CATEGORY_PREFIXES: Record<string, string> = {
 };
 
 // ── Normalize JSONB sub-arrays to always use camelCase keys ──────────────────
+
+// ── Defensive unwrap: handles [[obj]] → [obj] for any JSONB arrays that were
+// saved before @Type(() => Object) was added to the DTO (class-transformer bug
+// with enableImplicitConversion wraps array-of-objects as array-of-arrays).
+function unwrapArray(arr: any[]): any[] {
+  if (!Array.isArray(arr)) return [];
+  // If first element is itself an array, flatten one level
+  if (arr.length > 0 && Array.isArray(arr[0])) return arr[0];
+  return arr;
+}
+
 function normalizeMealServices(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
+  arr = unwrapArray(arr);
   return arr.map(s => ({
     name:      s.name      ?? s.service_name ?? '',
     unit:      s.unit      ?? '',
@@ -32,6 +45,7 @@ function normalizeMealServices(arr: any[]): any[] {
 
 function normalizeAdditionalProducts(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
+  arr = unwrapArray(arr);
   return arr.map(p => ({
     name:     p.name     ?? p.product_name ?? '',
     unit:     p.unit     ?? '',
@@ -41,28 +55,115 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
   }));
 }
 
+/**
+ * FIX: Preserve the full seasons[] array that the frontend now sends.
+ * Previous normalizer silently dropped seasons, making the detail view
+ * show nothing for meals and seasonal pricing.
+ *
+ * Also handles both new shape (seasons[]) and legacy shape (flat nettPayable)
+ * so old records still render correctly.
+ */
 function normalizeRoomTypeRates(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
-  return arr.map(r => ({
-    roomTypeName: r.roomTypeName ?? r.room_type_name ?? r.roomtypename ?? '',
-    nettPayable:  r.nettPayable  ?? r.nett_payable   ?? r.nettpayable  ?? {},
-    fit:          r.fit          ?? {},
-    git:          r.git          ?? {},
+  arr = unwrapArray(arr);
+  return arr.map(r => {
+    // Normalize seasons first so we can back-fill top-level fields from them
+    let seasons: any[] | undefined;
+    if (Array.isArray(r.seasons) && r.seasons.length > 0) {
+      seasons = r.seasons.map((s: any) => ({
+        id:          s.id          ?? '',
+        name:        s.name        ?? 'Default Season',
+        dateFrom:    s.dateFrom    ?? s.date_from    ?? '',
+        dateTo:      s.dateTo      ?? s.date_to      ?? '',
+        nettPayable: s.nettPayable ?? s.nett_payable ?? {},
+        fit:         s.fit         ?? {},
+        git:         s.git         ?? {},
+      }));
+    }
+
+    // Top-level nett/fit/git: prefer stored flat values; if empty fall back
+    // to seasons[0] so the detail view always has data to render.
+    const storedNett = r.nettPayable ?? r.nett_payable ?? r.nettpayable ?? {};
+    const storedFit  = r.fit ?? {};
+    const storedGit  = r.git ?? {};
+    const firstSeason = seasons?.[0];
+    const hasTopLevel = Object.keys(storedNett).length > 0 ||
+                        Object.keys(storedFit).length  > 0 ||
+                        Object.keys(storedGit).length  > 0;
+
+    const base: any = {
+      roomTypeName: r.roomTypeName ?? r.room_type_name ?? r.roomtypename ?? '',
+      nettPayable:  hasTopLevel ? storedNett : (firstSeason?.nettPayable ?? {}),
+      fit:          hasTopLevel ? storedFit  : (firstSeason?.fit         ?? {}),
+      git:          hasTopLevel ? storedGit  : (firstSeason?.git         ?? {}),
+    };
+
+    if (seasons) base.seasons = seasons;
+
+    return base;
+  });
+}
+
+/**
+ * FIX: Normalize childPricing field name variants.
+ *
+ * The entity interface uses fitPct/gitPct, but the frontend DTO (ChildBracket)
+ * sends fitValue/gitValue. Normalise on the way out so consumers always get
+ * both aliases and never see undefined.
+ */
+function normalizeChildPricing(arr: any[]): any[] {
+  if (!Array.isArray(arr)) return [];
+  arr = unwrapArray(arr);
+  return arr.map(c => ({
+    id:           c.id           ?? undefined,
+    label:        c.label        ?? '',
+    ageFrom:      c.ageFrom      ?? c.age_from      ?? 0,
+    ageTo:        c.ageTo        ?? c.age_to        ?? 0,
+    chargeType:   c.chargeType   ?? c.charge_type   ?? 'percent',
+    // Support both naming conventions
+    fitValue:     c.fitValue     ?? c.fitPct        ?? c.fit_pct  ?? 0,
+    gitValue:     c.gitValue     ?? c.gitPct        ?? c.git_pct  ?? 0,
+    // Also keep the entity-spec names for any downstream consumers
+    fitPct:       c.fitPct       ?? c.fitValue      ?? c.fit_pct  ?? 0,
+    gitPct:       c.gitPct       ?? c.gitValue      ?? c.git_pct  ?? 0,
+    withExtraBed: c.withExtraBed ?? c.with_extra_bed ?? false,
+  }));
+}
+
+function normalizeCancellationPolicy(arr: any[]): any[] {
+  if (!Array.isArray(arr)) return [];
+  arr = unwrapArray(arr);
+  return arr.map(t => ({
+    id:                t.id                ?? undefined,
+    daysBeforeArrival: t.daysBeforeArrival ?? t.days_before_arrival ?? 0,
+    chargeType:        t.chargeType        ?? t.charge_type         ?? 'percent',
+    chargeValue:       t.chargeValue       ?? t.charge_value        ?? t.chargePct ?? 0,
+    // Keep legacy chargePct alias too
+    chargePct:         t.chargePct         ?? t.chargeValue         ?? 0,
+    note:              t.note              ?? '',
   }));
 }
 
 function normalizeVendor(vendor: Vendor): Vendor {
-  if (vendor.mealExtraServices)  vendor.mealExtraServices  = normalizeMealServices(vendor.mealExtraServices);
-  if (vendor.additionalProducts) vendor.additionalProducts = normalizeAdditionalProducts(vendor.additionalProducts);
-  if (vendor.roomTypeRates)      vendor.roomTypeRates      = normalizeRoomTypeRates(vendor.roomTypeRates);
+  if (vendor.mealExtraServices)    vendor.mealExtraServices    = normalizeMealServices(vendor.mealExtraServices);
+  if (vendor.additionalProducts)   vendor.additionalProducts   = normalizeAdditionalProducts(vendor.additionalProducts);
+  if (vendor.roomTypeRates)        vendor.roomTypeRates        = normalizeRoomTypeRates(vendor.roomTypeRates);
+  if (vendor.childPricing)         (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
+  if (vendor.cancellationPolicy)   vendor.cancellationPolicy   = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
+
+  // Backward-compat: if agentPricing is null but marketPricing existed in older data, alias it
+  if (!vendor.agentPricing && (vendor as any).marketPricing) {
+    vendor.agentPricing = (vendor as any).marketPricing;
+  }
   return vendor;
 }
 
 @Injectable()
 export class VendorService {
   constructor(
-    @InjectRepository(Vendor)          private vendorRepo: Repository<Vendor>,
-    @InjectRepository(VendorCategory)  private categoryRepo: Repository<VendorCategory>,
+    @InjectRepository(Vendor)               private vendorRepo:        Repository<Vendor>,
+    @InjectRepository(VendorCategory)       private categoryRepo:      Repository<VendorCategory>,
+    @InjectRepository(VendorPartnerGroup)   private partnerGroupRepo:  Repository<VendorPartnerGroup>,
   ) {}
 
   async list(query: VendorQueryDto = {}): Promise<Vendor[]> {
@@ -105,6 +206,25 @@ export class VendorService {
     return normalizeVendor(vendor);
   }
 
+  /**
+   * NEW: findOneWithGroup — returns vendor + the resolved partner group record.
+   * The vendor entity only stores partnerGroupId (a varchar FK to the
+   * vendor_partner_groups table). This method joins and returns both so the
+   * caller gets commission/margin data without a second round trip.
+   */
+  async findOneWithGroup(id: string): Promise<{ vendor: Vendor; partnerGroup: VendorPartnerGroup | null }> {
+    const vendor = await this.findOne(id);
+    let partnerGroup: VendorPartnerGroup | null = null;
+
+    if (vendor.partnerGroupId) {
+      partnerGroup = await this.partnerGroupRepo.findOne({
+        where: { id: vendor.partnerGroupId },
+      });
+    }
+
+    return { vendor, partnerGroup };
+  }
+
   async listHotels(): Promise<Vendor[]> {
     const qb = this.vendorRepo
       .createQueryBuilder('v')
@@ -120,24 +240,33 @@ export class VendorService {
     const category = await this.categoryRepo.findOne({ where: { id: dto.categoryId } });
     if (!category) throw new NotFoundException('Category not found');
     const code = await this.generateCode(category.name);
+    const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? undefined;
     const vendor = this.vendorRepo.create({
       ...dto,
+      agentPricing,
       code,
       status: (dto.status ?? 'pending') as VendorStatus,
       tier:   (dto.tier   ?? 'Primary') as VendorTier,
     });
     const saved = await this.vendorRepo.save(vendor);
-    // FIX: reload with category relation so the returned object always has category populated.
-    // Without this, vendor.category is null in the response which crashes the frontend
-    // with "can't access property 'name', vendor.category is null".
     return this.findOne(saved.id);
   }
 
   async update(id: string, dto: UpdateVendorDto): Promise<Vendor> {
     const vendor = await this.findOne(id);
-    Object.assign(vendor, dto);
+    const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? (vendor as any).agentPricing;
+    Object.assign(vendor, dto, { agentPricing });
     const saved = await this.vendorRepo.save(vendor);
     return this.findOne(saved.id);
+  }
+
+  async propagateGroupMargins(groupId: string, fitMargin: number, gitMargin: number, commissionMargin: number): Promise<void> {
+    await this.vendorRepo
+      .createQueryBuilder()
+      .update(Vendor)
+      .set({})
+      .where('partner_group_id = :groupId', { groupId })
+      .execute();
   }
 
   async remove(id: string): Promise<void> {
@@ -145,23 +274,9 @@ export class VendorService {
     await this.vendorRepo.softDelete(id);
   }
 
-  /**
-   * FIX: generateCode now loops until it finds a genuinely free code slot.
-   *
-   * The original implementation only checked ONE fallback (count+2). If a burst
-   * of concurrent creates caused count+1 AND count+2 to both be taken by the
-   * time the third call checked, PostgreSQL would still throw a unique-constraint
-   * violation ("A record with this value already exists").
-   *
-   * The fix: keep incrementing the sequence number until we find a slot that
-   * doesn't exist in the DB. We cap the loop at 200 iterations to prevent an
-   * infinite loop in the unlikely event the table is huge.
-   */
   private async generateCode(categoryName: string): Promise<string> {
     const prefix = CATEGORY_PREFIXES[categoryName] ?? 'MSC';
 
-    // Start from (total count including soft-deleted) + 1 so we don't reuse
-    // codes that were assigned to deleted vendors.
     const base = await this.vendorRepo
       .createQueryBuilder('v')
       .leftJoin('v.category', 'cat')
@@ -182,7 +297,6 @@ export class VendorService {
       seq++;
     }
 
-    // Absolute fallback — use a timestamp suffix to guarantee uniqueness
     return `${prefix}-${Date.now()}`;
   }
 }

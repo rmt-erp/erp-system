@@ -8,17 +8,46 @@ import type {
 export const vendorApi = {
   list: (query?: VendorQuery) =>
     apiClient.get<Vendor[]>('/vendors', { params: query }).then(r => r.data),
+
   get: (id: string) =>
     apiClient.get<Vendor>(`/vendors/${id}`).then(r => r.data),
+
+  /**
+   * Returns { vendor, partnerGroup } — use this on the detail page so you
+   * get fitMargin / gitMargin / commissionMargin from the group in one call.
+   */
+  getWithGroup: (id: string) =>
+    apiClient
+      .get<{ vendor: Vendor; partnerGroup: PartnerGroupDetail | null }>(`/vendors/${id}/with-group`)
+      .then(r => r.data),
+
   stats: () =>
     apiClient.get<CategoryStat[]>('/vendors/stats').then(r => r.data),
+
   create: (payload: CreateVendorPayload) =>
     apiClient.post<Vendor>('/vendors', payload).then(r => r.data),
+
   update: (id: string, payload: UpdateVendorPayload) =>
     apiClient.patch<Vendor>(`/vendors/${id}`, payload).then(r => r.data),
+
   remove: (id: string) =>
     apiClient.delete(`/vendors/${id}`).then(() => undefined),
 };
+
+/** Shape returned by GET /vendors/:id/with-group */
+export interface PartnerGroupDetail {
+  id: string;
+  categoryId: string;
+  name: string;
+  color: string | null;
+  description: string | null;
+  baseCommPct: number;
+  fitMargin: number;
+  gitMargin: number;
+  commissionMargin: number;
+  code: string | null;
+  sortOrder: number;
+}
 
 /** Active vendor categories from inventory module */
 export const fetchVendorCategories = () =>
@@ -34,18 +63,11 @@ export const inventoryApi = {
 };
 
 // ── Fields the backend DTO allows on CreatePartnerGroupDto / UpdatePartnerGroupDto ──
-// (category is NOT in the DTO — it's resolved server-side from categoryId)
 const ALLOWED_GROUP_FIELDS = new Set([
   'categoryId', 'name', 'color', 'description',
-  'baseCommPct', 'payTermsDays', 'creditLimitNpr', 'code',
+  'baseCommPct', 'fitMargin', 'gitMargin', 'commissionMargin', 'code',
 ]);
 
-/**
- * Strip any fields the backend DTO doesn't know about.
- * The server has ValidationPipe({ forbidNonWhitelisted: true }) so sending extra
- * properties like id, sortOrder, createdAt, updatedAt, deletedAt, or category
- * causes a 400 "property X should not exist" error.
- */
 function sanitizeGroupPayload(g: any): Record<string, any> {
   return Object.fromEntries(
     Object.entries(g).filter(([k]) => ALLOWED_GROUP_FIELDS.has(k)),
@@ -58,47 +80,37 @@ export const partnerGroupApi = {
     apiClient.get('/vendor-partner-groups').then(r => r.data),
 
   listByCat: (categoryId: string) =>
-    apiClient.get('/vendor-partner-groups', { params: { categoryId } }).then(r => r.data),
+    apiClient
+      .get('/vendor-partner-groups', { params: { categoryId } })
+      .then(r => r.data),
 
   create: (payload: any) =>
-    // FIX: sanitize before sending — strip id, sortOrder, timestamps, category relation
-    apiClient.post('/vendor-partner-groups', sanitizeGroupPayload(payload)).then(r => r.data),
+    apiClient
+      .post('/vendor-partner-groups', sanitizeGroupPayload(payload))
+      .then(r => r.data),
 
   update: (id: string, payload: any) =>
-    // FIX: sanitize before sending
-    apiClient.patch(`/vendor-partner-groups/${id}`, sanitizeGroupPayload(payload)).then(r => r.data),
+    apiClient
+      .patch(`/vendor-partner-groups/${id}`, sanitizeGroupPayload(payload))
+      .then(r => r.data),
 
   remove: (id: string) =>
     apiClient.delete(`/vendor-partner-groups/${id}`).then(() => undefined),
 
-  /**
-   * Bulk save: upserts all groups across all categories.
-   *
-   * FIX 1: For NEW groups (id starts with "new-"), strip the local id and all
-   *   server-only fields before POSTing.
-   * FIX 2: For EXISTING groups, use sanitizeGroupPayload so that sortOrder,
-   *   createdAt, updatedAt, deletedAt, and the `category` relation object are
-   *   never sent — the backend rejects them with "property X should not exist".
-   */
-  saveAll: async (groupsByCatId: Record<string, any[]>) => {
-    const existing = await apiClient.get('/vendor-partner-groups').then(r => r.data as any[]);
-    const existingIds = new Set(existing.map((g: any) => g.id));
+  saveAll: async (groupsByCatId: Record<string, any[]>): Promise<void> => {
     const promises: Promise<any>[] = [];
-
     for (const [catId, groups] of Object.entries(groupsByCatId)) {
       for (const g of groups) {
-        if (g.id.startsWith('new-')) {
-          // New group — POST with sanitized payload (no local id) and explicit categoryId
-          const payload = sanitizeGroupPayload({ ...g, categoryId: catId });
+        if (String(g.id).startsWith('new-')) {
+          const { id: _tempId, ...rest } = g;
+          const payload = sanitizeGroupPayload({ ...rest, categoryId: catId });
           promises.push(apiClient.post('/vendor-partner-groups', payload));
-        } else if (existingIds.has(g.id)) {
-          // Existing group — PATCH with only DTO-allowed fields
+        } else {
           const payload = sanitizeGroupPayload(g);
           promises.push(apiClient.patch(`/vendor-partner-groups/${g.id}`, payload));
         }
       }
     }
-
-    return Promise.all(promises);
+    await Promise.all(promises);
   },
 };

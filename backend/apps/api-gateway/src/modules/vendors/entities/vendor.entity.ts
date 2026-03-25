@@ -35,10 +35,22 @@ export interface ChildPricingBracket {
   gitPct:   number;
 }
 
-export interface MarketPricing {
-  market:   string;
+export interface AgentPricing {
+  agent:    string;
   currency: string;
   markup:   number;
+}
+
+/** @deprecated use AgentPricing */
+export type MarketPricing = AgentPricing;
+
+export interface CustomRoomType {
+  roomName:     string;
+  validFrom:    string;   // YYYY-MM-DD
+  validTo:      string;   // YYYY-MM-DD
+  includedRate: number;
+  netPayable:   number;
+  description:  string;
 }
 
 export interface RateSeason {
@@ -100,6 +112,12 @@ export class Vendor {
   // ── Basic Details ───────────────────────────────────────────────────────────
   @Column({ type: 'varchar', length: 255 })
   name: string;
+
+  @Column({ name: 'business_name', type: 'varchar', length: 255, nullable: true })
+  businessName: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
 
   @Column({ type: 'varchar', length: 20, unique: true })
   code: string;
@@ -183,9 +201,13 @@ export class Vendor {
   @Column({ name: 'child_pricing', type: 'jsonb', nullable: true })
   childPricing: ChildPricingBracket[] | null;
 
-  // Market-specific pricing
-  @Column({ name: 'market_pricing', type: 'jsonb', nullable: true })
-  marketPricing: MarketPricing[] | null;
+  // Agent-specific pricing (formerly market_pricing)
+  @Column({ name: 'agent_pricing', type: 'jsonb', nullable: true })
+  agentPricing: AgentPricing[] | null;
+
+  // Custom Room Types with seasonal pricing
+  @Column({ name: 'custom_room_types', type: 'jsonb', nullable: true })
+  customRoomTypes: CustomRoomType[] | null;
 
   // Rate seasons
   @Column({ name: 'rate_seasons', type: 'jsonb', nullable: true })
@@ -254,11 +276,14 @@ export class VendorPartnerGroup {
   @Column({ name: 'base_comm_pct', type: 'decimal', precision: 5, scale: 2, default: 0 })
   baseCommPct: number;
 
-  @Column({ name: 'pay_terms_days', type: 'int', default: 30 })
-  payTermsDays: number;
+  @Column({ name: 'fit_margin', type: 'decimal', precision: 5, scale: 2, default: 0 })
+  fitMargin: number;
 
-  @Column({ name: 'credit_limit_npr', type: 'decimal', precision: 12, scale: 2, default: 0 })
-  creditLimitNpr: number;
+  @Column({ name: 'git_margin', type: 'decimal', precision: 5, scale: 2, default: 0 })
+  gitMargin: number;
+
+  @Column({ name: 'commission_margin', type: 'decimal', precision: 5, scale: 2, default: 0 })
+  commissionMargin: number;
 
   @Column({ type: 'varchar', length: 20, nullable: true })
   code: string | null;   // e.g. HTL-G1

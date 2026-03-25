@@ -5,6 +5,7 @@ import { X, ChevronLeft, ChevronRight, Check, Plus, Trash2, ChevronDown, Chevron
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory, CreateVendorPayload } from '../app/types/vendor';
+import { PartnerGroupsModal } from './PartnerGroupsModal';
 
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
 
@@ -37,7 +38,7 @@ interface AdditionalProduct {
 }
 interface PartnerGroup {
   id: string; name: string; color: string; description: string;
-  baseCommPct: number; payTermsDays: number; creditLimitNpr: number; code: string;
+  baseCommPct: number; fitMargin: number; gitMargin: number; commissionMargin: number; code: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -211,7 +212,8 @@ function Step1({ categories, selectedCatId, partnerGroupId, partnerGroups, onCat
                 </div>
                 <div className="flex items-center gap-4 text-xs text-stone-500 shrink-0">
                   <span>{g.baseCommPct}% comm</span>
-                  <span>Net {g.payTermsDays}</span>
+                  <span>FIT {g.fitMargin ?? 0}%</span>
+                  <span>GIT {g.gitMargin ?? 0}%</span>
                   <span className="font-mono text-[10px] bg-stone-100 px-1.5 py-0.5 rounded">{g.code}</span>
                 </div>
               </button>
@@ -226,7 +228,7 @@ function Step1({ categories, selectedCatId, partnerGroupId, partnerGroups, onCat
 // ─────────────────────────────────────────────────────────────────────────────
 // STEP 2 — Basic Details
 // ─────────────────────────────────────────────────────────────────────────────
-interface S2 { name:string;contactPerson:string;position:string;phone:string;whatsapp:string;email:string;city:string;address:string;starRating:number; }
+interface S2 { name:string; businessName:string; description:string; contactPerson:string; position:string; phone:string; whatsapp:string; email:string; city:string; address:string; starRating:number; }
 function Step2({ data, autoCode, onChange }: { data: S2; autoCode: string; onChange: (k:keyof S2, v:any)=>void }) {
   const inp = (label:string,key:keyof S2,ph:string,req?:boolean,type='text') => (
     <div>
@@ -252,7 +254,17 @@ function Step2({ data, autoCode, onChange }: { data: S2; autoCode: string; onCha
             <input readOnly value={autoCode||'Auto-generated'}
               className="w-full border border-stone-200 rounded-lg px-3 py-2.5 text-sm bg-stone-50 text-stone-400 cursor-not-allowed" />
           </div>
+          <div>
+            <label className="block text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1">Business Name</label>
+            <input type="text" value={data.businessName} onChange={e=>onChange('businessName',e.target.value)} placeholder="Trading / brand name"
+              className="w-full border border-stone-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-stone-400" />
+          </div>
         </div>
+      </div>
+      <div>
+        <label className="block text-[10px] font-semibold text-stone-500 uppercase tracking-wider mb-1">Description</label>
+        <textarea rows={2} value={data.description} onChange={e=>onChange('description',e.target.value)} placeholder="Brief description of services, specialties, etc."
+          className="w-full border border-stone-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-stone-400 resize-none" />
       </div>
       <div>
         <p className="text-[10px] font-bold tracking-widest text-stone-400 uppercase mb-3">Primary Contact</p>
@@ -679,7 +691,7 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
         ))}
       </Section>
 
-      <Section emoji="🌍" title="Market-Specific Pricing" badge={data.marketPricingEnabled?'ON':'OFF'} defaultOpen={false}>
+      <Section emoji="🌍" title="Agent Specific Pricing" badge={data.marketPricingEnabled?'ON':'OFF'} defaultOpen={false}>
         <div className="flex items-center gap-3 mb-3">
           <button type="button" onClick={()=>onChange('marketPricingEnabled',!data.marketPricingEnabled)}
             className={cn('relative inline-flex h-6 w-11 rounded-full transition-colors', data.marketPricingEnabled?'bg-emerald-500':'bg-stone-300')}>
@@ -691,7 +703,7 @@ function Step4({ data, onChange, inventoryRoomTypes }: { data: S4; onChange: (k:
           <>
             {data.marketPricing.map((m,i)=>(
               <div key={i} className="flex items-center gap-2 mb-2">
-                <input value={m.market} onChange={e=>{const u=[...data.marketPricing];u[i]={...u[i],market:e.target.value};onChange('marketPricing',u);}} placeholder="Market (e.g. Europe)"
+                <input value={m.market} onChange={e=>{const u=[...data.marketPricing];u[i]={...u[i],market:e.target.value};onChange('marketPricing',u);}} placeholder="Agent name (e.g. TUI, Cox &amp; Kings)"
                   className="flex-1 border border-stone-200 rounded px-2 py-1.5 text-sm focus:outline-none" />
                 <select value={m.currency} onChange={e=>{const u=[...data.marketPricing];u[i]={...u[i],currency:e.target.value};onChange('marketPricing',u);}}
                   className="border border-stone-200 rounded px-2 py-1.5 text-sm bg-white focus:outline-none">
@@ -884,188 +896,12 @@ function Step5({ docs, onChange }: { docs: Partial<Record<DocKey,string>>; onCha
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Partner Groups Modal
-// ─────────────────────────────────────────────────────────────────────────────
-const GROUP_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#f97316','#84cc16'];
 
-function PartnerGroupsModal({ open, onClose, categories }: {
-  open: boolean; onClose: () => void; categories: VendorCategory[];
-}) {
-  const [activeCatId, setActiveCatId] = useState(categories[0]?.id ?? '');
-  const [groups, setGroups] = useState<Record<string, PartnerGroup[]>>({});
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  // FIX: surface save errors to the user instead of silently swallowing them
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setLoading(true);
-    partnerGroupApi.listAll()
-      .then(all => {
-        const grouped: Record<string, PartnerGroup[]> = {};
-        all.forEach((g: any) => {
-          if (!grouped[g.categoryId]) grouped[g.categoryId] = [];
-          grouped[g.categoryId].push(g);
-        });
-        setGroups(grouped);
-      })
-      .finally(() => setLoading(false));
-  }, [open]);
-
-  const activeCat = categories.find(c => c.id === activeCatId);
-  const activeCatMeta = activeCat ? (CATEGORY_META[activeCat.name] ?? { emoji:'🏢', bg:'bg-stone-100' }) : null;
-  const catGroups = groups[activeCatId] ?? [];
-
-  const addGroup = () => {
-    const newGroup: PartnerGroup = {
-      id: `new-${Date.now()}`, name: 'New Group', color: GROUP_COLORS[catGroups.length % GROUP_COLORS.length],
-      description: '', baseCommPct: 10, payTermsDays: 30, creditLimitNpr: 100000,
-      code: `${PREFIXES[activeCat?.name ?? ''] ?? 'GRP'}-G${catGroups.length + 1}`,
-    };
-    setGroups(g => ({ ...g, [activeCatId]: [...catGroups, newGroup] }));
-  };
-
-  const updateGroup = (id: string, k: keyof PartnerGroup, v: any) => {
-    setGroups(g => ({
-      ...g,
-      [activeCatId]: catGroups.map(grp => grp.id === id ? { ...grp, [k]: v } : grp),
-    }));
-  };
-
-  const removeGroup = (id: string) => {
-    setGroups(g => ({ ...g, [activeCatId]: catGroups.filter(grp => grp.id !== id) }));
-  };
-
-  const saveAll = async () => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await partnerGroupApi.saveAll(groups);
-      onClose();
-    } catch (e: any) {
-      // FIX: was silently swallowing errors — now surfaces the real message
-      setSaveError(e instanceof Error ? e.message : 'Failed to save groups. Please try again.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl mx-4 flex flex-col max-h-[88vh] overflow-hidden">
-        <div className="px-6 pt-6 pb-4 border-b border-stone-100 flex-shrink-0">
-          <div className="flex items-start justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-stone-900">Partner Groups &amp; Contracts</h2>
-              <p className="text-xs text-stone-400 font-mono mt-0.5">Category-specific partner groups with commission, credit limits &amp; payment terms</p>
-            </div>
-            <button onClick={onClose} className="text-stone-400 hover:text-stone-700"><X className="w-5 h-5" /></button>
-          </div>
-          <div className="flex flex-wrap gap-2 mt-4">
-            {categories.map(cat => {
-              const meta = CATEGORY_META[cat.name] ?? { emoji:'🏢', bg:'bg-stone-100' };
-              const active = cat.id === activeCatId;
-              const count = (groups[cat.id] ?? []).length;
-              return (
-                <button key={cat.id} type="button" onClick={() => setActiveCatId(cat.id)}
-                  className={cn('flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border-2 transition-all',
-                    active ? 'border-stone-900 bg-stone-50 text-stone-900 font-semibold' : 'border-stone-200 text-stone-600 hover:border-stone-300')}>
-                  <span>{meta.emoji}</span>{cat.name} {count>0 && <span className="font-bold">{count}</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-6">
-          {loading ? (
-            <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
-          ) : (
-            <>
-              {activeCat && (
-                <div className="flex items-center gap-2 mb-4">
-                  <span className="text-xl">{activeCatMeta?.emoji}</span>
-                  <div>
-                    <p className="text-sm font-semibold text-stone-800">{activeCat.name} Groups</p>
-                    <p className="text-xs text-stone-500">{catGroups.length} partner groups configured</p>
-                  </div>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                {catGroups.map(g => (
-                  <div key={g.id} className="border border-stone-200 rounded-xl p-4 bg-white relative">
-                    <button type="button" onClick={()=>removeGroup(g.id)}
-                      className="absolute top-3 right-3 text-stone-300 hover:text-red-500 transition-colors">
-                      <X className="w-4 h-4" />
-                    </button>
-                    <div className="flex items-center gap-2 mb-3">
-                      <div className="w-4 h-4 rounded-full border border-stone-200" style={{ background: g.color }} />
-                      <input value={g.name} onChange={e=>updateGroup(g.id,'name',e.target.value)}
-                        className="flex-1 font-semibold text-stone-800 text-sm bg-transparent border-b border-transparent hover:border-stone-300 focus:border-stone-500 focus:outline-none pb-0.5" />
-                      <span className="text-[10px] bg-stone-100 px-1.5 py-0.5 rounded font-mono text-stone-600">{g.code}</span>
-                    </div>
-                    <input value={g.description} onChange={e=>updateGroup(g.id,'description',e.target.value)}
-                      placeholder="Description…"
-                      className="w-full text-xs text-stone-500 bg-transparent border-b border-transparent hover:border-stone-200 focus:border-stone-400 focus:outline-none mb-3 pb-0.5" />
-                    <div className="grid grid-cols-3 gap-2 bg-stone-50 rounded-lg p-3">
-                      <div>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Base Comm.</p>
-                        <div className="flex items-center gap-0.5">
-                          <input type="number" min={0} value={g.baseCommPct === 0 ? '' : g.baseCommPct} placeholder="0" onChange={e=>updateGroup(g.id,'baseCommPct',e.target.value===''?0:+e.target.value)}
-                            className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:outline-none text-center" />
-                          <span className="text-sm font-bold text-stone-800">%</span>
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Pay Terms</p>
-                        <div className="flex items-center gap-0.5">
-                          <span className="text-sm font-bold text-stone-800">Net</span>
-                          <input type="number" min={0} value={g.payTermsDays === 0 ? '' : g.payTermsDays} placeholder="0" onChange={e=>updateGroup(g.id,'payTermsDays',e.target.value===''?0:+e.target.value)}
-                            className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:outline-none text-center" />
-                        </div>
-                      </div>
-                      <div>
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Credit NPR</p>
-                        <input type="number" min={0} value={g.creditLimitNpr === 0 ? '' : g.creditLimitNpr} placeholder="0" onChange={e=>updateGroup(g.id,'creditLimitNpr',e.target.value===''?0:+e.target.value)}
-                          className="w-full text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:outline-none text-center" />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between px-6 py-4 border-t border-stone-100 flex-shrink-0">
-          <div className="flex flex-col gap-1">
-            <button type="button" onClick={addGroup}
-              className="flex items-center gap-1.5 text-sm font-medium text-stone-700 border border-stone-200 px-4 py-2 rounded-lg hover:bg-stone-50 transition-colors">
-              <Plus className="w-4 h-4" /> Add Group
-            </button>
-            {/* FIX: show save errors in the modal footer */}
-            {saveError && (
-              <p className="text-xs text-red-600 max-w-xs">{saveError}</p>
-            )}
-          </div>
-          <button type="button" onClick={saveAll} disabled={saving}
-            className="bg-stone-900 hover:bg-stone-700 text-white text-sm font-medium px-5 py-2 rounded-lg transition-colors disabled:opacity-40">
-            {saving ? 'Saving…' : 'Save Changes'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Dialog
 // ─────────────────────────────────────────────────────────────────────────────
-const EMPTY_S2: S2 = { name:'',contactPerson:'',position:'',phone:'',whatsapp:'',email:'',city:'',address:'',starRating:0 };
+const EMPTY_S2: S2 = { name:'',businessName:'',description:'',contactPerson:'',position:'',phone:'',whatsapp:'',email:'',city:'',address:'',starRating:0 };
 const EMPTY_S3: S3 = { vatPan:'',tdsApplicable:false,tdsRateOverride:0,bankName:'',accountNumber:'',contractStart:'',contractEnd:'',paymentTerms:'Net 30',currency:'NPR',internalRating:0 };
 const EMPTY_S4: S4 = { roomTypeRates:[],mealExtraServices:[],childPricing:[],marketPricingEnabled:false,marketPricing:[],rateSeasons:[],cancellationPolicy:[],inclusionTags:[],singleSupplementPct:0,extraBedRate:0,focEveryNRooms:0,additionalProducts:[] };
 
@@ -1248,5 +1084,3 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
     </>
   );
 }
-
-export { PartnerGroupsModal };

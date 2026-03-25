@@ -1,0 +1,1848 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useRouter, useParams } from 'next/navigation';
+import {
+  ArrowLeft, Check, ChevronRight, ChevronLeft, Plus, X,
+  Building2, FileText, Package, ShieldCheck, Trash2,
+  AlertCircle, Info, Utensils, BedDouble, CalendarRange,
+  BadgePercent, Users, Ban, Loader2,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
+import type { VendorCategory } from '../../../types/vendor';
+
+// ── Types ──────────────────────────────────────────────────────────────────────
+interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
+interface PartnerGroup {
+  id: string; name: string; color: string; description: string;
+  baseCommPct: number; fitMargin: number; gitMargin: number; commissionMargin: number; code: string;
+}
+
+interface SeasonBlock {
+  id: string;
+  name: string;
+  dateFrom: string;
+  dateTo: string;
+  nettPayable: Record<string, number>;
+  fit: Record<string, number>;
+  git: Record<string, number>;
+}
+
+interface RoomTypeEntry {
+  id: string;
+  roomTypeName: string;
+  isCustom: boolean;
+  seasons: SeasonBlock[];
+  detectedInclusions: DetectedInclusion[];
+}
+
+interface MealService {
+  id: string;
+  name: string;
+  emoji: string;
+  unit: string;
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+  mandatory: boolean;
+  isCustom: boolean;
+}
+
+interface ChildBracket {
+  id: string;
+  label: string;
+  ageFrom: number;
+  ageTo: number;
+  chargeType: 'percent' | 'fixed';
+  fitValue: number;
+  gitValue: number;
+  withExtraBed: boolean;
+}
+
+interface CancellationTier {
+  id: string;
+  daysBeforeArrival: number;
+  chargeType: 'percent' | 'fixed';
+  chargeValue: number;
+  note: string;
+}
+
+// ── Constants ──────────────────────────────────────────────────────────────────
+const STEPS = [
+  { id: 1, label: 'Classification',   icon: Building2 },
+  { id: 2, label: 'Basic Details',    icon: FileText },
+  { id: 3, label: 'Financial',        icon: BadgePercent },
+  { id: 4, label: 'Products & Rates', icon: Package },
+  { id: 5, label: 'Policies',         icon: ShieldCheck },
+] as const;
+
+const CATEGORY_META: Record<string, { emoji: string; gradient: string; border: string }> = {
+  'Hotel / Lodge':   { emoji: '🏨', gradient: 'from-sky-50 to-sky-100/60',     border: 'border-sky-200' },
+  'Transport':       { emoji: '🚐', gradient: 'from-emerald-50 to-emerald-100/60', border: 'border-emerald-200' },
+  'Airline':         { emoji: '✈️', gradient: 'from-violet-50 to-violet-100/60', border: 'border-violet-200' },
+  'Guide / Staff':   { emoji: '🧭', gradient: 'from-orange-50 to-orange-100/60', border: 'border-orange-200' },
+  'DMC / Receptive': { emoji: '🌐', gradient: 'from-teal-50 to-teal-100/60',   border: 'border-teal-200' },
+  'Activity':        { emoji: '🎯', gradient: 'from-rose-50 to-rose-100/60',   border: 'border-rose-200' },
+  'Miscellaneous':   { emoji: '📦', gradient: 'from-stone-50 to-stone-100/60', border: 'border-stone-200' },
+};
+
+const PREFIXES: Record<string, string> = {
+  'Hotel / Lodge': 'HTL', 'Transport': 'TRN', 'Airline': 'AIR',
+  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity': 'ACT', 'Miscellaneous': 'MSC',
+};
+
+const MEAL_TEMPLATES = [
+  { label: 'Breakfast',       emoji: '🥐', unit: 'Per Person' },
+  { label: 'Lunch',           emoji: '🍽️', unit: 'Per Person' },
+  { label: 'Dinner',          emoji: '🍷', unit: 'Per Person' },
+  { label: 'Gala Dinner',     emoji: '🎊', unit: 'Per Person' },
+  { label: 'Airport Pick-up', emoji: '🚗', unit: 'Per Transfer' },
+  { label: 'Airport Drop',    emoji: '🚕', unit: 'Per Transfer' },
+  { label: 'Spa Access',      emoji: '💆', unit: 'Per Person' },
+  { label: 'Guided Tour',     emoji: '🗺️', unit: 'Per Person' },
+];
+
+const TIER_COLS = ['Single', 'Double', 'Extra Bed'] as const;
+type TierCol = typeof TIER_COLS[number];
+
+const COMPLIANCE_DOCS = [
+  { key: 'docPanVat',          label: 'PAN / VAT Registration',    icon: '📄' },
+  { key: 'docCompanyReg',      label: 'Company Registration',       icon: '🏢' },
+  { key: 'docTaxClearance',    label: 'Tax Clearance Certificate',  icon: '✅' },
+  { key: 'docMasterAgreement', label: 'Signed Master Agreement',    icon: '📝' },
+  { key: 'docBusinessLicense', label: 'Business License',           icon: '🪪' },
+] as const;
+type DocKey = typeof COMPLIANCE_DOCS[number]['key'];
+
+// ── Smart inclusion detection ──────────────────────────────────────────────────
+interface DetectedInclusion {
+  label: string;
+  code: string;
+  meals: string[];
+  color: string;
+}
+
+const INCLUSION_MAP: {
+  keywords: string[];
+  code: string;
+  label: string;
+  meals: string[];
+  color: string;
+}[] = [
+  {
+    keywords: ['BB', 'B&B', 'BED AND BREAKFAST', 'BREAKFAST INCLUDED', 'WITH BREAKFAST'],
+    code: 'BB', label: 'Bed & Breakfast', meals: ['Breakfast'], color: 'amber',
+  },
+  {
+    keywords: ['HB', 'HALF BOARD', 'HALF-BOARD'],
+    code: 'HB', label: 'Half Board', meals: ['Breakfast', 'Dinner'], color: 'orange',
+  },
+  {
+    keywords: ['FB', 'FULL BOARD', 'FULL-BOARD'],
+    code: 'FB', label: 'Full Board', meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'rose',
+  },
+  {
+    keywords: ['AI', 'ALL INCLUSIVE', 'ALL-INCLUSIVE'],
+    code: 'AI', label: 'All Inclusive', meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'violet',
+  },
+  {
+    keywords: ['BD', 'MAP', 'MODIFIED AMERICAN PLAN'],
+    code: 'BD', label: 'Breakfast & Dinner', meals: ['Breakfast', 'Dinner'], color: 'sky',
+  },
+  {
+    keywords: ['LI', 'LUNCH INCLUDED', 'WITH LUNCH'],
+    code: 'LI', label: 'Lunch Included', meals: ['Lunch'], color: 'lime',
+  },
+  {
+    keywords: ['DI', 'DINNER INCLUDED', 'WITH DINNER'],
+    code: 'DI', label: 'Dinner Included', meals: ['Dinner'], color: 'indigo',
+  },
+  {
+    keywords: ['RO', 'ROOM ONLY', 'EP', 'EUROPEAN PLAN'],
+    code: 'RO', label: 'Room Only', meals: [], color: 'stone',
+  },
+];
+
+const MEAL_TEMPLATE_MAP: Record<string, typeof MEAL_TEMPLATES[0]> = Object.fromEntries(
+  MEAL_TEMPLATES.map(t => [t.label, t])
+);
+
+function detectInclusions(name: string): DetectedInclusion[] {
+  const upper = name.toUpperCase();
+  const found: DetectedInclusion[] = [];
+  for (const entry of INCLUSION_MAP) {
+    const matched = entry.keywords.some(kw => {
+      if (kw.includes(' ') || kw.includes('-') || kw.includes('&')) return upper.includes(kw);
+      const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, 'i');
+      return re.test(upper);
+    });
+    if (matched) {
+      found.push({ label: entry.label, code: entry.code, meals: entry.meals, color: entry.color });
+    }
+  }
+  return found;
+}
+
+function calcFIT(nett: number, fitMargin: number): number {
+  if (!nett || !fitMargin) return nett;
+  return Math.round(nett / (1 - fitMargin / 100));
+}
+function calcGIT(nett: number, gitMargin: number): number {
+  if (!nett || !gitMargin) return nett;
+  return Math.round(nett / (1 - gitMargin / 100));
+}
+
+function uid() { return Math.random().toString(36).slice(2, 9); }
+function strOrUndef(v: string): string | undefined { return v.trim() || undefined; }
+
+// ── Hydration helpers: convert raw API vendor data → local form state ─────────
+
+function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(r => {
+    // Reconstruct seasons: prefer seasons[] array, fall back to top-level nettPayable
+    let seasons: SeasonBlock[];
+    if (Array.isArray(r.seasons) && r.seasons.length > 0) {
+      seasons = r.seasons.map((s: any) => ({
+        id:          s.id          || uid(),
+        name:        s.name        || 'Default Season',
+        dateFrom:    s.dateFrom    || s.date_from    || '',
+        dateTo:      s.dateTo      || s.date_to      || '',
+        nettPayable: s.nettPayable || s.nett_payable || {},
+        fit:         s.fit         || {},
+        git:         s.git         || {},
+      }));
+    } else {
+      seasons = [{
+        id:          uid(),
+        name:        'Default Season',
+        dateFrom:    '',
+        dateTo:      '',
+        nettPayable: r.nettPayable || r.nett_payable || {},
+        fit:         r.fit         || {},
+        git:         r.git         || {},
+      }];
+    }
+    const name = r.roomTypeName || r.room_type_name || '';
+    return {
+      id:                uid(),
+      roomTypeName:      name,
+      isCustom:          true,          // treat all loaded rooms as editable
+      seasons,
+      detectedInclusions: detectInclusions(name),
+    };
+  });
+}
+
+function hydrateMealServices(raw: any[]): MealService[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(m => {
+    const name = m.name || m.service_name || '';
+    const tmpl = MEAL_TEMPLATE_MAP[name];
+    return {
+      id:        uid(),
+      name,
+      emoji:     m.emoji || tmpl?.emoji || '🍴',
+      unit:      m.unit  || tmpl?.unit  || 'Per Person',
+      nettRate:  m.nettRate  || m.nett_rate  || 0,
+      fitRate:   m.fitRate   || m.fit_rate   || 0,
+      gitRate:   m.gitRate   || m.git_rate   || 0,
+      mandatory: m.mandatory ?? false,
+      isCustom:  !tmpl,
+    };
+  });
+}
+
+function hydrateChildPolicies(raw: any[]): ChildBracket[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(c => ({
+    id:           uid(),
+    label:        c.label        || '',
+    ageFrom:      c.ageFrom      ?? c.age_from  ?? 0,
+    ageTo:        c.ageTo        ?? c.age_to    ?? 12,
+    chargeType:   c.chargeType   ?? c.charge_type ?? 'percent',
+    fitValue:     c.fitValue     ?? c.fitPct    ?? 0,
+    gitValue:     c.gitValue     ?? c.gitPct    ?? 0,
+    withExtraBed: c.withExtraBed ?? false,
+  }));
+}
+
+function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(t => ({
+    id:                uid(),
+    daysBeforeArrival: t.daysBeforeArrival ?? t.days_before_arrival ?? 0,
+    chargeType:        t.chargeType        ?? t.charge_type         ?? 'percent',
+    chargeValue:       t.chargeValue       ?? t.chargePct           ?? 0,
+    note:              t.note              ?? '',
+  }));
+}
+
+function hydrateAgentPricing(raw: any[]): { id: string; agent: string; currency: string; markup: number }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(a => ({
+    id:       uid(),
+    agent:    a.agent    || '',
+    currency: a.currency || 'USD',
+    markup:   a.markup   || 0,
+  }));
+}
+
+// ── UI Primitives ──────────────────────────────────────────────────────────────
+function StepBar({ current }: { current: number }) {
+  return (
+    <div className="flex items-center mb-8">
+      {STEPS.map((s, i) => {
+        const done = s.id < current; const active = s.id === current;
+        const Icon = s.icon;
+        return (
+          <div key={s.id} className="flex items-center flex-1 last:flex-none">
+            {i > 0 && (
+              <div className={cn('flex-1 h-0.5 mx-3 rounded-full transition-colors duration-500',
+                done ? 'bg-emerald-400' : 'bg-stone-200')} />
+            )}
+            <div className="flex flex-col items-center gap-1.5 shrink-0">
+              <div className={cn(
+                'w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300',
+                done   && 'bg-emerald-500 text-white shadow shadow-emerald-200',
+                active && 'bg-slate-900 text-white shadow-md shadow-slate-200 ring-4 ring-slate-100',
+                !done && !active && 'border-2 border-stone-200 text-stone-400 bg-white',
+              )}>
+                {done ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+              </div>
+              <span className={cn('text-[9px] font-bold tracking-widest uppercase whitespace-nowrap',
+                done && 'text-emerald-600', active && 'text-slate-800', !done && !active && 'text-stone-400')}>
+                {s.label}
+              </span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Sec({ title, subtitle, icon, children, className }: {
+  title: string; subtitle?: string; icon?: React.ReactNode; children: React.ReactNode; className?: string;
+}) {
+  return (
+    <div className={cn('bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden mb-5', className)}>
+      <div className="px-6 py-4 border-b border-stone-100 bg-gradient-to-r from-stone-50 to-white flex items-start gap-3">
+        {icon && <span className="text-stone-400 mt-0.5">{icon}</span>}
+        <div>
+          <p className="text-sm font-semibold text-stone-800">{title}</p>
+          {subtitle && <p className="text-xs text-stone-400 mt-0.5">{subtitle}</p>}
+        </div>
+      </div>
+      <div className="px-6 py-5">{children}</div>
+    </div>
+  );
+}
+
+function Field({ label, required, hint, children }: {
+  label: string; required?: boolean; hint?: string; children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5">
+        {label}{required && <span className="text-red-500">*</span>}
+        {hint && (
+          <span className="group relative cursor-help">
+            <Info className="w-3 h-3 text-stone-300" />
+            <span className="hidden group-hover:block absolute left-4 -top-1 bg-stone-800 text-white text-[10px] rounded-lg px-2.5 py-1.5 w-48 z-50 shadow-xl font-normal normal-case tracking-normal leading-relaxed">
+              {hint}
+            </span>
+          </span>
+        )}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+const inputCls = "w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all";
+const readonlyCls = "w-full border border-stone-100 rounded-xl px-3.5 py-2.5 text-sm bg-stone-50 text-stone-400 cursor-not-allowed select-none";
+
+// ── STEP 1 ────────────────────────────────────────────────────────────────────
+function Step1({
+  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect,
+}: {
+  categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
+  partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
+}) {
+  return (
+    <div className="space-y-5">
+      <Sec title="Select Vendor Type" subtitle="Choose the category that best describes this vendor"
+        icon={<Building2 className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-3">
+          {categories.map(cat => {
+            const meta = CATEGORY_META[cat.name] ?? { emoji: '🏢', gradient: 'from-stone-50 to-stone-100', border: 'border-stone-200' };
+            const active = catId === cat.id;
+            return (
+              <button key={cat.id} type="button" onClick={() => onCatSelect(cat.id)}
+                className={cn(
+                  'group relative flex items-center gap-3 px-4 py-4 rounded-2xl border-2 text-left transition-all duration-200',
+                  active
+                    ? 'border-emerald-400 bg-gradient-to-br from-emerald-50 to-emerald-50/40 shadow-sm shadow-emerald-100'
+                    : `border-stone-200 bg-gradient-to-br ${meta.gradient} hover:border-stone-300 hover:shadow-sm`,
+                )}>
+                <span className={cn(
+                  'w-11 h-11 rounded-xl flex items-center justify-center text-2xl shrink-0 transition-transform duration-200',
+                  active ? 'scale-105' : 'group-hover:scale-105',
+                  `bg-gradient-to-br ${meta.gradient} border ${meta.border}`,
+                )}>{meta.emoji}</span>
+                <div className="min-w-0">
+                  <p className={cn('text-sm font-semibold truncate', active ? 'text-emerald-800' : 'text-stone-700')}>{cat.name}</p>
+                  <p className="text-[10px] font-mono text-stone-400 mt-0.5">{PREFIXES[cat.name] ?? 'MSC'}-XXX</p>
+                </div>
+                {active && (
+                  <div className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center">
+                    <Check className="w-3 h-3 text-white" />
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </Sec>
+
+      {partnerGroups.length > 0 && (
+        <Sec title="Assign Partner Group" subtitle="Groups define FIT & GIT margin structures for this vendor"
+          icon={<Users className="w-4 h-4" />}>
+          <div className="space-y-2.5">
+            {partnerGroups.map(g => {
+              const selected = g.id === partnerGrpId;
+              return (
+                <button key={g.id} type="button"
+                  onClick={() => onGroupSelect(g.id === partnerGrpId ? '' : g.id)}
+                  className={cn(
+                    'w-full flex items-center justify-between px-5 py-4 rounded-2xl border-2 text-left transition-all duration-200',
+                    selected
+                      ? 'border-emerald-400 bg-gradient-to-r from-emerald-50 to-emerald-50/40 shadow-sm shadow-emerald-100'
+                      : 'border-stone-200 bg-white hover:border-stone-300 hover:bg-stone-50/60',
+                  )}>
+                  <div className="flex items-center gap-3.5">
+                    <div className="relative">
+                      <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shadow-sm"
+                        style={{ background: g.color || '#6b7280' }}>
+                        {g.code?.slice(0, 2) || g.name.slice(0, 2).toUpperCase()}
+                      </div>
+                      {selected && (
+                        <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 flex items-center justify-center ring-2 ring-white">
+                          <Check className="w-2.5 h-2.5 text-white" />
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <p className={cn('text-sm font-semibold', selected ? 'text-emerald-800' : 'text-stone-800')}>{g.name}</p>
+                      {g.description && <p className="text-xs text-stone-500 mt-0.5">{g.description}</p>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 ml-4">
+                    {[
+                      { label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
+                      { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' },
+                      { label: 'Comm', value: g.commissionMargin ?? 0, color: 'bg-violet-50 text-violet-700 border-violet-200' },
+                    ].map(({ label, value, color }) => (
+                      <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
+                        {label} {value}%
+                      </span>
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </Sec>
+      )}
+    </div>
+  );
+}
+
+// ── STEP 2 ────────────────────────────────────────────────────────────────────
+interface S2 {
+  name: string; businessName: string; description: string;
+  contactPerson: string; position: string; phone: string; whatsapp: string;
+  email: string; city: string; address: string; starRating: number;
+}
+function Step2({ data, autoCode, vendorCode, onChange }: {
+  data: S2; autoCode: string; vendorCode: string; onChange: (k: keyof S2, v: any) => void;
+}) {
+  const handlePhone = (v: string) => {
+    onChange('phone', v);
+    if (!data.whatsapp || data.whatsapp === data.phone) onChange('whatsapp', v);
+  };
+
+  return (
+    <div className="space-y-5">
+      <Sec title="Legal Entity" subtitle="Official registration details" icon={<Building2 className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Registered Name" required>
+            <input className={inputCls} value={data.name} placeholder="e.g. Shangri-La Hotels Pvt Ltd"
+              onChange={e => onChange('name', e.target.value)} />
+          </Field>
+          <Field label="ERP Code" hint="Auto-generated — read only">
+            <input readOnly value={vendorCode || autoCode || 'Auto-generated'} className={readonlyCls} />
+          </Field>
+          <Field label="Business / Trade Name">
+            <input className={inputCls} value={data.businessName} placeholder="Trading or brand name"
+              onChange={e => onChange('businessName', e.target.value)} />
+          </Field>
+          <Field label="Star Rating">
+            <div className="flex items-center gap-1 pt-1.5">
+              {[1, 2, 3, 4, 5].map(n => (
+                <button key={n} type="button"
+                  onClick={() => onChange('starRating', n === data.starRating ? 0 : n)}
+                  className="text-2xl leading-none transition-transform hover:scale-110 active:scale-95">
+                  <span className={n <= data.starRating ? 'text-amber-400' : 'text-stone-200'}>★</span>
+                </button>
+              ))}
+              {data.starRating > 0 && (
+                <span className="ml-1 text-xs text-amber-600 font-semibold">{data.starRating} Star</span>
+              )}
+            </div>
+          </Field>
+        </div>
+        <div className="mt-4">
+          <Field label="Description">
+            <textarea rows={3} className={cn(inputCls, 'resize-none')} value={data.description}
+              placeholder="Brief overview — services offered, specialties, location details…"
+              onChange={e => onChange('description', e.target.value)} />
+          </Field>
+        </div>
+      </Sec>
+
+      <Sec title="Primary Contact" subtitle="Main point of contact at this vendor" icon={<Users className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Contact Person" required>
+            <input className={inputCls} value={data.contactPerson} placeholder="Full name"
+              onChange={e => onChange('contactPerson', e.target.value)} />
+          </Field>
+          <Field label="Position">
+            <input className={inputCls} value={data.position} placeholder="e.g. Sales Manager"
+              onChange={e => onChange('position', e.target.value)} />
+          </Field>
+          <Field label="Phone Number" required>
+            <input className={inputCls} type="tel" value={data.phone} placeholder="+977-98-XXXXXXXX"
+              onChange={e => handlePhone(e.target.value)} />
+          </Field>
+          <Field label="WhatsApp Number" hint="Auto-filled from phone number. Edit to override.">
+            <div className="relative">
+              <input className={inputCls} type="tel" value={data.whatsapp} placeholder="+977-98-XXXXXXXX"
+                onChange={e => onChange('whatsapp', e.target.value)} />
+              {data.whatsapp && data.whatsapp === data.phone && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wider text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                  Auto
+                </span>
+              )}
+            </div>
+          </Field>
+          <Field label="Email Address" required>
+            <input className={inputCls} type="email" value={data.email} placeholder="sales@vendor.com"
+              onChange={e => onChange('email', e.target.value)} />
+          </Field>
+          <Field label="City" required>
+            <input className={inputCls} value={data.city} placeholder="e.g. Kathmandu"
+              onChange={e => onChange('city', e.target.value)} />
+          </Field>
+        </div>
+        <div className="mt-4">
+          <Field label="Street Address">
+            <textarea rows={2} className={cn(inputCls, 'resize-none')} value={data.address}
+              placeholder="Street, Ward, District, Province" onChange={e => onChange('address', e.target.value)} />
+          </Field>
+        </div>
+      </Sec>
+    </div>
+  );
+}
+
+// ── STEP 3 ────────────────────────────────────────────────────────────────────
+interface S3 {
+  vatPan: string; tdsApplicable: boolean; tdsRateOverride: number;
+  tdsFromPolicy: number; bankName: string; accountNumber: string;
+  contractStart: string; contractEnd: string; currency: string; internalRating: number;
+}
+function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v: any) => void }) {
+  return (
+    <div className="space-y-5">
+      <Sec title="Tax Registration" icon={<BadgePercent className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="VAT / PAN Number" required>
+            <input className={inputCls} value={data.vatPan} placeholder="123456789"
+              onChange={e => onChange('vatPan', e.target.value)} />
+          </Field>
+          <div />
+          <div className="col-span-2">
+            <div className="flex items-start gap-6 p-4 bg-stone-50 rounded-xl border border-stone-200">
+              <div className="flex items-center gap-3 shrink-0">
+                <Field label="TDS Applicable">
+                  <button type="button" onClick={() => onChange('tdsApplicable', !data.tdsApplicable)}
+                    className={cn('relative inline-flex h-6 w-11 rounded-full mt-1 transition-colors duration-200',
+                      data.tdsApplicable ? 'bg-emerald-500' : 'bg-stone-300')}>
+                    <span className={cn('inline-block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200',
+                      data.tdsApplicable ? 'translate-x-5' : 'translate-x-0.5')} />
+                  </button>
+                </Field>
+              </div>
+              {data.tdsApplicable && (
+                <div className="flex-1 grid grid-cols-2 gap-4">
+                  <Field label="Policy TDS Rate %" hint="Fetched from Settings → Financial Policy">
+                    <input readOnly value={data.tdsFromPolicy > 0 ? `${data.tdsFromPolicy}%` : 'Not configured'}
+                      className={readonlyCls} />
+                  </Field>
+                  <Field label="Override TDS Rate %" hint="Leave 0 to use the policy rate">
+                    <div className="relative">
+                      <input type="number" step="0.5" min="0" max="30" className={inputCls}
+                        value={data.tdsRateOverride || ''}
+                        placeholder={data.tdsFromPolicy > 0 ? `${data.tdsFromPolicy} (policy)` : '1.5'}
+                        onChange={e => onChange('tdsRateOverride', parseFloat(e.target.value) || 0)} />
+                      {data.tdsRateOverride > 0 && (
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
+                          Override
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-stone-400 mt-1.5">
+                      Effective rate: <strong className="text-stone-600">
+                        {data.tdsRateOverride > 0 ? data.tdsRateOverride : data.tdsFromPolicy || '—'}%
+                      </strong>
+                    </p>
+                  </Field>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </Sec>
+
+      <Sec title="Bank Details" icon={<FileText className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Bank Name" required>
+            <input className={inputCls} value={data.bankName} placeholder="e.g. NIC Asia Bank"
+              onChange={e => onChange('bankName', e.target.value)} />
+          </Field>
+          <Field label="Account Number" required>
+            <input className={inputCls} value={data.accountNumber} placeholder="0123456789012"
+              onChange={e => onChange('accountNumber', e.target.value)} />
+          </Field>
+        </div>
+      </Sec>
+
+      <Sec title="Contract Terms" icon={<CalendarRange className="w-4 h-4" />}>
+        <div className="grid grid-cols-3 gap-4">
+          <Field label="Contract Start" required>
+            <input type="date" className={inputCls} value={data.contractStart}
+              onChange={e => onChange('contractStart', e.target.value)} />
+          </Field>
+          <Field label="Contract End" required>
+            <input type="date" className={inputCls} value={data.contractEnd}
+              onChange={e => onChange('contractEnd', e.target.value)} />
+          </Field>
+          <Field label="Currency">
+            <select className={inputCls} value={data.currency} onChange={e => onChange('currency', e.target.value)}>
+              {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
+            </select>
+          </Field>
+        </div>
+        <div className="mt-4">
+          <Field label="Internal Rating">
+            <div className="flex gap-1 pt-1">
+              {[1, 2, 3, 4, 5].map(n => (
+                <button key={n} type="button"
+                  onClick={() => onChange('internalRating', n === data.internalRating ? 0 : n)}
+                  className="text-xl transition-transform hover:scale-110 active:scale-95">
+                  <span className={n <= data.internalRating ? 'text-amber-400' : 'text-stone-200'}>★</span>
+                </button>
+              ))}
+            </div>
+          </Field>
+        </div>
+      </Sec>
+    </div>
+  );
+}
+
+// ── Pricing Table ──────────────────────────────────────────────────────────────
+function PricingTable({
+  season, fitMargin, gitMargin, onNettChange,
+}: {
+  season: SeasonBlock;
+  fitMargin: number; gitMargin: number;
+  onNettChange: (col: TierCol, v: number) => void;
+}) {
+  return (
+    <div className="border border-stone-200 rounded-xl overflow-hidden">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="bg-stone-50 border-b border-stone-200">
+            <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-28">Tier</th>
+            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">Net Payable</th>
+            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT Price</th>
+            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          {TIER_COLS.map((col, idx) => {
+            const nett = season.nettPayable[col] ?? 0;
+            const fit = nett ? calcFIT(nett, fitMargin) : 0;
+            const git = nett ? calcGIT(nett, gitMargin) : 0;
+            return (
+              <tr key={col} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                <td className="px-4 py-2 font-semibold text-xs text-stone-700">{col}</td>
+                <td className="px-2 py-2">
+                  <input
+                    type="number" min={0} value={nett || ''} placeholder="0"
+                    onChange={e => onNettChange(col, parseFloat(e.target.value) || 0)}
+                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all"
+                  />
+                </td>
+                <td className="px-2 py-2">
+                  <div className={cn(
+                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                  )}>
+                    {nett ? fit.toLocaleString() : '—'}
+                  </div>
+                </td>
+                <td className="px-2 py-2">
+                  <div className={cn(
+                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                  )}>
+                    {nett ? git.toLocaleString() : '—'}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {(fitMargin > 0 || gitMargin > 0) && (
+        <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center gap-4">
+          <span className="text-[10px] text-stone-400">Margins applied:</span>
+          <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">FIT {fitMargin}%</span>
+          <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">GIT {gitMargin}%</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── STEP 4 ────────────────────────────────────────────────────────────────────
+interface S4 {
+  roomTypes: RoomTypeEntry[];
+  mealServices: MealService[];
+  agentPricingEnabled: boolean;
+  agentPricing: { id: string; agent: string; currency: string; markup: number }[];
+}
+
+const INCLUSION_BADGE_CLASSES: Record<string, string> = {
+  amber:   'bg-amber-50 text-amber-700 border-amber-200',
+  orange:  'bg-orange-50 text-orange-700 border-orange-200',
+  rose:    'bg-rose-50 text-rose-700 border-rose-200',
+  violet:  'bg-violet-50 text-violet-700 border-violet-200',
+  sky:     'bg-sky-50 text-sky-700 border-sky-200',
+  lime:    'bg-lime-50 text-lime-700 border-lime-200',
+  indigo:  'bg-indigo-50 text-indigo-700 border-indigo-200',
+  stone:   'bg-stone-100 text-stone-600 border-stone-300',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
+
+function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
+  data: S4; onChange: (k: keyof S4, v: any) => void;
+  inventoryRoomTypes: RoomTypeInventory[];
+  fitMargin: number; gitMargin: number;
+}) {
+  const [expandedRoom, setExpandedRoom] = useState<string | null>(
+    data.roomTypes[0]?.id ?? null   // auto-expand first room on edit
+  );
+  const [customRoomName, setCustomRoomName] = useState('');
+  const [customMealName, setCustomMealName] = useState('');
+
+  const liveDetected = detectInclusions(customRoomName);
+  const addedRoomNames = new Set(data.roomTypes.map(r => r.roomTypeName));
+
+  const makeDefaultSeason = (): SeasonBlock => ({
+    id: uid(), name: 'Default Season',
+    dateFrom: '', dateTo: '',
+    nettPayable: {}, fit: {}, git: {},
+  });
+
+  const autoAddMeals = useCallback((detections: DetectedInclusion[], currentMeals: MealService[]): MealService[] => {
+    const existingNames = new Set(currentMeals.map(m => m.name));
+    const toAdd: MealService[] = [];
+    for (const det of detections) {
+      for (const mealName of det.meals) {
+        if (existingNames.has(mealName)) continue;
+        const tmpl = MEAL_TEMPLATE_MAP[mealName];
+        if (!tmpl) continue;
+        existingNames.add(mealName);
+        toAdd.push({
+          id: uid(), name: tmpl.label, emoji: tmpl.emoji, unit: tmpl.unit,
+          nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false,
+        });
+      }
+    }
+    return toAdd.length ? [...currentMeals, ...toAdd] : currentMeals;
+  }, []);
+
+  const addRoomFromInventory = (name: string) => {
+    if (addedRoomNames.has(name)) return;
+    const detections = detectInclusions(name);
+    const entry: RoomTypeEntry = {
+      id: uid(), roomTypeName: name, isCustom: false,
+      seasons: [makeDefaultSeason()],
+      detectedInclusions: detections,
+    };
+    const updatedRooms = [...data.roomTypes, entry];
+    const updatedMeals = autoAddMeals(detections, data.mealServices);
+    onChange('roomTypes', updatedRooms);
+    if (updatedMeals !== data.mealServices) onChange('mealServices', updatedMeals);
+    setExpandedRoom(entry.id);
+  };
+
+  const addCustomRoom = () => {
+    const name = customRoomName.trim() || 'New Room Type';
+    const detections = detectInclusions(name);
+    const entry: RoomTypeEntry = {
+      id: uid(), roomTypeName: name, isCustom: true,
+      seasons: [makeDefaultSeason()],
+      detectedInclusions: detections,
+    };
+    const updatedRooms = [...data.roomTypes, entry];
+    const updatedMeals = autoAddMeals(detections, data.mealServices);
+    onChange('roomTypes', updatedRooms);
+    if (updatedMeals !== data.mealServices) onChange('mealServices', updatedMeals);
+    setCustomRoomName('');
+    setExpandedRoom(entry.id);
+  };
+
+  const updateRoomName = (id: string, name: string) => {
+    onChange('roomTypes', data.roomTypes.map(r =>
+      r.id === id ? { ...r, roomTypeName: name, detectedInclusions: detectInclusions(name) } : r,
+    ));
+  };
+
+  const removeRoom = (id: string) => onChange('roomTypes', data.roomTypes.filter(r => r.id !== id));
+
+  const addSeason = (roomId: string) => {
+    onChange('roomTypes', data.roomTypes.map(r =>
+      r.id === roomId ? { ...r, seasons: [...r.seasons, makeDefaultSeason()] } : r,
+    ));
+  };
+
+  const removeSeason = (roomId: string, seasonId: string) => {
+    onChange('roomTypes', data.roomTypes.map(r =>
+      r.id === roomId ? { ...r, seasons: r.seasons.filter(s => s.id !== seasonId) } : r,
+    ));
+  };
+
+  const updateSeason = (roomId: string, seasonId: string, patch: Partial<SeasonBlock>) => {
+    onChange('roomTypes', data.roomTypes.map(r =>
+      r.id === roomId ? {
+        ...r, seasons: r.seasons.map(s => s.id === seasonId ? { ...s, ...patch } : s),
+      } : r,
+    ));
+  };
+
+  const setNett = (roomId: string, seasonId: string, col: TierCol, v: number) => {
+    const entry = data.roomTypes.find(r => r.id === roomId);
+    const season = entry?.seasons.find(s => s.id === seasonId);
+    if (!season) return;
+    const newNett = { ...season.nettPayable, [col]: v };
+    const newFit = Object.fromEntries(Object.entries(newNett).map(([k, n]) => [k, calcFIT(n, fitMargin)]));
+    const newGit = Object.fromEntries(Object.entries(newNett).map(([k, n]) => [k, calcGIT(n, gitMargin)]));
+    updateSeason(roomId, seasonId, { nettPayable: newNett, fit: newFit, git: newGit });
+  };
+
+  const addMealFromTemplate = (t: typeof MEAL_TEMPLATES[0]) => {
+    if (data.mealServices.find(m => m.name === t.label)) return;
+    const svc: MealService = {
+      id: uid(), name: t.label, emoji: t.emoji, unit: t.unit,
+      nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false,
+    };
+    onChange('mealServices', [...data.mealServices, svc]);
+  };
+
+  const addCustomMeal = () => {
+    if (!customMealName.trim()) return;
+    const svc: MealService = {
+      id: uid(), name: customMealName.trim(), emoji: '🍴', unit: 'Per Person',
+      nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: true,
+    };
+    onChange('mealServices', [...data.mealServices, svc]);
+    setCustomMealName('');
+  };
+
+  const updateMeal = (id: string, patch: Partial<MealService>) => {
+    onChange('mealServices', data.mealServices.map(m => m.id === id ? { ...m, ...patch } : m));
+  };
+
+  const updateMealNett = (id: string, v: number) => {
+    const fit = calcFIT(v, fitMargin);
+    const git = calcGIT(v, gitMargin);
+    updateMeal(id, { nettRate: v, fitRate: fit, gitRate: git });
+  };
+
+  const removeMeal = (id: string) => onChange('mealServices', data.mealServices.filter(m => m.id !== id));
+
+  return (
+    <div className="space-y-5">
+      {/* Room Types */}
+      <Sec title="Room Types & Seasonal Rates"
+        subtitle="Add inventory rooms or custom types. Each room supports multiple pricing seasons."
+        icon={<BedDouble className="w-4 h-4" />}>
+
+        {inventoryRoomTypes.length > 0 && (
+          <div className="mb-5 p-4 bg-stone-50 rounded-xl border border-stone-200">
+            <p className="text-[10px] font-bold text-stone-500 uppercase tracking-wider mb-2.5">⚡ Quick Add from Inventory</p>
+            <div className="flex flex-wrap gap-2">
+              {inventoryRoomTypes.map(rt => {
+                const added = addedRoomNames.has(rt.name);
+                return (
+                  <button key={rt.id} type="button"
+                    onClick={() => !added && addRoomFromInventory(rt.name)}
+                    disabled={added}
+                    className={cn(
+                      'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all duration-150',
+                      added
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                        : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:text-slate-700 hover:bg-slate-50',
+                    )}>
+                    {added ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                    {rt.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="mb-5 space-y-2">
+          <div className="flex gap-2">
+            <input
+              value={customRoomName}
+              onChange={e => setCustomRoomName(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomRoom(); } }}
+              placeholder="Custom room name (e.g. Presidential Suite BB)…"
+              className="flex-1 border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+            />
+            <button type="button" onClick={addCustomRoom}
+              className="px-4 py-2.5 text-sm bg-slate-900 text-white rounded-xl hover:bg-slate-700 transition-colors flex items-center gap-1.5 font-medium">
+              <Plus className="w-4 h-4" /> Add Room Type
+            </button>
+          </div>
+          {customRoomName.trim().length > 0 && (
+            <div className="flex items-start gap-2 flex-wrap px-1">
+              {liveDetected.length > 0 ? (
+                <>
+                  <span className="text-[10px] text-stone-400 font-semibold uppercase tracking-wider mt-0.5 shrink-0">Detected:</span>
+                  {liveDetected.map(det => (
+                    <span key={det.code}
+                      className={cn(
+                        'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border uppercase tracking-wider',
+                        INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
+                      )}>
+                      <span>{det.code}</span>
+                      <span className="font-normal opacity-70">·</span>
+                      <span className="normal-case font-semibold">{det.label}</span>
+                      {det.meals.length > 0 && (
+                        <span className="opacity-60 font-normal">({det.meals.join(', ')})</span>
+                      )}
+                    </span>
+                  ))}
+                  <span className="text-[10px] text-emerald-600 font-semibold mt-0.5">✓ Meals will be auto-added</span>
+                </>
+              ) : (
+                <span className="text-[10px] text-stone-300 italic">No meal plan detected in name</span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {data.roomTypes.length === 0 && (
+          <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-xl">
+            <BedDouble className="w-8 h-8 text-stone-300 mx-auto mb-2" />
+            <p className="text-sm text-stone-400">No room types added yet.</p>
+            <p className="text-xs text-stone-300 mt-1">Use inventory shortcuts or add a custom room type above.</p>
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {data.roomTypes.map(room => {
+            const isOpen = expandedRoom === room.id;
+            return (
+              <div key={room.id} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+                <div
+                  className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-slate-50 to-white cursor-pointer select-none"
+                  onClick={() => setExpandedRoom(isOpen ? null : room.id)}>
+                  <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-base">🛏️</div>
+                  <input
+                    value={room.roomTypeName}
+                    onChange={e => { e.stopPropagation(); updateRoomName(room.id, e.target.value); }}
+                    onClick={e => e.stopPropagation()}
+                    className="flex-1 bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-0 placeholder-stone-300"
+                    placeholder="Room type name…"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    {room.detectedInclusions.map(det => (
+                      <span key={det.code}
+                        className={cn(
+                          'text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider',
+                          INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
+                        )}>
+                        {det.code}
+                      </span>
+                    ))}
+                    {room.isCustom && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 uppercase tracking-wider">
+                        Custom
+                      </span>
+                    )}
+                    <span className="text-[10px] text-stone-400">{room.seasons.length} season{room.seasons.length !== 1 ? 's' : ''}</span>
+                    <ChevronRight className={cn('w-4 h-4 text-stone-400 transition-transform duration-200', isOpen && 'rotate-90')} />
+                    <button type="button" onClick={e => { e.stopPropagation(); removeRoom(room.id); }}
+                      className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {isOpen && room.detectedInclusions.length > 0 && (
+                  <div className="px-4 py-3 bg-emerald-50/60 border-b border-emerald-100">
+                    <div className="flex items-start gap-2">
+                      <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1.5">
+                        <p className="text-xs text-emerald-700 font-semibold">Auto-detected meal inclusions:</p>
+                        <div className="flex flex-wrap gap-2">
+                          {room.detectedInclusions.map(det => (
+                            <div key={det.code}
+                              className={cn(
+                                'flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg border font-medium',
+                                INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
+                              )}>
+                              <span className="font-bold">{det.code}</span>
+                              <span className="opacity-50">·</span>
+                              <span>{det.label}</span>
+                              {det.meals.length > 0 && (
+                                <span className="opacity-60 text-[10px]">→ {det.meals.join(' + ')}</span>
+                              )}
+                              {det.meals.length === 0 && (
+                                <span className="opacity-60 text-[10px]">→ No meals</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {isOpen && (
+                  <div className="px-4 py-4 space-y-4 bg-white">
+                    {room.seasons.map((season) => (
+                      <div key={season.id} className="border border-stone-100 rounded-xl overflow-hidden">
+                        <div className="flex items-center gap-3 px-4 py-3 bg-stone-50/70 border-b border-stone-100">
+                          <CalendarRange className="w-4 h-4 text-stone-400 shrink-0" />
+                          <input
+                            value={season.name}
+                            onChange={e => updateSeason(room.id, season.id, { name: e.target.value })}
+                            className="flex-1 bg-transparent border-0 text-xs font-semibold text-stone-700 focus:outline-none placeholder-stone-400"
+                            placeholder="Season name…"
+                          />
+                          <div className="flex items-center gap-2 shrink-0">
+                            <input type="date" value={season.dateFrom}
+                              onChange={e => updateSeason(room.id, season.id, { dateFrom: e.target.value })}
+                              className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                            <span className="text-stone-300 text-xs">→</span>
+                            <input type="date" value={season.dateTo}
+                              onChange={e => updateSeason(room.id, season.id, { dateTo: e.target.value })}
+                              className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                            {room.seasons.length > 1 && (
+                              <button type="button" onClick={() => removeSeason(room.id, season.id)}
+                                className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="p-3">
+                          <PricingTable
+                            season={season} fitMargin={fitMargin} gitMargin={gitMargin}
+                            onNettChange={(col, v) => setNett(room.id, season.id, col, v)}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => addSeason(room.id)}
+                      className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-xs text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+                      <Plus className="w-3.5 h-3.5" /> Add Season
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Sec>
+
+      {/* Meals & Extra Services */}
+      <Sec title="Meals & Extra Services"
+        subtitle="All rates auto-calculated from Net Payable using partner group margins."
+        icon={<Utensils className="w-4 h-4" />}>
+        <div className="mb-4">
+          <p className="text-[10px] font-bold text-stone-500 uppercase tracking-wider mb-2.5">Quick Add</p>
+          <div className="flex flex-wrap gap-2">
+            {MEAL_TEMPLATES.map(t => {
+              const added = !!data.mealServices.find(m => m.name === t.label);
+              return (
+                <button key={t.label} type="button" onClick={() => !added && addMealFromTemplate(t)}
+                  disabled={added}
+                  className={cn(
+                    'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all',
+                    added
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
+                      : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:bg-slate-50',
+                  )}>
+                  <span>{t.emoji}</span>
+                  {added ? <Check className="w-3 h-3" /> : null}
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex gap-2 mt-3">
+            <input value={customMealName} onChange={e => setCustomMealName(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomMeal(); } }}
+              placeholder="Custom service name…"
+              className="flex-1 border border-stone-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+            <button type="button" onClick={addCustomMeal}
+              className="px-4 py-2 text-sm bg-slate-900 text-white rounded-xl hover:bg-slate-700 transition-colors font-medium">
+              + Add
+            </button>
+          </div>
+        </div>
+
+        {data.mealServices.length > 0 && (
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-wider text-stone-500 uppercase pl-4">Service</th>
+                  <th className="text-center px-2 py-2.5 text-[10px] font-bold tracking-wider text-stone-500 uppercase">Unit</th>
+                  <th className="text-center px-2 py-2.5 text-[10px] font-bold tracking-wider text-stone-600 uppercase">Net Payable</th>
+                  <th className="text-center px-2 py-2.5 text-[10px] font-bold tracking-wider text-amber-600 uppercase">FIT</th>
+                  <th className="text-center px-2 py-2.5 text-[10px] font-bold tracking-wider text-blue-600 uppercase">GIT</th>
+                  <th className="text-center px-2 py-2.5 text-[10px] font-bold tracking-wider text-stone-500 uppercase">Mand.</th>
+                  <th className="px-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {data.mealServices.map((svc, idx) => (
+                  <tr key={svc.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                    <td className="pl-4 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-base">{svc.emoji}</span>
+                        <input value={svc.name} onChange={e => updateMeal(svc.id, { name: e.target.value })}
+                          className="w-28 border border-stone-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                      </div>
+                    </td>
+                    <td className="px-2 py-2.5">
+                      <select value={svc.unit} onChange={e => updateMeal(svc.id, { unit: e.target.value })}
+                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-28">
+                        {['Per Person', 'Per Room', 'Per Transfer', 'Flat'].map(u => <option key={u}>{u}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5">
+                      <input type="number" min={0} value={svc.nettRate || ''} placeholder="0"
+                        onChange={e => updateMealNett(svc.id, parseFloat(e.target.value) || 0)}
+                        className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
+                        svc.nettRate ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'text-stone-300')}>
+                        {svc.nettRate ? svc.fitRate.toLocaleString() : '—'}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
+                        svc.nettRate ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-stone-300')}>
+                        {svc.nettRate ? svc.gitRate.toLocaleString() : '—'}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <input type="checkbox" checked={svc.mandatory}
+                        onChange={e => updateMeal(svc.id, { mandatory: e.target.checked })}
+                        className="w-4 h-4 accent-slate-700 cursor-pointer" />
+                    </td>
+                    <td className="pr-3 py-2.5 text-center">
+                      <button type="button" onClick={() => removeMeal(svc.id)}
+                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {data.mealServices.length === 0 && (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mt-4">
+            <Utensils className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No meals or services added yet.</p>
+          </div>
+        )}
+      </Sec>
+
+      {/* Agent Pricing */}
+      <Sec title="Agent-Specific Pricing" subtitle="Optional markup pricing for specific travel agents"
+        icon={<Users className="w-4 h-4" />}>
+        <div className="flex items-center gap-3 mb-4">
+          <button type="button" onClick={() => onChange('agentPricingEnabled', !data.agentPricingEnabled)}
+            className={cn('relative inline-flex h-6 w-11 rounded-full transition-colors duration-200',
+              data.agentPricingEnabled ? 'bg-emerald-500' : 'bg-stone-300')}>
+            <span className={cn('inline-block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200',
+              data.agentPricingEnabled ? 'translate-x-5' : 'translate-x-0.5')} />
+          </button>
+          <span className="text-sm text-stone-600 font-medium">{data.agentPricingEnabled ? 'Enabled' : 'Disabled'}</span>
+        </div>
+        {data.agentPricingEnabled && (
+          <div className="space-y-2">
+            {data.agentPricing.map(ap => (
+              <div key={ap.id} className="flex items-center gap-2">
+                <input value={ap.agent}
+                  onChange={e => onChange('agentPricing', data.agentPricing.map(a => a.id === ap.id ? { ...a, agent: e.target.value } : a))}
+                  placeholder="Agent name" className="flex-1 border border-stone-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                <select value={ap.currency}
+                  onChange={e => onChange('agentPricing', data.agentPricing.map(a => a.id === ap.id ? { ...a, currency: e.target.value } : a))}
+                  className="border border-stone-200 rounded-xl px-2 py-2 text-sm bg-white focus:outline-none">
+                  {['NPR', 'USD', 'EUR', 'GBP'].map(c => <option key={c}>{c}</option>)}
+                </select>
+                <div className="relative">
+                  <input type="number" value={ap.markup || ''} placeholder="Markup %"
+                    onChange={e => onChange('agentPricing', data.agentPricing.map(a => a.id === ap.id ? { ...a, markup: parseFloat(e.target.value) || 0 } : a))}
+                    className="w-28 border border-stone-200 rounded-xl px-3 py-2 text-sm text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white pr-7" />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 text-xs">%</span>
+                </div>
+                <button type="button"
+                  onClick={() => onChange('agentPricing', data.agentPricing.filter(a => a.id !== ap.id))}
+                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+            <button type="button"
+              onClick={() => onChange('agentPricing', [...data.agentPricing, { id: uid(), agent: '', currency: 'USD', markup: 0 }])}
+              className="text-xs bg-slate-900 text-white px-4 py-2 rounded-xl hover:bg-slate-700 transition-colors font-medium mt-1">
+              + Add Agent
+            </button>
+          </div>
+        )}
+      </Sec>
+    </div>
+  );
+}
+
+// ── STEP 5 ────────────────────────────────────────────────────────────────────
+interface S5 {
+  childPolicies: ChildBracket[];
+  cancellationPolicies: CancellationTier[];
+  docs: Partial<Record<DocKey, string>>;
+}
+
+function Step5({ data, onChange, fitMargin, gitMargin }: {
+  data: S5; onChange: (k: keyof S5, v: any) => void;
+  fitMargin: number; gitMargin: number;
+}) {
+  const addChild = () => {
+    const b: ChildBracket = {
+      id: uid(), label: '', ageFrom: 0, ageTo: 12,
+      chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false,
+    };
+    onChange('childPolicies', [...data.childPolicies, b]);
+  };
+  const updateChild = (id: string, patch: Partial<ChildBracket>) =>
+    onChange('childPolicies', data.childPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
+  const removeChild = (id: string) =>
+    onChange('childPolicies', data.childPolicies.filter(c => c.id !== id));
+
+  const addCancel = () => {
+    const t: CancellationTier = { id: uid(), daysBeforeArrival: 7, chargeType: 'percent', chargeValue: 50, note: '' };
+    onChange('cancellationPolicies', [...data.cancellationPolicies, t]);
+  };
+  const updateCancel = (id: string, patch: Partial<CancellationTier>) =>
+    onChange('cancellationPolicies', data.cancellationPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
+  const removeCancel = (id: string) =>
+    onChange('cancellationPolicies', data.cancellationPolicies.filter(c => c.id !== id));
+
+  return (
+    <div className="space-y-5">
+      {/* Child Policy */}
+      <Sec title="Child Policy" subtitle="Define age brackets, pricing rules and extra bed charges for children"
+        icon={<Users className="w-4 h-4" />}>
+        {data.childPolicies.length === 0 && (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
+            <Users className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No child policy defined yet.</p>
+          </div>
+        )}
+        <div className="space-y-4 mb-3">
+          {data.childPolicies.map(b => (
+            <div key={b.id} className="border border-stone-200 rounded-2xl overflow-hidden">
+              <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">👦</span>
+                  <input
+                    className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
+                    value={b.label} placeholder="e.g. Infant, Child"
+                    onChange={e => updateChild(b.id, { label: e.target.value })}
+                  />
+                  <span className="text-[10px] text-stone-400 font-medium">Age {b.ageFrom}–{b.ageTo}</span>
+                </div>
+                <button type="button" onClick={() => removeChild(b.id)}
+                  className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-4">
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Age From">
+                    <input type="number" min={0} max={17} className={inputCls} value={b.ageFrom}
+                      onChange={e => updateChild(b.id, { ageFrom: parseInt(e.target.value) || 0 })} />
+                  </Field>
+                  <Field label="Age To">
+                    <input type="number" min={0} max={17} className={inputCls} value={b.ageTo}
+                      onChange={e => updateChild(b.id, { ageTo: parseInt(e.target.value) || 0 })} />
+                  </Field>
+                  <Field label="Charge Type">
+                    <select className={inputCls} value={b.chargeType}
+                      onChange={e => updateChild(b.id, { chargeType: e.target.value as 'percent' | 'fixed' })}>
+                      <option value="percent">% of adult rate</option>
+                      <option value="fixed">Fixed amount</option>
+                    </select>
+                  </Field>
+                </div>
+                <div className="border border-stone-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-stone-50 border-b border-stone-200">
+                        <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Rate Tier</th>
+                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
+                          {b.chargeType === 'percent' ? 'Net %' : 'Net Amount'}
+                        </th>
+                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">
+                          FIT {b.chargeType === 'percent' ? '%' : 'Price'}
+                        </th>
+                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">
+                          GIT {b.chargeType === 'percent' ? '%' : 'Price'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-b border-stone-50 bg-white">
+                        <td className="px-4 py-2.5 font-semibold text-xs text-stone-700">FIT Rate</td>
+                        <td className="px-2 py-2.5">
+                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
+                            value={b.fitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
+                            onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })}
+                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+                        </td>
+                        <td className="px-2 py-2.5" colSpan={2}>
+                          <div className={cn(
+                            'w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                            b.fitValue ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                          )}>
+                            {b.fitValue ? b.chargeType === 'percent' ? `${b.fitValue}% of adult FIT` : calcFIT(b.fitValue, fitMargin).toLocaleString() : '—'}
+                          </div>
+                        </td>
+                      </tr>
+                      <tr className="bg-stone-50/40">
+                        <td className="px-4 py-2.5 font-semibold text-xs text-stone-700">GIT Rate</td>
+                        <td className="px-2 py-2.5">
+                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
+                            value={b.gitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
+                            onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })}
+                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+                        </td>
+                        <td className="px-2 py-2.5" colSpan={2}>
+                          <div className={cn(
+                            'w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                            b.gitValue ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                          )}>
+                            {b.gitValue ? b.chargeType === 'percent' ? `${b.gitValue}% of adult GIT` : calcGIT(b.gitValue, gitMargin).toLocaleString() : '—'}
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  {b.chargeType === 'percent' && (
+                    <div className="px-4 py-2 bg-stone-50 border-t border-stone-100">
+                      <p className="text-[10px] text-stone-400">Child price = adult FIT/GIT × child %. Margin already embedded in adult rate.</p>
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <input type="checkbox" id={`eb-${b.id}`} checked={b.withExtraBed}
+                    onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })}
+                    className="w-4 h-4 accent-slate-700" />
+                  <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">
+                    Requires extra bed
+                  </label>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+        <button type="button" onClick={addChild}
+          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+          <Plus className="w-4 h-4" /> Add Child Bracket
+        </button>
+      </Sec>
+
+      {/* Cancellation Policy */}
+      <Sec title="Cancellation Policy" subtitle="Define tiered cancellation charges based on days before check-in"
+        icon={<Ban className="w-4 h-4" />}>
+        {data.cancellationPolicies.length === 0 && (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
+            <Ban className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No cancellation tiers defined yet.</p>
+          </div>
+        )}
+        <div className="space-y-2 mb-3">
+          {data.cancellationPolicies.map(t => (
+            <div key={t.id} className="flex items-center gap-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
+              <div className="flex items-center gap-2 flex-1 flex-wrap">
+                <span className="text-xs text-stone-500 shrink-0">If cancelled</span>
+                <input type="number" min={0} value={t.daysBeforeArrival || ''} placeholder="0"
+                  onChange={e => updateCancel(t.id, { daysBeforeArrival: parseInt(e.target.value) || 0 })}
+                  className="w-16 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                <span className="text-xs text-stone-500 shrink-0">days before, charge</span>
+                <input type="number" min={0} value={t.chargeValue || ''} placeholder="0"
+                  onChange={e => updateCancel(t.id, { chargeValue: parseFloat(e.target.value) || 0 })}
+                  className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                <select value={t.chargeType}
+                  onChange={e => updateCancel(t.id, { chargeType: e.target.value as 'percent' | 'fixed' })}
+                  className="border border-stone-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none">
+                  <option value="percent">%</option>
+                  <option value="fixed">Fixed</option>
+                </select>
+                <input value={t.note} onChange={e => updateCancel(t.id, { note: e.target.value })}
+                  placeholder="Note (optional)"
+                  className="flex-1 min-w-[100px] border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none bg-white" />
+              </div>
+              <button type="button" onClick={() => removeCancel(t.id)}
+                className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button type="button" onClick={addCancel}
+          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+          <Plus className="w-4 h-4" /> Add Cancellation Tier
+        </button>
+      </Sec>
+
+      {/* KYC Documents */}
+      <Sec title="KYC & Compliance Documents" subtitle="At least VAT/PAN is required for active status"
+        icon={<ShieldCheck className="w-4 h-4" />}>
+        <div className="border border-stone-200 rounded-xl overflow-hidden divide-y divide-stone-100">
+          {COMPLIANCE_DOCS.map(({ key, label, icon }) => (
+            <div key={key} className="flex items-center justify-between px-5 py-4 hover:bg-stone-50/60 transition-colors">
+              <div className="flex items-center gap-3">
+                <span className="text-lg">{icon}</span>
+                <span className="text-sm text-stone-700 font-medium">{label}</span>
+              </div>
+              <label className="cursor-pointer flex items-center gap-2">
+                {data.docs[key] ? (
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+                    <Check className="w-3 h-3" />
+                    {data.docs[key]?.split('/').pop()?.slice(0, 20)}…
+                  </span>
+                ) : (
+                  <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-full hover:border-slate-400 transition-colors">
+                    Choose File…
+                  </span>
+                )}
+                <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) onChange('docs', { ...data.docs, [key]: f.name });
+                  }} />
+              </label>
+            </div>
+          ))}
+        </div>
+      </Sec>
+    </div>
+  );
+}
+
+// ── Initial empty state defaults ──────────────────────────────────────────────
+const EMPTY_S2: S2 = { name: '', businessName: '', description: '', contactPerson: '', position: '', phone: '', whatsapp: '', email: '', city: '', address: '', starRating: 0 };
+const EMPTY_S3: S3 = { vatPan: '', tdsApplicable: false, tdsRateOverride: 0, tdsFromPolicy: 0, bankName: '', accountNumber: '', contractStart: '', contractEnd: '', currency: 'NPR', internalRating: 0 };
+const EMPTY_S4: S4 = { roomTypes: [], mealServices: [], agentPricingEnabled: false, agentPricing: [] };
+const EMPTY_S5: S5 = { childPolicies: [], cancellationPolicies: [], docs: {} };
+
+// ── Main Page ──────────────────────────────────────────────────────────────────
+export default function EditVendorPage() {
+  const router = useRouter();
+  const params = useParams();
+  const vendorId = params?.id as string;
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [step, setStep] = useState(1);
+  const [categories, setCategories] = useState<VendorCategory[]>([]);
+  const [partnerGroups, setPartnerGroups] = useState<PartnerGroup[]>([]);
+  const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
+
+  // Vendor state
+  const [vendorCode, setVendorCode] = useState('');
+  const [catId, setCatId] = useState('');
+  const [partnerGrpId, setPartnerGrpId] = useState('');
+  const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
+  const [s3, setS3] = useState<S3>({ ...EMPTY_S3 });
+  const [s4, setS4] = useState<S4>({ ...EMPTY_S4 });
+  const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const selectedCat = categories.find(c => c.id === catId);
+  const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
+  const codePreview = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
+
+  const fitMargin = selectedGroup?.fitMargin ?? 0;
+  const gitMargin = selectedGroup?.gitMargin ?? 0;
+
+  // ── Load vendor + reference data ────────────────────────────────────────────
+  useEffect(() => {
+    if (!vendorId) { setLoadError('No vendor ID provided.'); setLoading(false); return; }
+
+    Promise.all([
+      vendorApi.getWithGroup(vendorId),
+      fetchVendorCategories().catch(() => []),
+      inventoryApi.getRoomTypes().catch(() => []),
+      inventoryApi.getFinancialPolicy().catch(() => null),
+    ])
+      .then(([{ vendor, partnerGroup }, cats, rts, policy]) => {
+        const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
+        setCategories(activeCats);
+        setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
+
+        // ── Hydrate vendor data into form state ──────────────────────────────
+        setVendorCode(vendor.code ?? '');
+        setCatId(vendor.categoryId ?? vendor.category?.id ?? '');
+        setPartnerGrpId(vendor.partnerGroupId ?? '');
+
+        // Step 2 — Basic Details
+        setS2({
+          name:          vendor.name            ?? '',
+          businessName:  vendor.businessName    ?? '',
+          description:   vendor.description     ?? '',
+          contactPerson: vendor.contactPerson   ?? '',
+          position:      vendor.position        ?? '',
+          phone:         vendor.phone           ?? '',
+          whatsapp:      vendor.whatsapp        ?? '',
+          email:         vendor.email           ?? '',
+          city:          vendor.city            ?? '',
+          address:       vendor.address         ?? '',
+          starRating:    vendor.starRating       ?? 0,
+        });
+
+        // Step 3 — Financial
+        const policyTds = policy?.tdsRate ?? 0;
+        setS3({
+          vatPan:          vendor.vatPan           ?? '',
+          tdsApplicable:   vendor.tdsApplicable    ?? false,
+          tdsRateOverride: vendor.tdsRateOverride  ?? 0,
+          tdsFromPolicy:   policyTds,
+          bankName:        vendor.bankName         ?? '',
+          accountNumber:   vendor.accountNumber    ?? '',
+          contractStart:   vendor.contractStart    ?? '',
+          contractEnd:     vendor.contractEnd      ?? '',
+          currency:        vendor.currency         ?? 'NPR',
+          internalRating:  vendor.internalRating   ?? 0,
+        });
+
+        // Step 4 — Products & Rates
+        const rawAgentPricing = (vendor as any).agentPricing ?? (vendor as any).marketPricing ?? [];
+        const hydratedAgentPricing = hydrateAgentPricing(rawAgentPricing);
+        setS4({
+          roomTypes:          hydrateRoomTypes(vendor.roomTypeRates      ?? []),
+          mealServices:       hydrateMealServices(vendor.mealExtraServices ?? []),
+          agentPricingEnabled: hydratedAgentPricing.length > 0,
+          agentPricing:        hydratedAgentPricing,
+        });
+
+        // Step 5 — Policies
+        setS5({
+          childPolicies:        hydrateChildPolicies(
+            (vendor as any).childPricing ?? []
+          ),
+          cancellationPolicies: hydrateCancellationPolicies(
+            (vendor.cancellationPolicy as any[]) ?? []
+          ),
+          docs: {
+            docPanVat:          vendor.docPanVat          || undefined,
+            docCompanyReg:      vendor.docCompanyReg      || undefined,
+            docTaxClearance:    vendor.docTaxClearance    || undefined,
+            docMasterAgreement: vendor.docMasterAgreement || undefined,
+            docBusinessLicense: vendor.docBusinessLicense || undefined,
+          },
+        });
+      })
+      .catch(e => {
+        setLoadError(e instanceof Error ? e.message : 'Failed to load vendor.');
+      })
+      .finally(() => setLoading(false));
+  }, [vendorId]);
+
+  // ── Reload partner groups when catId changes ────────────────────────────────
+  useEffect(() => {
+    if (!catId) { setPartnerGroups([]); return; }
+    partnerGroupApi.listByCat(catId).then(setPartnerGroups).catch(() => setPartnerGroups([]));
+  }, [catId]);
+
+  const canNext = () => {
+    if (step === 1) return !!catId;
+    if (step === 2) return !!s2.name.trim();
+    return true;
+  };
+
+  const handleSubmit = async () => {
+    setSaving(true); setError(null);
+    try {
+      const grp = partnerGroups.find(g => g.id === partnerGrpId);
+      const effectiveTds = s3.tdsRateOverride > 0 ? s3.tdsRateOverride : (s3.tdsFromPolicy || undefined);
+
+      const roomTypeRates = s4.roomTypes
+        .filter(r => r.roomTypeName.trim() !== '')
+        .filter(r => r.seasons.some(s => Object.values(s.nettPayable).some(v => Number(v) > 0)))
+        .map(r => {
+          const seasons = r.seasons
+            .filter(s => Object.values(s.nettPayable).some(v => Number(v) > 0))
+            .map(s => ({
+              id: s.id, name: s.name,
+              dateFrom: s.dateFrom, dateTo: s.dateTo,
+              nettPayable: s.nettPayable, fit: s.fit, git: s.git,
+            }));
+          const firstSeason = seasons[0] ?? r.seasons[0];
+          return {
+            roomTypeName: r.roomTypeName.trim(),
+            nettPayable:  firstSeason?.nettPayable ?? {},
+            fit:          firstSeason?.fit ?? {},
+            git:          firstSeason?.git ?? {},
+            seasons,
+          };
+        });
+
+      const mealExtraServices = s4.mealServices
+        .filter(m => m.name.trim() !== '')
+        .filter(m => m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0)
+        .map(m => ({
+          name: m.name.trim(), emoji: m.emoji, unit: m.unit,
+          nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory,
+        }));
+
+      const agentPricing = s4.agentPricingEnabled
+        ? s4.agentPricing.filter(a => a.agent.trim() !== '').map(({ id: _id, ...rest }) => rest)
+        : undefined;
+
+      const cancellationPolicy = s5.cancellationPolicies
+        .filter(t => t.chargeValue > 0)
+        .map(({ id: _id, ...rest }) => rest);
+
+      const childPricing = s5.childPolicies
+        .filter(b => b.ageTo > b.ageFrom || b.fitValue > 0 || b.gitValue > 0)
+        .map(({ id: _id, ...rest }) => rest);
+
+      const payload: any = {
+        categoryId:         catId,
+        partnerGroupId:     strOrUndef(partnerGrpId),
+        partnerGroupName:   grp?.name || undefined,
+        name:               s2.name.trim(),
+        businessName:       strOrUndef(s2.businessName),
+        description:        strOrUndef(s2.description),
+        contactPerson:      strOrUndef(s2.contactPerson),
+        position:           strOrUndef(s2.position),
+        phone:              strOrUndef(s2.phone),
+        whatsapp:           strOrUndef(s2.whatsapp),
+        email:              strOrUndef(s2.email),
+        city:               strOrUndef(s2.city),
+        address:            strOrUndef(s2.address),
+        starRating:         s2.starRating || undefined,
+        vatPan:             strOrUndef(s3.vatPan),
+        tdsApplicable:      s3.tdsApplicable,
+        tdsRateOverride:    s3.tdsApplicable ? effectiveTds : undefined,
+        bankName:           strOrUndef(s3.bankName),
+        accountNumber:      strOrUndef(s3.accountNumber),
+        contractStart:      strOrUndef(s3.contractStart),
+        contractEnd:        strOrUndef(s3.contractEnd),
+        currency:           strOrUndef(s3.currency),
+        internalRating:     s3.internalRating || undefined,
+        roomTypeRates:      roomTypeRates.length      ? roomTypeRates      : undefined,
+        mealExtraServices:  mealExtraServices.length  ? mealExtraServices  : undefined,
+        agentPricing:       agentPricing?.length      ? agentPricing       : undefined,
+        cancellationPolicy: cancellationPolicy.length ? cancellationPolicy : undefined,
+        childPricing:       childPricing.length       ? childPricing       : undefined,
+        ...s5.docs,
+      };
+
+      await vendorApi.update(vendorId, payload);
+      router.push('/vendors/vendor-master');
+    } catch (e: any) {
+      setError(e instanceof Error ? e.message : 'Failed to update vendor.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── Loading state ────────────────────────────────────────────────────────────
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 text-stone-400 animate-spin" />
+          <p className="text-sm text-stone-500 font-medium">Loading vendor data…</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Load error state ─────────────────────────────────────────────────────────
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
+        <div className="bg-white rounded-2xl border border-red-200 shadow-sm px-8 py-8 flex flex-col items-center gap-4 max-w-md text-center">
+          <AlertCircle className="w-10 h-10 text-red-400" />
+          <div>
+            <p className="text-base font-semibold text-stone-900 mb-1">Failed to load vendor</p>
+            <p className="text-sm text-stone-500">{loadError}</p>
+          </div>
+          <button onClick={() => router.back()}
+            className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors">
+            <ArrowLeft className="w-4 h-4" /> Go Back
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Edit page ────────────────────────────────────────────────────────────────
+  return (
+    <div className="min-h-screen bg-[#f5f4f0]">
+      {/* Sticky Header */}
+      <div className="bg-white border-b border-stone-200 px-8 py-4 flex items-center gap-4 sticky top-0 z-10 shadow-sm">
+        <button onClick={() => router.back()}
+          className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium group">
+          <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
+        </button>
+        <div className="w-px h-5 bg-stone-200" />
+        <div>
+          <h1 className="text-base font-bold text-stone-900">Edit Vendor</h1>
+          <p className="text-xs text-stone-400">
+            {vendorCode && <span className="font-mono font-semibold text-stone-600 mr-1.5">{vendorCode}</span>}
+            Step {step} of {STEPS.length} — {STEPS[step - 1].label}
+          </p>
+        </div>
+        {selectedGroup && (
+          <div className="ml-4 flex items-center gap-2 px-3 py-1.5 bg-stone-50 rounded-full border border-stone-200">
+            <div className="w-2.5 h-2.5 rounded-full" style={{ background: selectedGroup.color || '#6b7280' }} />
+            <span className="text-xs font-semibold text-stone-600">{selectedGroup.name}</span>
+            <span className="text-[10px] text-amber-600 font-bold">FIT {fitMargin}%</span>
+            <span className="text-[10px] text-blue-600 font-bold">GIT {gitMargin}%</span>
+          </div>
+        )}
+        <div className="ml-auto text-xs text-stone-400 font-medium">
+          {selectedCat?.name || 'No category selected'}
+        </div>
+      </div>
+
+      <div className="max-w-3xl mx-auto px-6 py-8">
+        <StepBar current={step} />
+
+        {error && (
+          <div className="mb-5 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-3 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            {error}
+          </div>
+        )}
+
+        {step === 1 && (
+          <Step1
+            categories={categories} catId={catId}
+            onCatSelect={id => { setCatId(id); setPartnerGrpId(''); }}
+            partnerGroups={partnerGroups as any} partnerGrpId={partnerGrpId}
+            onGroupSelect={setPartnerGrpId}
+          />
+        )}
+        {step === 2 && (
+          <Step2
+            data={s2}
+            autoCode={codePreview}
+            vendorCode={vendorCode}
+            onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))}
+          />
+        )}
+        {step === 3 && (
+          <Step3 data={s3} onChange={(k, v) => setS3(d => ({ ...d, [k]: v }))} />
+        )}
+        {step === 4 && (
+          <Step4
+            data={s4} onChange={(k, v) => setS4(d => ({ ...d, [k]: v }))}
+            inventoryRoomTypes={inventoryRoomTypes}
+            fitMargin={fitMargin} gitMargin={gitMargin}
+          />
+        )}
+        {step === 5 && (
+          <Step5
+            data={s5}
+            onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
+            fitMargin={fitMargin}
+            gitMargin={gitMargin}
+          />
+        )}
+
+        {/* Navigation */}
+        <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
+          {step > 1 ? (
+            <button type="button" onClick={() => { setError(null); setStep(s => s - 1); }}
+              className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors group">
+              <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
+            </button>
+          ) : <div />}
+
+          {step < STEPS.length ? (
+            <button type="button"
+              onClick={() => {
+                if (!canNext()) { setError('Please complete all required fields.'); return; }
+                setError(null); setStep(s => s + 1);
+              }}
+              disabled={!canNext()}
+              className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
+              Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+            </button>
+          ) : (
+            <button type="button" onClick={handleSubmit} disabled={saving}
+              className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-40 shadow-sm transition-colors">
+              {saving ? (
+                <>
+                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                <><Check className="w-4 h-4" /> Save Changes</>
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

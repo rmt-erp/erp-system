@@ -2,11 +2,11 @@ import {
   IsString, IsOptional, IsEnum, IsBoolean, IsNumber,
   IsUUID, MinLength, IsArray, Min, Max,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-// NOTE: All complex JSONB sub-shapes (roomTypeRates, mealExtraServices, etc.)
-// are validated as @IsOptional() @IsArray() without deep ValidateNested so that
-// class-validator doesn't strip or reject the nested objects.
+// NOTE: JSONB array fields use @Type(() => Object) to prevent class-transformer
+// from wrapping array-of-objects as array-of-arrays under enableImplicitConversion.
 
 export class CreateVendorDto {
   // ── Classification ──────────────────────────────────────────────────────────
@@ -16,6 +16,8 @@ export class CreateVendorDto {
 
   // ── Basic Details ───────────────────────────────────────────────────────────
   @ApiProperty()  @IsString()  @MinLength(2)  name: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() businessName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() contactPerson?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() position?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() phone?: string;
@@ -38,17 +40,19 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) internalRating?: number;
 
   // ── Products & Rates (JSONB arrays — shapes trusted from TypeScript) ─────────
-  @ApiPropertyOptional() @IsOptional() @IsArray() roomTypeRates?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() mealExtraServices?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() childPricing?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() marketPricing?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() rateSeasons?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() cancellationPolicy?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() inclusionTags?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) roomTypeRates?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) mealExtraServices?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) childPricing?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) agentPricing?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) marketPricing?: any[]; // @deprecated alias
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) customRoomTypes?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) rateSeasons?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) cancellationPolicy?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) inclusionTags?: any[];
   @ApiPropertyOptional() @IsOptional() @IsNumber() singleSupplementPct?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() extraBedRate?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() focEveryNRooms?: number;
-  @ApiPropertyOptional() @IsOptional() @IsArray()  additionalProducts?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  additionalProducts?: any[];
 
   // ── Compliance doc paths ─────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() docPanVat?: string;
