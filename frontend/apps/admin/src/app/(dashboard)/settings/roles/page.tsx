@@ -1,5 +1,5 @@
 import React from "react";
-import RolesMatrix from "./components/RolesMatrix";
+import RolesMatrixPremium from "./components/RolesMatrixPremium";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -13,7 +13,7 @@ const page = () => {
         </div>
       }
     >
-      <RolesMatrix />
+      <RolesMatrixPremium />
     </Can>
   );
 };

@@ -21,7 +21,7 @@ export default function DashboardLayout({
           >
             {children}
           </Suspense>
-          <Toaster richColors position="top-right" />
+          <Toaster richColors position="bottom-right" duration={2000} closeButton />
         </main>
       </div>
     </AuthProvider>

@@ -27,6 +27,16 @@ export interface CreateRolePayload {
     name: string;
     displayName: string;
     description?: string;
+    permissionIds?: string[];
+}
+
+export interface Permission {
+    id: string;
+    name: string;
+    displayName: string;
+    module: string;
+    action: string;
+    description?: string;
 }
 
 // ── Queries ───────────────────────────────────────────────────────────────────
@@ -41,10 +51,19 @@ export const useMatrix = () =>
     });
 
 export const useRoles = () =>
-    useQuery({
+    useQuery<any[]>({
         queryKey: ['roles'],
         queryFn: async () => {
             const { data } = await apiClient.get('/roles');
+            return data;
+        },
+    });
+
+export const usePermissionsByModule = () =>
+    useQuery<Record<string, Permission[]>>({
+        queryKey: ['permissions', 'by-module'],
+        queryFn: async () => {
+            const { data } = await apiClient.get('/roles/permissions');
             return data;
         },
     });
@@ -92,6 +111,20 @@ export const useUpdateRoleMatrix = () => {
             if (data) {
                 qc.setQueryData(['roles', 'matrix'], data);
             }
+        },
+    });
+};
+
+export const useUpdateRolePermissions = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: async ({ roleId, permissions }: { roleId: string; permissions: string[] }) => {
+            const { data } = await apiClient.patch(`/roles/${roleId}`, { permissionIds: permissions });
+            return data;
+        },
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ['roles'] });
+            qc.invalidateQueries({ queryKey: ['roles', 'matrix'] });
         },
     });
 };

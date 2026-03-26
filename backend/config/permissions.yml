@@ -719,6 +719,7 @@ roles:
       - users.view
       - users.manage
       - roles.view
+      - roles.manage
 
   # ---------------------------------------------------------------------------
   # Travel Agent — external agent with limited access (kept from original)

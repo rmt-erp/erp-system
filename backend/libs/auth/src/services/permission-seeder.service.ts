@@ -199,11 +199,23 @@ export class PermissionSeederService {
       // Only seed default permissions for brand-new roles.
       // Existing roles keep whatever permissions are already in the DB so that
       // changes made through the Roles & Permissions matrix are preserved.
-      if (!isExistingRole) {
+      // Seed permissions.
+      // For NEW roles, always seed.
+      // For EXISTING roles:
+      // - If isSystem: true, SYNC permissions from YAML (overwrite/refresh).
+      //   This ensures system roles stay in sync with the codebase config.
+      // - If isSystem: false, PRESERVE existing permissions.
+      //   This avoids discarding manual customizations made via the UI.
+      if (!isExistingRole || roleConfig.isSystem) {
         const permissionsToAssign = this.resolvePermissions(
           roleConfig.permissions,
           allPermissions,
         );
+
+        // For system roles, we might want to clear old ones first to ensure an exact match.
+        if (isExistingRole && roleConfig.isSystem) {
+          await this.rolePermissionRepository.delete({ roleId: role!.id });
+        }
 
         for (const perm of permissionsToAssign) {
           await this.rolePermissionRepository.save({
@@ -213,11 +225,11 @@ export class PermissionSeederService {
         }
 
         this.logger.log(
-          `Role "${roleConfig.name}" created with ${permissionsToAssign.length} default permissions`,
+          `Role "${roleConfig.name}" ${isExistingRole ? 'synced' : 'created'} with ${permissionsToAssign.length} permissions`,
         );
       } else {
         this.logger.log(
-          `Role "${roleConfig.name}" already exists — metadata updated, permissions preserved`,
+          `Role "${roleConfig.name}" already exists — metadata updated, manual permissions preserved`,
         );
       }
     }
