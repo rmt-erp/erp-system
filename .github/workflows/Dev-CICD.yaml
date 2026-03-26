@@ -94,6 +94,8 @@ jobs:
           context: ./frontend
           file: ./frontend/Dockerfile.prod
           push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+          cache-from: type=gha,scope=fe-admin
+          cache-to: type=gha,mode=max,scope=fe-admin
           tags: |
             quarkinfotech/ultima-all:erp-system-fe-admin-dev
             quarkinfotech/ultima-all:erp-system-fe-admin-dev-${{ needs.changes.outputs.sha_short }}
@@ -146,6 +148,8 @@ jobs:
           context: ./backend
           file: ./backend/Dockerfile.prod
           push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+          cache-from: type=gha,scope=be-api
+          cache-to: type=gha,mode=max,scope=be-api
           tags: |
             quarkinfotech/ultima-all:erp-system-be-api-dev
             quarkinfotech/ultima-all:erp-system-be-api-dev-${{ needs.changes.outputs.sha_short }}
