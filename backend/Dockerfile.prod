@@ -5,6 +5,8 @@ FROM node:22-alpine AS base
 RUN apk update && \
     apk add --no-cache libc6-compat
 WORKDIR /turbo-apps
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
 # Stage 2
 FROM base AS builder
