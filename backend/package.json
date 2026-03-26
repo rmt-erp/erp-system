@@ -26,8 +26,10 @@
         "migration:run": "npm run typeorm -- migration:run -d libs/database/src/data-source.ts",
         "migration:revert": "npm run typeorm -- migration:revert -d libs/database/src/data-source.ts",
         "seed:permissions": "ts-node -r tsconfig-paths/register ./scripts/seed-permissions.ts",
-        "migration:run:prod": "node ./node_modules/typeorm/cli.js migration:run -d libs/database/src/data-source.js",
-        "migration:revert:prod": "node ./node_modules/typeorm/cli.js migration:revert -d libs/database/src/data-source.js",
+
+        "typeorm:prod": "typeorm-ts-node-commonjs",
+        "migration:run:prod": "npm run typeorm:prod -- migration:run -d libs/database/src/data-source.js",
+        "migration:revert:prod": "npm run typeorm:prod -- migration:revert -d libs/database/src/data-source.js",
         "seed:permissions:prod": "node dist/scripts/seed-permissions.js"
     },
     "dependencies": {
