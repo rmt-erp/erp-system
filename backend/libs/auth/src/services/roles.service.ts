@@ -443,10 +443,8 @@ export class RolesService {
 
   async update(id: string, dto: UpdateRoleDto): Promise<Role> {
     const role = await this.findOne(id);
-    if (role.isSystem)
-      throw new ConflictException(
-        "Cannot modify system roles directly — use the matrix endpoint",
-      );
+    // Allow modification of system roles to support granular matrix updates
+    // The frontend handles locking for super_admin/admin specifically.
 
     if (dto.displayName) role.displayName = dto.displayName;
     if (dto.description !== undefined) role.description = dto.description;

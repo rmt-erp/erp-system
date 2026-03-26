@@ -20,7 +20,7 @@ export const AppDataSource = new DataSource({
   username: process.env['DB_USERNAME'] ?? 'postgres',
   // ✅ No hardcoded password fallback
   password: requireEnv('DB_PASSWORD'),
-  database: process.env['DB_DATABASE'] ?? 'travel_erp',
+  database: process.env['DB_DATABASE'] ?? 'travel_erp_test',
   synchronize: false, // Always false for migrations CLI
   logging: process.env['DB_LOGGING'] === 'true',
   ssl:

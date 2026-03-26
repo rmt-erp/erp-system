@@ -9,7 +9,8 @@
         "libs/common/src/**/*",
         "libs/database/src/**/*",
         "libs/auth/src/**/*",
-        "libs/settings/src/**/*"
+        "libs/settings/src/**/*",
+        "libs/shared/src/**/*"
     ],
     "exclude": ["node_modules", "dist", "**/*.spec.ts"]
 }

@@ -18,9 +18,6 @@ type AuditEvent = InsertEvent<any> | UpdateEvent<any> | RemoveEvent<any>;
 export class AuditLogSubscriber implements EntitySubscriberInterface {
   private readonly logger = new Logger(AuditLogSubscriber.name);
 
-  // Tables / schemas to exclude from audit logging
-  private readonly SKIP_TABLES = new Set(['audit_log', 'user_sessions']);
-  private readonly SKIP_SCHEMAS = new Set(['auth_schema']);
 
   constructor(
     private readonly dataSource: DataSource,
@@ -35,10 +32,13 @@ export class AuditLogSubscriber implements EntitySubscriberInterface {
   }
 
   private shouldSkip(event: AuditEvent): boolean {
-    const schema = event.metadata.schema;
-    const table = event.metadata.tableName;
-    if (this.SKIP_TABLES.has(table)) return true;
-    if (schema && this.SKIP_SCHEMAS.has(schema)) return true;
+    if (!this.context.get('userId')) return true;
+    if (event.metadata.name === 'AuditLog') return true;
+    if (event.metadata.name === 'UserSession') return true;
+    if (event.metadata.tableName === 'audit_log') return true;
+    if (event.metadata.tableName === 'user_sessions') return true;
+    
+    
     return false;
   }
 
