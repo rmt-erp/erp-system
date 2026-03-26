@@ -5,10 +5,10 @@
     "private": true,
     "license": "UNLICENSED",
     "scripts": {
-        "build": "nest build",
-        "build:libs": "npx tsc --project tsconfig.libs.json",
-        "build:scripts": "tsc --project tsconfig.scripts.json",
-        "build:prod": "npm run build:scripts && npm run build:libs && npm run build",
+        "build:libs": "npx tsc --project tsconfig.libs.json && tsc-alias -p tsconfig.libs.json",
+        "build": "nest build && tsc-alias -p apps/api-gateway/tsconfig.app.json",
+        "build:scripts": "tsc --project tsconfig.scripts.json && tsc-alias -p tsconfig.scripts.json",
+        "build:prod": "npm run build:libs && npm run build && npm run build:scripts",
         "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
         "clean": "rm -rf dist node_modules .cache",
         "start": "nest start",
@@ -27,7 +27,6 @@
         "migration:run": "npm run typeorm -- migration:run -d libs/database/src/data-source.ts",
         "migration:revert": "npm run typeorm -- migration:revert -d libs/database/src/data-source.ts",
         "seed:permissions": "ts-node -r tsconfig-paths/register ./scripts/seed-permissions.ts",
-
         "typeorm:prod": "typeorm-ts-node-commonjs",
         "migration:run:prod": "npm run typeorm:prod -- migration:run -d libs/database/src/data-source.js",
         "migration:revert:prod": "npm run typeorm:prod -- migration:revert -d libs/database/src/data-source.js",
@@ -92,6 +91,7 @@
         "ts-jest": "^29.1.0",
         "ts-loader": "^9.4.3",
         "ts-node": "^10.9.1",
+        "tsc-alias": "^1.8.16",
         "tsconfig-paths": "^4.2.0",
         "typescript": "^5.1.3"
     },
