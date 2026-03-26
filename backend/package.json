@@ -7,7 +7,8 @@
     "scripts": {
         "build": "nest build",
         "build:libs": "npx tsc --project tsconfig.libs.json",
-        "build:prod": "npm run build:libs && npm run build",
+        "build:scripts": "tsc --project tsconfig.scripts.json",
+        "build:prod": "npm run build:libs && npm run build && npm run build:scripts",
         "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
         "clean": "rm -rf dist node_modules .cache",
         "start": "nest start",
