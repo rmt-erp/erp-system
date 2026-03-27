@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { partnerGroupApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../app/types/vendor';
@@ -19,14 +19,14 @@ interface PartnerGroup {
   code: string;
 }
 
-const CATEGORY_META: Record<string, { emoji: string; bg: string }> = {
-  'Hotel / Lodge':   { emoji: '🏨', bg: 'bg-sky-50' },
-  'Transport':       { emoji: '🚐', bg: 'bg-emerald-50' },
-  'Airline':         { emoji: '✈️', bg: 'bg-violet-50' },
-  'Guide / Staff':   { emoji: '🧭', bg: 'bg-orange-50' },
-  'DMC / Receptive': { emoji: '🌐', bg: 'bg-teal-50' },
-  'Activity':        { emoji: '🎯', bg: 'bg-rose-50' },
-  'Miscellaneous':   { emoji: '📦', bg: 'bg-stone-100' },
+const CATEGORY_META: Record<string, { emoji: string; accent: string; pill: string }> = {
+  'Hotel / Lodge':   { emoji: '🏨', accent: '#0ea5e9', pill: 'bg-sky-50 text-sky-700 border-sky-200' },
+  'Transport':       { emoji: '🚐', accent: '#10b981', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  'Airline':         { emoji: '✈️', accent: '#8b5cf6', pill: 'bg-violet-50 text-violet-700 border-violet-200' },
+  'Guide / Staff':   { emoji: '🧭', accent: '#f97316', pill: 'bg-orange-50 text-orange-700 border-orange-200' },
+  'DMC / Receptive': { emoji: '🌐', accent: '#14b8a6', pill: 'bg-teal-50 text-teal-700 border-teal-200' },
+  'Activity':        { emoji: '🎯', accent: '#ef4444', pill: 'bg-rose-50 text-rose-700 border-rose-200' },
+  'Miscellaneous':   { emoji: '📦', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' },
 };
 
 const PREFIXES: Record<string, string> = {
@@ -41,15 +41,21 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   onClose: () => void;
   categories: VendorCategory[];
 }) {
-  const [activeCatId, setActiveCatId] = useState(categories[0]?.id ?? '');
+  // Start empty — will be set once categories arrive
+  const [activeCatId, setActiveCatId] = useState<string>('');
   const [groups, setGroups]           = useState<Record<string, PartnerGroup[]>>({});
   const [loading, setLoading]         = useState(false);
   const [saving,  setSaving]          = useState(false);
   const [saveError, setSaveError]     = useState<string | null>(null);
-  // Track which group ids are currently being deleted so we can show a spinner
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
 
-  // ── Load all groups when the modal opens ────────────────────────────────────
+  // categories may arrive after mount (parent loads them async) — sync activeCatId
+  useEffect(() => {
+    if (categories.length > 0 && !activeCatId) {
+      setActiveCatId(categories[0].id);
+    }
+  }, [categories, activeCatId]);
+
   useEffect(() => {
     if (!open) return;
     setLoading(true);
@@ -69,15 +75,19 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   }, [open]);
 
   const activeCat     = categories.find(c => c.id === activeCatId);
-  const activeCatMeta = activeCat ? (CATEGORY_META[activeCat.name] ?? { emoji: '🏢', bg: 'bg-stone-100' }) : null;
-  const catGroups     = groups[activeCatId] ?? [];
+  const activeCatMeta = activeCat
+    ? (CATEGORY_META[activeCat.name] ?? { emoji: '🏢', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' })
+    : null;
+  const catGroups = groups[activeCatId] ?? [];
 
-  // ── Add group (local only — saved on "Save Changes") ────────────────────────
   const addGroup = () => {
+    // Guard: don't add if we somehow still have no active category
+    if (!activeCatId) return;
+
     const newGroup: PartnerGroup = {
       id:               `new-${Date.now()}`,
       categoryId:       activeCatId,
-      name:             'New Group',
+      name:             '',
       color:            GROUP_COLORS[catGroups.length % GROUP_COLORS.length],
       description:      '',
       baseCommPct:      10,
@@ -86,55 +96,29 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
       commissionMargin: 0,
       code:             `${PREFIXES[activeCat?.name ?? ''] ?? 'GRP'}-G${catGroups.length + 1}`,
     };
-    setGroups(prev => ({ ...prev, [activeCatId]: [...catGroups, newGroup] }));
+    setGroups(prev => ({ ...prev, [activeCatId]: [newGroup, ...(prev[activeCatId] ?? [])] }));
   };
 
-  // ── Remove group — fires DELETE immediately for real UUIDs ──────────────────
-  //
-  // KEY FIX: we no longer defer deletes to saveAll(). Deferring caused two bugs:
-  //   1. saveAll only knew about the active category tab's groups, so it would
-  //      accidentally delete all groups from other tabs on every save.
-  //   2. The group reappeared after modal close/reopen because the deferred
-  //      delete never actually fired (or fired for the wrong id).
-  //
-  // For unsaved groups (id starts with "new-") we just remove from local state.
-  // For persisted groups we call DELETE immediately, then remove from local state
-  // only on success, so the UI stays consistent with the server.
   const removeGroup = async (id: string) => {
     if (id.startsWith('new-')) {
-      // Never persisted — just drop from local state
-      setGroups(prev => ({
-        ...prev,
-        [activeCatId]: catGroups.filter(g => g.id !== id),
-      }));
+      setGroups(prev => ({ ...prev, [activeCatId]: catGroups.filter(g => g.id !== id) }));
       return;
     }
-
-    // Optimistically mark as deleting
     setDeletingIds(prev => new Set(prev).add(id));
     setSaveError(null);
-
     try {
       await partnerGroupApi.remove(id);
-      // Remove from local state only after server confirms
       setGroups(prev => ({
         ...prev,
         [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id),
       }));
     } catch (e: any) {
-      setSaveError(
-        `Failed to delete group: ${e instanceof Error ? e.message : 'Unknown error'}`,
-      );
+      setSaveError(`Failed to delete group: ${e instanceof Error ? e.message : 'Unknown error'}`);
     } finally {
-      setDeletingIds(prev => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
+      setDeletingIds(prev => { const next = new Set(prev); next.delete(id); return next; });
     }
   };
 
-  // ── Update a field on a group (local only) ──────────────────────────────────
   const updateGroup = (id: string, key: keyof PartnerGroup, value: any) => {
     setGroups(prev => ({
       ...prev,
@@ -142,8 +126,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
     }));
   };
 
-  // ── Save: POST new groups, PATCH changed groups ─────────────────────────────
-  // Deletes are already done — saveAll only handles creates and updates.
   const saveAll = async () => {
     setSaving(true);
     setSaveError(null);
@@ -160,103 +142,148 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl mx-4 flex flex-col max-h-[88vh] overflow-hidden">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+      {/* Backdrop */}
+      <div
+        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+        onClick={onClose}
+      />
 
-        {/* Header */}
-        <div className="px-6 pt-6 pb-4 border-b border-stone-100 flex-shrink-0">
-          <div className="flex items-start justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-stone-900">Partner Groups &amp; Contracts</h2>
-              <p className="text-xs text-stone-400 font-mono mt-0.5">
-                Category-specific partner groups with commission &amp; margin settings
-              </p>
+      {/* Modal */}
+      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl flex flex-col max-h-[90vh] overflow-hidden ring-1 ring-black/5">
+
+        {/* ── Header ─────────────────────────────────────────────────────────── */}
+        <div className="px-6 pt-5 pb-0 flex-shrink-0">
+          <div className="flex items-center justify-between mb-5">
+            <div className="flex items-center gap-3">
+              {activeCatMeta && (
+                <div
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-lg flex-shrink-0"
+                  style={{ background: `${activeCatMeta.accent}15` }}
+                >
+                  {activeCatMeta.emoji}
+                </div>
+              )}
+              <div>
+                <h2 className="text-[15px] font-semibold text-stone-900 leading-tight">
+                  Partner Groups
+                </h2>
+                <p className="text-[11px] text-stone-400 mt-0.5">
+                  Configure groups &amp; margin settings per category
+                </p>
+              </div>
             </div>
-            <button onClick={onClose} className="text-stone-400 hover:text-stone-700">
-              <X className="w-5 h-5" />
+            <button
+              onClick={onClose}
+              className="w-7 h-7 rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition-all"
+            >
+              <X className="w-4 h-4" />
             </button>
           </div>
 
-          {/* Category tabs */}
-          <div className="flex flex-wrap gap-2 mt-4">
+          {/* Category tabs — scrollable row */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0 scrollbar-none -mx-6 px-6">
             {categories.map(cat => {
-              const meta   = CATEGORY_META[cat.name] ?? { emoji: '🏢', bg: 'bg-stone-100' };
+              const meta   = CATEGORY_META[cat.name] ?? { emoji: '🏢', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' };
               const active = cat.id === activeCatId;
               const count  = (groups[cat.id] ?? []).length;
               return (
-                <button key={cat.id} type="button" onClick={() => setActiveCatId(cat.id)}
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setActiveCatId(cat.id)}
                   className={cn(
-                    'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border-2 transition-all',
+                    'flex items-center gap-1.5 whitespace-nowrap text-[11px] font-medium px-3 py-2 rounded-t-lg border-b-2 transition-all flex-shrink-0',
                     active
-                      ? 'border-stone-900 bg-stone-50 text-stone-900 font-semibold'
-                      : 'border-stone-200 text-stone-600 hover:border-stone-300',
-                  )}>
-                  <span>{meta.emoji}</span>
+                      ? 'border-stone-900 text-stone-900 bg-stone-50'
+                      : 'border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50',
+                  )}
+                >
+                  <span className="text-sm">{meta.emoji}</span>
                   {cat.name}
-                  {count > 0 && <span className="font-bold ml-0.5">{count}</span>}
+                  {count > 0 && (
+                    <span
+                      className={cn(
+                        'text-[9px] font-bold px-1.5 py-0.5 rounded-full border',
+                        active ? 'bg-stone-900 text-white border-stone-900' : meta.pill,
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
+
+          {/* Thin divider under tabs */}
+          <div className="h-px bg-stone-100 -mx-6" />
         </div>
 
-        {/* Body */}
+        {/* ── Body ───────────────────────────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto p-6">
           {loading ? (
-            <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
+            <div className="flex flex-col items-center justify-center h-32 gap-2 text-stone-400">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span className="text-xs">Loading groups…</span>
+            </div>
+          ) : catGroups.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-36 gap-3 text-stone-400">
+              <div className="w-10 h-10 rounded-full bg-stone-100 flex items-center justify-center text-xl">
+                {activeCatMeta?.emoji}
+              </div>
+              <p className="text-sm text-stone-400">No groups yet for this category</p>
+              <button
+                type="button"
+                onClick={addGroup}
+                className="flex items-center gap-1.5 text-xs font-medium text-stone-600 border border-stone-200 px-3 py-1.5 rounded-lg hover:bg-stone-50 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add first group
+              </button>
+            </div>
           ) : (
-            <>
-              {activeCat && (
-                <div className="flex items-center gap-2 mb-4">
-                  <span className="text-xl">{activeCatMeta?.emoji}</span>
-                  <div>
-                    <p className="text-sm font-semibold text-stone-800">{activeCat.name} Groups</p>
-                    <p className="text-xs text-stone-500">{catGroups.length} partner groups configured</p>
-                  </div>
-                </div>
-              )}
+            <div className="grid grid-cols-2 gap-3">
+              {catGroups.map(g => {
+                const isDeleting = deletingIds.has(g.id);
+                return (
+                  <div
+                    key={g.id}
+                    className={cn(
+                      'group relative border border-stone-200 rounded-xl bg-white overflow-hidden transition-all duration-200',
+                      isDeleting ? 'opacity-40 pointer-events-none' : 'hover:border-stone-300 hover:shadow-sm',
+                    )}
+                  >
+                    {/* Color accent bar */}
+                    <div className="h-1 w-full" style={{ background: g.color }} />
 
-              {catGroups.length === 0 && !loading && (
-                <p className="text-sm text-stone-400 italic text-center py-6">
-                  No groups yet — click "+ Add Group" below to create one.
-                </p>
-              )}
-
-              <div className="grid grid-cols-2 gap-4">
-                {catGroups.map(g => {
-                  const isDeleting = deletingIds.has(g.id);
-                  return (
-                    <div key={g.id}
-                      className={cn(
-                        'border border-stone-200 rounded-xl p-4 bg-white relative transition-opacity',
-                        isDeleting && 'opacity-40 pointer-events-none',
-                      )}>
-
-                      {/* X button — fires DELETE immediately */}
+                    <div className="p-4">
+                      {/* Delete button */}
                       <button
                         type="button"
                         onClick={() => removeGroup(g.id)}
                         disabled={isDeleting}
-                        className="absolute top-3 right-3 text-stone-300 hover:text-red-500 transition-colors disabled:cursor-not-allowed"
+                        className="absolute top-3 right-3 w-6 h-6 rounded-md flex items-center justify-center text-stone-300 hover:text-red-500 hover:bg-red-50 opacity-0 group-hover:opacity-100 transition-all disabled:cursor-not-allowed"
                         title="Delete group"
                       >
                         {isDeleting
-                          ? <span className="text-[10px] text-stone-400">…</span>
-                          : <X className="w-4 h-4" />
+                          ? <Loader2 className="w-3 h-3 animate-spin text-stone-400" />
+                          : <X className="w-3.5 h-3.5" />
                         }
                       </button>
 
-                      {/* Name + code */}
-                      <div className="flex items-center gap-2 mb-3">
-                        <div className="w-4 h-4 rounded-full border border-stone-200 flex-shrink-0"
-                          style={{ background: g.color || '#6b7280' }} />
+                      {/* Name row */}
+                      <div className="flex items-center gap-2 mb-2 pr-6">
+                        <div
+                          className="w-3 h-3 rounded-full flex-shrink-0 ring-2 ring-white shadow-sm"
+                          style={{ background: g.color }}
+                        />
                         <input
                           value={g.name}
                           onChange={e => updateGroup(g.id, 'name', e.target.value)}
-                          className="flex-1 font-semibold text-stone-800 text-sm bg-transparent border-b border-transparent hover:border-stone-300 focus:border-stone-500 focus:outline-none pb-0.5"
+                          placeholder="New Group"
+                          className="flex-1 min-w-0 font-semibold text-[13px] text-stone-800 placeholder:text-stone-400 placeholder:font-normal bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-stone-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-100 rounded-md px-2 py-1 transition-all"
                         />
-                        <span className="text-[10px] bg-stone-100 px-1.5 py-0.5 rounded font-mono text-stone-600">
+                        <span className="text-[9px] font-mono bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded flex-shrink-0">
                           {g.code}
                         </span>
                       </div>
@@ -265,71 +292,114 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                       <input
                         value={g.description}
                         onChange={e => updateGroup(g.id, 'description', e.target.value)}
-                        placeholder="Description…"
-                        className="w-full text-xs text-stone-500 bg-transparent border-b border-transparent hover:border-stone-200 focus:border-stone-400 focus:outline-none mb-3 pb-0.5"
+                        placeholder="Add a description…"
+                        className="w-full text-[11px] text-stone-600 placeholder:text-stone-400 bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-stone-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-100 rounded-md px-2 py-1.5 mb-3.5 transition-all"
                       />
 
-                      {/* Margin inputs */}
-                      <div className="grid grid-cols-3 gap-2 bg-stone-50 rounded-lg p-3">
-                        {[
-                          { key: 'baseCommPct'      as const, label: 'Base Comm.' },
-                          { key: 'fitMargin'        as const, label: 'FIT Margin' },
-                          { key: 'gitMargin'        as const, label: 'GIT Margin' },
-                        ].map(({ key, label }) => (
-                          <div key={key}>
-                            <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">{label}</p>
-                            <div className="flex items-center gap-0.5">
-                              <input
-                                type="number" min={0}
-                                value={g[key] === 0 ? '' : g[key]}
-                                placeholder="0"
-                                onChange={e => updateGroup(g.id, key, e.target.value === '' ? 0 : +e.target.value)}
-                                className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:outline-none text-center"
-                              />
-                              <span className="text-sm font-bold text-stone-800">%</span>
-                            </div>
-                          </div>
-                        ))}
+                      {/* Margin fields */}
+                      <div className="grid grid-cols-2 gap-2">
 
-                        <div className="col-span-3">
-                          <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">Commission Margin</p>
-                          <div className="flex items-center gap-0.5">
-                            <input
-                              type="number" min={0}
-                              value={g.commissionMargin === 0 ? '' : g.commissionMargin}
-                              placeholder="0"
-                              onChange={e => updateGroup(g.id, 'commissionMargin', e.target.value === '' ? 0 : +e.target.value)}
-                              className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:outline-none text-center"
-                            />
-                            <span className="text-sm font-bold text-stone-800">%</span>
-                          </div>
-                        </div>
+                        {/* Base Commission — COMMENTED OUT */}
+                        {/* <MarginField
+                          label="Base Comm."
+                          value={g.baseCommPct}
+                          onChange={v => updateGroup(g.id, 'baseCommPct', v)}
+                        /> */}
+
+                        <MarginField
+                          label="FIT Margin"
+                          value={g.fitMargin}
+                          onChange={v => updateGroup(g.id, 'fitMargin', v)}
+                        />
+                        <MarginField
+                          label="GIT Margin"
+                          value={g.gitMargin}
+                          onChange={v => updateGroup(g.id, 'gitMargin', v)}
+                        />
+
+                        {/* Commission Margin — COMMENTED OUT */}
+                        {/* <MarginField
+                          label="Comm. Margin"
+                          value={g.commissionMargin}
+                          onChange={v => updateGroup(g.id, 'commissionMargin', v)}
+                          wide
+                        /> */}
+
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-stone-100 flex-shrink-0">
+        {/* ── Footer ─────────────────────────────────────────────────────────── */}
+        <div className="flex items-center justify-between px-6 py-4 border-t border-stone-100 bg-stone-50/60 flex-shrink-0">
           <div className="flex flex-col gap-1">
-            <button type="button" onClick={addGroup}
-              className="flex items-center gap-1.5 text-sm font-medium text-stone-700 border border-stone-200 px-4 py-2 rounded-lg hover:bg-stone-50 transition-colors">
-              <Plus className="w-4 h-4" /> Add Group
+            <button
+              type="button"
+              onClick={addGroup}
+              disabled={!activeCatId}
+              className="flex items-center gap-1.5 text-[12px] font-medium text-stone-600 border border-stone-200 bg-white px-3.5 py-2 rounded-lg hover:bg-stone-50 hover:border-stone-300 transition-all shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Group
             </button>
             {saveError && (
-              <p className="text-xs text-red-600 max-w-xs mt-1">{saveError}</p>
+              <p className="text-[11px] text-red-500 max-w-xs leading-snug">{saveError}</p>
             )}
           </div>
 
-          <button type="button" onClick={saveAll} disabled={saving || deletingIds.size > 0}
-            className="bg-stone-900 hover:bg-stone-700 text-white text-sm font-medium px-5 py-2 rounded-lg transition-colors disabled:opacity-40">
-            {saving ? 'Saving…' : 'Save Changes'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-[12px] font-medium text-stone-500 px-4 py-2 rounded-lg hover:bg-stone-100 transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={saveAll}
+              disabled={saving || deletingIds.size > 0}
+              className="flex items-center gap-2 bg-stone-900 hover:bg-stone-700 text-white text-[12px] font-medium px-5 py-2 rounded-lg transition-colors disabled:opacity-40 shadow-sm"
+            >
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {saving ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Small reusable margin input ─────────────────────────────────────────── */
+function MarginField({
+  label,
+  value,
+  onChange,
+  wide = false,
+}: {
+  label: string;
+  value: number;
+  onChange: (v: number) => void;
+  wide?: boolean;
+}) {
+  return (
+    <div className={cn('bg-stone-50 rounded-lg px-2.5 py-2', wide && 'col-span-2')}>
+      <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
+      <div className="flex items-baseline gap-0.5">
+        <input
+          type="number"
+          min={0}
+          value={value === 0 ? '' : value}
+          placeholder="0"
+          onChange={e => onChange(e.target.value === '' ? 0 : +e.target.value)}
+          className="w-10 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center"
+        />
+        <span className="text-xs font-semibold text-stone-500">%</span>
       </div>
     </div>
   );

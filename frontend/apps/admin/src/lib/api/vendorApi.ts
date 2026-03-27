@@ -89,10 +89,12 @@ export const partnerGroupApi = {
       .post('/vendor-partner-groups', sanitizeGroupPayload(payload))
       .then(r => r.data),
 
-  update: (id: string, payload: any) =>
-    apiClient
-      .patch(`/vendor-partner-groups/${id}`, sanitizeGroupPayload(payload))
-      .then(r => r.data),
+  update: (id: string, payload: any) => {
+    const { categoryId: _ignored, ...rest } = payload;
+    return apiClient
+      .patch(`/vendor-partner-groups/${id}`, sanitizeGroupPayload(rest))
+      .then(r => r.data);
+  },
 
   remove: (id: string) =>
     apiClient.delete(`/vendor-partner-groups/${id}`).then(() => undefined),
@@ -103,11 +105,13 @@ export const partnerGroupApi = {
       for (const g of groups) {
         if (String(g.id).startsWith('new-')) {
           const { id: _tempId, ...rest } = g;
+          // ✅ catId from the loop key always wins — never trust g.categoryId
           const payload = sanitizeGroupPayload({ ...rest, categoryId: catId });
           promises.push(apiClient.post('/vendor-partner-groups', payload));
         } else {
-          const payload = sanitizeGroupPayload(g);
-          promises.push(apiClient.patch(`/vendor-partner-groups/${g.id}`, payload));
+          promises.push(
+            apiClient.patch(`/vendor-partner-groups/${g.id}`, sanitizeGroupPayload(g))
+          );
         }
       }
     }
