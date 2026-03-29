@@ -33,6 +33,7 @@ interface SeasonBlock {
 interface RoomTypeEntry {
   id: string;
   roomTypeName: string;
+  description: string;
   isCustom: boolean;
   seasons: SeasonBlock[];
   detectedInclusions: DetectedInclusion[];
@@ -198,11 +199,11 @@ function detectInclusions(name: string): DetectedInclusion[] {
 
 function calcFIT(nett: number, fitMargin: number): number {
   if (!nett || !fitMargin) return nett;
-  return Math.round(nett / (1 - fitMargin / 100));
+  return Math.ceil(nett * (1 + fitMargin / 100));
 }
 function calcGIT(nett: number, gitMargin: number): number {
   if (!nett || !gitMargin) return nett;
-  return Math.round(nett / (1 - gitMargin / 100));
+  return Math.ceil(nett * (1 + gitMargin / 100));
 }
 
 function uid() { return Math.random().toString(36).slice(2, 9); }
@@ -232,7 +233,7 @@ function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
       }];
     }
     const name = r.roomTypeName || r.room_type_name || '';
-    return { id: uid(), roomTypeName: name, isCustom: true, seasons, detectedInclusions: detectInclusions(name) };
+    return { id: uid(), roomTypeName: name, description: r.description || '', isCustom: true, seasons, detectedInclusions: detectInclusions(name) };
   });
 }
 
@@ -1126,7 +1127,7 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
   const addRoomFromInventory = (name: string) => {
     if (addedRoomNames.has(name)) return;
     const detections = detectInclusions(name);
-    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: false, seasons: [makeDefaultSeason()], detectedInclusions: detections };
+    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: false, description: '', seasons: [makeDefaultSeason()], detectedInclusions: detections };
     const updatedRooms = [...data.roomTypes, entry];
     const updatedMeals = autoAddMeals(detections, data.mealServices);
     onChange('roomTypes', updatedRooms);
@@ -1137,7 +1138,7 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
   const addCustomRoom = () => {
     const name = customRoomName.trim() || 'New Room Type';
     const detections = detectInclusions(name);
-    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: true, seasons: [makeDefaultSeason()], detectedInclusions: detections };
+    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: true, description: '', seasons: [makeDefaultSeason()], detectedInclusions: detections };
     const updatedRooms = [...data.roomTypes, entry];
     const updatedMeals = autoAddMeals(detections, data.mealServices);
     onChange('roomTypes', updatedRooms);
@@ -1275,11 +1276,18 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
                 <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-slate-50 to-white cursor-pointer select-none"
                   onClick={() => setExpandedRoom(isOpen ? null : room.id)}>
                   <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-base">🛏️</div>
-                  <input value={room.roomTypeName}
-                    onChange={e => { e.stopPropagation(); updateRoomName(room.id, e.target.value); }}
-                    onClick={e => e.stopPropagation()}
-                    className="flex-1 bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-0 placeholder-stone-300"
-                    placeholder="Room type name…" />
+                  <div className="flex-1 min-w-0" onClick={e => e.stopPropagation()}>
+                    <input
+                      value={room.roomTypeName}
+                      onChange={e => updateRoomName(room.id, e.target.value)}
+                      className="w-full bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-0 placeholder-stone-300"
+                      placeholder="Room type name…"
+                    />
+                    {room.description && (
+                      <p className="text-[11px] text-stone-400 truncate leading-tight -mt-0.5">{room.description}</p>
+                    )}
+                  </div>
+
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                     {room.detectedInclusions.map(det => (
                       <span key={det.code} className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider',
@@ -1323,6 +1331,20 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
 
                 {isOpen && (
                   <div className="px-4 py-4 space-y-4 bg-white">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5 block">
+                        Room Description
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={room.description}
+                        onChange={e => onChange('roomTypes', data.roomTypes.map(r =>
+                          r.id === room.id ? { ...r, description: e.target.value } : r
+                        ))}
+                        placeholder="Describe this room type — size, view, amenities…"
+                        className="w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white resize-none text-stone-700 placeholder-stone-300"
+                      />
+                    </div>
                     {room.seasons.map(season => (
                       <div key={season.id} className="border border-stone-100 rounded-xl overflow-hidden">
                         <div className="flex items-center gap-3 px-4 py-3 bg-stone-50/70 border-b border-stone-100">
@@ -2214,33 +2236,35 @@ export default function EditVendorPage() {
 
   // ── Re-compute transport FIT/GIT when partner group (margins) change ────────
   useEffect(() => {
-    if (!isTransport) return;
-    setS4Transport(prev => {
-      const updatedRates: VehicleRateGrid = {};
-      for (const [routeKey, vehicles] of Object.entries(prev.vehicleRates)) {
-        updatedRates[routeKey] = {};
-        for (const [vehicleKey, rate] of Object.entries(vehicles)) {
-          const nett = rate.nett;
-          updatedRates[routeKey][vehicleKey] = {
-            nett,
-            fit: calcFIT(nett, fitMargin),
-            git: calcGIT(nett, gitMargin),
-          };
+    if (isTransport) {
+      setS4Transport(prev => {
+        const updatedRates: VehicleRateGrid = {};
+        for (const [routeKey, vehicles] of Object.entries(prev.vehicleRates)) {
+          updatedRates[routeKey] = {};
+          for (const [vehicleKey, rate] of Object.entries(vehicles)) {
+            const nett = rate.nett;
+            updatedRates[routeKey][vehicleKey] = {
+              nett,
+              fit: calcFIT(nett, fitMargin),
+              git: calcGIT(nett, gitMargin),
+            };
+          }
         }
-      }
-      return { ...prev, vehicleRates: updatedRates };
-    });
-    if (!isAirline) return;
-    setS4Airline(prev => ({
-      ...prev,
-      sectors: prev.sectors.map(s => ({
-        ...s,
-        economyFIT:  s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0,
-        economyGIT:  s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0,
-        businessFIT: s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0,
-        businessGIT: s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0,
-      })),
-    }));
+        return { ...prev, vehicleRates: updatedRates };
+      });
+    }
+    if (isAirline) {
+      setS4Airline(prev => ({
+        ...prev,
+        sectors: prev.sectors.map(s => ({
+          ...s,
+          economyFIT:  s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0,
+          economyGIT:  s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0,
+          businessFIT: s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0,
+          businessGIT: s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0,
+        })),
+      }));
+    }
   }, [fitMargin, gitMargin, isTransport, isAirline]);
 
   const canNext = () => {
@@ -2342,7 +2366,7 @@ export default function EditVendorPage() {
               .filter(s => Object.values(s.nettPayable).some(v => Number(v) > 0))
               .map(s => ({ id: s.id, name: s.name, dateFrom: s.dateFrom, dateTo: s.dateTo, nettPayable: s.nettPayable, fit: s.fit, git: s.git }));
             const firstSeason = seasons[0] ?? r.seasons[0];
-            return { roomTypeName: r.roomTypeName.trim(), nettPayable: firstSeason?.nettPayable ?? {}, fit: firstSeason?.fit ?? {}, git: firstSeason?.git ?? {}, seasons };
+            return { roomTypeName: r.roomTypeName.trim(), description: r.description || undefined, nettPayable: firstSeason?.nettPayable ?? {}, fit: firstSeason?.fit ?? {}, git: firstSeason?.git ?? {}, seasons };
           });
 
         const mealExtraServices = s4Hotel.mealServices
@@ -2400,6 +2424,8 @@ export default function EditVendorPage() {
         childPricing:       childPricing.length       ? childPricing       : undefined,
         ...s5.docs,
       };
+
+      console.log('payload', payload);
 
       await vendorApi.update(vendorId, payload);
       router.push('/vendors/vendor-master');

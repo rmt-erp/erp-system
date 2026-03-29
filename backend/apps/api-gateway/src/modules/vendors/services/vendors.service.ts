@@ -93,6 +93,7 @@ function normalizeRoomTypeRates(arr: any[]): any[] {
 
     const base: any = {
       roomTypeName: r.roomTypeName ?? r.room_type_name ?? r.roomtypename ?? '',
+      description:  r.description ?? undefined,
       nettPayable:  hasTopLevel ? storedNett : (firstSeason?.nettPayable ?? {}),
       fit:          hasTopLevel ? storedFit  : (firstSeason?.fit         ?? {}),
       git:          hasTopLevel ? storedGit  : (firstSeason?.git         ?? {}),

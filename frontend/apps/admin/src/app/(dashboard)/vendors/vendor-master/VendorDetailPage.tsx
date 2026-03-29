@@ -15,12 +15,13 @@ import type { Vendor } from '../../../types/vendor';
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function calcFIT(nett: number, fitMargin: number): number {
   if (!nett || !fitMargin) return nett;
-  return Math.round(nett / (1 - fitMargin / 100));
+  return Math.ceil(nett * (1 + fitMargin / 100));
 }
 function calcGIT(nett: number, gitMargin: number): number {
   if (!nett || !gitMargin) return nett;
-  return Math.round(nett / (1 - gitMargin / 100));
+  return Math.ceil(nett * (1 + gitMargin / 100));
 }
+
 function fmtDate(d: string | null | undefined) {
   if (!d) return '—';
   try { return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }); }
@@ -238,7 +239,14 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMar
           <div key={rIdx} className="border border-stone-200 rounded-xl overflow-hidden">
             <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
               <span className="text-base">🛏️</span>
-              <span className="text-sm font-semibold text-stone-800">{room.roomTypeName || `Room ${rIdx + 1}`}</span>
+              <div className="flex-1 min-w-0">
+                <span className="text-sm font-semibold text-stone-800">
+                  {room.roomTypeName || `Room ${rIdx + 1}`}
+                </span>
+                {room.description && (
+                  <p className="text-[11px] text-stone-400 mt-0.5 leading-snug">{room.description}</p>
+                )}
+              </div>
               <span className="ml-auto text-[10px] text-stone-400">{seasons.length} season{seasons.length !== 1 ? 's' : ''}</span>
             </div>
             {seasons.map((season: any, sIdx: number) => {

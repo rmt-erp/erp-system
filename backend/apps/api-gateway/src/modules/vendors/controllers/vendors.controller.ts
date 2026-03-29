@@ -26,17 +26,7 @@ export class VendorController {
   stats() {
     return this.svc.stats();
   }
-
-  /**
-   * NEW: GET /vendors/:id/with-group
-   *
-   * Returns { vendor, partnerGroup } so the frontend can display commission
-   * margins (fitMargin, gitMargin, commissionMargin) that live on the partner
-   * group entity — not on the vendor itself.
-   *
-   * Must be declared BEFORE `:id` to avoid ParseUUIDPipe swallowing "with-group"
-   * as a UUID segment (NestJS matches routes top-down).
-   */
+  
   @Get(':id/with-group')
   // @RequirePermission('vendors.view')
   @ApiOperation({ summary: 'Get vendor + resolved partner group (includes commission margins)' })
