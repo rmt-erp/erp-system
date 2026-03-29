@@ -184,6 +184,7 @@ export default function VendorsPage() {
   const loadData = async () => {
     try {
       const [v, s, cats] = await Promise.all([vendorApi.list(), vendorApi.stats(), fetchVendorCategories()]);
+      console.log(v);
       setVendors(v);
       setStats(s);
       setCategories(cats.filter((c: any) => c.isActive));

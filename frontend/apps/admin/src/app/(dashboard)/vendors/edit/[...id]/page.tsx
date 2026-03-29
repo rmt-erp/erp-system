@@ -6,11 +6,12 @@ import {
   ArrowLeft, Check, ChevronRight, ChevronLeft, Plus, X,
   Building2, FileText, Package, ShieldCheck, Trash2,
   AlertCircle, Info, Utensils, BedDouble, CalendarRange,
-  BadgePercent, Users, Ban, Loader2,
+  BadgePercent, Users, Ban, Loader2, Truck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../../types/vendor';
+import { AirlineAdditionalProduct, AirlineSector, S4Airline } from '../../add/page';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
@@ -68,6 +69,25 @@ interface CancellationTier {
   note: string;
 }
 
+// ── Transport-specific types ───────────────────────────────────────────────────
+interface VehicleRouteRate {
+  nett: number;
+  fit: number;
+  git: number;
+}
+
+/** vehicleRates[routeType][vehicleType] = VehicleRouteRate */
+type VehicleRateGrid = Record<string, Record<string, VehicleRouteRate>>;
+
+interface TransportAdditionalProduct {
+  id: string;
+  name: string;
+  unit: string;
+  currency: string;
+  fitRate: number;
+  gitRate: number;
+}
+
 // ── Constants ──────────────────────────────────────────────────────────────────
 const STEPS = [
   { id: 1, label: 'Classification',   icon: Building2 },
@@ -78,13 +98,13 @@ const STEPS = [
 ] as const;
 
 const CATEGORY_META: Record<string, { emoji: string; gradient: string; border: string }> = {
-  'Hotel / Lodge':   { emoji: '🏨', gradient: 'from-sky-50 to-sky-100/60',     border: 'border-sky-200' },
+  'Hotel / Lodge':   { emoji: '🏨', gradient: 'from-sky-50 to-sky-100/60',        border: 'border-sky-200' },
   'Transport':       { emoji: '🚐', gradient: 'from-emerald-50 to-emerald-100/60', border: 'border-emerald-200' },
-  'Airline':         { emoji: '✈️', gradient: 'from-violet-50 to-violet-100/60', border: 'border-violet-200' },
-  'Guide / Staff':   { emoji: '🧭', gradient: 'from-orange-50 to-orange-100/60', border: 'border-orange-200' },
-  'DMC / Receptive': { emoji: '🌐', gradient: 'from-teal-50 to-teal-100/60',   border: 'border-teal-200' },
-  'Activity':        { emoji: '🎯', gradient: 'from-rose-50 to-rose-100/60',   border: 'border-rose-200' },
-  'Miscellaneous':   { emoji: '📦', gradient: 'from-stone-50 to-stone-100/60', border: 'border-stone-200' },
+  'Airline':         { emoji: '✈️', gradient: 'from-violet-50 to-violet-100/60',  border: 'border-violet-200' },
+  'Guide / Staff':   { emoji: '🧭', gradient: 'from-orange-50 to-orange-100/60',  border: 'border-orange-200' },
+  'DMC / Receptive': { emoji: '🌐', gradient: 'from-teal-50 to-teal-100/60',      border: 'border-teal-200' },
+  'Activity':        { emoji: '🎯', gradient: 'from-rose-50 to-rose-100/60',      border: 'border-rose-200' },
+  'Miscellaneous':   { emoji: '📦', gradient: 'from-stone-50 to-stone-100/60',    border: 'border-stone-200' },
 };
 
 const PREFIXES: Record<string, string> = {
@@ -106,12 +126,28 @@ const MEAL_TEMPLATES = [
 const TIER_COLS = ['Single', 'Double', 'Extra Bed'] as const;
 type TierCol = typeof TIER_COLS[number];
 
+// ── Transport grid constants ───────────────────────────────────────────────────
+const VEHICLE_TYPES = [
+  { key: 'car',     label: 'Car',     sub: '1–3 Pax'   },
+  { key: 'van',     label: 'Van',     sub: '4–7 Pax'   },
+  { key: 'hiace',   label: 'Hi-Ace',  sub: '7–12 Pax'  },
+  { key: 'coaster', label: 'Coaster', sub: '14–20 Pax' },
+  { key: 'bus',     label: 'Bus',     sub: '28+ Pax'   },
+] as const;
+
+const ROUTE_TYPES = [
+  { key: 'city_transfer',    label: 'City Transfer'    },
+  { key: 'airport_transfer', label: 'Airport Transfer' },
+  { key: 'day_excursion',    label: 'Day Excursion'    },
+  { key: 'multi_day',        label: 'Multi-Day'        },
+] as const;
+
 const COMPLIANCE_DOCS = [
-  { key: 'docPanVat',          label: 'PAN / VAT Registration',    icon: '📄' },
-  { key: 'docCompanyReg',      label: 'Company Registration',       icon: '🏢' },
-  { key: 'docTaxClearance',    label: 'Tax Clearance Certificate',  icon: '✅' },
-  { key: 'docMasterAgreement', label: 'Signed Master Agreement',    icon: '📝' },
-  { key: 'docBusinessLicense', label: 'Business License',           icon: '🪪' },
+  { key: 'docPanVat',          label: 'PAN / VAT Registration',   icon: '📄' },
+  { key: 'docCompanyReg',      label: 'Company Registration',      icon: '🏢' },
+  { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: '✅' },
+  { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: '📝' },
+  { key: 'docBusinessLicense', label: 'Business License',          icon: '🪪' },
 ] as const;
 type DocKey = typeof COMPLIANCE_DOCS[number]['key'];
 
@@ -130,38 +166,14 @@ const INCLUSION_MAP: {
   meals: string[];
   color: string;
 }[] = [
-  {
-    keywords: ['BB', 'B&B', 'BED AND BREAKFAST', 'BREAKFAST INCLUDED', 'WITH BREAKFAST'],
-    code: 'BB', label: 'Bed & Breakfast', meals: ['Breakfast'], color: 'amber',
-  },
-  {
-    keywords: ['HB', 'HALF BOARD', 'HALF-BOARD'],
-    code: 'HB', label: 'Half Board', meals: ['Breakfast', 'Dinner'], color: 'orange',
-  },
-  {
-    keywords: ['FB', 'FULL BOARD', 'FULL-BOARD'],
-    code: 'FB', label: 'Full Board', meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'rose',
-  },
-  {
-    keywords: ['AI', 'ALL INCLUSIVE', 'ALL-INCLUSIVE'],
-    code: 'AI', label: 'All Inclusive', meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'violet',
-  },
-  {
-    keywords: ['BD', 'MAP', 'MODIFIED AMERICAN PLAN'],
-    code: 'BD', label: 'Breakfast & Dinner', meals: ['Breakfast', 'Dinner'], color: 'sky',
-  },
-  {
-    keywords: ['LI', 'LUNCH INCLUDED', 'WITH LUNCH'],
-    code: 'LI', label: 'Lunch Included', meals: ['Lunch'], color: 'lime',
-  },
-  {
-    keywords: ['DI', 'DINNER INCLUDED', 'WITH DINNER'],
-    code: 'DI', label: 'Dinner Included', meals: ['Dinner'], color: 'indigo',
-  },
-  {
-    keywords: ['RO', 'ROOM ONLY', 'EP', 'EUROPEAN PLAN'],
-    code: 'RO', label: 'Room Only', meals: [], color: 'stone',
-  },
+  { keywords: ['BB', 'B&B', 'BED AND BREAKFAST', 'BREAKFAST INCLUDED', 'WITH BREAKFAST'], code: 'BB', label: 'Bed & Breakfast',    meals: ['Breakfast'],                    color: 'amber'  },
+  { keywords: ['HB', 'HALF BOARD', 'HALF-BOARD'],                                          code: 'HB', label: 'Half Board',         meals: ['Breakfast', 'Dinner'],          color: 'orange' },
+  { keywords: ['FB', 'FULL BOARD', 'FULL-BOARD'],                                          code: 'FB', label: 'Full Board',         meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'rose'   },
+  { keywords: ['AI', 'ALL INCLUSIVE', 'ALL-INCLUSIVE'],                                    code: 'AI', label: 'All Inclusive',      meals: ['Breakfast', 'Lunch', 'Dinner'], color: 'violet' },
+  { keywords: ['BD', 'MAP', 'MODIFIED AMERICAN PLAN'],                                     code: 'BD', label: 'Breakfast & Dinner', meals: ['Breakfast', 'Dinner'],          color: 'sky'    },
+  { keywords: ['LI', 'LUNCH INCLUDED', 'WITH LUNCH'],                                      code: 'LI', label: 'Lunch Included',     meals: ['Lunch'],                        color: 'lime'   },
+  { keywords: ['DI', 'DINNER INCLUDED', 'WITH DINNER'],                                    code: 'DI', label: 'Dinner Included',    meals: ['Dinner'],                       color: 'indigo' },
+  { keywords: ['RO', 'ROOM ONLY', 'EP', 'EUROPEAN PLAN'],                                  code: 'RO', label: 'Room Only',          meals: [],                               color: 'stone'  },
 ];
 
 const MEAL_TEMPLATE_MAP: Record<string, typeof MEAL_TEMPLATES[0]> = Object.fromEntries(
@@ -196,12 +208,11 @@ function calcGIT(nett: number, gitMargin: number): number {
 function uid() { return Math.random().toString(36).slice(2, 9); }
 function strOrUndef(v: string): string | undefined { return v.trim() || undefined; }
 
-// ── Hydration helpers: convert raw API vendor data → local form state ─────────
+// ── Hydration helpers ─────────────────────────────────────────────────────────
 
 function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(r => {
-    // Reconstruct seasons: prefer seasons[] array, fall back to top-level nettPayable
     let seasons: SeasonBlock[];
     if (Array.isArray(r.seasons) && r.seasons.length > 0) {
       seasons = r.seasons.map((s: any) => ({
@@ -215,55 +226,142 @@ function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
       }));
     } else {
       seasons = [{
-        id:          uid(),
-        name:        'Default Season',
-        dateFrom:    '',
-        dateTo:      '',
+        id: uid(), name: 'Default Season', dateFrom: '', dateTo: '',
         nettPayable: r.nettPayable || r.nett_payable || {},
-        fit:         r.fit         || {},
-        git:         r.git         || {},
+        fit: r.fit || {}, git: r.git || {},
       }];
     }
     const name = r.roomTypeName || r.room_type_name || '';
-    return {
-      id:                uid(),
-      roomTypeName:      name,
-      isCustom:          true,          // treat all loaded rooms as editable
-      seasons,
-      detectedInclusions: detectInclusions(name),
-    };
+    return { id: uid(), roomTypeName: name, isCustom: true, seasons, detectedInclusions: detectInclusions(name) };
   });
 }
 
 function hydrateMealServices(raw: any[]): MealService[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map(m => {
-    const name = m.name || m.service_name || '';
-    const tmpl = MEAL_TEMPLATE_MAP[name];
-    return {
-      id:        uid(),
-      name,
-      emoji:     m.emoji || tmpl?.emoji || '🍴',
-      unit:      m.unit  || tmpl?.unit  || 'Per Person',
-      nettRate:  m.nettRate  || m.nett_rate  || 0,
-      fitRate:   m.fitRate   || m.fit_rate   || 0,
-      gitRate:   m.gitRate   || m.git_rate   || 0,
-      mandatory: m.mandatory ?? false,
-      isCustom:  !tmpl,
-    };
-  });
+  // Exclude transport-grid rows (they go into the transport state instead)
+  return raw
+    .filter(m => !m.routeType && !m.vehicleType)
+    .map(m => {
+      const name = m.name || m.service_name || '';
+      const tmpl = MEAL_TEMPLATE_MAP[name];
+      return {
+        id: uid(), name, emoji: m.emoji || tmpl?.emoji || '🍴',
+        unit: m.unit || tmpl?.unit || 'Per Person',
+        nettRate: m.nettRate || m.nett_rate || 0,
+        fitRate:  m.fitRate  || m.fit_rate  || 0,
+        gitRate:  m.gitRate  || m.git_rate  || 0,
+        mandatory: m.mandatory ?? false,
+        isCustom: !tmpl,
+      };
+    });
 }
+
+/**
+ * Rebuild vehicleRates grid from the flat mealExtraServices rows that were
+ * saved in the add flow. Mirrors parseTransportGrid from the detail page.
+ */
+function hydrateTransportRates(mealExtraServices: any[]): VehicleRateGrid {
+  const grid: VehicleRateGrid = {};
+
+  for (const row of (mealExtraServices ?? [])) {
+    let routeKey: string | undefined = row.routeType;
+    let vehicleKey: string | undefined = row.vehicleType;
+
+    // 🔥 Always fallback to parsing if missing
+    if (!routeKey || !vehicleKey) {
+      if (!row.name) continue;
+
+      const [routeRaw = '', vehicleRaw = ''] = row.name
+        .split('/')
+        .map((s: string) => s.trim());
+
+      routeKey = ROUTE_TYPES.find(r =>
+        routeRaw.toLowerCase().includes(r.label.toLowerCase())
+      )?.key;
+
+      vehicleKey = VEHICLE_TYPES.find(v =>
+        vehicleRaw.toLowerCase().includes(v.label.toLowerCase())
+      )?.key;
+    }
+
+    // ❌ Only skip AFTER trying both methods
+    if (!routeKey || !vehicleKey) continue;
+
+    if (!grid[routeKey]) grid[routeKey] = {};
+
+    grid[routeKey][vehicleKey] = {
+      nett: Number(row.nettRate ?? 0),
+      fit:  Number(row.fitRate  ?? 0),
+      git:  Number(row.gitRate  ?? 0),
+    };
+  }
+
+  return grid;
+}
+
+function hydrateTransportAdditionalProducts(raw: any[]): TransportAdditionalProduct[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(p => ({
+    id:       uid(),
+    name:     p.name     || '',
+    unit:     p.unit     || 'Per Trip',
+    currency: p.currency || 'NPR',
+    fitRate:  Number(p.fitRate  ?? 0),
+    gitRate:  Number(p.gitRate  ?? 0),
+  }));
+}
+
+function hydrateAirlineSectors(mealExtraServices: any[]): AirlineSector[] {
+  if (!Array.isArray(mealExtraServices)) return [];
+  const map: Record<string, AirlineSector> = {};
+  for (const row of mealExtraServices) {
+    const match = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})\s*\/\s*(Economy|Business)/i);
+    if (!match) continue;
+    const [, from, to, cls] = match;
+    const key = `${from}-${to}`;
+    if (!map[key]) {
+      map[key] = {
+        id: uid(), from, to,
+        economyNett: 0, economyFIT: 0, economyGIT: 0,
+        businessNett: 0, businessFIT: 0, businessGIT: 0,
+      };
+    }
+    if (cls.toLowerCase() === 'economy') {
+      map[key].economyNett = Number(row.nettRate ?? 0);
+      map[key].economyFIT  = Number(row.fitRate  ?? 0);
+      map[key].economyGIT  = Number(row.gitRate  ?? 0);
+    } else {
+      map[key].businessNett = Number(row.nettRate ?? 0);
+      map[key].businessFIT  = Number(row.fitRate  ?? 0);
+      map[key].businessGIT  = Number(row.gitRate  ?? 0);
+    }
+  }
+  return Object.values(map);
+}
+
+function hydrateAirlineMeta(mealExtraServices: any[]): { baggageAllowance: number; commissionPct: number } {
+  // baggageAllowance/commissionPct aren't stored in rows — they're top-level vendor fields
+  // This function is kept for future use; caller should prefer vendor-level fields
+  return { baggageAllowance: 15, commissionPct: 0 };
+}
+
+// function hydrateAirlineMeta(mealExtraServices: any[]): { baggageAllowance: number; commissionPct: number } {
+//   const first = (mealExtraServices ?? []).find(r => r.sectorType);
+//   return {
+//     baggageAllowance: Number(first?.baggageAllowance ?? 15),
+//     commissionPct:    Number(first?.commissionPct    ?? 0),
+//   };
+// }
 
 function hydrateChildPolicies(raw: any[]): ChildBracket[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(c => ({
-    id:           uid(),
-    label:        c.label        || '',
-    ageFrom:      c.ageFrom      ?? c.age_from  ?? 0,
-    ageTo:        c.ageTo        ?? c.age_to    ?? 12,
+    id: uid(), label: c.label || '',
+    ageFrom:      c.ageFrom      ?? c.age_from    ?? 0,
+    ageTo:        c.ageTo        ?? c.age_to      ?? 12,
     chargeType:   c.chargeType   ?? c.charge_type ?? 'percent',
-    fitValue:     c.fitValue     ?? c.fitPct    ?? 0,
-    gitValue:     c.gitValue     ?? c.gitPct    ?? 0,
+    fitValue:     c.fitValue     ?? c.fitPct      ?? 0,
+    gitValue:     c.gitValue     ?? c.gitPct      ?? 0,
     withExtraBed: c.withExtraBed ?? false,
   }));
 }
@@ -271,7 +369,7 @@ function hydrateChildPolicies(raw: any[]): ChildBracket[] {
 function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(t => ({
-    id:                uid(),
+    id: uid(),
     daysBeforeArrival: t.daysBeforeArrival ?? t.days_before_arrival ?? 0,
     chargeType:        t.chargeType        ?? t.charge_type         ?? 'percent',
     chargeValue:       t.chargeValue       ?? t.chargePct           ?? 0,
@@ -281,12 +379,7 @@ function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
 
 function hydrateAgentPricing(raw: any[]): { id: string; agent: string; currency: string; markup: number }[] {
   if (!Array.isArray(raw)) return [];
-  return raw.map(a => ({
-    id:       uid(),
-    agent:    a.agent    || '',
-    currency: a.currency || 'USD',
-    markup:   a.markup   || 0,
-  }));
+  return raw.map(a => ({ id: uid(), agent: a.agent || '', currency: a.currency || 'USD', markup: a.markup || 0 }));
 }
 
 // ── UI Primitives ──────────────────────────────────────────────────────────────
@@ -441,8 +534,8 @@ function Step1({
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-4">
                     {[
-                      { label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
-                      { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' },
+                      { label: 'FIT',  value: g.fitMargin        ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200'   },
+                      { label: 'GIT',  value: g.gitMargin        ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200'     },
                       { label: 'Comm', value: g.commissionMargin ?? 0, color: 'bg-violet-50 text-violet-700 border-violet-200' },
                     ].map(({ label, value, color }) => (
                       <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
@@ -664,12 +757,11 @@ function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v: any) =
   );
 }
 
-// ── Pricing Table ──────────────────────────────────────────────────────────────
+// ── Pricing Table (Hotel) ──────────────────────────────────────────────────────
 function PricingTable({
   season, fitMargin, gitMargin, onNettChange,
 }: {
-  season: SeasonBlock;
-  fitMargin: number; gitMargin: number;
+  season: SeasonBlock; fitMargin: number; gitMargin: number;
   onNettChange: (col: TierCol, v: number) => void;
 }) {
   return (
@@ -686,31 +778,25 @@ function PricingTable({
         <tbody>
           {TIER_COLS.map((col, idx) => {
             const nett = season.nettPayable[col] ?? 0;
-            const fit = nett ? calcFIT(nett, fitMargin) : 0;
-            const git = nett ? calcGIT(nett, gitMargin) : 0;
+            const fit  = nett ? calcFIT(nett, fitMargin) : 0;
+            const git  = nett ? calcGIT(nett, gitMargin) : 0;
             return (
               <tr key={col} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                 <td className="px-4 py-2 font-semibold text-xs text-stone-700">{col}</td>
                 <td className="px-2 py-2">
-                  <input
-                    type="number" min={0} value={nett || ''} placeholder="0"
+                  <input type="number" min={0} value={nett || ''} placeholder="0"
                     onChange={e => onNettChange(col, parseFloat(e.target.value) || 0)}
-                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all"
-                  />
+                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all" />
                 </td>
                 <td className="px-2 py-2">
-                  <div className={cn(
-                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
-                    nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
-                  )}>
+                  <div className={cn('w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
                     {nett ? fit.toLocaleString() : '—'}
                   </div>
                 </td>
                 <td className="px-2 py-2">
-                  <div className={cn(
-                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
-                    nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
-                  )}>
+                  <div className={cn('w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
                     {nett ? git.toLocaleString() : '—'}
                   </div>
                 </td>
@@ -730,8 +816,264 @@ function PricingTable({
   );
 }
 
-// ── STEP 4 ────────────────────────────────────────────────────────────────────
-interface S4 {
+// ── STEP 4 (Transport) ────────────────────────────────────────────────────────
+interface S4Transport {
+  vehicleRates: VehicleRateGrid;
+  additionalProducts: TransportAdditionalProduct[];
+}
+
+function Step4Transport({
+  data, onChange, fitMargin, gitMargin,
+}: {
+  data: S4Transport;
+  onChange: (k: keyof S4Transport, v: any) => void;
+  fitMargin: number;
+  gitMargin: number;
+}) {
+  const [newProduct, setNewProduct] = useState({
+    name: '', unit: 'Per Trip', currency: 'NPR', fitRate: 0, gitRate: 0,
+  });
+
+  const setNett = (routeKey: string, vehicleKey: string, nett: number) => {
+    const fit = calcFIT(nett, fitMargin);
+    const git = calcGIT(nett, gitMargin);
+    const updated: VehicleRateGrid = {
+      ...data.vehicleRates,
+      [routeKey]: { ...(data.vehicleRates[routeKey] ?? {}), [vehicleKey]: { nett, fit, git } },
+    };
+    onChange('vehicleRates', updated);
+  };
+
+  const getNett = (routeKey: string, vehicleKey: string) => data.vehicleRates[routeKey]?.[vehicleKey]?.nett ?? 0;
+  const getFIT  = (routeKey: string, vehicleKey: string) => { const n = getNett(routeKey, vehicleKey); return n ? calcFIT(n, fitMargin) : 0; };
+  const getGIT  = (routeKey: string, vehicleKey: string) => { const n = getNett(routeKey, vehicleKey); return n ? calcGIT(n, gitMargin) : 0; };
+
+  const addProduct = () => {
+    if (!newProduct.name.trim()) return;
+    onChange('additionalProducts', [
+      ...data.additionalProducts,
+      { id: uid(), ...newProduct, name: newProduct.name.trim() },
+    ]);
+    setNewProduct({ name: '', unit: 'Per Trip', currency: 'NPR', fitRate: 0, gitRate: 0 });
+  };
+
+  const removeProduct = (id: string) =>
+    onChange('additionalProducts', data.additionalProducts.filter(p => p.id !== id));
+
+  const updateProduct = (id: string, patch: Partial<TransportAdditionalProduct>) =>
+    onChange('additionalProducts', data.additionalProducts.map(p => p.id === id ? { ...p, ...patch } : p));
+
+  return (
+    <div className="space-y-5">
+      {/* Vehicle & Route Rate Grid */}
+      <Sec
+        title="Vehicle & Route Pricing"
+        subtitle="Set rates per vehicle type and route category."
+        icon={<Truck className="w-4 h-4" />}
+      >
+        {(fitMargin > 0 || gitMargin > 0) && (
+          <div className="mb-4 flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-100 rounded-xl">
+            <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="text-xs text-emerald-700 font-medium">
+              FIT & GIT auto-calculated from partner group margins:
+            </span>
+            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">FIT {fitMargin}%</span>
+            <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">GIT {gitMargin}%</span>
+          </div>
+        )}
+
+        <div className="text-[10px] font-bold tracking-widest text-stone-400 uppercase mb-3 flex items-center gap-2">
+          <span className="w-32 shrink-0">Route ×</span>
+          <span>Vehicle Rate Grid</span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-separate border-spacing-0">
+            <thead>
+              <tr>
+                <th className="text-left px-4 py-3 bg-stone-50 border border-stone-200 rounded-tl-xl text-[10px] font-bold tracking-widest text-stone-500 uppercase w-36">
+                  Route Type
+                </th>
+                {VEHICLE_TYPES.map((v, i) => (
+                  <th key={v.key} className={cn(
+                    'text-center px-3 py-3 bg-stone-50 border-t border-b border-r border-stone-200 text-[10px] font-bold tracking-widest text-stone-600 uppercase',
+                    i === VEHICLE_TYPES.length - 1 && 'rounded-tr-xl',
+                  )}>
+                    <div>{v.label}</div>
+                    <div className="font-normal text-stone-400 normal-case tracking-normal">{v.sub}</div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {ROUTE_TYPES.map((route, rIdx) => {
+                const isLast = rIdx === ROUTE_TYPES.length - 1;
+                return (
+                  <tr key={route.key}>
+                    <td className={cn(
+                      'px-4 py-3 bg-white border-b border-l border-r border-stone-200 font-semibold text-xs text-stone-700',
+                      isLast && 'rounded-bl-xl',
+                    )}>
+                      {route.label}
+                    </td>
+                    {VEHICLE_TYPES.map((vehicle, vIdx) => {
+                      const nett = getNett(route.key, vehicle.key);
+                      const fit  = getFIT(route.key, vehicle.key);
+                      const git  = getGIT(route.key, vehicle.key);
+                      const isLastVehicle = vIdx === VEHICLE_TYPES.length - 1;
+                      return (
+                        <td key={vehicle.key} className={cn(
+                          'px-2 py-2 bg-white border-b border-r border-stone-200',
+                          isLast && isLastVehicle && 'rounded-br-xl',
+                        )}>
+                          <div className="space-y-1">
+                            <input
+                              type="number" min={0} value={nett || ''} placeholder="0"
+                              onChange={e => setNett(route.key, vehicle.key, parseFloat(e.target.value) || 0)}
+                              className="w-full border border-stone-200 rounded-lg px-2 py-1.5 text-xs text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white transition-all"
+                            />
+                            {nett > 0 && (
+                              <div className="flex gap-1">
+                                <div className="flex-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                                  {fit.toLocaleString()}
+                                </div>
+                                <div className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                                  {git.toLocaleString()}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="mt-3 flex items-center gap-4 px-1">
+          <span className="text-[10px] text-stone-400">Enter Net Payable → auto-computes:</span>
+          <span className="flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+            <span className="w-2 h-2 rounded-full bg-amber-400 inline-block" /> FIT
+          </span>
+          <span className="flex items-center gap-1 text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+            <span className="w-2 h-2 rounded-full bg-blue-400 inline-block" /> GIT
+          </span>
+        </div>
+      </Sec>
+
+      {/* Additional Products & Services */}
+      <Sec
+        title="Additional Products & Services"
+        subtitle="Add any extra offerings not covered above."
+        icon={<Package className="w-4 h-4" />}
+      >
+        <div className="p-4 bg-stone-50 rounded-xl border border-stone-200 mb-4">
+          <p className="text-[10px] font-bold text-stone-500 uppercase tracking-widest mb-3">Add New Product</p>
+          <div className="grid grid-cols-2 gap-3 mb-3">
+            <Field label="Product Name" required>
+              <input className={inputCls} value={newProduct.name}
+                placeholder="e.g. Airport VIP Lounge, Guide for car trip"
+                onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addProduct(); } }} />
+            </Field>
+            <Field label="Unit">
+              <select className={inputCls} value={newProduct.unit}
+                onChange={e => setNewProduct(p => ({ ...p, unit: e.target.value }))}>
+                {['Per Trip', 'Per Person', 'Per Day', 'Flat'].map(u => <option key={u}>{u}</option>)}
+              </select>
+            </Field>
+            <Field label="Currency">
+              <select className={inputCls} value={newProduct.currency}
+                onChange={e => setNewProduct(p => ({ ...p, currency: e.target.value }))}>
+                {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
+              </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="FIT Rate">
+                <input type="number" min={0} className={inputCls} value={newProduct.fitRate || ''}
+                  placeholder="0" onChange={e => setNewProduct(p => ({ ...p, fitRate: parseFloat(e.target.value) || 0 }))} />
+              </Field>
+              <Field label="GIT Rate">
+                <input type="number" min={0} className={inputCls} value={newProduct.gitRate || ''}
+                  placeholder="0" onChange={e => setNewProduct(p => ({ ...p, gitRate: parseFloat(e.target.value) || 0 }))} />
+              </Field>
+            </div>
+          </div>
+          <button type="button" onClick={addProduct}
+            className="w-full bg-slate-900 text-white text-sm font-semibold py-2.5 rounded-xl hover:bg-slate-700 transition-colors flex items-center justify-center gap-2">
+            <Plus className="w-4 h-4" /> Add Product
+          </button>
+        </div>
+
+        {data.additionalProducts.length > 0 ? (
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Unit</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Currency</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                  <th className="px-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {data.additionalProducts.map((p, idx) => (
+                  <tr key={p.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                    <td className="pl-4 py-2.5">
+                      <input value={p.name} onChange={e => updateProduct(p.id, { name: e.target.value })}
+                        className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white w-48" />
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <select value={p.unit} onChange={e => updateProduct(p.id, { unit: e.target.value })}
+                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none">
+                        {['Per Trip', 'Per Person', 'Per Day', 'Flat'].map(u => <option key={u}>{u}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <select value={p.currency} onChange={e => updateProduct(p.id, { currency: e.target.value })}
+                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-16">
+                        {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <input type="number" min={0} value={p.fitRate || ''} placeholder="0"
+                        onChange={e => updateProduct(p.id, { fitRate: parseFloat(e.target.value) || 0 })}
+                        className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-amber-50 border-amber-200" />
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <input type="number" min={0} value={p.gitRate || ''} placeholder="0"
+                        onChange={e => updateProduct(p.id, { gitRate: parseFloat(e.target.value) || 0 })}
+                        className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-blue-50 border-blue-200" />
+                    </td>
+                    <td className="pr-3 py-2.5 text-center">
+                      <button type="button" onClick={() => removeProduct(p.id)}
+                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl">
+            <Package className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No additional products added yet.</p>
+          </div>
+        )}
+      </Sec>
+    </div>
+  );
+}
+
+// ── STEP 4 (Hotel) ────────────────────────────────────────────────────────────
+interface S4Hotel {
   roomTypes: RoomTypeEntry[];
   mealServices: MealService[];
   agentPricingEnabled: boolean;
@@ -750,14 +1092,12 @@ const INCLUSION_BADGE_CLASSES: Record<string, string> = {
   emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
 };
 
-function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
-  data: S4; onChange: (k: keyof S4, v: any) => void;
+function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
+  data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[];
   fitMargin: number; gitMargin: number;
 }) {
-  const [expandedRoom, setExpandedRoom] = useState<string | null>(
-    data.roomTypes[0]?.id ?? null   // auto-expand first room on edit
-  );
+  const [expandedRoom, setExpandedRoom] = useState<string | null>(data.roomTypes[0]?.id ?? null);
   const [customRoomName, setCustomRoomName] = useState('');
   const [customMealName, setCustomMealName] = useState('');
 
@@ -765,9 +1105,7 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
   const addedRoomNames = new Set(data.roomTypes.map(r => r.roomTypeName));
 
   const makeDefaultSeason = (): SeasonBlock => ({
-    id: uid(), name: 'Default Season',
-    dateFrom: '', dateTo: '',
-    nettPayable: {}, fit: {}, git: {},
+    id: uid(), name: 'Default Season', dateFrom: '', dateTo: '', nettPayable: {}, fit: {}, git: {},
   });
 
   const autoAddMeals = useCallback((detections: DetectedInclusion[], currentMeals: MealService[]): MealService[] => {
@@ -779,10 +1117,7 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
         const tmpl = MEAL_TEMPLATE_MAP[mealName];
         if (!tmpl) continue;
         existingNames.add(mealName);
-        toAdd.push({
-          id: uid(), name: tmpl.label, emoji: tmpl.emoji, unit: tmpl.unit,
-          nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false,
-        });
+        toAdd.push({ id: uid(), name: tmpl.label, emoji: tmpl.emoji, unit: tmpl.unit, nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false });
       }
     }
     return toAdd.length ? [...currentMeals, ...toAdd] : currentMeals;
@@ -791,11 +1126,7 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
   const addRoomFromInventory = (name: string) => {
     if (addedRoomNames.has(name)) return;
     const detections = detectInclusions(name);
-    const entry: RoomTypeEntry = {
-      id: uid(), roomTypeName: name, isCustom: false,
-      seasons: [makeDefaultSeason()],
-      detectedInclusions: detections,
-    };
+    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: false, seasons: [makeDefaultSeason()], detectedInclusions: detections };
     const updatedRooms = [...data.roomTypes, entry];
     const updatedMeals = autoAddMeals(detections, data.mealServices);
     onChange('roomTypes', updatedRooms);
@@ -806,11 +1137,7 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
   const addCustomRoom = () => {
     const name = customRoomName.trim() || 'New Room Type';
     const detections = detectInclusions(name);
-    const entry: RoomTypeEntry = {
-      id: uid(), roomTypeName: name, isCustom: true,
-      seasons: [makeDefaultSeason()],
-      detectedInclusions: detections,
-    };
+    const entry: RoomTypeEntry = { id: uid(), roomTypeName: name, isCustom: true, seasons: [makeDefaultSeason()], detectedInclusions: detections };
     const updatedRooms = [...data.roomTypes, entry];
     const updatedMeals = autoAddMeals(detections, data.mealServices);
     onChange('roomTypes', updatedRooms);
@@ -841,9 +1168,7 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
 
   const updateSeason = (roomId: string, seasonId: string, patch: Partial<SeasonBlock>) => {
     onChange('roomTypes', data.roomTypes.map(r =>
-      r.id === roomId ? {
-        ...r, seasons: r.seasons.map(s => s.id === seasonId ? { ...s, ...patch } : s),
-      } : r,
+      r.id === roomId ? { ...r, seasons: r.seasons.map(s => s.id === seasonId ? { ...s, ...patch } : s) } : r,
     ));
   };
 
@@ -859,38 +1184,25 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
 
   const addMealFromTemplate = (t: typeof MEAL_TEMPLATES[0]) => {
     if (data.mealServices.find(m => m.name === t.label)) return;
-    const svc: MealService = {
-      id: uid(), name: t.label, emoji: t.emoji, unit: t.unit,
-      nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false,
-    };
-    onChange('mealServices', [...data.mealServices, svc]);
+    onChange('mealServices', [...data.mealServices, { id: uid(), name: t.label, emoji: t.emoji, unit: t.unit, nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: false }]);
   };
 
   const addCustomMeal = () => {
     if (!customMealName.trim()) return;
-    const svc: MealService = {
-      id: uid(), name: customMealName.trim(), emoji: '🍴', unit: 'Per Person',
-      nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: true,
-    };
-    onChange('mealServices', [...data.mealServices, svc]);
+    onChange('mealServices', [...data.mealServices, { id: uid(), name: customMealName.trim(), emoji: '🍴', unit: 'Per Person', nettRate: 0, fitRate: 0, gitRate: 0, mandatory: false, isCustom: true }]);
     setCustomMealName('');
   };
 
-  const updateMeal = (id: string, patch: Partial<MealService>) => {
+  const updateMeal = (id: string, patch: Partial<MealService>) =>
     onChange('mealServices', data.mealServices.map(m => m.id === id ? { ...m, ...patch } : m));
-  };
 
-  const updateMealNett = (id: string, v: number) => {
-    const fit = calcFIT(v, fitMargin);
-    const git = calcGIT(v, gitMargin);
-    updateMeal(id, { nettRate: v, fitRate: fit, gitRate: git });
-  };
+  const updateMealNett = (id: string, v: number) =>
+    updateMeal(id, { nettRate: v, fitRate: calcFIT(v, fitMargin), gitRate: calcGIT(v, gitMargin) });
 
   const removeMeal = (id: string) => onChange('mealServices', data.mealServices.filter(m => m.id !== id));
 
   return (
     <div className="space-y-5">
-      {/* Room Types */}
       <Sec title="Room Types & Seasonal Rates"
         subtitle="Add inventory rooms or custom types. Each room supports multiple pricing seasons."
         icon={<BedDouble className="w-4 h-4" />}>
@@ -902,15 +1214,9 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
               {inventoryRoomTypes.map(rt => {
                 const added = addedRoomNames.has(rt.name);
                 return (
-                  <button key={rt.id} type="button"
-                    onClick={() => !added && addRoomFromInventory(rt.name)}
-                    disabled={added}
-                    className={cn(
-                      'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all duration-150',
-                      added
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
-                        : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:text-slate-700 hover:bg-slate-50',
-                    )}>
+                  <button key={rt.id} type="button" onClick={() => !added && addRoomFromInventory(rt.name)} disabled={added}
+                    className={cn('flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all duration-150',
+                      added ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default' : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:text-slate-700 hover:bg-slate-50')}>
                     {added ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
                     {rt.name}
                   </button>
@@ -922,13 +1228,10 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
 
         <div className="mb-5 space-y-2">
           <div className="flex gap-2">
-            <input
-              value={customRoomName}
-              onChange={e => setCustomRoomName(e.target.value)}
+            <input value={customRoomName} onChange={e => setCustomRoomName(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addCustomRoom(); } }}
               placeholder="Custom room name (e.g. Presidential Suite BB)…"
-              className="flex-1 border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-            />
+              className="flex-1 border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
             <button type="button" onClick={addCustomRoom}
               className="px-4 py-2.5 text-sm bg-slate-900 text-white rounded-xl hover:bg-slate-700 transition-colors flex items-center gap-1.5 font-medium">
               <Plus className="w-4 h-4" /> Add Room Type
@@ -940,17 +1243,11 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
                 <>
                   <span className="text-[10px] text-stone-400 font-semibold uppercase tracking-wider mt-0.5 shrink-0">Detected:</span>
                   {liveDetected.map(det => (
-                    <span key={det.code}
-                      className={cn(
-                        'inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border uppercase tracking-wider',
-                        INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
-                      )}>
-                      <span>{det.code}</span>
-                      <span className="font-normal opacity-70">·</span>
+                    <span key={det.code} className={cn('inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border uppercase tracking-wider',
+                      INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
+                      <span>{det.code}</span><span className="font-normal opacity-70">·</span>
                       <span className="normal-case font-semibold">{det.label}</span>
-                      {det.meals.length > 0 && (
-                        <span className="opacity-60 font-normal">({det.meals.join(', ')})</span>
-                      )}
+                      {det.meals.length > 0 && <span className="opacity-60 font-normal">({det.meals.join(', ')})</span>}
                     </span>
                   ))}
                   <span className="text-[10px] text-emerald-600 font-semibold mt-0.5">✓ Meals will be auto-added</span>
@@ -975,31 +1272,23 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
             const isOpen = expandedRoom === room.id;
             return (
               <div key={room.id} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
-                <div
-                  className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-slate-50 to-white cursor-pointer select-none"
+                <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-slate-50 to-white cursor-pointer select-none"
                   onClick={() => setExpandedRoom(isOpen ? null : room.id)}>
                   <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-base">🛏️</div>
-                  <input
-                    value={room.roomTypeName}
+                  <input value={room.roomTypeName}
                     onChange={e => { e.stopPropagation(); updateRoomName(room.id, e.target.value); }}
                     onClick={e => e.stopPropagation()}
                     className="flex-1 bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-0 placeholder-stone-300"
-                    placeholder="Room type name…"
-                  />
+                    placeholder="Room type name…" />
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                     {room.detectedInclusions.map(det => (
-                      <span key={det.code}
-                        className={cn(
-                          'text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider',
-                          INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
-                        )}>
+                      <span key={det.code} className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider',
+                        INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
                         {det.code}
                       </span>
                     ))}
                     {room.isCustom && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 uppercase tracking-wider">
-                        Custom
-                      </span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 uppercase tracking-wider">Custom</span>
                     )}
                     <span className="text-[10px] text-stone-400">{room.seasons.length} season{room.seasons.length !== 1 ? 's' : ''}</span>
                     <ChevronRight className={cn('w-4 h-4 text-stone-400 transition-transform duration-200', isOpen && 'rotate-90')} />
@@ -1018,20 +1307,12 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
                         <p className="text-xs text-emerald-700 font-semibold">Auto-detected meal inclusions:</p>
                         <div className="flex flex-wrap gap-2">
                           {room.detectedInclusions.map(det => (
-                            <div key={det.code}
-                              className={cn(
-                                'flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg border font-medium',
-                                INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300',
-                              )}>
-                              <span className="font-bold">{det.code}</span>
-                              <span className="opacity-50">·</span>
+                            <div key={det.code} className={cn('flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-lg border font-medium',
+                              INCLUSION_BADGE_CLASSES[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
+                              <span className="font-bold">{det.code}</span><span className="opacity-50">·</span>
                               <span>{det.label}</span>
-                              {det.meals.length > 0 && (
-                                <span className="opacity-60 text-[10px]">→ {det.meals.join(' + ')}</span>
-                              )}
-                              {det.meals.length === 0 && (
-                                <span className="opacity-60 text-[10px]">→ No meals</span>
-                              )}
+                              {det.meals.length > 0 && <span className="opacity-60 text-[10px]">→ {det.meals.join(' + ')}</span>}
+                              {det.meals.length === 0 && <span className="opacity-60 text-[10px]">→ No meals</span>}
                             </div>
                           ))}
                         </div>
@@ -1042,16 +1323,14 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
 
                 {isOpen && (
                   <div className="px-4 py-4 space-y-4 bg-white">
-                    {room.seasons.map((season) => (
+                    {room.seasons.map(season => (
                       <div key={season.id} className="border border-stone-100 rounded-xl overflow-hidden">
                         <div className="flex items-center gap-3 px-4 py-3 bg-stone-50/70 border-b border-stone-100">
                           <CalendarRange className="w-4 h-4 text-stone-400 shrink-0" />
-                          <input
-                            value={season.name}
+                          <input value={season.name}
                             onChange={e => updateSeason(room.id, season.id, { name: e.target.value })}
                             className="flex-1 bg-transparent border-0 text-xs font-semibold text-stone-700 focus:outline-none placeholder-stone-400"
-                            placeholder="Season name…"
-                          />
+                            placeholder="Season name…" />
                           <div className="flex items-center gap-2 shrink-0">
                             <input type="date" value={season.dateFrom}
                               onChange={e => updateSeason(room.id, season.id, { dateFrom: e.target.value })}
@@ -1069,10 +1348,8 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
                           </div>
                         </div>
                         <div className="p-3">
-                          <PricingTable
-                            season={season} fitMargin={fitMargin} gitMargin={gitMargin}
-                            onNettChange={(col, v) => setNett(room.id, season.id, col, v)}
-                          />
+                          <PricingTable season={season} fitMargin={fitMargin} gitMargin={gitMargin}
+                            onNettChange={(col, v) => setNett(room.id, season.id, col, v)} />
                         </div>
                       </div>
                     ))}
@@ -1088,7 +1365,6 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
         </div>
       </Sec>
 
-      {/* Meals & Extra Services */}
       <Sec title="Meals & Extra Services"
         subtitle="All rates auto-calculated from Net Payable using partner group margins."
         icon={<Utensils className="w-4 h-4" />}>
@@ -1098,14 +1374,9 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
             {MEAL_TEMPLATES.map(t => {
               const added = !!data.mealServices.find(m => m.name === t.label);
               return (
-                <button key={t.label} type="button" onClick={() => !added && addMealFromTemplate(t)}
-                  disabled={added}
-                  className={cn(
-                    'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all',
-                    added
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default'
-                      : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:bg-slate-50',
-                  )}>
+                <button key={t.label} type="button" onClick={() => !added && addMealFromTemplate(t)} disabled={added}
+                  className={cn('flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border transition-all',
+                    added ? 'bg-emerald-50 border-emerald-200 text-emerald-700 cursor-default' : 'border-stone-200 text-stone-600 bg-white hover:border-slate-400 hover:bg-slate-50')}>
                   <span>{t.emoji}</span>
                   {added ? <Check className="w-3 h-3" /> : null}
                   {t.label}
@@ -1197,7 +1468,6 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
         )}
       </Sec>
 
-      {/* Agent Pricing */}
       <Sec title="Agent-Specific Pricing" subtitle="Optional markup pricing for specific travel agents"
         icon={<Users className="w-4 h-4" />}>
         <div className="flex items-center gap-3 mb-4">
@@ -1246,6 +1516,328 @@ function Step4({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
   );
 }
 
+// ── STEP 4 (Airline) ──────────────────────────────────────────────────────────
+function Step4Airline({
+  data, onChange, fitMargin, gitMargin,
+}: {
+  data: S4Airline;
+  onChange: (k: keyof S4Airline, v: any) => void;
+  fitMargin: number;
+  gitMargin: number;
+}) {
+  const [newProduct, setNewProduct] = useState({
+    name: '', unit: 'Per Person', currency: 'NPR', fitRate: 0, gitRate: 0,
+  });
+
+  const makeSector = (): AirlineSector => ({
+    id: uid(), from: '', to: '',
+    economyNett: 0, economyFIT: 0, economyGIT: 0,
+    businessNett: 0, businessFIT: 0, businessGIT: 0,
+  });
+
+  const addSector = () => onChange('sectors', [...data.sectors, makeSector()]);
+
+  const removeSector = (id: string) =>
+    onChange('sectors', data.sectors.filter(s => s.id !== id));
+
+  const updateSector = (id: string, patch: Partial<AirlineSector>) =>
+    onChange('sectors', data.sectors.map(s => s.id === id ? { ...s, ...patch } : s));
+
+  const setEconomyNett = (id: string, nett: number) => {
+    updateSector(id, {
+      economyNett: nett,
+      economyFIT: nett ? calcFIT(nett, fitMargin) : 0,
+      economyGIT: nett ? calcGIT(nett, gitMargin) : 0,
+    });
+  };
+
+  const setBusinessNett = (id: string, nett: number) => {
+    updateSector(id, {
+      businessNett: nett,
+      businessFIT: nett ? calcFIT(nett, fitMargin) : 0,
+      businessGIT: nett ? calcGIT(nett, gitMargin) : 0,
+    });
+  };
+
+  const addProduct = () => {
+    if (!newProduct.name.trim()) return;
+    onChange('additionalProducts', [
+      ...data.additionalProducts,
+      { id: uid(), ...newProduct, name: newProduct.name.trim() },
+    ]);
+    setNewProduct({ name: '', unit: 'Per Person', currency: 'NPR', fitRate: 0, gitRate: 0 });
+  };
+
+  const removeProduct = (id: string) =>
+    onChange('additionalProducts', data.additionalProducts.filter(p => p.id !== id));
+
+  const updateProduct = (id: string, patch: Partial<AirlineAdditionalProduct>) =>
+    onChange('additionalProducts', data.additionalProducts.map(p => p.id === id ? { ...p, ...patch } : p));
+
+  return (
+    <div className="space-y-5">
+      {/* Sector × Class Fare Table */}
+      <Sec
+        title="Sector & Class Fare Table"
+        subtitle="Define fare structures by sector and class."
+        icon={
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07A19.5 19.5 0 013.07 9.81a19.79 19.79 0 01-3.07-8.67A2 2 0 012 1h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L6.09 8.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z" />
+          </svg>
+        }
+      >
+        {(fitMargin > 0 || gitMargin > 0) && (
+          <div className="mb-4 flex items-center gap-3 p-3 bg-violet-50 border border-violet-100 rounded-xl">
+            <Info className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+            <span className="text-xs text-violet-700 font-medium">
+              FIT & GIT auto-calculated from partner group margins:
+            </span>
+            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">FIT {fitMargin}%</span>
+            <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">GIT {gitMargin}%</span>
+          </div>
+        )}
+
+        <div className="text-[10px] font-bold tracking-widest text-stone-400 uppercase mb-3">
+          SECTOR × CLASS FARE TABLE
+        </div>
+
+        <div className="border border-stone-200 rounded-xl overflow-hidden mb-4">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-stone-50 border-b border-stone-200">
+                <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-28">FROM</th>
+                <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-28">TO</th>
+                <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">ECONOMY (USD)</th>
+                <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">BUSINESS (USD)</th>
+                <th className="w-10" />
+              </tr>
+            </thead>
+            <tbody>
+              {data.sectors.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="text-center py-8 text-xs text-stone-300 italic">
+                    No sectors added yet. Click "+ Add Sector" below.
+                  </td>
+                </tr>
+              )}
+              {data.sectors.map((sector, idx) => (
+                <tr key={sector.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                  {/* FROM */}
+                  <td className="px-3 py-2">
+                    <input
+                      value={sector.from}
+                      onChange={e => updateSector(sector.id, { from: e.target.value.toUpperCase().slice(0, 3) })}
+                      placeholder="KTM"
+                      maxLength={3}
+                      className="w-20 border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center font-mono font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+                    />
+                  </td>
+                  {/* TO */}
+                  <td className="px-3 py-2">
+                    <input
+                      value={sector.to}
+                      onChange={e => updateSector(sector.id, { to: e.target.value.toUpperCase().slice(0, 3) })}
+                      placeholder="DEL"
+                      maxLength={3}
+                      className="w-20 border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center font-mono font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+                    />
+                  </td>
+                  {/* Economy */}
+                  <td className="px-2 py-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[9px] text-stone-400 font-semibold uppercase w-8 shrink-0">Net</span>
+                        <input
+                          type="number" min={0}
+                          value={sector.economyNett || ''} placeholder="0"
+                          onChange={e => setEconomyNett(sector.id, parseFloat(e.target.value) || 0)}
+                          className="flex-1 border border-stone-200 rounded-lg px-2 py-1.5 text-xs text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
+                        />
+                      </div>
+                      {sector.economyNett > 0 && (
+                        <div className="flex gap-1 ml-9">
+                          <div className="flex-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                            F: {sector.economyFIT.toLocaleString()}
+                          </div>
+                          <div className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                            G: {sector.economyGIT.toLocaleString()}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  {/* Business */}
+                  <td className="px-2 py-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[9px] text-stone-400 font-semibold uppercase w-8 shrink-0">Net</span>
+                        <input
+                          type="number" min={0}
+                          value={sector.businessNett || ''} placeholder="0"
+                          onChange={e => setBusinessNett(sector.id, parseFloat(e.target.value) || 0)}
+                          className="flex-1 border border-stone-200 rounded-lg px-2 py-1.5 text-xs text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
+                        />
+                      </div>
+                      {sector.businessNett > 0 && (
+                        <div className="flex gap-1 ml-9">
+                          <div className="flex-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                            F: {sector.businessFIT.toLocaleString()}
+                          </div>
+                          <div className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
+                            G: {sector.businessGIT.toLocaleString()}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  {/* Remove */}
+                  <td className="pr-3 py-2 text-center">
+                    <button type="button" onClick={() => removeSector(sector.id)}
+                      className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <button type="button" onClick={addSector}
+          className="flex items-center gap-1.5 text-sm font-semibold text-stone-700 border border-stone-200 px-4 py-2 rounded-xl hover:bg-stone-50 hover:border-stone-300 transition-colors mb-5">
+          <Plus className="w-4 h-4" /> Add Sector
+        </button>
+
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Baggage Allowance (kg)">
+            <input
+              type="number" min={0} max={100}
+              value={data.baggageAllowance}
+              onChange={e => onChange('baggageAllowance', parseFloat(e.target.value) || 0)}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="Commission %">
+            <input
+              type="number" min={0} max={100} step={0.5}
+              value={data.commissionPct}
+              onChange={e => onChange('commissionPct', parseFloat(e.target.value) || 0)}
+              className={inputCls}
+            />
+          </Field>
+        </div>
+      </Sec>
+
+      {/* Additional Products & Services */}
+      <Sec
+        title="Additional Products & Services"
+        subtitle="Add any extra offerings not covered above."
+        icon={<Package className="w-4 h-4" />}
+      >
+        <div className="p-4 bg-stone-50 rounded-xl border border-stone-200 mb-4">
+          <p className="text-[10px] font-bold text-stone-500 uppercase tracking-widest mb-3">Add New Product</p>
+          <div className="grid grid-cols-2 gap-3 mb-3">
+            <Field label="Product Name" required>
+              <input
+                className={inputCls} value={newProduct.name}
+                placeholder="e.g. Excess Baggage, VIP Lounge"
+                onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addProduct(); } }}
+              />
+            </Field>
+            <Field label="Unit">
+              <select className={inputCls} value={newProduct.unit}
+                onChange={e => setNewProduct(p => ({ ...p, unit: e.target.value }))}>
+                {['Per Person', 'Per Kg', 'Per Flight', 'Flat'].map(u => <option key={u}>{u}</option>)}
+              </select>
+            </Field>
+            <Field label="Currency">
+              <select className={inputCls} value={newProduct.currency}
+                onChange={e => setNewProduct(p => ({ ...p, currency: e.target.value }))}>
+                {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
+              </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="FIT Rate">
+                <input type="number" min={0} className={inputCls} value={newProduct.fitRate || ''}
+                  placeholder="0" onChange={e => setNewProduct(p => ({ ...p, fitRate: parseFloat(e.target.value) || 0 }))} />
+              </Field>
+              <Field label="GIT Rate">
+                <input type="number" min={0} className={inputCls} value={newProduct.gitRate || ''}
+                  placeholder="0" onChange={e => setNewProduct(p => ({ ...p, gitRate: parseFloat(e.target.value) || 0 }))} />
+              </Field>
+            </div>
+          </div>
+          <button type="button" onClick={addProduct}
+            className="w-full bg-slate-900 text-white text-sm font-semibold py-2.5 rounded-xl hover:bg-slate-700 transition-colors flex items-center justify-center gap-2">
+            <Plus className="w-4 h-4" /> Add Product
+          </button>
+        </div>
+
+        {data.additionalProducts.length > 0 ? (
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Unit</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Currency</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                  <th className="px-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {data.additionalProducts.map((p, idx) => (
+                  <tr key={p.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                    <td className="pl-4 py-2.5">
+                      <input value={p.name} onChange={e => updateProduct(p.id, { name: e.target.value })}
+                        className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white w-48" />
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <select value={p.unit} onChange={e => updateProduct(p.id, { unit: e.target.value })}
+                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none">
+                        {['Per Person', 'Per Kg', 'Per Flight', 'Flat'].map(u => <option key={u}>{u}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <select value={p.currency} onChange={e => updateProduct(p.id, { currency: e.target.value })}
+                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-16">
+                        {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <input type="number" min={0} value={p.fitRate || ''} placeholder="0"
+                        onChange={e => updateProduct(p.id, { fitRate: parseFloat(e.target.value) || 0 })}
+                        className="w-20 border border-amber-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-amber-50" />
+                    </td>
+                    <td className="px-2 py-2.5 text-center">
+                      <input type="number" min={0} value={p.gitRate || ''} placeholder="0"
+                        onChange={e => updateProduct(p.id, { gitRate: parseFloat(e.target.value) || 0 })}
+                        className="w-20 border border-blue-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-blue-50" />
+                    </td>
+                    <td className="pr-3 py-2.5 text-center">
+                      <button type="button" onClick={() => removeProduct(p.id)}
+                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl">
+            <Package className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No additional products added yet.</p>
+          </div>
+        )}
+      </Sec>
+    </div>
+  );
+}
+
 // ── STEP 5 ────────────────────────────────────────────────────────────────────
 interface S5 {
   childPolicies: ChildBracket[];
@@ -1258,29 +1850,21 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
   fitMargin: number; gitMargin: number;
 }) {
   const addChild = () => {
-    const b: ChildBracket = {
-      id: uid(), label: '', ageFrom: 0, ageTo: 12,
-      chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false,
-    };
-    onChange('childPolicies', [...data.childPolicies, b]);
+    onChange('childPolicies', [...data.childPolicies, { id: uid(), label: '', ageFrom: 0, ageTo: 12, chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false }]);
   };
-  const updateChild = (id: string, patch: Partial<ChildBracket>) =>
+  const updateChild  = (id: string, patch: Partial<ChildBracket>) =>
     onChange('childPolicies', data.childPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
-  const removeChild = (id: string) =>
-    onChange('childPolicies', data.childPolicies.filter(c => c.id !== id));
+  const removeChild  = (id: string) => onChange('childPolicies', data.childPolicies.filter(c => c.id !== id));
 
   const addCancel = () => {
-    const t: CancellationTier = { id: uid(), daysBeforeArrival: 7, chargeType: 'percent', chargeValue: 50, note: '' };
-    onChange('cancellationPolicies', [...data.cancellationPolicies, t]);
+    onChange('cancellationPolicies', [...data.cancellationPolicies, { id: uid(), daysBeforeArrival: 7, chargeType: 'percent', chargeValue: 50, note: '' }]);
   };
   const updateCancel = (id: string, patch: Partial<CancellationTier>) =>
     onChange('cancellationPolicies', data.cancellationPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
-  const removeCancel = (id: string) =>
-    onChange('cancellationPolicies', data.cancellationPolicies.filter(c => c.id !== id));
+  const removeCancel = (id: string) => onChange('cancellationPolicies', data.cancellationPolicies.filter(c => c.id !== id));
 
   return (
     <div className="space-y-5">
-      {/* Child Policy */}
       <Sec title="Child Policy" subtitle="Define age brackets, pricing rules and extra bed charges for children"
         icon={<Users className="w-4 h-4" />}>
         {data.childPolicies.length === 0 && (
@@ -1295,11 +1879,9 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
               <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
                 <div className="flex items-center gap-2">
                   <span className="text-base">👦</span>
-                  <input
-                    className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
+                  <input className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
                     value={b.label} placeholder="e.g. Infant, Child"
-                    onChange={e => updateChild(b.id, { label: e.target.value })}
-                  />
+                    onChange={e => updateChild(b.id, { label: e.target.value })} />
                   <span className="text-[10px] text-stone-400 font-medium">Age {b.ageFrom}–{b.ageTo}</span>
                 </div>
                 <button type="button" onClick={() => removeChild(b.id)}
@@ -1351,10 +1933,8 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
                             className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
                         </td>
                         <td className="px-2 py-2.5" colSpan={2}>
-                          <div className={cn(
-                            'w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
-                            b.fitValue ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
-                          )}>
+                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                            b.fitValue ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
                             {b.fitValue ? b.chargeType === 'percent' ? `${b.fitValue}% of adult FIT` : calcFIT(b.fitValue, fitMargin).toLocaleString() : '—'}
                           </div>
                         </td>
@@ -1368,10 +1948,8 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
                             className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
                         </td>
                         <td className="px-2 py-2.5" colSpan={2}>
-                          <div className={cn(
-                            'w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
-                            b.gitValue ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
-                          )}>
+                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                            b.gitValue ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
                             {b.gitValue ? b.chargeType === 'percent' ? `${b.gitValue}% of adult GIT` : calcGIT(b.gitValue, gitMargin).toLocaleString() : '—'}
                           </div>
                         </td>
@@ -1388,9 +1966,7 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
                   <input type="checkbox" id={`eb-${b.id}`} checked={b.withExtraBed}
                     onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })}
                     className="w-4 h-4 accent-slate-700" />
-                  <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">
-                    Requires extra bed
-                  </label>
+                  <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">Requires extra bed</label>
                 </div>
               </div>
             </div>
@@ -1402,7 +1978,6 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
         </button>
       </Sec>
 
-      {/* Cancellation Policy */}
       <Sec title="Cancellation Policy" subtitle="Define tiered cancellation charges based on days before check-in"
         icon={<Ban className="w-4 h-4" />}>
         {data.cancellationPolicies.length === 0 && (
@@ -1446,7 +2021,6 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
         </button>
       </Sec>
 
-      {/* KYC Documents */}
       <Sec title="KYC & Compliance Documents" subtitle="At least VAT/PAN is required for active status"
         icon={<ShieldCheck className="w-4 h-4" />}>
         <div className="border border-stone-200 rounded-xl overflow-hidden divide-y divide-stone-100">
@@ -1481,41 +2055,52 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
   );
 }
 
-// ── Initial empty state defaults ──────────────────────────────────────────────
+// ── Empty state defaults ──────────────────────────────────────────────────────
 const EMPTY_S2: S2 = { name: '', businessName: '', description: '', contactPerson: '', position: '', phone: '', whatsapp: '', email: '', city: '', address: '', starRating: 0 };
 const EMPTY_S3: S3 = { vatPan: '', tdsApplicable: false, tdsRateOverride: 0, tdsFromPolicy: 0, bankName: '', accountNumber: '', contractStart: '', contractEnd: '', currency: 'NPR', internalRating: 0 };
-const EMPTY_S4: S4 = { roomTypes: [], mealServices: [], agentPricingEnabled: false, agentPricing: [] };
+const EMPTY_S4_HOTEL: S4Hotel    = { roomTypes: [], mealServices: [], agentPricingEnabled: false, agentPricing: [] };
+const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
+const EMPTY_S4_AIRLINE: S4Airline = {
+  sectors: [],
+  baggageAllowance: 15,
+  commissionPct: 0,
+  additionalProducts: [],
+};
 const EMPTY_S5: S5 = { childPolicies: [], cancellationPolicies: [], docs: {} };
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
 export default function EditVendorPage() {
-  const router = useRouter();
-  const params = useParams();
+  const router   = useRouter();
+  const params   = useParams();
   const vendorId = params?.id as string;
 
-  const [loading, setLoading] = useState(true);
+  const [loading,   setLoading]   = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [step, setStep] = useState(1);
-  const [categories, setCategories] = useState<VendorCategory[]>([]);
-  const [partnerGroups, setPartnerGroups] = useState<PartnerGroup[]>([]);
-  const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
+  const [step,           setStep]           = useState(1);
+  const [categories,     setCategories]     = useState<VendorCategory[]>([]);
+  const [partnerGroups,  setPartnerGroups]  = useState<PartnerGroup[]>([]);
+  const [inventoryRoomTypes, setInvRooms]   = useState<RoomTypeInventory[]>([]);
 
-  // Vendor state
-  const [vendorCode, setVendorCode] = useState('');
-  const [catId, setCatId] = useState('');
-  const [partnerGrpId, setPartnerGrpId] = useState('');
-  const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
-  const [s3, setS3] = useState<S3>({ ...EMPTY_S3 });
-  const [s4, setS4] = useState<S4>({ ...EMPTY_S4 });
-  const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
+  const [vendorCode,    setVendorCode]    = useState('');
+  const [catId,         setCatId]         = useState('');
+  const [partnerGrpId,  setPartnerGrpId]  = useState('');
+  const [s2,  setS2]  = useState<S2>({ ...EMPTY_S2 });
+  const [s3,  setS3]  = useState<S3>({ ...EMPTY_S3 });
+  const [s4Hotel,      setS4Hotel]      = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
+  const [s4Transport,  setS4Transport]  = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
+  const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  const [s5,  setS5]  = useState<S5>({ ...EMPTY_S5 });
 
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error,  setError]  = useState<string | null>(null);
 
-  const selectedCat = categories.find(c => c.id === catId);
+  const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
-  const codePreview = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
+  const codePreview   = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
+  const isTransport   = selectedCat?.name === 'Transport';
+  const isAirline   = selectedCat?.name === 'Airline';
+  
 
   const fitMargin = selectedGroup?.fitMargin ?? 0;
   const gitMargin = selectedGroup?.gitMargin ?? 0;
@@ -1535,52 +2120,72 @@ export default function EditVendorPage() {
         setCategories(activeCats);
         setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
 
-        // ── Hydrate vendor data into form state ──────────────────────────────
         setVendorCode(vendor.code ?? '');
         setCatId(vendor.categoryId ?? vendor.category?.id ?? '');
         setPartnerGrpId(vendor.partnerGroupId ?? '');
 
-        // Step 2 — Basic Details
+        // Step 2
         setS2({
-          name:          vendor.name            ?? '',
-          businessName:  vendor.businessName    ?? '',
-          description:   vendor.description     ?? '',
-          contactPerson: vendor.contactPerson   ?? '',
-          position:      vendor.position        ?? '',
-          phone:         vendor.phone           ?? '',
-          whatsapp:      vendor.whatsapp        ?? '',
-          email:         vendor.email           ?? '',
-          city:          vendor.city            ?? '',
-          address:       vendor.address         ?? '',
-          starRating:    vendor.starRating       ?? 0,
+          name:          vendor.name          ?? '',
+          businessName:  vendor.businessName  ?? '',
+          description:   vendor.description   ?? '',
+          contactPerson: vendor.contactPerson ?? '',
+          position:      vendor.position      ?? '',
+          phone:         vendor.phone         ?? '',
+          whatsapp:      vendor.whatsapp      ?? '',
+          email:         vendor.email         ?? '',
+          city:          vendor.city          ?? '',
+          address:       vendor.address       ?? '',
+          starRating:    vendor.starRating     ?? 0,
         });
 
-        // Step 3 — Financial
+        // Step 3
         const policyTds = policy?.tdsRate ?? 0;
         setS3({
-          vatPan:          vendor.vatPan           ?? '',
-          tdsApplicable:   vendor.tdsApplicable    ?? false,
-          tdsRateOverride: vendor.tdsRateOverride  ?? 0,
+          vatPan:          vendor.vatPan          ?? '',
+          tdsApplicable:   vendor.tdsApplicable   ?? false,
+          tdsRateOverride: vendor.tdsRateOverride ?? 0,
           tdsFromPolicy:   policyTds,
-          bankName:        vendor.bankName         ?? '',
-          accountNumber:   vendor.accountNumber    ?? '',
-          contractStart:   vendor.contractStart    ?? '',
-          contractEnd:     vendor.contractEnd      ?? '',
-          currency:        vendor.currency         ?? 'NPR',
-          internalRating:  vendor.internalRating   ?? 0,
+          bankName:        vendor.bankName        ?? '',
+          accountNumber:   vendor.accountNumber   ?? '',
+          contractStart:   vendor.contractStart   ?? '',
+          contractEnd:     vendor.contractEnd     ?? '',
+          currency:        vendor.currency        ?? 'NPR',
+          internalRating:  vendor.internalRating  ?? 0,
         });
 
-        // Step 4 — Products & Rates
-        const rawAgentPricing = (vendor as any).agentPricing ?? (vendor as any).marketPricing ?? [];
-        const hydratedAgentPricing = hydrateAgentPricing(rawAgentPricing);
-        setS4({
-          roomTypes:          hydrateRoomTypes(vendor.roomTypeRates      ?? []),
-          mealServices:       hydrateMealServices(vendor.mealExtraServices ?? []),
-          agentPricingEnabled: hydratedAgentPricing.length > 0,
-          agentPricing:        hydratedAgentPricing,
-        });
+        // Step 4 — branch on category
+        const catName = vendor.category?.name ?? activeCats.find(c => c.id === (vendor.categoryId ?? vendor.category?.id))?.name ?? '';
+        const mealExtraServices = (vendor.mealExtraServices ?? []) as any[];
 
-        // Step 5 — Policies
+        if (catName === 'Transport') {
+          // Rebuild the grid and additional products from stored data
+          setS4Transport({
+            vehicleRates:       hydrateTransportRates(mealExtraServices),
+            additionalProducts: hydrateTransportAdditionalProducts((vendor as any).additionalProducts ?? []),
+          });
+        }
+        else if (catName === 'Airline') {
+          const meta = hydrateAirlineMeta(mealExtraServices);
+          setS4Airline({
+            sectors:            hydrateAirlineSectors(mealExtraServices),
+            baggageAllowance:   Number((vendor as any).baggageAllowance ?? 15),
+            commissionPct:      Number((vendor as any).commissionPct    ?? 0),
+            additionalProducts: hydrateTransportAdditionalProducts((vendor as any).additionalProducts ?? []),
+          });
+        }
+        else {
+          const rawAgentPricing = (vendor as any).agentPricing ?? (vendor as any).marketPricing ?? [];
+          const hydratedAgent   = hydrateAgentPricing(rawAgentPricing);
+          setS4Hotel({
+            roomTypes:           hydrateRoomTypes(vendor.roomTypeRates      ?? []),
+            mealServices:        hydrateMealServices(mealExtraServices),
+            agentPricingEnabled: hydratedAgent.length > 0,
+            agentPricing:        hydratedAgent,
+          });
+        }
+
+        // Step 5
         setS5({
           childPolicies:        hydrateChildPolicies(
             (vendor as any).childPricing ?? []
@@ -1597,9 +2202,7 @@ export default function EditVendorPage() {
           },
         });
       })
-      .catch(e => {
-        setLoadError(e instanceof Error ? e.message : 'Failed to load vendor.');
-      })
+      .catch(e => { setLoadError(e instanceof Error ? e.message : 'Failed to load vendor.'); })
       .finally(() => setLoading(false));
   }, [vendorId]);
 
@@ -1608,6 +2211,37 @@ export default function EditVendorPage() {
     if (!catId) { setPartnerGroups([]); return; }
     partnerGroupApi.listByCat(catId).then(setPartnerGroups).catch(() => setPartnerGroups([]));
   }, [catId]);
+
+  // ── Re-compute transport FIT/GIT when partner group (margins) change ────────
+  useEffect(() => {
+    if (!isTransport) return;
+    setS4Transport(prev => {
+      const updatedRates: VehicleRateGrid = {};
+      for (const [routeKey, vehicles] of Object.entries(prev.vehicleRates)) {
+        updatedRates[routeKey] = {};
+        for (const [vehicleKey, rate] of Object.entries(vehicles)) {
+          const nett = rate.nett;
+          updatedRates[routeKey][vehicleKey] = {
+            nett,
+            fit: calcFIT(nett, fitMargin),
+            git: calcGIT(nett, gitMargin),
+          };
+        }
+      }
+      return { ...prev, vehicleRates: updatedRates };
+    });
+    if (!isAirline) return;
+    setS4Airline(prev => ({
+      ...prev,
+      sectors: prev.sectors.map(s => ({
+        ...s,
+        economyFIT:  s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0,
+        economyGIT:  s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0,
+        businessFIT: s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0,
+        businessGIT: s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0,
+      })),
+    }));
+  }, [fitMargin, gitMargin, isTransport, isAirline]);
 
   const canNext = () => {
     if (step === 1) return !!catId;
@@ -1618,41 +2252,116 @@ export default function EditVendorPage() {
   const handleSubmit = async () => {
     setSaving(true); setError(null);
     try {
-      const grp = partnerGroups.find(g => g.id === partnerGrpId);
+      const grp        = partnerGroups.find(g => g.id === partnerGrpId);
       const effectiveTds = s3.tdsRateOverride > 0 ? s3.tdsRateOverride : (s3.tdsFromPolicy || undefined);
 
-      const roomTypeRates = s4.roomTypes
-        .filter(r => r.roomTypeName.trim() !== '')
-        .filter(r => r.seasons.some(s => Object.values(s.nettPayable).some(v => Number(v) > 0)))
-        .map(r => {
-          const seasons = r.seasons
-            .filter(s => Object.values(s.nettPayable).some(v => Number(v) > 0))
-            .map(s => ({
-              id: s.id, name: s.name,
-              dateFrom: s.dateFrom, dateTo: s.dateTo,
-              nettPayable: s.nettPayable, fit: s.fit, git: s.git,
-            }));
-          const firstSeason = seasons[0] ?? r.seasons[0];
-          return {
-            roomTypeName: r.roomTypeName.trim(),
-            nettPayable:  firstSeason?.nettPayable ?? {},
-            fit:          firstSeason?.fit ?? {},
-            git:          firstSeason?.git ?? {},
-            seasons,
-          };
-        });
+      // ── Build products payload depending on category ──────────────────────
+      let productsPayload: Record<string, any> = {};
 
-      const mealExtraServices = s4.mealServices
-        .filter(m => m.name.trim() !== '')
-        .filter(m => m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0)
-        .map(m => ({
-          name: m.name.trim(), emoji: m.emoji, unit: m.unit,
-          nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory,
-        }));
+      if (isTransport) {
+        // Flatten the vehicleRates grid → mealExtraServices rows (same shape as add page)
+        const transportRates: any[] = [];
+        for (const route of ROUTE_TYPES) {
+          for (const vehicle of VEHICLE_TYPES) {
+            const rate = s4Transport.vehicleRates[route.key]?.[vehicle.key];
+            if (rate?.nett && rate.nett > 0) {
+              transportRates.push({
+                name:        `${route.label} / ${vehicle.label} (${vehicle.sub})`,
+                unit:        'Per Trip',
+                routeType:   route.key,
+                vehicleType: vehicle.key,
+                currency:    s3.currency || 'NPR',
+                nettRate:    rate.nett,
+                fitRate:     rate.fit,
+                gitRate:     rate.git,
+              });
+            }
+          }
+        }
 
-      const agentPricing = s4.agentPricingEnabled
-        ? s4.agentPricing.filter(a => a.agent.trim() !== '').map(({ id: _id, ...rest }) => rest)
-        : undefined;
+        const additionalProducts = s4Transport.additionalProducts
+          .filter(p => p.name.trim() !== '')
+          .map(({ id: _id, ...rest }) => rest);
+
+        productsPayload = {
+          mealExtraServices:  transportRates.length      ? transportRates      : undefined,
+          additionalProducts: additionalProducts.length  ? additionalProducts  : undefined,
+          // Clear hotel-specific fields so stale data isn't retained
+          roomTypeRates: undefined,
+          agentPricing:  undefined,
+        };
+      } else if (isAirline) {
+        const airlineRows: any[] = [];
+        for (const s of s4Airline.sectors) {
+          if (!s.from.trim() || !s.to.trim()) continue;
+          airlineRows.push({
+            name:             `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`,
+            unit:             'Per Person',
+            sectorType:       'economy',
+            sectorFrom:       s.from.toUpperCase(),
+            sectorTo:         s.to.toUpperCase(),
+            currency:         'USD',
+            nettRate:         s.economyNett,
+            fitRate:          s.economyFIT,
+            gitRate:          s.economyGIT,
+            baggageAllowance: s4Airline.baggageAllowance,
+            commissionPct:    s4Airline.commissionPct,
+          });
+          airlineRows.push({
+            name:             `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`,
+            unit:             'Per Person',
+            sectorType:       'business',
+            sectorFrom:       s.from.toUpperCase(),
+            sectorTo:         s.to.toUpperCase(),
+            currency:         'USD',
+            nettRate:         s.businessNett,
+            fitRate:          s.businessFIT,
+            gitRate:          s.businessGIT,
+            baggageAllowance: s4Airline.baggageAllowance,
+            commissionPct:    s4Airline.commissionPct,
+          });
+        }
+
+        const additionalProducts = s4Airline.additionalProducts
+          .filter(p => p.name.trim() !== '')
+          .map(({ id: _id, ...rest }) => rest);
+
+        productsPayload = {
+          mealExtraServices:  airlineRows.length        ? airlineRows        : undefined,
+          additionalProducts: additionalProducts.length ? additionalProducts : undefined,
+          roomTypeRates:      undefined,
+          agentPricing:       undefined,
+        };
+      }
+      else {
+        const roomTypeRates = s4Hotel.roomTypes
+          .filter(r => r.roomTypeName.trim() !== '')
+          .filter(r => r.seasons.some(s => Object.values(s.nettPayable).some(v => Number(v) > 0)))
+          .map(r => {
+            const seasons = r.seasons
+              .filter(s => Object.values(s.nettPayable).some(v => Number(v) > 0))
+              .map(s => ({ id: s.id, name: s.name, dateFrom: s.dateFrom, dateTo: s.dateTo, nettPayable: s.nettPayable, fit: s.fit, git: s.git }));
+            const firstSeason = seasons[0] ?? r.seasons[0];
+            return { roomTypeName: r.roomTypeName.trim(), nettPayable: firstSeason?.nettPayable ?? {}, fit: firstSeason?.fit ?? {}, git: firstSeason?.git ?? {}, seasons };
+          });
+
+        const mealExtraServices = s4Hotel.mealServices
+          .filter(m => m.name.trim() !== '')
+          .filter(m => m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0)
+          .map(m => ({ name: m.name.trim(), emoji: m.emoji, unit: m.unit, nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory }));
+
+        const agentPricing = s4Hotel.agentPricingEnabled
+          ? s4Hotel.agentPricing.filter(a => a.agent.trim() !== '').map(({ id: _id, ...rest }) => rest)
+          : undefined;
+
+        productsPayload = {
+          roomTypeRates:      roomTypeRates.length      ? roomTypeRates      : undefined,
+          mealExtraServices:  mealExtraServices.length  ? mealExtraServices  : undefined,
+          agentPricing:       agentPricing?.length      ? agentPricing       : undefined,
+          // Clear transport-specific fields
+          additionalProducts: undefined,
+        };
+      }
 
       const cancellationPolicy = s5.cancellationPolicies
         .filter(t => t.chargeValue > 0)
@@ -1686,9 +2395,7 @@ export default function EditVendorPage() {
         contractEnd:        strOrUndef(s3.contractEnd),
         currency:           strOrUndef(s3.currency),
         internalRating:     s3.internalRating || undefined,
-        roomTypeRates:      roomTypeRates.length      ? roomTypeRates      : undefined,
-        mealExtraServices:  mealExtraServices.length  ? mealExtraServices  : undefined,
-        agentPricing:       agentPricing?.length      ? agentPricing       : undefined,
+        ...productsPayload,
         cancellationPolicy: cancellationPolicy.length ? cancellationPolicy : undefined,
         childPricing:       childPricing.length       ? childPricing       : undefined,
         ...s5.docs,
@@ -1703,7 +2410,7 @@ export default function EditVendorPage() {
     }
   };
 
-  // ── Loading state ────────────────────────────────────────────────────────────
+  // ── Loading / error states ───────────────────────────────────────────────────
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
@@ -1715,7 +2422,6 @@ export default function EditVendorPage() {
     );
   }
 
-  // ── Load error state ─────────────────────────────────────────────────────────
   if (loadError) {
     return (
       <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
@@ -1734,7 +2440,7 @@ export default function EditVendorPage() {
     );
   }
 
-  // ── Edit page ────────────────────────────────────────────────────────────────
+  // ── Page ────────────────────────────────────────────────────────────────────
   return (
     <div className="min-h-screen bg-[#f5f4f0]">
       {/* Sticky Header */}
@@ -1784,9 +2490,7 @@ export default function EditVendorPage() {
         )}
         {step === 2 && (
           <Step2
-            data={s2}
-            autoCode={codePreview}
-            vendorCode={vendorCode}
+            data={s2} autoCode={codePreview} vendorCode={vendorCode}
             onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))}
           />
         )}
@@ -1794,11 +2498,29 @@ export default function EditVendorPage() {
           <Step3 data={s3} onChange={(k, v) => setS3(d => ({ ...d, [k]: v }))} />
         )}
         {step === 4 && (
-          <Step4
-            data={s4} onChange={(k, v) => setS4(d => ({ ...d, [k]: v }))}
-            inventoryRoomTypes={inventoryRoomTypes}
-            fitMargin={fitMargin} gitMargin={gitMargin}
-          />
+          isTransport ? (
+            <Step4Transport
+              data={s4Transport}
+              onChange={(k, v) => setS4Transport(d => ({ ...d, [k]: v }))}
+              fitMargin={fitMargin}
+              gitMargin={gitMargin}
+            />
+          ) : isAirline ? (
+            <Step4Airline
+              data={s4Airline}
+              onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
+              fitMargin={fitMargin}
+              gitMargin={gitMargin}
+            />
+          ): (
+            <Step4Hotel
+              data={s4Hotel}
+              onChange={(k, v) => setS4Hotel(d => ({ ...d, [k]: v }))}
+              inventoryRoomTypes={inventoryRoomTypes}
+              fitMargin={fitMargin}
+              gitMargin={gitMargin}
+            />
+          )
         )}
         {step === 5 && (
           <Step5
@@ -1832,10 +2554,7 @@ export default function EditVendorPage() {
             <button type="button" onClick={handleSubmit} disabled={saving}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-40 shadow-sm transition-colors">
               {saving ? (
-                <>
-                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  Saving…
-                </>
+                <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
               ) : (
                 <><Check className="w-4 h-4" /> Save Changes</>
               )}
