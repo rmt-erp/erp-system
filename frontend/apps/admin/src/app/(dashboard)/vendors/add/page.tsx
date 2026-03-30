@@ -50,6 +50,19 @@ interface MealService {
   isCustom: boolean;
 }
 
+interface PackageDay {
+  id: string;
+  dayNumber: number;
+  title: string;
+  activities: string[]; // each item is one bullet
+}
+
+interface VendorPackage {
+  id: string;
+  name: string;
+  days: PackageDay[];
+}
+
 interface ChildBracket {
   id: string;
   label: string;
@@ -1007,6 +1020,7 @@ function Step4Transport({
 interface S4Hotel {
   roomTypes: RoomTypeEntry[];
   mealServices: MealService[];
+  packages: VendorPackage[];
   agentPricingEnabled: boolean;
   agentPricing: { id: string; agent: string; currency: string; markup: number }[];
 }
@@ -1233,9 +1247,9 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
                       className="w-full bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none focus:ring-0 placeholder-stone-300"
                       placeholder="Room type name…"
                     />
-                    {room.description && (
+                    {/* {room.description && (
                       <p className="text-[11px] text-stone-400 truncate leading-tight -mt-0.5">{room.description}</p>
-                    )}
+                    )} */}
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
@@ -1293,12 +1307,29 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
                       </label>
                       <textarea
                         rows={2}
+                        ref={el => {
+                          if (el) {
+                            el.style.height = 'auto';
+                            el.style.height = el.scrollHeight + 'px';
+                          }
+                        }}
                         value={room.description}
-                        onChange={e => onChange('roomTypes', data.roomTypes.map(r =>
-                          r.id === room.id ? { ...r, description: e.target.value } : r
-                        ))}
+                        onChange={e => {
+                          const el = e.target;
+
+                          // auto resize
+                          el.style.height = 'auto';
+                          el.style.height = el.scrollHeight + 'px';
+
+                          onChange(
+                            'roomTypes',
+                            data.roomTypes.map(r =>
+                              r.id === room.id ? { ...r, description: el.value } : r
+                            )
+                          );
+                        }}
                         placeholder="Describe this room type — size, view, amenities…"
-                        className="w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white resize-none text-stone-700 placeholder-stone-300"
+                        className="w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white resize-none overflow-hidden text-stone-700 placeholder-stone-300"
                       />
                     </div>
                     {room.seasons.map(season => (
@@ -1446,6 +1477,11 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
         )}
       </Sec>
 
+      <PackagesSection
+        packages={data.packages}
+        onChange={updated => onChange('packages', updated)}
+      />
+
       <Sec title="Agent-Specific Pricing" subtitle="Optional markup pricing for specific travel agents"
         icon={<Users className="w-4 h-4" />}>
         <div className="flex items-center gap-3 mb-4">
@@ -1491,6 +1527,205 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
         )}
       </Sec>
     </div>
+  );
+}
+
+function PackagesSection({
+  packages,
+  onChange,
+}: {
+  packages: VendorPackage[];
+  onChange: (updated: VendorPackage[]) => void;
+}) {
+  const [newPkgName, setNewPkgName] = useState('');
+
+  const addPackage = () => {
+    if (!newPkgName.trim()) return;
+    const pkg: VendorPackage = {
+      id: uid(),
+      name: newPkgName.trim(),
+      days: [{ id: uid(), dayNumber: 1, title: '', activities: [''] }],
+    };
+    onChange([pkg, ...packages]);
+    setNewPkgName('');
+  };
+
+  const removePackage = (pkgId: string) =>
+    onChange(packages.filter(p => p.id !== pkgId));
+
+  const updatePackageName = (pkgId: string, name: string) =>
+    onChange(packages.map(p => p.id === pkgId ? { ...p, name } : p));
+
+  const addDay = (pkgId: string) => {
+    onChange(packages.map(p => {
+      if (p.id !== pkgId) return p;
+      const nextNum = (p.days[p.days.length - 1]?.dayNumber ?? 0) + 1;
+      return { ...p, days: [...p.days, { id: uid(), dayNumber: nextNum, title: '', activities: [''] }] };
+    }));
+  };
+
+  const removeDay = (pkgId: string, dayId: string) =>
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : { ...p, days: p.days.filter(d => d.id !== dayId) }
+    ));
+
+  const updateDay = (pkgId: string, dayId: string, patch: Partial<PackageDay>) =>
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : { ...p, days: p.days.map(d => d.id === dayId ? { ...d, ...patch } : d) }
+    ));
+
+  const addActivity = (pkgId: string, dayId: string) =>
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : {
+        ...p,
+        days: p.days.map(d => d.id === dayId ? { ...d, activities: [...d.activities, ''] } : d),
+      }
+    ));
+
+  const updateActivity = (pkgId: string, dayId: string, idx: number, val: string) =>
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : {
+        ...p,
+        days: p.days.map(d => {
+          if (d.id !== dayId) return d;
+          const acts = [...d.activities];
+          acts[idx] = val;
+          return { ...d, activities: acts };
+        }),
+      }
+    ));
+
+  const removeActivity = (pkgId: string, dayId: string, idx: number) =>
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : {
+        ...p,
+        days: p.days.map(d => {
+          if (d.id !== dayId) return d;
+          const acts = d.activities.filter((_, i) => i !== idx);
+          return { ...d, activities: acts.length ? acts : [''] };
+        }),
+      }
+    ));
+
+  return (
+    <Sec
+      title="Packages & Itineraries"
+      subtitle="Define day-by-day itinerary packages for this vendor."
+      icon={<Package className="w-4 h-4" />}
+    >
+      {/* Add package row */}
+      <div className="flex gap-2 mb-5">
+        <input
+          value={newPkgName}
+          onChange={e => setNewPkgName(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addPackage(); } }}
+          placeholder="Package name (e.g. 3N Chitwan Jungle Package)…"
+          className="flex-1 border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+        />
+        <button type="button" onClick={addPackage}
+          className="px-4 py-2.5 text-sm bg-slate-900 text-white rounded-xl hover:bg-slate-700 transition-colors flex items-center gap-1.5 font-medium">
+          <Plus className="w-4 h-4" /> Add Package
+        </button>
+      </div>
+
+      {packages.length === 0 && (
+        <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-xl">
+          <Package className="w-8 h-8 text-stone-300 mx-auto mb-2" />
+          <p className="text-sm text-stone-400">No packages added yet.</p>
+          <p className="text-xs text-stone-300 mt-1">Create itinerary packages with day-by-day activities.</p>
+        </div>
+      )}
+
+      <div className="space-y-4">
+        {packages.map(pkg => (
+          <div key={pkg.id} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+            {/* Package header */}
+            <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-slate-50 to-white">
+              <span className="text-xl">🗺️</span>
+              <input
+                value={pkg.name}
+                onChange={e => updatePackageName(pkg.id, e.target.value)}
+                className="flex-1 bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300"
+                placeholder="Package name…"
+              />
+              <span className="text-[10px] text-stone-400 shrink-0">{pkg.days.length} day{pkg.days.length !== 1 ? 's' : ''}</span>
+              <button type="button" onClick={() => removePackage(pkg.id)}
+                className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Days */}
+            <div className="divide-y divide-stone-100 bg-white">
+              {pkg.days.map((day, dIdx) => (
+                <div key={day.id} className="p-4">
+                  <div className="flex items-center gap-3 mb-3">
+                    {/* Day number badge */}
+                    <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                      {day.dayNumber}
+                    </div>
+                    <input
+                      value={day.title}
+                      onChange={e => updateDay(pkg.id, day.id, { title: e.target.value })}
+                      className="flex-1 border border-stone-200 rounded-xl px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white font-medium"
+                      placeholder={`Day ${day.dayNumber} title (e.g. Arrival & Welcome)…`}
+                    />
+                    {pkg.days.length > 1 && (
+                      <button type="button" onClick={() => removeDay(pkg.id, day.id)}
+                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Activities */}
+                  <div className="ml-11 space-y-2">
+                    {day.activities.map((act, aIdx) => (
+                      <div key={aIdx} className="flex items-center gap-2">
+                        <span className="text-stone-300 text-xs font-bold shrink-0">•</span>
+                        <input
+                          value={act}
+                          onChange={e => updateActivity(pkg.id, day.id, aIdx, e.target.value)}
+                          className="flex-1 border border-stone-100 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-stone-50/60 text-stone-700"
+                          placeholder={`Activity ${aIdx + 1}…`}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              addActivity(pkg.id, day.id);
+                            }
+                            if (e.key === 'Backspace' && act === '' && day.activities.length > 1) {
+                              e.preventDefault();
+                              removeActivity(pkg.id, day.id, aIdx);
+                            }
+                          }}
+                        />
+                        {day.activities.length > 1 && (
+                          <button type="button" onClick={() => removeActivity(pkg.id, day.id, aIdx)}
+                            className="p-1 text-stone-300 hover:text-red-400 transition-colors shrink-0">
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <button type="button"
+                      onClick={() => addActivity(pkg.id, day.id)}
+                      className="flex items-center gap-1 text-[11px] text-stone-400 hover:text-slate-700 transition-colors mt-1">
+                      <Plus className="w-3 h-3" /> Add activity
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {/* Add day */}
+              <button type="button" onClick={() => addDay(pkg.id)}
+                className="w-full py-3 text-xs text-stone-500 hover:text-slate-700 hover:bg-stone-50 transition-colors flex items-center justify-center gap-1.5 font-medium">
+                <Plus className="w-3.5 h-3.5" /> Add Day
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </Sec>
   );
 }
 
@@ -2058,7 +2293,7 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
 // ── Main Page ──────────────────────────────────────────────────────────────────
 const EMPTY_S2: S2 = { name: '', businessName: '', description: '', contactPerson: '', position: '', phone: '', whatsapp: '', email: '', city: '', address: '', starRating: 0 };
 const EMPTY_S3: S3 = { vatPan: '', tdsApplicable: false, tdsRateOverride: 0, tdsFromPolicy: 0, bankName: '', accountNumber: '', contractStart: '', contractEnd: '', currency: 'NPR', internalRating: 0 };
-const EMPTY_S4_HOTEL: S4Hotel = { roomTypes: [], mealServices: [], agentPricingEnabled: false, agentPricing: [] };
+const EMPTY_S4_HOTEL: S4Hotel = { roomTypes: [], mealServices: [], packages: [], agentPricingEnabled: false, agentPricing: [] };
 const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
 const EMPTY_S5: S5 = { childPolicies: [], cancellationPolicies: [], docs: {} };
 
@@ -2233,6 +2468,17 @@ export default function AddVendorPage() {
           .filter(m => m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0)
           .map(m => ({ name: m.name.trim(), emoji: m.emoji, unit: m.unit, nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory }));
 
+        const serializedPackages = s4Hotel.packages
+          .filter(p => p.name.trim() && p.days.length > 0)
+          .map(p => ({
+            name:     p.name.trim(),
+            unit:     '__package__',          // sentinel so detail page can identify it
+            currency: 'NPR',
+            fitRate:  0,
+            gitRate:  0,
+            days:     p.days,                 // stored as extra field in JSONB
+          }));
+
         const agentPricing = s4Hotel.agentPricingEnabled
           ? s4Hotel.agentPricing.filter(a => a.agent.trim() !== '').map(({ id: _id, ...rest }) => rest)
           : undefined;
@@ -2241,6 +2487,7 @@ export default function AddVendorPage() {
           roomTypeRates:     roomTypeRates.length     ? roomTypeRates     : undefined,
           mealExtraServices: mealExtraServices.length ? mealExtraServices : undefined,
           agentPricing:      agentPricing?.length     ? agentPricing      : undefined,
+          additionalProducts: serializedPackages.length ? serializedPackages : undefined,
         };
       }
 

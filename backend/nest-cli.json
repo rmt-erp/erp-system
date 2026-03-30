@@ -44,6 +44,13 @@
             "entryFile": "index",
             "sourceRoot": "libs/settings/src",
             "compilerOptions": { "tsConfigPath": "libs/settings/tsconfig.lib.json" }
+        },
+        "notification": {
+            "type": "library",
+            "root": "libs/notification",
+            "entryFile": "index",
+            "sourceRoot": "libs/notification/src",
+            "compilerOptions": { "tsConfigPath": "libs/notification/tsconfig.lib.json" }
         }
     }
 }

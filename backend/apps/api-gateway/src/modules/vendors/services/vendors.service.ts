@@ -7,6 +7,7 @@ import { Vendor, VendorStatus, VendorTier } from '../entities/vendor.entity';
 import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
+import { VendorContractScheduler } from '../scheduler/vendor-contract.schedular';
 
 const CATEGORY_PREFIXES: Record<string, string> = {
   'Hotel / Lodge':   'HTL',
@@ -43,18 +44,25 @@ function normalizeMealServices(arr: any[]): any[] {
   }));
 }
 
+// ✅ Preserve extra fields (e.g. days[] on __package__ rows)
 function normalizeAdditionalProducts(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   arr = unwrapArray(arr);
-  return arr.map(p => ({
-    name:     p.name     ?? p.product_name ?? '',
-    unit:     p.unit     ?? '',
-    currency: p.currency ?? 'NPR',
-    fitRate:  p.fitRate  ?? p.fit_rate  ?? p.fitrate  ?? 0,
-    gitRate:  p.gitRate  ?? p.git_rate  ?? p.gitrate  ?? 0,
-  }));
+  return arr.map(p => {
+    const base: any = {
+      name:     p.name     ?? p.product_name ?? '',
+      unit:     p.unit     ?? '',
+      currency: p.currency ?? 'NPR',
+      fitRate:  p.fitRate  ?? p.fit_rate  ?? p.fitrate  ?? 0,
+      gitRate:  p.gitRate  ?? p.git_rate  ?? p.gitrate  ?? 0,
+    };
+    // Preserve package itinerary data
+    if (p.unit === '__package__' && Array.isArray(p.days)) {
+      base.days = p.days;
+    }
+    return base;
+  });
 }
-
 /**
  * FIX: Preserve the full seasons[] array that the frontend now sends.
  * Previous normalizer silently dropped seasons, making the detail view
@@ -165,6 +173,7 @@ export class VendorService {
     @InjectRepository(Vendor)               private vendorRepo:        Repository<Vendor>,
     @InjectRepository(VendorCategory)       private categoryRepo:      Repository<VendorCategory>,
     @InjectRepository(VendorPartnerGroup)   private partnerGroupRepo:  Repository<VendorPartnerGroup>,
+    private readonly contractScheduler:   VendorContractScheduler,
   ) {}
 
   async list(query: VendorQueryDto = {}): Promise<Vendor[]> {
@@ -207,12 +216,6 @@ export class VendorService {
     return normalizeVendor(vendor);
   }
 
-  /**
-   * NEW: findOneWithGroup — returns vendor + the resolved partner group record.
-   * The vendor entity only stores partnerGroupId (a varchar FK to the
-   * vendor_partner_groups table). This method joins and returns both so the
-   * caller gets commission/margin data without a second round trip.
-   */
   async findOneWithGroup(id: string): Promise<{ vendor: Vendor; partnerGroup: VendorPartnerGroup | null }> {
     const vendor = await this.findOne(id);
     let partnerGroup: VendorPartnerGroup | null = null;
@@ -258,7 +261,17 @@ export class VendorService {
     const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? (vendor as any).agentPricing;
     Object.assign(vendor, dto, { agentPricing });
     const saved = await this.vendorRepo.save(vendor);
-    return this.findOne(saved.id);
+    const updated = await this.findOne(saved.id);
+
+    // ← Fire contract notification immediately if contractEnd was touched
+    if (dto.contractEnd !== undefined) {
+      await this.contractScheduler.checkContractForVendor(updated).catch(err =>
+        // Don't fail the update if email fails
+        console.error('Contract notification error after update:', err),
+      );
+    }
+
+    return updated;
   }
 
   async propagateGroupMargins(groupId: string, fitMargin: number, gitMargin: number, commissionMargin: number): Promise<void> {

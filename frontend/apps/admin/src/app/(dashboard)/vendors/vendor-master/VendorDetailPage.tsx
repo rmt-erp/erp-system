@@ -133,6 +133,7 @@ function LoadingSkeleton() {
 const HOTEL_TABS = [
   { id: 'rates',     label: 'Room Rates',       icon: BedDouble  },
   { id: 'meals',     label: 'Meals & Services', icon: Utensils   },
+  { id: 'packages',  label: 'Packages',         icon: Package    },
   { id: 'financial', label: 'Financial',         icon: CreditCard },
   { id: 'policies',  label: 'Policies',          icon: ShieldCheck },
   { id: 'docs',      label: 'Documents',         icon: FileText   },
@@ -237,18 +238,31 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMar
           : [{ name: 'Default', dateFrom: '', dateTo: '', nettPayable: room.nettPayable ?? {}, fit: room.fit ?? {}, git: room.git ?? {} }];
         return (
           <div key={rIdx} className="border border-stone-200 rounded-xl overflow-hidden">
-            <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
-              <span className="text-base">🛏️</span>
-              <div className="flex-1 min-w-0">
-                <span className="text-sm font-semibold text-stone-800">
-                  {room.roomTypeName || `Room ${rIdx + 1}`}
+            <div className="border border-stone-200 overflow-hidden bg-white">
+              {/* Header */}
+              <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
+                <span className="text-base">🛏️</span>
+
+                <div className="flex-1 min-w-0">
+                  <span className="text-sm font-semibold text-stone-800">
+                    {room.roomTypeName || `Room ${rIdx + 1}`}
+                  </span>
+                </div>
+
+                <span className="ml-auto text-[11px] text-stone-500">
+                  {seasons.length} season{seasons.length !== 1 ? 's' : ''}
                 </span>
-                {room.description && (
-                  <p className="text-[11px] text-stone-400 mt-0.5 leading-snug">{room.description}</p>
-                )}
               </div>
-              <span className="ml-auto text-[10px] text-stone-400">{seasons.length} season{seasons.length !== 1 ? 's' : ''}</span>
-            </div>
+
+              {/* Description */}
+              {room.description && (
+                <div className="px-4 py-3">
+                  <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">
+                    {room.description}
+                  </p>
+                </div>
+              )}
+          </div>
             {seasons.map((season: any, sIdx: number) => {
               const nett = season.nettPayable ?? {};
               const fit  = season.fit  ?? {};
@@ -469,7 +483,9 @@ function TransportExtrasTab({ vendor }: { vendor: Vendor }) {
 // ── Tab: Meals & Services (Hotel / Generic) ───────────────────────────────────
 function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
   const meals = (vendor.mealExtraServices ?? []) as any[];
-  const extra = (vendor.additionalProducts ?? []) as any[];
+  // ✅ Exclude package rows from the meals/extras table
+  const extra = ((vendor.additionalProducts ?? []) as any[])
+    .filter((p: any) => p.unit !== '__package__');
 
   // Filter out transport rows from meal display
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
@@ -554,6 +570,53 @@ function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin:
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+function PackagesTab({ vendor }: { vendor: Vendor }) {
+  const pkgs = ((vendor as any).additionalProducts ?? [])
+    .filter((p: any) => p.unit === '__package__');
+
+  if (pkgs.length === 0)
+    return <Empty icon={<Package className="w-8 h-8" />} text="No packages configured." />;
+
+  return (
+    <div className="space-y-5">
+      {pkgs.map((pkg: any, pIdx: number) => (
+        <div key={pIdx} className="border border-stone-200 rounded-xl overflow-hidden bg-white">
+          <div className="flex items-center gap-2.5 px-5 py-3.5 bg-stone-50 border-b border-stone-200">
+            <span className="text-xl">🗺️</span>
+            <span className="text-sm font-semibold text-stone-800">{pkg.name}</span>
+            <span className="ml-auto text-[10px] text-stone-400">{(pkg.days ?? []).length} days</span>
+          </div>
+
+          <div className="divide-y divide-stone-100">
+            {(pkg.days ?? []).map((day: any, dIdx: number) => (
+              <div key={dIdx} className="px-5 py-4">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                    {day.dayNumber}
+                  </div>
+                  <span className="text-sm font-semibold text-stone-800">{day.title || `Day ${day.dayNumber}`}</span>
+                </div>
+
+                {/* Separator */}
+                <div className="ml-11 mb-3 border-b border-dashed border-stone-200" />
+
+                <ul className="ml-11 space-y-1.5">
+                  {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
+                    <li key={aIdx} className="flex items-start gap-2 text-sm text-stone-600">
+                      <span className="text-stone-400 font-bold mt-0.5 shrink-0">•</span>
+                      <span>{act}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1013,10 +1076,12 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
   const transportRows = meals.filter(m => m.routeType || m.vehicleType);
   const extra = (vendor.additionalProducts ?? []) as any[];
+  const nonPkgExtra = extra.filter((p: any) => p.unit !== '__package__');
 
   const tabCounts: Record<string, number> = {
     rates:           (vendor.roomTypeRates     ?? []).length,
-    meals:           mealRows.length + extra.length,
+    meals: mealRows.length + nonPkgExtra.length,
+    packages: ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__').length,
     financial:       0,
     policies:        ((vendor.childPricing ?? []) as any[]).length +
                      ((vendor.cancellationPolicy ?? []) as any[]).length +
@@ -1118,6 +1183,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {/* Hotel tabs */}
           {activeTab === 'rates'     && <RoomRatesTab       vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
           {activeTab === 'meals'     && <MealsTab           vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
+          {activeTab === 'packages' && <PackagesTab vendor={vendor} />}
 
           {/* Transport tabs */}
           {activeTab === 'transport_rates' && <TransportRatesTab  vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}

@@ -12,6 +12,8 @@ import { VendorService } from './services/vendors.service';
 
 // Entities
 import { Vendor, VendorPartnerGroup } from './entities/vendor.entity';
+import { VendorContractScheduler } from './scheduler/vendor-contract.schedular';
+import { NotificationsModule } from '@app/notification';
 
 
 @Module({
@@ -22,6 +24,7 @@ import { Vendor, VendorPartnerGroup } from './entities/vendor.entity';
             VendorPartnerGroup,
             FinancialPolicy,
         ]),
+        NotificationsModule,
     ],
     controllers: [
         VendorController,
@@ -29,9 +32,11 @@ import { Vendor, VendorPartnerGroup } from './entities/vendor.entity';
     ],
     providers: [
         VendorService,
+        VendorContractScheduler,
     ],
     exports: [
         VendorService,
+        VendorContractScheduler
     ],
 })
 export class VendorsModule { }

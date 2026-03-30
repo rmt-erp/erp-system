@@ -23,6 +23,7 @@ import { SettingsModule } from '@app/settings';
 
 // Health Check
 import { HealthController } from './health.controller';
+import { ScheduleModule } from '@nestjs/schedule';
 
 @Module({
   imports: [
@@ -32,6 +33,8 @@ import { HealthController } from './health.controller';
       envFilePath: ['.env', '.env.local'],
       validate,
     }),
+
+    ScheduleModule.forRoot(),
 
     // Shared Libraries
     DatabaseModule,

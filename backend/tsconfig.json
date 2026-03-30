@@ -26,6 +26,8 @@
             "@app/auth/*": ["libs/auth/src/*"],
             "@app/settings": ["libs/settings/src"],
             "@app/settings/*": ["libs/settings/src/*"],
+            "@app/notification": ["libs/notification/src"],
+            "@app/notification/*": ["libs/notification/src/*"],
             "@app/inventory": ["apps/api-gateway/src/modules/inventory"],
             "@app/inventory/*": ["apps/api-gateway/src/modules/inventory/*"]
         }
