@@ -52,13 +52,24 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
     const base: any = {
       name:     p.name     ?? p.product_name ?? '',
       unit:     p.unit     ?? '',
-      currency: p.currency ?? 'NPR',
       fitRate:  p.fitRate  ?? p.fit_rate  ?? p.fitrate  ?? 0,
       gitRate:  p.gitRate  ?? p.git_rate  ?? p.gitrate  ?? 0,
     };
-    // Preserve package itinerary data
-    if (p.unit === '__package__' && Array.isArray(p.days)) {
-      base.days = p.days;
+    if (p.unit === '__package__') {
+      if (p.duration    != null)       base.duration     = p.duration;
+      if (p.description != null)       base.description  = p.description;
+      if (p.pricingBasis != null)      base.pricingBasis = p.pricingBasis;
+      if (Array.isArray(p.inclusions)) base.inclusions   = p.inclusions;
+      if (Array.isArray(p.days))       base.days         = p.days;
+      if (Array.isArray(p.pricing)) {
+        base.pricing = p.pricing.map((r: any) => ({
+          id:       r.id       ?? undefined,
+          label:    r.label    ?? '',
+          nett:     Number(r.nett    ?? 0),
+          fit:      Number(r.fit     ?? r.fitRate  ?? r.fit_rate  ?? 0),
+          git:      Number(r.git     ?? r.gitRate  ?? r.git_rate  ?? 0),
+        }));
+      }
     }
     return base;
   });
