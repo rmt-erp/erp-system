@@ -11,6 +11,7 @@ import {
 import { cn } from '@/lib/utils';
 import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
 import type { Vendor } from '../../../types/vendor';
+import { fmtUSD } from '@/lib/utils/currency';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function calcFIT(nett: number, fitMargin: number): number {
@@ -79,15 +80,23 @@ function KV({ label, value, mono = false, span2 = false }: {
   );
 }
 
-function RateCell({ value, color }: { value: number | null | undefined; color: 'amber' | 'blue' | 'stone' }) {
+function RateCell({ value, color, usdRate }: {
+  value: number | null | undefined;
+  color: 'amber' | 'blue' | 'stone';
+  usdRate?: number | null;
+}) {
   const s = {
     amber: 'bg-amber-50 text-amber-700 border-amber-200',
     blue:  'bg-blue-50 text-blue-700 border-blue-200',
     stone: 'bg-stone-50 text-stone-400 border-stone-100',
   };
+  const usd = (color !== 'stone' && value && usdRate) ? fmtUSD(value, usdRate) : null;
   return (
     <div className={cn('rounded-lg px-2 py-1.5 text-xs font-semibold text-center border tabular-nums', s[color])}>
       {value ? value.toLocaleString() : '—'}
+      {usd && (
+        <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">{usd}</div>
+      )}
     </div>
   );
 }
@@ -168,6 +177,16 @@ type TransportTabId  = typeof TRANSPORT_TABS[number]['id'];
 type DefaultTabId    = typeof DEFAULT_TABS[number]['id'];
 type AnyTabId        = HotelTabId | TransportTabId | DefaultTabId | AirlineTabId;
 
+function USDHint({ nprAmount, usdRate }: { nprAmount: number | null | undefined; usdRate: number | null }) {
+  if (!nprAmount || !usdRate) return null;
+  const usd = nprAmount / usdRate;
+  return (
+    <span className="text-[10px] text-emerald-600 font-medium mt-0.5 block">
+      ≈ $ {usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+    </span>
+  );
+}
+
 function getTabsForCategory(categoryName: string) {
   if (categoryName === 'Hotel / Lodge') return HOTEL_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
   if (categoryName === 'Transport')     return TRANSPORT_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
@@ -219,9 +238,18 @@ function isTransportData(mealExtraServices: any[]): boolean {
 }
 
 // ── Tab: Room Rates (Hotel) ───────────────────────────────────────────────────
-function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes }: { vendor: Vendor; fitMargin: number; gitMargin: number; roomTypes: { name: string; sortOrder: number }[] }) {
+function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes, usdRate }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  roomTypes: { name: string; sortOrder: number }[]; usdRate: number | null;
+}) {
   const rooms = vendor.roomTypeRates ?? [];
   if (rooms.length === 0) return <Empty icon={<BedDouble className="w-8 h-8" />} text="No room types or rates configured." />;
+
+  function fmtUSD(nprAmount: number): string | null {
+    if (!nprAmount || !usdRate || usdRate <= 0) return null;
+    const usd = nprAmount / usdRate;
+    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
 
   return (
     <div className="space-y-4">
@@ -238,53 +266,60 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes }: { vendor: Ven
           : [{ name: 'Default', dateFrom: '', dateTo: '', nettPayable: room.nettPayable ?? {}, fit: room.fit ?? {}, git: room.git ?? {} }];
         return (
           <div key={rIdx} className="border border-stone-200 rounded-xl overflow-hidden">
-            <div className="border border-stone-200 overflow-hidden bg-white">
-              {/* Header */}
-              <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
-                <span className="text-base">🛏️</span>
+            {/* Room header */}
+            <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
+              <span className="text-base">🛏️</span>
+              <span className="text-sm font-semibold text-stone-800 flex-1">
+                {room.roomTypeName || `Room ${rIdx + 1}`}
+              </span>
+              <span className="text-[11px] text-stone-500">
+                {seasons.length} season{seasons.length !== 1 ? 's' : ''}
+              </span>
+            </div>
 
-                <div className="flex-1 min-w-0">
-                  <span className="text-sm font-semibold text-stone-800">
-                    {room.roomTypeName || `Room ${rIdx + 1}`}
-                  </span>
-                </div>
-
-                <span className="ml-auto text-[11px] text-stone-500">
-                  {seasons.length} season{seasons.length !== 1 ? 's' : ''}
-                </span>
+            {/* Description */}
+            {room.description && (
+              <div className="px-4 py-3 bg-white border-b border-stone-100">
+                <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">{room.description}</p>
               </div>
+            )}
 
-              {/* Description */}
-              {room.description && (
-                <div className="px-4 py-3">
-                  <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">
-                    {room.description}
-                  </p>
-                </div>
-              )}
-          </div>
+            {/* Seasons */}
             {seasons.map((season: any, sIdx: number) => {
               const nett = season.nettPayable ?? {};
               const fit  = season.fit  ?? {};
               const git  = season.git  ?? {};
-              const hasData = TIER_COLS.some(t => Number(nett[t]) > 0 || Number(fit[t]) > 0 || Number(git[t]) > 0);
+              const hasData = Object.keys(nett).some(t => Number(nett[t]) > 0);
+
+              const sortedTiers = Object.keys(nett).sort((a, b) => {
+                const ai = roomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
+                const bi = roomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
+                const as_ = ai === -1 ? 9999 : roomTypes[ai].sortOrder;
+                const bs_ = bi === -1 ? 9999 : roomTypes[bi].sortOrder;
+                return as_ !== bs_ ? as_ - bs_ : a.localeCompare(b);
+              });
+
               return (
-                <div key={sIdx} className={cn(sIdx < seasons.length - 1 && 'border-b border-stone-100')}>
+                <div key={sIdx} className={cn('bg-white', sIdx < seasons.length - 1 && 'border-b border-stone-100')}>
+                  {/* Season header */}
                   {(seasons.length > 1 || season.name !== 'Default') && (
-                    <div className="flex items-center gap-2 px-4 py-2 border-b border-stone-50 bg-white">
+                    <div className="flex items-center gap-2 px-4 py-2 border-b border-stone-50">
                       <Calendar className="w-3 h-3 text-stone-400" />
                       <span className="text-[11px] font-semibold text-stone-600">{season.name}</span>
                       {(season.dateFrom || season.dateTo) && (
-                        <span className="ml-auto text-[10px] text-stone-400">{fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}</span>
+                        <span className="ml-auto text-[10px] text-stone-400">
+                          {fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}
+                        </span>
                       )}
                     </div>
                   )}
+
                   {!hasData ? (
                     <p className="text-center text-[11px] text-stone-300 py-3 italic">No rates entered</p>
                   ) : (
                     <table className="w-full text-xs">
                       <thead>
-                        <tr className="bg-white border-b border-stone-50">
+                        <tr className="border-b border-stone-50">
                           <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Tier</th>
                           <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Net Payable</th>
                           <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
@@ -292,31 +327,29 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes }: { vendor: Ven
                         </tr>
                       </thead>
                       <tbody>
-                        {(() => {
-                          const sortedTiers = Object.keys(nett).sort((a, b) => {
-                            const ai = roomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
-                            const bi = roomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
-                            const as_ = ai === -1 ? 9999 : roomTypes[ai].sortOrder;
-                            const bs_ = bi === -1 ? 9999 : roomTypes[bi].sortOrder;
-                            if (as_ !== bs_) return as_ - bs_;
-                            return a.localeCompare(b);
-                          });
-                          return sortedTiers.length > 0
-                            ? sortedTiers.map((tier, tIdx) => {
-                                const nv = Number(nett[tier] ?? 0);
-                                const fv = Number(fit[tier]  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
-                                const gv = Number(git[tier]  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
-                                return (
-                                  <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                                    <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
-                                    <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
-                                    <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} /></td>
-                                    <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} /></td>
-                                  </tr>
-                                );
-                              })
-                            : <tr><td colSpan={4} className="text-center py-3 text-xs text-stone-300 italic">No rates entered</td></tr>;
-                        })()}
+                        {sortedTiers.length > 0
+                          ? sortedTiers.map((tier, tIdx) => {
+                              const nv = Number(nett[tier] ?? 0);
+                              const fv = Number(fit[tier]  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                              const gv = Number(git[tier]  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                              const usdDisplay = fmtUSD(fv);
+                              return (
+                                <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                                  <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
+                                  <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
+                                  <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} usdRate={usdRate} /></td>
+                                  <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} usdRate={usdRate} /></td>
+                                </tr>
+                              );
+                            })
+                          : (
+                            <tr>
+                              <td colSpan={4} className="text-center py-3 text-xs text-stone-300 italic">
+                                No rates entered
+                              </td>
+                            </tr>
+                          )
+                        }
                       </tbody>
                     </table>
                   )}
@@ -326,6 +359,8 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes }: { vendor: Ven
           </div>
         );
       })}
+
+      {/* Supplements row */}
       {(vendor.singleSupplementPct || vendor.extraBedRate || vendor.focEveryNRooms) && (
         <div className="flex flex-wrap gap-3">
           {vendor.singleSupplementPct != null && (
@@ -493,17 +528,21 @@ function TransportExtrasTab({ vendor }: { vendor: Vendor }) {
 }
 
 // ── Tab: Meals & Services (Hotel / Generic) ───────────────────────────────────
-function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
+function MealsTab({ vendor, fitMargin, gitMargin, usdRate }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+}) {
   const meals = (vendor.mealExtraServices ?? []) as any[];
-  // ✅ Exclude package rows from the meals/extras table
-  const extra = ((vendor.additionalProducts ?? []) as any[])
-    .filter((p: any) => p.unit !== '__package__');
-
-  // Filter out transport rows from meal display
+  const extra = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit !== '__package__');
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
 
   if (mealRows.length === 0 && extra.length === 0)
     return <Empty icon={<Utensils className="w-8 h-8" />} text="No meals or services configured." />;
+
+  function fmtUSD(nprAmount: number): string | null {
+    if (!nprAmount || !usdRate || usdRate <= 0) return null;
+    const usd = nprAmount / usdRate;
+    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
 
   return (
     <div className="space-y-4">
@@ -530,6 +569,7 @@ function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin:
                 const nv = Number(m.nettRate ?? 0);
                 const fv = Number(m.fitRate  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
                 const gv = Number(m.gitRate  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                const usdDisplay = fmtUSD(fv);
                 return (
                   <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
                     <td className="px-4 py-2.5">
@@ -540,8 +580,8 @@ function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin:
                     </td>
                     <td className="px-3 py-2 text-center text-stone-500">{m.unit || '—'}</td>
                     <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
-                    <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} /></td>
-                    <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue'  : 'stone'} /></td>
+                    <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} usdRate={usdRate} /></td>
+                    <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} usdRate={usdRate} /></td>
                     <td className="px-3 py-2 text-center">
                       {m.mandatory
                         ? <span className="w-5 h-5 rounded-full bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span>
@@ -567,17 +607,30 @@ function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin:
                 <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Unit</th>
                 <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT Rate</th>
                 <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT Rate</th>
+                {usdRate && <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-emerald-600 uppercase text-center">USD ≈</th>}
               </tr>
             </thead>
             <tbody>
-              {extra.map((p: any, idx: number) => (
-                <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                  <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
-                  <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
-                  <td className="px-2 py-1.5"><RateCell value={Number(p.fitRate) || null} color="amber" /></td>
-                  <td className="px-2 py-1.5"><RateCell value={Number(p.gitRate) || null} color="blue" /></td>
-                </tr>
-              ))}
+              {extra.map((p: any, idx: number) => {
+                const fv = Number(p.fitRate) || 0;
+                const usdDisplay = fmtUSD(fv);
+                return (
+                  <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                    <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
+                    <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
+                    <td className="px-2 py-1.5"><RateCell value={fv || null} color="amber" /></td>
+                    <td className="px-2 py-1.5"><RateCell value={Number(p.gitRate) || null} color="blue" /></td>
+                    {usdRate && (
+                      <td className="px-2 py-1.5">
+                        <div className={cn('rounded-lg px-2 py-1.5 text-xs font-semibold text-center border tabular-nums',
+                          usdDisplay ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-stone-50 text-stone-400 border-stone-100')}>
+                          {usdDisplay ?? '—'}
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -586,18 +639,24 @@ function MealsTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin:
   );
 }
 
-function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
-  const pkgs = ((vendor as any).additionalProducts ?? [])
-    .filter((p: any) => p.unit === '__package__');
+function PackagesTab({ vendor, fitMargin, gitMargin, usdRate }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+}) {
+  const pkgs = ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__');
 
   if (pkgs.length === 0)
     return <Empty icon={<Package className="w-8 h-8" />} text="No packages configured." />;
+
+  function fmtUSD(nprAmount: number): string | null {
+    if (!nprAmount || !usdRate || usdRate <= 0) return null;
+    const usd = nprAmount / usdRate;
+    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
 
   return (
     <div className="space-y-5">
       {pkgs.map((pkg: any, pIdx: number) => (
         <div key={pIdx} className="border border-stone-200 rounded-xl overflow-hidden bg-white">
-
           {/* Header */}
           <div className="flex items-center gap-2.5 px-5 py-3.5 bg-stone-50 border-b border-stone-200">
             <span className="text-xl">🗺️</span>
@@ -610,7 +669,6 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
             <span className="ml-auto text-[10px] text-stone-400">{(pkg.days ?? []).length} days</span>
           </div>
 
-          {/* Pricing Variants */}
           {/* Pricing grid */}
           {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
@@ -618,9 +676,7 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
-                      <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                        Basis
-                      </th>
+                      <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Net</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
@@ -631,12 +687,13 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
                       const nett = Number(row.nett ?? 0);
                       const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
                       const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
+                      const usdDisplay = fmtUSD(fit);
                       return (
                         <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                           <td className="px-4 py-2.5 font-semibold text-stone-700">{row.label || '—'}</td>
                           <td className="px-2 py-1.5"><RateCell value={nett || null} color="stone" /></td>
-                          <td className="px-2 py-1.5"><RateCell value={fit  || null} color={fit ? 'amber' : 'stone'} /></td>
-                          <td className="px-2 py-1.5"><RateCell value={git  || null} color={git ? 'blue'  : 'stone'} /></td>
+                          <td className="px-2 py-1.5"><RateCell value={fit  || null} color={fit ? 'amber' : 'stone'} usdRate={usdRate} /></td>
+                          <td className="px-2 py-1.5"><RateCell value={git  || null} color={git ? 'blue'  : 'stone'} usdRate={usdRate} /></td>
                         </tr>
                       );
                     })}
@@ -652,14 +709,13 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
               <div className="flex flex-wrap gap-1.5">
                 {pkg.inclusions.map((inc: string, idx: number) => (
                   <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
-                    <Check className="w-3 h-3" />
-                    {inc}
+                    <Check className="w-3 h-3" />{inc}
                   </span>
                 ))}
               </div>
             </div>
           )}
-          {/* Surcharges */}
+
           {Array.isArray(pkg.surcharges) && pkg.surcharges.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
               <p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-3">Surcharges & Supplements</p>
@@ -672,43 +728,56 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Net</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                      {usdRate && <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">USD ≈</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {pkg.surcharges.map((s: any, sIdx: number) => (
-                      <tr key={sIdx} className={cn('border-b border-stone-50 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                        <td className="px-4 py-2.5 font-semibold text-stone-700">{s.label || '—'}</td>
-                        <td className="px-3 py-2.5">
-                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">
-                            {s.basis || 'Per Person'}
-                          </span>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <div className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border bg-stone-50 text-stone-500 border-stone-200 tabular-nums">
-                            {s.nettRate ? Number(s.nettRate).toLocaleString() : '—'}
-                          </div>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                            s.fitRate ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                            {s.fitRate ? Number(s.fitRate).toLocaleString() : '—'}
-                          </div>
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                            s.gitRate ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                            {s.gitRate ? Number(s.gitRate).toLocaleString() : '—'}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                    {pkg.surcharges.map((s: any, sIdx: number) => {
+                      const fitVal = Number(s.fitRate) || 0;
+                      const usdDisplay = fmtUSD(fitVal);
+                      return (
+                        <tr key={sIdx} className={cn('border-b border-stone-50 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                          <td className="px-4 py-2.5 font-semibold text-stone-700">{s.label || '—'}</td>
+                          <td className="px-3 py-2.5">
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">
+                              {s.basis || 'Per Person'}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border bg-stone-50 text-stone-500 border-stone-200 tabular-nums">
+                              {s.nettRate ? Number(s.nettRate).toLocaleString() : '—'}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
+                              s.fitRate ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
+                              {s.fitRate ? Number(s.fitRate).toLocaleString() : '—'}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
+                              s.gitRate ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
+                              {s.gitRate ? Number(s.gitRate).toLocaleString() : '—'}
+                            </div>
+                          </td>
+                          {usdRate && (
+                            <td className="px-2 py-1.5">
+                              <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
+                                usdDisplay ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
+                                {usdDisplay ?? '—'}
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
           )}
 
-          {/* Day-by-day itinerary */}
+          {/* Day-by-day itinerary — unchanged */}
           <div className="divide-y divide-stone-100">
             {(pkg.days ?? []).map((day: any, dIdx: number) => (
               <div key={dIdx} className="px-5 py-4">
@@ -730,7 +799,6 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
               </div>
             ))}
           </div>
-
         </div>
       ))}
     </div>
@@ -844,7 +912,9 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
 }
 
 // ── Tab: Policies ─────────────────────────────────────────────────────────────
-function PoliciesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
+function PoliciesTab({ vendor, fitMargin, gitMargin, usdRate }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+}) {
   const children   = (vendor.childPricing       ?? []) as any[];
   const cancelPols = (vendor.cancellationPolicy ?? []) as any[];
   const agentP     = (vendor.agentPricing       ?? []) as any[];
@@ -864,41 +934,55 @@ function PoliciesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
           </div>
           <div className="divide-y divide-stone-100">
             {children.map((b: any, idx: number) => {
-              const fitVal = Number(b.fitValue ?? b.fitPct ?? 0);
-              const gitVal = Number(b.gitValue ?? b.gitPct ?? 0);
-              return (
-                <div key={idx} className="px-4 py-4">
-                  <div className="flex items-center justify-between mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base">👦</span>
-                      <span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">Age {b.ageFrom}–{b.ageTo}</span>
-                      {b.withExtraBed && <Pill className="bg-slate-100 text-slate-600 border-slate-200">Extra Bed</Pill>}
-                    </div>
+            const fitVal = Number(b.fitValue ?? b.fitPct ?? 0);
+            const gitVal = Number(b.gitValue ?? b.gitPct ?? 0);
+            const isFixed = b.chargeType === 'fixed';
+            return (
+              <div key={idx} className="px-4 py-4">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base">👦</span>
+                    <span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-amber-50 rounded-xl border border-amber-200 px-4 py-3">
-                      <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1.5">FIT Rate</p>
-                      <p className="text-sm font-bold text-amber-700">
-                        {fitVal ? (b.chargeType === 'fixed' ? `${fitVal.toLocaleString()} ${currency}` : `${fitVal}% of adult FIT`) : '—'}
-                      </p>
-                    </div>
-                    <div className="bg-blue-50 rounded-xl border border-blue-200 px-4 py-3">
-                      <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1.5">GIT Rate</p>
-                      <p className="text-sm font-bold text-blue-700">
-                        {gitVal ? (b.chargeType === 'fixed' ? `${gitVal.toLocaleString()} ${currency}` : `${gitVal}% of adult GIT`) : '—'}
-                      </p>
-                    </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">
+                      Age {b.ageFrom}–{b.ageTo}
+                    </span>
+                    {b.withExtraBed && <Pill className="bg-slate-100 text-slate-600 border-slate-200">Extra Bed</Pill>}
                   </div>
                 </div>
-              );
-            })}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-amber-50 rounded-xl border border-amber-200 px-4 py-3">
+                    <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1.5">FIT Rate</p>
+                    <p className="text-sm font-bold text-amber-700">
+                      {fitVal ? (isFixed ? `${fitVal.toLocaleString()} ${currency}` : `${fitVal}% of adult FIT`) : '—'}
+                    </p>
+                    {isFixed && fitVal && usdRate && (
+                      <p className="text-[10px] font-medium text-amber-500 mt-1 whitespace-nowrap">
+                        ${(fitVal / usdRate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
+                    )}
+                  </div>
+                  <div className="bg-blue-50 rounded-xl border border-blue-200 px-4 py-3">
+                    <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1.5">GIT Rate</p>
+                    <p className="text-sm font-bold text-blue-700">
+                      {gitVal ? (isFixed ? `${gitVal.toLocaleString()} ${currency}` : `${gitVal}% of adult GIT`) : '—'}
+                    </p>
+                    {isFixed && gitVal && usdRate && (
+                      <p className="text-[10px] font-medium text-blue-500 mt-1 whitespace-nowrap">
+                        ${(gitVal / usdRate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
           </div>
         </div>
       )}
 
+      {/* Cancellation Policy — unchanged, no USD needed */}
       {cancelPols.length > 0 && (
         <div className="border border-stone-200 rounded-xl overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
@@ -928,6 +1012,7 @@ function PoliciesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
         </div>
       )}
 
+      {/* Agent Pricing — unchanged */}
       {agentP.length > 0 && (
         <div className="border border-stone-200 rounded-xl overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
@@ -1126,6 +1211,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const [vendor,        setVendor]        = useState<Vendor | null>(null);
   const [group,         setGroup]         = useState<PartnerGroupDetail | null>(null);
   const [roomTypes,     setRoomTypes]     = useState<{ name: string; sortOrder: number }[]>([]);
+  const [usdRate, setUsdRate] = useState<number | null>(null);
   const [loading,       setLoading]       = useState(true);
   const [error,         setError]         = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -1136,11 +1222,12 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     if (!id) return;
     setLoading(true); setError(null);
     try {
-      const [{ vendor: v, partnerGroup: g }, rt] = await Promise.all([
+      const [{ vendor: v, partnerGroup: g }, rt, usd] = await Promise.all([
         vendorApi.getWithGroup(id as string),
-        inventoryApi.listRoomTypes(),          // ← add this endpoint
+        inventoryApi.listRoomTypes(),    
+        inventoryApi.getUSDRate(),      // ← add this endpoint
       ]);
-      setVendor(v); setGroup(g); setRoomTypes(rt);
+      setVendor(v); setGroup(g); setRoomTypes(rt); setUsdRate(usd);
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
@@ -1298,9 +1385,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       <div className="flex-1 overflow-y-auto bg-stone-50/60">
         <div className="p-5 w-full">
           {/* Hotel tabs */}
-          {activeTab === 'rates' && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} roomTypes={roomTypes} />}
-          {activeTab === 'meals'     && <MealsTab           vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
-          {activeTab === 'packages' && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
+          {activeTab === 'rates' && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} roomTypes={roomTypes} usdRate={usdRate} />}
+          {activeTab === 'meals' && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
+          {activeTab === 'packages' && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
 
           {/* Transport tabs */}
           {activeTab === 'transport_rates' && <TransportRatesTab  vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
@@ -1309,7 +1396,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
 
           {/* Shared tabs */}
           {activeTab === 'financial' && <FinancialTab  vendor={vendor} group={group} />}
-          {activeTab === 'policies'  && <PoliciesTab   vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
+          {activeTab === 'policies'  && <PoliciesTab   vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
           {activeTab === 'docs'      && <DocsTab       vendor={vendor} />}
 
           <div className="flex items-center justify-between text-[11px] text-stone-400 mt-6 pt-4 border-t border-stone-200">

@@ -63,7 +63,37 @@ export const inventoryApi = {
 
   listRoomTypes: () =>
     apiClient.get(`/inventory/room-types?active=true`)
-      .then(r => r.data)
+      .then(r => r.data),
+
+  getUSDRate: async (): Promise<number | null> => {
+    try {
+      // Step 1: get all fiscal years and pick the best one
+      const fyRes = await apiClient.get<any[]>('/settings/fiscal-years');
+      const fiscalYears: any[] = Array.isArray(fyRes.data) ? fyRes.data : [];
+
+      // Prefer active → not closed → most recent by startDateAd
+      const bestFY =
+        fiscalYears.find(fy => fy.isActive && !fy.isClosed) ??
+        fiscalYears.find(fy => !fy.isClosed) ??
+        fiscalYears.sort((a, b) =>
+          new Date(b.startDateAd).getTime() - new Date(a.startDateAd).getTime()
+        )[0];
+
+      if (!bestFY) return null;
+
+      // Step 2: get currencies with rates for that fiscal year
+      const currRes = await apiClient.get<any[]>('/settings/currency', {
+        params: { fiscalYearId: bestFY.id },
+      });
+
+      const currencies: any[] = Array.isArray(currRes.data) ? currRes.data : [];
+      const usd = currencies.find(c => String(c.code ?? '').toUpperCase() === 'USD');
+
+      return usd?.currentRateToNpr ? Number(usd.currentRateToNpr) : null;
+    } catch {
+      return null;
+    }
+  },
 };
 
 // ── Fields the backend DTO allows on CreatePartnerGroupDto / UpdatePartnerGroupDto ──

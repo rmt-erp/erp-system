@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../../types/vendor';
 import { AirlineAdditionalProduct, AirlineSector, S4Airline } from '../../add/page';
+import { fmtUSD } from '@/lib/utils/currency';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
@@ -205,6 +206,12 @@ const INCLUSION_MAP: {
 const MEAL_TEMPLATE_MAP: Record<string, typeof MEAL_TEMPLATES[0]> = Object.fromEntries(
   MEAL_TEMPLATES.map(t => [t.label, t])
 );
+
+function toUSD(nprAmount: number, usdRate: number | null): string | null {
+  if (!nprAmount || !usdRate || usdRate <= 0) return null;
+  const usd = nprAmount / usdRate;
+  return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 function detectInclusions(name: string): DetectedInclusion[] {
   const upper = name.toUpperCase();
@@ -785,11 +792,12 @@ function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v: any) =
 
 // ── Pricing Table (Hotel) ──────────────────────────────────────────────────────
 function PricingTable({
-  season, fitMargin, gitMargin, onNettChange, tierCols
+  season, fitMargin, gitMargin, onNettChange, tierCols, usdRate
 }: {
   season: SeasonBlock; fitMargin: number; gitMargin: number;
   onNettChange: (col: string, v: number) => void;
   tierCols: string[];
+  usdRate: number | null;
 }) {
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -805,26 +813,42 @@ function PricingTable({
         <tbody>
           {tierCols.map((col, idx) => {
             const nett = season.nettPayable[col] ?? 0;
-            const fit  = nett ? calcFIT(nett, fitMargin) : 0;
-            const git  = nett ? calcGIT(nett, gitMargin) : 0;
+            const fit = nett ? calcFIT(nett, fitMargin) : 0;
+            const git = nett ? calcGIT(nett, gitMargin) : 0;
             return (
               <tr key={col} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                 <td className="px-4 py-2 font-semibold text-xs text-stone-700">{col}</td>
                 <td className="px-2 py-2">
-                  <input type="number" min={0} value={nett || ''} placeholder="0"
+                  <input
+                    type="number" min={0} value={nett || ''} placeholder="0"
                     onChange={e => onNettChange(col, parseFloat(e.target.value) || 0)}
-                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all" />
+                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all"
+                  />
                 </td>
                 <td className="px-2 py-2">
-                  <div className={cn('w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
-                    nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
+                  <div className={cn(
+                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                  )}>
                     {nett ? fit.toLocaleString() : '—'}
+                    {nett && usdRate && (
+                      <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                        {fmtUSD(fit, usdRate) ?? ''}
+                      </div>
+                    )}
                   </div>
                 </td>
                 <td className="px-2 py-2">
-                  <div className={cn('w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
-                    nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
+                  <div className={cn(
+                    'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
+                    nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
+                  )}>
                     {nett ? git.toLocaleString() : '—'}
+                    {nett && usdRate && (
+                      <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                        {fmtUSD(git, usdRate) ?? ''}
+                      </div>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -1120,10 +1144,10 @@ const INCLUSION_BADGE_CLASSES: Record<string, string> = {
   emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
 };
 
-function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }: {
+function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin, usdRate }: {
   data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[];
-  fitMargin: number; gitMargin: number;
+  fitMargin: number; gitMargin: number; usdRate: number | null
 }) {
   const [expandedRoom, setExpandedRoom] = useState<string | null>(data.roomTypes[0]?.id ?? null);
   const [customRoomName, setCustomRoomName] = useState('');
@@ -1410,7 +1434,7 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
                         <div className="p-3">
                           <PricingTable season={season} fitMargin={fitMargin} gitMargin={gitMargin}
                             onNettChange={(col, v) => setNett(room.id, season.id, col, v)} 
-                            tierCols={inventoryRoomTypes.map(rt => rt.name)} />
+                            tierCols={inventoryRoomTypes.map(rt => rt.name)} usdRate={usdRate} />
                         </div>
                       </div>
                     ))}
@@ -1472,52 +1496,62 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
                 </tr>
               </thead>
               <tbody>
-                {data.mealServices.map((svc, idx) => (
-                  <tr key={svc.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                    <td className="pl-4 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base">{svc.emoji}</span>
-                        <input value={svc.name} onChange={e => updateMeal(svc.id, { name: e.target.value })}
-                          className="w-28 border border-stone-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
-                      </div>
-                    </td>
-                    <td className="px-2 py-2.5">
-                      <select value={svc.unit} onChange={e => updateMeal(svc.id, { unit: e.target.value })}
-                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-28">
-                        {['Per Person', 'Per Room', 'Per Transfer', 'Flat'].map(u => <option key={u}>{u}</option>)}
-                      </select>
-                    </td>
-                    <td className="px-2 py-2.5">
-                      <input type="number" min={0} value={svc.nettRate || ''} placeholder="0"
-                        onChange={e => updateMealNett(svc.id, parseFloat(e.target.value) || 0)}
-                        className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
-                        svc.nettRate ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'text-stone-300')}>
-                        {svc.nettRate ? svc.fitRate.toLocaleString() : '—'}
-                      </div>
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
-                        svc.nettRate ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-stone-300')}>
-                        {svc.nettRate ? svc.gitRate.toLocaleString() : '—'}
-                      </div>
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <input type="checkbox" checked={svc.mandatory}
-                        onChange={e => updateMeal(svc.id, { mandatory: e.target.checked })}
-                        className="w-4 h-4 accent-slate-700 cursor-pointer" />
-                    </td>
-                    <td className="pr-3 py-2.5 text-center">
-                      <button type="button" onClick={() => removeMeal(svc.id)}
-                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              {data.mealServices.map((svc, idx) => (
+                <tr key={svc.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                  <td className="pl-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-base">{svc.emoji}</span>
+                      <input value={svc.name} onChange={e => updateMeal(svc.id, { name: e.target.value })}
+                        className="w-28 border border-stone-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                    </div>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <select value={svc.unit} onChange={e => updateMeal(svc.id, { unit: e.target.value })}
+                      className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-28">
+                      {['Per Person', 'Per Room', 'Per Transfer', 'Flat'].map(u => <option key={u}>{u}</option>)}
+                    </select>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <input type="number" min={0} value={svc.nettRate || ''} placeholder="0"
+                      onChange={e => updateMealNett(svc.id, parseFloat(e.target.value) || 0)}
+                      className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
+                      svc.nettRate ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'text-stone-300')}>
+                      {svc.nettRate ? svc.fitRate.toLocaleString() : '—'}
+                      {svc.nettRate && usdRate && (
+                        <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                          {fmtUSD(svc.fitRate, usdRate) ?? ''}
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <div className={cn('rounded-lg px-2 py-1.5 text-sm text-center font-medium',
+                      svc.nettRate ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'text-stone-300')}>
+                      {svc.nettRate ? svc.gitRate.toLocaleString() : '—'}
+                      {svc.nettRate && usdRate && (
+                        <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                          {fmtUSD(svc.gitRate, usdRate) ?? ''}
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2.5 text-center">
+                    <input type="checkbox" checked={svc.mandatory}
+                      onChange={e => updateMeal(svc.id, { mandatory: e.target.checked })}
+                      className="w-4 h-4 accent-slate-700 cursor-pointer" />
+                  </td>
+                  <td className="pr-3 py-2.5 text-center">
+                    <button type="button" onClick={() => removeMeal(svc.id)}
+                      className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
             </table>
           </div>
         )}
@@ -1534,6 +1568,7 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin }
         onChange={updated => onChange('packages', updated)}
         fitMargin={fitMargin}
         gitMargin={gitMargin}
+        usdRate={usdRate}
       />
 
       <Sec title="Agent-Specific Pricing" subtitle="Optional markup pricing for specific travel agents"
@@ -1588,12 +1623,14 @@ function PackagesSection({
   packages,
   onChange,
   fitMargin,
-  gitMargin
+  gitMargin,
+  usdRate,
 }: {
   packages: VendorPackage[];
   onChange: (updated: VendorPackage[]) => void;
   fitMargin: number;
   gitMargin: number;
+  usdRate: number | null;
 }) {
   const [newPkgName, setNewPkgName]   = useState('');
   const [newInclusion, setNewInclusion] = useState<Record<string, string>>({});
@@ -1899,12 +1936,8 @@ const setPricingNett = (pkgId: string, rowId: string, nett: number) =>
                       <table className="w-full text-sm">
                         <thead>
                           <tr className="bg-stone-50 border-b border-stone-200">
-                            <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                              Basis
-                            </th>
-                            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
-                              Net Payable
-                            </th>
+                            <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
+                            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">Net Payable</th>
                             <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
                             <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
                             <th className="w-8" />
@@ -1912,14 +1945,7 @@ const setPricingNett = (pkgId: string, rowId: string, nett: number) =>
                         </thead>
                         <tbody>
                           {pkg.pricing.map((row, idx) => (
-                            <tr
-                              key={row.id}
-                              className={cn(
-                                'border-b border-stone-50 last:border-0 group',
-                                idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40',
-                              )}
-                            >
-                              {/* Label — editable */}
+                            <tr key={row.id} className={cn('border-b border-stone-50 last:border-0 group', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                               <td className="px-3 py-2">
                                 <input
                                   value={row.label}
@@ -1928,46 +1954,43 @@ const setPricingNett = (pkgId: string, rowId: string, nett: number) =>
                                   className="w-full border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
                                 />
                               </td>
-
-                              {/* Nett input */}
                               <td className="px-2 py-2">
                                 <input
-                                  type="number" min={0}
-                                  value={row.nett || ''}
-                                  placeholder="0"
+                                  type="number" min={0} value={row.nett || ''} placeholder="0"
                                   onChange={e => setPricingNett(pkg.id, row.id, parseFloat(e.target.value) || 0)}
-                                  className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all"
+                                  className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white transition-all"
                                 />
                               </td>
-
-                              {/* FIT — computed */}
                               <td className="px-2 py-2">
                                 <div className={cn(
                                   'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
                                   row.nett ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
                                 )}>
                                   {row.nett ? row.fit.toLocaleString() : '—'}
+                                  {row.nett && usdRate && (
+                                    <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                                      {fmtUSD(row.fit, usdRate) ?? ''}
+                                    </div>
+                                  )}
                                 </div>
                               </td>
-
-                              {/* GIT — computed */}
                               <td className="px-2 py-2">
                                 <div className={cn(
                                   'w-full rounded-lg px-2.5 py-2 text-sm text-center font-medium',
                                   row.nett ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100',
                                 )}>
                                   {row.nett ? row.git.toLocaleString() : '—'}
+                                  {row.nett && usdRate && (
+                                    <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">
+                                      {fmtUSD(row.git, usdRate) ?? ''}
+                                    </div>
+                                  )}
                                 </div>
                               </td>
-
-                              {/* Remove row */}
                               <td className="pr-2 py-2 text-center">
                                 {pkg.pricing.length > 1 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => removePricingRow(pkg.id, row.id)}
-                                    className="p-1 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
-                                  >
+                                  <button type="button" onClick={() => removePricingRow(pkg.id, row.id)}
+                                    className="p-1 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100">
                                     <X className="w-3.5 h-3.5" />
                                   </button>
                                 )}
@@ -2406,9 +2429,10 @@ interface S5 {
   docs: Partial<Record<DocKey, string>>;
 }
 
-function Step5({ data, onChange, fitMargin, gitMargin }: {
+function Step5({ data, onChange, fitMargin, gitMargin, usdRate }: {
   data: S5; onChange: (k: keyof S5, v: any) => void;
   fitMargin: number; gitMargin: number;
+  usdRate: number | null;
 }) {
   const addChild = () => {
     onChange('childPolicies', [...data.childPolicies, { id: uid(), label: '', ageFrom: 0, ageTo: 12, chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false }]);
@@ -2472,54 +2496,108 @@ function Step5({ data, onChange, fitMargin, gitMargin }: {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="bg-stone-50 border-b border-stone-200">
-                        <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Rate Tier</th>
+                        <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-24">Tier</th>
                         <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
-                          {b.chargeType === 'percent' ? 'Net %' : 'Net Amount'}
+                          {b.chargeType === 'percent' ? 'Rate %' : 'Net Amount'}
                         </th>
-                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">
-                          FIT {b.chargeType === 'percent' ? '%' : 'Price'}
-                        </th>
-                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">
-                          GIT {b.chargeType === 'percent' ? '%' : 'Price'}
-                        </th>
+                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
+                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <tr className="border-b border-stone-50 bg-white">
-                        <td className="px-4 py-2.5 font-semibold text-xs text-stone-700">FIT Rate</td>
+                      {/* FIT row */}
+                      <tr className="border-b border-stone-100 bg-white">
+                        <td className="px-4 py-2.5 text-xs font-semibold text-stone-700">FIT Rate</td>
                         <td className="px-2 py-2.5">
-                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
-                            value={b.fitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
+                          <input
+                            type="number" min={0}
+                            max={b.chargeType === 'percent' ? 100 : undefined}
+                            value={b.fitValue || ''}
+                            placeholder={b.chargeType === 'percent' ? '50' : '0'}
                             onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })}
-                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+                          />
                         </td>
-                        <td className="px-2 py-2.5" colSpan={2}>
-                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                        <td className="px-2 py-2.5">
+                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium whitespace-nowrap',
                             b.fitValue ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
-                            {b.fitValue ? b.chargeType === 'percent' ? `${b.fitValue}% of adult FIT` : calcFIT(b.fitValue, fitMargin).toLocaleString() : '—'}
+                            {b.fitValue
+                              ? b.chargeType === 'percent'
+                                ? `${b.fitValue}% of adult FIT`
+                                : calcFIT(b.fitValue, fitMargin).toLocaleString()
+                              : '—'}
+                            {b.fitValue && b.chargeType === 'fixed' && usdRate && (
+                              <div className="text-[10px] font-medium opacity-60 mt-0.5">
+                                {fmtUSD(calcFIT(b.fitValue, fitMargin), usdRate) ?? ''}
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5">
+                          <div className="w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium bg-stone-50 text-stone-300 border border-stone-100">
+                            —
                           </div>
                         </td>
                       </tr>
+
+                      {/* GIT row */}
                       <tr className="bg-stone-50/40">
-                        <td className="px-4 py-2.5 font-semibold text-xs text-stone-700">GIT Rate</td>
+                        <td className="px-4 py-2.5 text-xs font-semibold text-stone-700">GIT Rate</td>
                         <td className="px-2 py-2.5">
-                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
-                            value={b.gitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
+                          <input
+                            type="number" min={0}
+                            max={b.chargeType === 'percent' ? 100 : undefined}
+                            value={b.gitValue || ''}
+                            placeholder={b.chargeType === 'percent' ? '50' : '0'}
                             onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })}
-                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+                          />
                         </td>
-                        <td className="px-2 py-2.5" colSpan={2}>
-                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium',
+                        <td className="px-2 py-2.5">
+                          <div className="w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium bg-stone-50 text-stone-300 border border-stone-100">
+                            —
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5">
+                          <div className={cn('w-full rounded-lg px-2.5 py-2 text-xs text-center font-medium whitespace-nowrap',
                             b.gitValue ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-stone-50 text-stone-300 border border-stone-100')}>
-                            {b.gitValue ? b.chargeType === 'percent' ? `${b.gitValue}% of adult GIT` : calcGIT(b.gitValue, gitMargin).toLocaleString() : '—'}
+                            {b.gitValue
+                              ? b.chargeType === 'percent'
+                                ? `${b.gitValue}% of adult GIT`
+                                : calcGIT(b.gitValue, gitMargin).toLocaleString()
+                              : '—'}
+                            {b.gitValue && b.chargeType === 'fixed' && usdRate && (
+                              <div className="text-[10px] font-medium opacity-60 mt-0.5">
+                                {fmtUSD(calcGIT(b.gitValue, gitMargin), usdRate) ?? ''}
+                              </div>
+                            )}
                           </div>
                         </td>
                       </tr>
                     </tbody>
                   </table>
+
+                  {/* Footer note */}
+                  {b.chargeType === 'fixed' && (fitMargin > 0 || gitMargin > 0) && (
+                    <div className="px-4 py-2 bg-stone-50 border-t border-stone-100 flex items-center gap-4">
+                      <span className="text-[10px] text-stone-400">Margins applied:</span>
+                      {fitMargin > 0 && (
+                        <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                          FIT {fitMargin}%
+                        </span>
+                      )}
+                      {gitMargin > 0 && (
+                        <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                          GIT {gitMargin}%
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {b.chargeType === 'percent' && (
                     <div className="px-4 py-2 bg-stone-50 border-t border-stone-100">
-                      <p className="text-[10px] text-stone-400">Child price = adult FIT/GIT × child %. Margin already embedded in adult rate.</p>
+                      <p className="text-[10px] text-stone-400">
+                        Child price = adult FIT/GIT × child %. Margin already embedded in adult rate.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -2642,6 +2720,7 @@ export default function EditVendorPage() {
   const [categories,     setCategories]     = useState<VendorCategory[]>([]);
   const [partnerGroups,  setPartnerGroups]  = useState<PartnerGroup[]>([]);
   const [inventoryRoomTypes, setInvRooms]   = useState<RoomTypeInventory[]>([]);
+  const [usdRate, setUsdRate] = useState<number | null>(null);
 
   const [vendorCode,    setVendorCode]    = useState('');
   const [catId,         setCatId]         = useState('');
@@ -2675,8 +2754,9 @@ export default function EditVendorPage() {
       fetchVendorCategories().catch(() => []),
       inventoryApi.getRoomTypes().catch(() => []),
       inventoryApi.getFinancialPolicy().catch(() => null),
+      inventoryApi.getUSDRate().catch(() => null), 
     ])
-      .then(([{ vendor, partnerGroup }, cats, rts, policy]) => {
+      .then(([{ vendor, partnerGroup }, cats, rts, policy, usd]) => {
         const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
         setCategories(activeCats);
         setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -2684,7 +2764,7 @@ export default function EditVendorPage() {
         setVendorCode(vendor.code ?? '');
         setCatId(vendor.categoryId ?? vendor.category?.id ?? '');
         setPartnerGrpId(vendor.partnerGroupId ?? '');
-
+        setUsdRate(usd); 
         // Step 2
         setS2({
           name:          vendor.name          ?? '',
@@ -3129,6 +3209,7 @@ export default function EditVendorPage() {
               inventoryRoomTypes={inventoryRoomTypes}
               fitMargin={fitMargin}
               gitMargin={gitMargin}
+              usdRate={s3.currency === 'NPR' ? usdRate : null} 
             />
           )
         )}
@@ -3138,6 +3219,7 @@ export default function EditVendorPage() {
             onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
             fitMargin={fitMargin}
             gitMargin={gitMargin}
+            usdRate={s3.currency === 'NPR' ? usdRate : null}
           />
         )}
 
