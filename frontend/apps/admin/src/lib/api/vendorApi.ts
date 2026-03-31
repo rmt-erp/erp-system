@@ -60,6 +60,10 @@ export const inventoryApi = {
 
   getFinancialPolicy: () =>
     apiClient.get('/settings/financial-policy').then(r => r.data),
+
+  listRoomTypes: () =>
+    apiClient.get(`/inventory/room-types?active=true`)
+      .then(r => r.data)
 };
 
 // ── Fields the backend DTO allows on CreatePartnerGroupDto / UpdatePartnerGroupDto ──

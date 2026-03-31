@@ -9,7 +9,7 @@ import {
   FileText, CreditCard, Truck, Package,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { vendorApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
+import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
 import type { Vendor } from '../../../types/vendor';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -219,7 +219,7 @@ function isTransportData(mealExtraServices: any[]): boolean {
 }
 
 // ── Tab: Room Rates (Hotel) ───────────────────────────────────────────────────
-function RoomRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
+function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes }: { vendor: Vendor; fitMargin: number; gitMargin: number; roomTypes: { name: string; sortOrder: number }[] }) {
   const rooms = vendor.roomTypeRates ?? [];
   if (rooms.length === 0) return <Empty icon={<BedDouble className="w-8 h-8" />} text="No room types or rates configured." />;
 
@@ -292,19 +292,31 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMar
                         </tr>
                       </thead>
                       <tbody>
-                        {TIER_COLS.map((tier, tIdx) => {
-                          const nv = Number(nett[tier] ?? 0);
-                          const fv = Number(fit[tier]  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
-                          const gv = Number(git[tier]  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
-                          return (
-                            <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                              <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
-                              <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
-                              <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} /></td>
-                              <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue'  : 'stone'} /></td>
-                            </tr>
-                          );
-                        })}
+                        {(() => {
+                          const sortedTiers = Object.keys(nett).sort((a, b) => {
+                            const ai = roomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
+                            const bi = roomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
+                            const as_ = ai === -1 ? 9999 : roomTypes[ai].sortOrder;
+                            const bs_ = bi === -1 ? 9999 : roomTypes[bi].sortOrder;
+                            if (as_ !== bs_) return as_ - bs_;
+                            return a.localeCompare(b);
+                          });
+                          return sortedTiers.length > 0
+                            ? sortedTiers.map((tier, tIdx) => {
+                                const nv = Number(nett[tier] ?? 0);
+                                const fv = Number(fit[tier]  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                                const gv = Number(git[tier]  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                                return (
+                                  <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                                    <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
+                                    <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
+                                    <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} /></td>
+                                    <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} /></td>
+                                  </tr>
+                                );
+                              })
+                            : <tr><td colSpan={4} className="text-center py-3 text-xs text-stone-300 italic">No rates entered</td></tr>;
+                        })()}
                       </tbody>
                     </table>
                   )}
@@ -818,8 +830,6 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
               {[
                 { l: 'FIT',  v: group.fitMargin,        c: 'bg-amber-50 text-amber-700 border-amber-200' },
                 { l: 'GIT',  v: group.gitMargin,        c: 'bg-blue-50 text-blue-700 border-blue-200' },
-                { l: 'Comm', v: group.commissionMargin, c: 'bg-violet-50 text-violet-700 border-violet-200' },
-                { l: 'Base', v: group.baseCommPct,      c: 'bg-stone-100 text-stone-600 border-stone-200' },
               ].map(b => (
                 <span key={b.l} className={cn('text-[10px] font-bold px-2.5 py-1 rounded-lg border', b.c)}>
                   {b.l} {b.v}%
@@ -1115,6 +1125,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
 
   const [vendor,        setVendor]        = useState<Vendor | null>(null);
   const [group,         setGroup]         = useState<PartnerGroupDetail | null>(null);
+  const [roomTypes,     setRoomTypes]     = useState<{ name: string; sortOrder: number }[]>([]);
   const [loading,       setLoading]       = useState(true);
   const [error,         setError]         = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -1125,8 +1136,11 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     if (!id) return;
     setLoading(true); setError(null);
     try {
-      const { vendor: v, partnerGroup: g } = await vendorApi.getWithGroup(id as string);
-      setVendor(v); setGroup(g);
+      const [{ vendor: v, partnerGroup: g }, rt] = await Promise.all([
+        vendorApi.getWithGroup(id as string),
+        inventoryApi.listRoomTypes(),          // ← add this endpoint
+      ]);
+      setVendor(v); setGroup(g); setRoomTypes(rt);
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
@@ -1174,7 +1188,6 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const isHotel     = catName === 'Hotel / Lodge';
 
   const tabs = getTabsForCategory(catName);
-
   // Tab counts
   const meals = (vendor.mealExtraServices ?? []) as any[];
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
@@ -1285,7 +1298,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       <div className="flex-1 overflow-y-auto bg-stone-50/60">
         <div className="p-5 w-full">
           {/* Hotel tabs */}
-          {activeTab === 'rates'     && <RoomRatesTab       vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
+          {activeTab === 'rates' && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} roomTypes={roomTypes} />}
           {activeTab === 'meals'     && <MealsTab           vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
           {activeTab === 'packages' && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
 

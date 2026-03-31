@@ -176,9 +176,6 @@ const MEAL_TEMPLATES = [
   { label: 'Guided Tour',     emoji: '🗺️', unit: 'Per Person' },
 ];
 
-const TIER_COLS = ['Single', 'Double', 'Extra Bed'] as const;
-type TierCol = typeof TIER_COLS[number];
-
 // ── Transport grid constants ───────────────────────────────────────────────────
 const VEHICLE_TYPES = [
   { key: 'car',     label: 'Car',     sub: '1–3 Pax'  },
@@ -683,11 +680,12 @@ function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v: any) =
 
 // ── Pricing Table (Hotel) ──────────────────────────────────────────────────────
 function PricingTable({
-  season, fitMargin, gitMargin, onNettChange,
+  season, fitMargin, gitMargin, onNettChange, tierCols,
 }: {
   season: SeasonBlock;
   fitMargin: number; gitMargin: number;
-  onNettChange: (col: TierCol, v: number) => void;
+  onNettChange: (col: string, v: number) => void;
+  tierCols: string[];
 }) {
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -701,7 +699,7 @@ function PricingTable({
           </tr>
         </thead>
         <tbody>
-          {TIER_COLS.map((col, idx) => {
+          {tierCols.map((col, idx) => {
             const nett = season.nettPayable[col] ?? 0;
             const fit = nett ? calcFIT(nett, fitMargin) : 0;
             const git = nett ? calcGIT(nett, gitMargin) : 0;
@@ -1133,7 +1131,7 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin}:
     ));
   };
 
-  const setNett = (roomId: string, seasonId: string, col: TierCol, v: number) => {
+  const setNett = (roomId: string, seasonId: string, col: string, v: number) => {
     const entry = data.roomTypes.find(r => r.id === roomId);
     const season = entry?.seasons.find(s => s.id === seasonId);
     if (!season) return;
@@ -1369,7 +1367,8 @@ function Step4Hotel({ data, onChange, inventoryRoomTypes, fitMargin, gitMargin}:
                         </div>
                         <div className="p-3">
                           <PricingTable season={season} fitMargin={fitMargin} gitMargin={gitMargin}
-                            onNettChange={(col, v) => setNett(room.id, season.id, col, v)} />
+                            onNettChange={(col, v) => setNett(room.id, season.id, col, v)} 
+                            tierCols={inventoryRoomTypes.map(rt => rt.name)} />
                         </div>
                       </div>
                     ))}
