@@ -70,7 +70,6 @@ interface VendorPackage {
   duration:    string;
   description: string;
   inclusions:  string[];
-  pricingBasis: string;   // the "Per Person" label shown in table head
   pricing:     PackagePricingRow[];
   days:        PackageDay[];
 }
@@ -1568,12 +1567,12 @@ function PackagesSection({
       duration:    '',
       description: '',
       inclusions:  [],
-      pricingBasis: 'Per Person',
       pricing: [
-                  { id: uid(), label: 'Single Room', nett: 0, fit: 0, git: 0 },
-                  { id: uid(), label: 'Twin Room Sharing', nett: 0, fit: 0, git: 0 },
-                  { id: uid(), label: 'Double Room Sharing', nett: 0, fit: 0, git: 0 },
-                  { id: uid(), label: 'Single Supplement', nett: 0,  fit: 0, git: 0 },
+                  { id: uid(), label: 'Per Person Basis', nett: 0, fit: 0, git: 0 },
+                  { id: uid(), label: 'Per Person on Single Room Basis', nett: 0, fit: 0, git: 0 },
+                  { id: uid(), label: 'Per Person on Twin Room sharing Basis', nett: 0, fit: 0, git: 0 },
+                  { id: uid(), label: 'Per Person on Double Room sharing basis', nett: 0, fit: 0, git: 0 },
+                  { id: uid(), label: 'Single Supplement Surcharge', nett: 0,  fit: 0, git: 0 },
                 ],
       days:        [{ id: uid(), dayNumber: 1, title: '', activities: [''] }],
     };
@@ -1844,23 +1843,9 @@ function PackagesSection({
                   </div>
 
                   {/* ── Pricing grid ─────────────────────────────────────── */}
-                  <div className="px-4 py-4">
+                  <div className="px-4">
                     {/* Basis label row */}
                     <div className="flex items-center gap-3 mb-4">
-                      <div className="flex-1">
-                        <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5 block">
-                          Package Pricing Basis Label
-                        </label>
-                        <input
-                          value={pkg.pricingBasis}
-                          onChange={e => updatePackage(pkg.id, { pricingBasis: e.target.value })}
-                          placeholder="e.g. Per Person, Per Group, Per Vehicle…"
-                          className="w-full border border-stone-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-                        />
-                        <p className="text-[10px] text-stone-400 mt-1.5">
-                          Shown as the table column header: <strong className="text-stone-600">BASIS : {pkg.pricingBasis || 'Per Person'}</strong>
-                        </p>
-                      </div>
                       {(fitMargin > 0 || gitMargin > 0) && (
                         <div className="flex items-center gap-2 shrink-0 self-start mt-6">
                           <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">FIT {fitMargin}%</span>
@@ -1875,7 +1860,7 @@ function PackagesSection({
                         <thead>
                           <tr className="bg-stone-50 border-b border-stone-200">
                             <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                              Basis : {pkg.pricingBasis || 'Per Person'}
+                              Basis
                             </th>
                             <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
                               Net Payable
@@ -2802,7 +2787,6 @@ export default function AddVendorPage() {
             duration:     p.duration     || '',
             description:  p.description  || '',
             inclusions:   p.inclusions   ?? [],
-            pricingBasis: p.pricingBasis || 'Per Person',
             pricing:      p.pricing.map(({ id: _id, ...rest }) => rest),
             days:         p.days,
           }));

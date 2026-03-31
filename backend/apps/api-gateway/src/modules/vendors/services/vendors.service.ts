@@ -58,7 +58,6 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
     if (p.unit === '__package__') {
       if (p.duration    != null)       base.duration     = p.duration;
       if (p.description != null)       base.description  = p.description;
-      if (p.pricingBasis != null)      base.pricingBasis = p.pricingBasis;
       if (Array.isArray(p.inclusions)) base.inclusions   = p.inclusions;
       if (Array.isArray(p.days))       base.days         = p.days;
       if (Array.isArray(p.pricing)) {

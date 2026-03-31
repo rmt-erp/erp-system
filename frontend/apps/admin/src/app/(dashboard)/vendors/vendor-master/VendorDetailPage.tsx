@@ -602,18 +602,12 @@ function PackagesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMarg
           {/* Pricing grid */}
           {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
-              <p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-3">
-                Pricing
-                {pkg.pricingBasis && (
-                  <span className="ml-2 normal-case font-normal text-stone-400">— basis: <strong className="text-stone-600">{pkg.pricingBasis}</strong></span>
-                )}
-              </p>
               <div className="border border-stone-200 rounded-xl overflow-hidden">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                        Basis : {pkg.pricingBasis || 'Per Person'}
+                        Basis
                       </th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Net</th>
                       <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
