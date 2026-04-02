@@ -81,6 +81,13 @@ export const useCreateSeason = () => { const qc = useQueryClient(); return useMu
 export const useUpdateSeason = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<SeasonDefinition>) => patch<SeasonDefinition>(`${BASE}/seasons/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['seasons'] }) }); };
 export const useDeleteSeason = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/seasons/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['seasons'] }) }); };
 
+// ── Units ─────────────────────────────────────────────────────────────────────
+export interface Unit { id: string; name: string; sortOrder: number; isActive: boolean; }
+export const useUnits     = () => useQuery<Unit[]>({ queryKey: ['units'], queryFn: () => get(`${BASE}/units`) });
+export const useCreateUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<Unit>(`${BASE}/units`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
+export const useUpdateUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<Unit>) => patch<Unit>(`${BASE}/units/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
+export const useDeleteUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/units/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
+
 // ── Passenger Thresholds ──────────────────────────────────────────────────────
 export const usePassengerThresholds      = () => useQuery<PassengerThreshold[]>({ queryKey: ['passenger-thresholds'], queryFn: () => get(`${BASE}/passenger-thresholds`) });
 export const useUpsertPassengerThreshold = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: Partial<PassengerThreshold>) => post<PassengerThreshold>(`${BASE}/passenger-thresholds`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['passenger-thresholds'] }) }); };

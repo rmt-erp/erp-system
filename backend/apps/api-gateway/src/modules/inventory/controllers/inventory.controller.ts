@@ -15,6 +15,7 @@ import {
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
+
 const BASE = '/inventory';
 const UUID = new ParseUUIDPipe();
 
@@ -147,4 +148,16 @@ export class InventoryController {
 
     @Post('passenger-thresholds')   @RequirePermission('settings.manage')
     upsertPassengerThreshold(@Body() dto: UpsertPassengerThresholdDto) { return this.svc.upsertPassengerThreshold(dto); }
+
+    @Get('units')    @RequirePermission('settings.view')
+    getUnits() { return this.svc.units.findAll(); }
+
+    @Post('units')   @RequirePermission('settings.manage')
+    createUnit(@Body() dto: CreateNamedItemDto) { return this.svc.units.create(dto); }
+
+    @Patch('units/:id') @RequirePermission('settings.manage')
+    updateUnit(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.units.update(id, dto); }
+
+    @Delete('units/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteUnit(@Param('id', UUID) id: string) { return this.svc.units.remove(id); }
 }

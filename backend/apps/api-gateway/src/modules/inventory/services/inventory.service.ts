@@ -5,6 +5,7 @@ import { Repository } from 'typeorm';
 import {
     VendorCategory, RoomType, VehicleType, PermitType, ProductType,
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
+    Unit,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -57,6 +58,7 @@ export class InventoryService {
         @InjectRepository(WorldAreaCode)    private worldAreaRepo: Repository<WorldAreaCode>,
         @InjectRepository(SeasonDefinition) private seasonRepo: Repository<SeasonDefinition>,
         @InjectRepository(PassengerTypeThreshold) private paxThresholdRepo: Repository<PassengerTypeThreshold>,
+        @InjectRepository(Unit) private unitRepo: Repository<Unit>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
@@ -65,6 +67,8 @@ export class InventoryService {
     readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo, 'Vehicle type');
     readonly permitTypes      = makeSimpleService(this.permitTypeRepo, 'Permit type');
     readonly productTypes     = makeSimpleService(this.productTypeRepo, 'Product type');
+    readonly units            = makeSimpleService(this.unitRepo, 'Unit');
+
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
     getMealPlans() { return this.mealPlanRepo.find({ order: { sortOrder: 'ASC' } }); }

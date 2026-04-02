@@ -28,6 +28,8 @@ export default function AddVendorPage() {
   const [categories, setCategories] = useState<VendorCategory[]>([]);
   const [partnerGroups, setPartnerGroups] = useState<PartnerGroup[]>([]);
   const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
+  const [inventoryUnits, setInvUnits] = useState<string[]>([]);
+  const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
   const [catId, setCatId] = useState('');
   const [partnerGrpId, setPartnerGrpId] = useState('');
   const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
@@ -55,11 +57,16 @@ export default function AddVendorPage() {
       inventoryApi.getRoomTypes().catch(() => []),
       inventoryApi.getFinancialPolicy().catch(() => null),
       inventoryApi.getUSDRate().catch(() => null),
-    ]).then(([cats, rts, policy, usd]) => {
+      inventoryApi.getUnits().catch(() => []),
+      inventoryApi.getMealPlans().catch(() => []),
+    ]).then(([cats, rts, policy, usd, units, mealPlans]) => {
       setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
       setUsdRate(usd);
+      const unitNames = (units as any[]).filter(u => u.isActive !== false).map((u: any) => u.name);
+      setInvUnits(unitNames.length > 0 ? unitNames : ['Per Person', 'Per Room', 'Per Transfer', 'Flat']);
+      setMealPlanCodes((mealPlans as any[]).map((m: any) => ({ code: m.code, name: m.name, items: m.items ?? [] })));
     });
   }, []);
 
@@ -170,7 +177,9 @@ export default function AddVendorPage() {
               inventoryRoomTypes={inventoryRoomTypes}
               hotelRooms={s2.hotelRooms}
               fitMargin={fitMargin} gitMargin={gitMargin}
-              usdRate={usdRate} currency={s3.currency} />
+              usdRate={usdRate} currency={s3.currency}
+              inventoryUnits={inventoryUnits}
+              mealPlanCodes={mealPlanCodes} />
           )
         )}
         {step === 5 && (

@@ -12,7 +12,7 @@ import type { VendorCategory } from '../../../types/vendor';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
-export interface HotelRoomInventory { id: string; name: string; quantity: number; }
+export interface HotelRoomInventory { id: string; name: string; quantity: number | null; }
 export interface PartnerGroup {
   id: string; name: string; color: string; description: string;
   baseCommPct: number; fitMargin: number; gitMargin: number; commissionMargin: number; code: string;
@@ -818,8 +818,12 @@ export function Step2({
                 <input className={cn(inputCls, 'flex-1')} value={room.name}
                   placeholder="Room type name (e.g. Deluxe BB, Suite HB)…"
                   onChange={e => onChange('hotelRooms', (data.hotelRooms ?? []).map(r => r.id === room.id ? { ...r, name: e.target.value } : r))} />
-                <input type="number" min={1} className={cn(inputCls, 'w-24 shrink-0')} value={room.quantity} placeholder="Qty"
-                  onChange={e => onChange('hotelRooms', (data.hotelRooms ?? []).map(r => r.id === room.id ? { ...r, quantity: parseInt(e.target.value) || 1 } : r))} />
+                <input type="number" min={0} className={cn(inputCls, 'w-24 shrink-0')} value={room.quantity ?? ''} placeholder="Qty"
+                  onChange={e => {
+                    const raw = e.target.value;
+                    const val = raw === '' ? null : (parseInt(raw) >= 0 ? parseInt(raw) : null);
+                    onChange('hotelRooms', (data.hotelRooms ?? []).map(r => r.id === room.id ? { ...r, quantity: val } : r));
+                  }} />
                 <button type="button" onClick={() => onChange('hotelRooms', (data.hotelRooms ?? []).filter(r => r.id !== room.id))}
                   className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors shrink-0">
                   <Trash2 className="w-4 h-4" />
@@ -990,10 +994,13 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
 // ── STEP 4: Hotel ──────────────────────────────────────────────────────────────
 export function Step4Hotel({
   data, onChange, inventoryRoomTypes, hotelRooms, fitMargin, gitMargin, usdRate, currency,
+  inventoryUnits = [], mealPlanCodes = [],
 }: {
   data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[]; hotelRooms?: HotelRoomInventory[];
   fitMargin: number; gitMargin: number; usdRate: number | null; currency: string;
+  inventoryUnits?: string[];
+  mealPlanCodes?: { code: string; name: string; items?: string[] }[];
 }) {
   const [expandedRoom, setExpandedRoom] = useState<string | null>(null);
   const [customMealName, setCustomMealName] = useState('');
@@ -1002,6 +1009,45 @@ export function Step4Hotel({
   // ── Currency conversion ────────────────────────────────────────────────────
   const { toUsd } = useCurrencyConverter(currency, usdRate);
   const isUsd = currency === 'USD';
+
+  // ── Dynamic unit options: fall back to hardcoded defaults if none from API ─
+  const unitOptions = inventoryUnits.length > 0
+    ? inventoryUnits
+    : ['Per Person', 'Per Room', 'Per Transfer', 'Flat'];
+
+  // ── Meal plan lookup by code embedded in a room-type name ─────────────────
+  // e.g. "Deluxe GP" → finds meal plan with code "GP" → attaches its items
+  const detectMealPlanFromInventory = (name: string): DetectedInclusion[] => {
+    const upper = name.trim().toUpperCase();
+    const found: DetectedInclusion[] = [];
+    // Check each inventory meal plan code against the room name
+    for (const plan of mealPlanCodes) {
+      const code = plan.code.toUpperCase();
+      // Match the code as a word boundary within the name (not part of a longer word)
+      const re = new RegExp(`(?<![A-Z])${code}(?![A-Z])`, 'i');
+      if (re.test(upper)) {
+        // Map meal plan items to a DetectedInclusion (use inventory items if present, else code label)
+        const meals = Array.isArray(plan.items) && plan.items.length > 0
+          ? plan.items
+          : [plan.name];
+        // Pick a colour not already used
+        const colorPalette = ['emerald', 'teal', 'cyan', 'sky', 'indigo', 'purple', 'fuchsia'];
+        const color = colorPalette[found.length % colorPalette.length];
+        found.push({ label: plan.name, code: plan.code, meals, color });
+      }
+    }
+    return found;
+  };
+
+  // ── Combined detection: built-in INCLUSION_MAP + live inventory meal plans ─
+  const detectAllInclusions = (name: string): DetectedInclusion[] => {
+    const builtin = detectInclusions(name);
+    const builtinCodes = new Set(builtin.map(d => d.code.toUpperCase()));
+    const fromInventory = detectMealPlanFromInventory(name).filter(
+      d => !builtinCodes.has(d.code.toUpperCase())
+    );
+    return [...builtin, ...fromInventory];
+  };
 
   // ── Derive the full list of available tier names ────────────────────────────
   // Priority: rooms from Step 2 hotel inventory, then system inventory room types
@@ -1037,7 +1083,7 @@ export function Step4Hotel({
       updated = updated.filter(r => !toRemoveSet.has(r.roomTypeName));
     }
     for (const name of toAdd) {
-      const detections = detectInclusions(name);
+      const detections = detectAllInclusions(name);
       updated.push({
         id: uid(), roomTypeName: name, isCustom: false,
         description: '', seasons: [makeDefaultSeason()], detectedInclusions: detections,
@@ -1059,7 +1105,7 @@ export function Step4Hotel({
 
   const updateRoomName = (id: string, name: string) => {
     onChange('roomTypes', data.roomTypes.map(r =>
-      r.id === id ? { ...r, roomTypeName: name, detectedInclusions: detectInclusions(name) } : r));
+      r.id === id ? { ...r, roomTypeName: name, detectedInclusions: detectAllInclusions(name) } : r));
   };
   const removeRoom = (id: string) => onChange('roomTypes', data.roomTypes.filter(r => r.id !== id));
   const addSeason = (roomId: string) => {
@@ -1362,7 +1408,11 @@ export function Step4Hotel({
                     <td className="px-2 py-2.5">
                       <select value={svc.unit} onChange={e => updateMeal(svc.id, { unit: e.target.value })}
                         className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-28">
-                        {['Per Person','Per Room','Per Transfer','Flat'].map(u => <option key={u}>{u}</option>)}
+                        {unitOptions.map(u => <option key={u}>{u}</option>)}
+                        {/* Show the current value even if not in the list (e.g. legacy data) */}
+                        {!unitOptions.includes(svc.unit) && svc.unit && (
+                          <option key={svc.unit}>{svc.unit}</option>
+                        )}
                       </select>
                     </td>
                     <td className="px-2 py-2.5">
@@ -1408,7 +1458,8 @@ export function Step4Hotel({
       </Sec>
 
       <PackagesSection packages={data.packages} onChange={updated => onChange('packages', updated)}
-        fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />
+        fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency}
+        mealPlanCodes={mealPlanCodes} />
 
       <Sec title="Agent-Specific Pricing" subtitle="Optional markup pricing for specific travel agents" icon={<Users className="w-4 h-4" />}>
         <div className="flex items-center gap-3 mb-4">
@@ -1458,17 +1509,30 @@ export function Step4Hotel({
 
 // ── Packages Section ──────────────────────────────────────────────────────────
 export function PackagesSection({
-  packages, onChange, fitMargin, gitMargin, toUsd, currency,
+  packages, onChange, fitMargin, gitMargin, toUsd, currency, mealPlanCodes = [],
 }: {
   packages: VendorPackage[]; onChange: (updated: VendorPackage[]) => void;
   fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null;
   currency: string;
+  mealPlanCodes?: { code: string; name: string; items?: string[] }[];
 }) {
   const [newPkgName, setNewPkgName] = useState('');
   const [newInclusion, setNewInclusion] = useState<Record<string, string>>({});
   const [expandedPkg, setExpandedPkg] = useState<string | null>(null);
   const [durationOpen, setDurationOpen] = useState<Record<string, boolean>>({});
+
+  // Resolve an inclusion string: check inventory meal plan codes first, then built-in map
+  const resolveInclusion = (raw: string): { label: string; meals: string[] } => {
+    const upper = raw.trim().toUpperCase();
+    // Check inventory meal plan codes
+    const plan = mealPlanCodes.find(p => p.code.toUpperCase() === upper);
+    if (plan) return { label: plan.name, meals: plan.items ?? [] };
+    // Fall back to built-in INCLUSION_MAP
+    const builtin = INCLUSION_MAP.find(e => e.keywords.some(kw => kw === upper) || e.code === upper || e.label === raw.trim());
+    if (builtin) return { label: builtin.label, meals: builtin.meals };
+    return { label: resolveInclusionLabel(raw), meals: [] };
+  };
 
   const generateDays = (duration: string): PackageDay[] => {
     const numDays = parseDurationDays(duration);
@@ -1496,7 +1560,8 @@ export function PackagesSection({
 
   const addInclusion = (pkgId: string) => {
     const raw = (newInclusion[pkgId] ?? '').trim(); if (!raw) return;
-    updatePackage(pkgId, { inclusions: [...(packages.find(p => p.id === pkgId)?.inclusions ?? []), resolveInclusionLabel(raw)] });
+    const { label } = resolveInclusion(raw);
+    updatePackage(pkgId, { inclusions: [...(packages.find(p => p.id === pkgId)?.inclusions ?? []), label] });
     setNewInclusion(prev => ({ ...prev, [pkgId]: '' }));
   };
   const removeInclusion = (pkgId: string, idx: number) => {
@@ -1664,20 +1729,27 @@ export function PackagesSection({
                     <div>
                       <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5 block">What's Included</label>
                       <div className="flex flex-wrap gap-1.5 mb-2">
-                        {pkg.inclusions.map((inc, idx) => (
-                          <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
-                            <Check className="w-3 h-3" />{inc}
-                            <button type="button" onClick={() => removeInclusion(pkg.id, idx)} className="ml-0.5 text-emerald-400 hover:text-red-500 transition-colors">
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
+                        {pkg.inclusions.map((inc, idx) => {
+                          const { meals } = resolveInclusion(inc);
+                          return (
+                            <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
+                              <Check className="w-3 h-3" />
+                              {inc}
+                              {meals.length > 0 && (
+                                <span className="ml-1 opacity-60 text-[10px]">· {meals.join(', ')}</span>
+                              )}
+                              <button type="button" onClick={() => removeInclusion(pkg.id, idx)} className="ml-0.5 text-emerald-400 hover:text-red-500 transition-colors">
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          );
+                        })}
                       </div>
                       <div className="flex gap-2">
                         <input value={newInclusion[pkg.id] ?? ''}
                           onChange={e => setNewInclusion(prev => ({ ...prev, [pkg.id]: e.target.value }))}
                           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addInclusion(pkg.id); } }}
-                          placeholder="e.g. BB, All meals, Airport transfers… (codes auto-resolved)"
+                          placeholder="e.g. BB, GP, All meals, Airport transfers… (codes auto-resolved from Inventory)"
                           className="flex-1 border border-stone-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
                         <button type="button" onClick={() => addInclusion(pkg.id)}
                           className="px-3 py-2 text-sm font-medium bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-colors shrink-0">
