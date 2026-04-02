@@ -170,6 +170,17 @@ function normalizeVendor(vendor: Vendor): Vendor {
   if (vendor.childPricing)         (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
   if (vendor.cancellationPolicy)   vendor.cancellationPolicy   = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
 
+  // Normalize hotelRooms JSONB — pass through as-is, just unwrap if double-nested
+  if ((vendor as any).hotelRooms) {
+    (vendor as any).hotelRooms = unwrapArray((vendor as any).hotelRooms).map((r: any) => ({
+      name:     r.name     ?? '',
+      quantity: r.quantity ?? 1,
+    }));
+  }
+
+  // Normalize salesEmail (pass through)
+  // salesEmail is a plain column so TypeORM returns it automatically.
+
   // Backward-compat: if agentPricing is null but marketPricing existed in older data, alias it
   if (!vendor.agentPricing && (vendor as any).marketPricing) {
     vendor.agentPricing = (vendor as any).marketPricing;

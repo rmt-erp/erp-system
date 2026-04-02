@@ -71,6 +71,11 @@ export interface InclusionTag {
   included: boolean;
 }
 
+export interface HotelRoomInventory {
+  name:     string;
+  quantity: number;
+}
+
 export interface AdditionalProduct {
   name:     string;
   unit:     string;
@@ -136,6 +141,9 @@ export class Vendor {
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   email: string | null;
+
+  @Column({ name: 'sales_email', type: 'varchar', length: 255, nullable: true })
+  salesEmail: string | null;
 
   @Column({ type: 'varchar', length: 100, nullable: true })
   city: string | null;
@@ -233,6 +241,9 @@ export class Vendor {
 
   @Column({ name: 'additional_products', type: 'jsonb', nullable: true })
   additionalProducts: AdditionalProduct[] | null;
+
+  @Column({ name: 'hotel_rooms', type: 'jsonb', nullable: true })
+  hotelRooms: HotelRoomInventory[] | null;
 
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;
