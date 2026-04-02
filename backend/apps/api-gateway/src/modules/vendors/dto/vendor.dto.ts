@@ -23,6 +23,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString() phone?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() whatsapp?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() email?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() salesEmail?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() city?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() address?: string;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) starRating?: number;
@@ -53,6 +54,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() extraBedRate?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() focEveryNRooms?: number;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  additionalProducts?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  hotelRooms?: any[];
 
   // ── Compliance doc paths ─────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() docPanVat?: string;

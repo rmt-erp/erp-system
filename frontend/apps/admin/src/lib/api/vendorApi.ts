@@ -65,6 +65,12 @@ export const inventoryApi = {
     apiClient.get(`/inventory/room-types?active=true`)
       .then(r => r.data),
 
+  getUnits: () =>
+    apiClient.get('/inventory/units').then(r => r.data).catch(() => []),
+
+  getMealPlans: () =>
+    apiClient.get('/inventory/meal-plans').then(r => r.data).catch(() => []),
+
   getUSDRate: async (): Promise<number | null> => {
     try {
       // Step 1: get all fiscal years and pick the best one

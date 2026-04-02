@@ -1,5 +1,15 @@
-export function fmtUSD(nprAmount: number, usdRate: number | null): string | null {
-  if (!nprAmount || !usdRate || usdRate <= 0) return null;
-  const usd = nprAmount / usdRate;
-  return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export function fmtUSD(
+  nett: number,
+  currency: string,
+  usdRate: number | null
+): { primary: string; secondary: string | null } {
+  const primary = `${currency} ${nett.toLocaleString()}`;
+  if (currency === 'NPR' && usdRate && usdRate > 0) {
+    const usd = nett / usdRate;
+    return {
+      primary,
+      secondary: `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    };
+  }
+  return { primary, secondary: null };
 }

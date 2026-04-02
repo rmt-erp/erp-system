@@ -6,33 +6,31 @@ import {
   Edit3, Trash2, AlertCircle, Check, Ban, Users,
   Phone, Mail, MapPin, Calendar, BadgePercent,
   ShieldCheck, BedDouble, Utensils, Tag, Layers,
-  FileText, CreditCard, Truck, Package,
+  FileText, CreditCard, Truck, Package, Hotel,
+  LayoutDashboard, TrendingUp, Star, ChevronDown, ChevronUp,
+  ExternalLink, Sparkles,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
+import {
+  vendorApi, inventoryApi, type PartnerGroupDetail,
+} from '@/lib/api/vendorApi';
+import {
+  useCurrencyConverter, getCurrSymbol, PriceCell, calcFIT, calcGIT,
+  type DetectedInclusion,
+} from '@/app/(dashboard)/vendors/components/vendorShared';
 import type { Vendor } from '../../../types/vendor';
-import { fmtUSD } from '@/lib/utils/currency';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
-function calcFIT(nett: number, fitMargin: number): number {
-  if (!nett || !fitMargin) return nett;
-  return Math.ceil(nett * (1 + fitMargin / 100));
-}
-function calcGIT(nett: number, gitMargin: number): number {
-  if (!nett || !gitMargin) return nett;
-  return Math.ceil(nett * (1 + gitMargin / 100));
-}
-
 function fmtDate(d: string | null | undefined) {
   if (!d) return '—';
   try { return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }); }
   catch { return d; }
 }
 
-const STATUS_STYLES: Record<string, { bar: string; badge: string }> = {
-  active:   { bar: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  inactive: { bar: 'bg-stone-400',   badge: 'bg-stone-100 text-stone-500 border-stone-200' },
-  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200' },
+const STATUS_CFG: Record<string, { bar: string; badge: string; dot: string }> = {
+  active:   { bar: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
+  inactive: { bar: 'bg-stone-300',   badge: 'bg-stone-100 text-stone-500 border-stone-200',   dot: 'bg-stone-400' },
+  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200',     dot: 'bg-amber-400' },
 };
 
 const CATEGORY_EMOJI: Record<string, string> = {
@@ -40,9 +38,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
   'Guide / Staff': '🧭', 'DMC / Receptive': '🌐', 'Activity': '🎯', 'Miscellaneous': '📦',
 };
 
-const TIER_COLS = ['Single', 'Double', 'Extra Bed'] as const;
-
-// ── Transport grid constants (must match AddVendorPage) ───────────────────────
+// ── Transport constants ───────────────────────────────────────────────────────
 const VEHICLE_TYPES = [
   { key: 'car',     label: 'Car',     sub: '1–3 Pax'   },
   { key: 'van',     label: 'Van',     sub: '4–7 Pax'   },
@@ -58,8 +54,23 @@ const ROUTE_TYPES = [
   { key: 'multi_day',        label: 'Multi-Day'        },
 ] as const;
 
+function parseTransportGrid(meals: any[]) {
+  const grid: Record<string, Record<string, { nett: number; fit: number; git: number }>> = {};
+  for (const row of meals) {
+    if (!row.name) continue;
+    const [routeRaw, vehicleRaw] = row.name.split('/').map((s: string) => s.trim());
+    if (!routeRaw || !vehicleRaw) continue;
+    const routeKey   = ROUTE_TYPES.find(r => routeRaw.toLowerCase().includes(r.label.toLowerCase()))?.key;
+    const vehicleKey = VEHICLE_TYPES.find(v => vehicleRaw.toLowerCase().includes(v.label.toLowerCase()))?.key;
+    if (!routeKey || !vehicleKey) continue;
+    if (!grid[routeKey]) grid[routeKey] = {};
+    grid[routeKey][vehicleKey] = { nett: Number(row.nettRate ?? 0), fit: Number(row.fitRate ?? 0), git: Number(row.gitRate ?? 0) };
+  }
+  return grid;
+}
+
 // ── Primitives ────────────────────────────────────────────────────────────────
-function Pill({ children, className }: { children: React.ReactNode; className?: string }) {
+function Chip({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <span className={cn('inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-md border', className)}>
       {children}
@@ -80,35 +91,15 @@ function KV({ label, value, mono = false, span2 = false }: {
   );
 }
 
-function RateCell({ value, color, usdRate }: {
-  value: number | null | undefined;
-  color: 'amber' | 'blue' | 'stone';
-  usdRate?: number | null;
-}) {
-  const s = {
-    amber: 'bg-amber-50 text-amber-700 border-amber-200',
-    blue:  'bg-blue-50 text-blue-700 border-blue-200',
-    stone: 'bg-stone-50 text-stone-400 border-stone-100',
-  };
-  const usd = (color !== 'stone' && value && usdRate) ? fmtUSD(value, usdRate) : null;
-  return (
-    <div className={cn('rounded-lg px-2 py-1.5 text-xs font-semibold text-center border tabular-nums', s[color])}>
-      {value ? value.toLocaleString() : '—'}
-      {usd && (
-        <div className="text-[10px] font-medium opacity-60 mt-0.5 whitespace-nowrap">{usd}</div>
-      )}
-    </div>
-  );
-}
-
-function SectionCard({ title, icon, children, badge }: {
-  title: string; icon: React.ReactNode; children: React.ReactNode; badge?: React.ReactNode;
+function Card({ title, icon, children, badge, className }: {
+  title: string; icon: React.ReactNode; children: React.ReactNode;
+  badge?: React.ReactNode; className?: string;
 }) {
   return (
-    <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-      <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50/80 border-b border-stone-200">
-        <span className="text-stone-400">{icon}</span>
-        <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide flex-1">{title}</span>
+    <div className={cn('bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm', className)}>
+      <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
+        <span className="text-stone-400 shrink-0">{icon}</span>
+        <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">{title}</span>
         {badge}
       </div>
       <div className="p-4">{children}</div>
@@ -118,265 +109,544 @@ function SectionCard({ title, icon, children, badge }: {
 
 function Empty({ icon, text }: { icon: React.ReactNode; text: string }) {
   return (
-    <div className="flex flex-col items-center justify-center py-14 border-2 border-dashed border-stone-200 rounded-xl">
-      <div className="text-stone-200 mb-2">{icon}</div>
-      <p className="text-xs text-stone-400">{text}</p>
+    <div className="flex flex-col items-center justify-center py-16 border-2 border-dashed border-stone-200 rounded-2xl bg-stone-50/50">
+      <div className="text-stone-200 mb-3">{icon}</div>
+      <p className="text-xs text-stone-400 font-medium">{text}</p>
     </div>
   );
 }
 
 function LoadingSkeleton() {
   return (
-    <div className="flex flex-col h-full animate-pulse">
-      <div className="h-[120px] bg-white border-b border-stone-200 shrink-0" />
+    <div className="flex flex-col h-full animate-pulse bg-stone-50">
+      <div className="h-[140px] bg-white border-b border-stone-200 shrink-0" />
       <div className="flex-1 p-5 space-y-4">
-        {[80, 120, 200, 160].map((h, i) => (
-          <div key={i} className="rounded-xl bg-stone-100" style={{ height: h }} />
+        {[80, 140, 220, 160].map((h, i) => (
+          <div key={i} className="rounded-2xl bg-stone-100" style={{ height: h }} />
         ))}
       </div>
     </div>
   );
 }
 
-// ── Tab configs by category ───────────────────────────────────────────────────
-const HOTEL_TABS = [
-  { id: 'rates',     label: 'Room Rates',       icon: BedDouble  },
-  { id: 'meals',     label: 'Meals & Services', icon: Utensils   },
-  { id: 'packages',  label: 'Packages',         icon: Package    },
-  { id: 'financial', label: 'Financial',         icon: CreditCard },
-  { id: 'policies',  label: 'Policies',          icon: ShieldCheck },
-  { id: 'docs',      label: 'Documents',         icon: FileText   },
-] as const;
-
-const TRANSPORT_TABS = [
-  { id: 'transport_rates', label: 'Vehicle & Routes',  icon: Truck      },
-  { id: 'extras',          label: 'Additional Products', icon: Package    },
-  { id: 'financial',       label: 'Financial',           icon: CreditCard },
-  { id: 'policies',        label: 'Policies',            icon: ShieldCheck },
-  { id: 'docs',            label: 'Documents',           icon: FileText   },
-] as const;
-
-const DEFAULT_TABS = [
-  { id: 'meals',     label: 'Services',   icon: Utensils   },
-  { id: 'financial', label: 'Financial',  icon: CreditCard },
-  { id: 'policies',  label: 'Policies',   icon: ShieldCheck },
-  { id: 'docs',      label: 'Documents',  icon: FileText   },
-] as const;
-
-const AIRLINE_TABS = [
-  { id: 'airline_rates', label: 'Sector Fares',        icon: Package    },
-  { id: 'extras',        label: 'Additional Products', icon: Package    },
-  { id: 'financial',     label: 'Financial',           icon: CreditCard },
-  { id: 'policies',      label: 'Policies',            icon: ShieldCheck },
-  { id: 'docs',          label: 'Documents',           icon: FileText   },
-] as const;
-type AirlineTabId = typeof AIRLINE_TABS[number]['id'];
-
-type HotelTabId      = typeof HOTEL_TABS[number]['id'];
-type TransportTabId  = typeof TRANSPORT_TABS[number]['id'];
-type DefaultTabId    = typeof DEFAULT_TABS[number]['id'];
-type AnyTabId        = HotelTabId | TransportTabId | DefaultTabId | AirlineTabId;
-
-function USDHint({ nprAmount, usdRate }: { nprAmount: number | null | undefined; usdRate: number | null }) {
-  if (!nprAmount || !usdRate) return null;
-  const usd = nprAmount / usdRate;
+function StatCard({ label, value, sub, icon, colorCls, bgCls, borderCls }: {
+  label: string; value: string | number; sub?: string;
+  icon: React.ReactNode; colorCls: string; bgCls: string; borderCls: string;
+}) {
   return (
-    <span className="text-[10px] text-emerald-600 font-medium mt-0.5 block">
-      ≈ $ {usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-    </span>
+    <div className={cn('rounded-2xl border p-4 flex items-start gap-3 shadow-sm', bgCls, borderCls)}>
+      <div className={cn('w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border-2', bgCls, borderCls)}>
+        <span className={colorCls}>{icon}</span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className={cn('text-2xl font-bold leading-none mb-1 tabular-nums', colorCls)}>{value}</p>
+        <p className="text-xs font-semibold text-stone-600 leading-tight">{label}</p>
+        {sub && <p className="text-[10px] text-stone-400 mt-0.5 leading-tight">{sub}</p>}
+      </div>
+    </div>
   );
 }
 
-function getTabsForCategory(categoryName: string) {
-  if (categoryName === 'Hotel / Lodge') return HOTEL_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
-  if (categoryName === 'Transport')     return TRANSPORT_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
-  if (categoryName === 'Airline')       return AIRLINE_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
+function ProgressBar({ value, max, colorCls }: { value: number; max: number; colorCls: string }) {
+  const pct = max > 0 ? Math.min(Math.round((value / max) * 100), 100) : 0;
+  return (
+    <div className="h-2 bg-stone-100 rounded-full overflow-hidden">
+      <div className={cn('h-full rounded-full transition-all duration-700', colorCls)} style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+// ── Inclusion badge colours ────────────────────────────────────────────────────
+const BADGE_COLOURS: Record<string, string> = {
+  amber:   'bg-amber-50 text-amber-700 border-amber-200',
+  orange:  'bg-orange-50 text-orange-700 border-orange-200',
+  rose:    'bg-rose-50 text-rose-700 border-rose-200',
+  violet:  'bg-violet-50 text-violet-700 border-violet-200',
+  sky:     'bg-sky-50 text-sky-700 border-sky-200',
+  lime:    'bg-lime-50 text-lime-700 border-lime-200',
+  indigo:  'bg-indigo-50 text-indigo-700 border-indigo-200',
+  stone:   'bg-stone-100 text-stone-600 border-stone-300',
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  teal:    'bg-teal-50 text-teal-700 border-teal-200',
+  cyan:    'bg-cyan-50 text-cyan-700 border-cyan-200',
+};
+
+// ── Tab configs ────────────────────────────────────────────────────────────────
+const HOTEL_TABS     = [
+  { id: 'dashboard', label: 'Dashboard',       icon: LayoutDashboard },
+  { id: 'inventory', label: 'Hotel Inventory',  icon: Hotel           },
+  { id: 'rates',     label: 'Room Rates',       icon: BedDouble       },
+  { id: 'meals',     label: 'Meals & Services', icon: Utensils        },
+  { id: 'packages',  label: 'Packages',         icon: Package         },
+  { id: 'financial', label: 'Financial',        icon: CreditCard      },
+  { id: 'policies',  label: 'Policies',         icon: ShieldCheck     },
+  { id: 'docs',      label: 'Documents',        icon: FileText        },
+] as const;
+const TRANSPORT_TABS = [
+  { id: 'dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
+  { id: 'transport_rates', label: 'Vehicle & Routes',    icon: Truck           },
+  { id: 'extras',          label: 'Additional Products', icon: Package         },
+  { id: 'financial',       label: 'Financial',           icon: CreditCard      },
+  { id: 'policies',        label: 'Policies',            icon: ShieldCheck     },
+  { id: 'docs',            label: 'Documents',           icon: FileText        },
+] as const;
+const AIRLINE_TABS   = [
+  { id: 'dashboard',     label: 'Dashboard',           icon: LayoutDashboard },
+  { id: 'airline_rates', label: 'Sector Fares',        icon: Package         },
+  { id: 'extras',        label: 'Additional Products', icon: Package         },
+  { id: 'financial',     label: 'Financial',           icon: CreditCard      },
+  { id: 'policies',      label: 'Policies',            icon: ShieldCheck     },
+  { id: 'docs',          label: 'Documents',           icon: FileText        },
+] as const;
+const DEFAULT_TABS   = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'meals',     label: 'Services',  icon: Utensils        },
+  { id: 'financial', label: 'Financial', icon: CreditCard      },
+  { id: 'policies',  label: 'Policies',  icon: ShieldCheck     },
+  { id: 'docs',      label: 'Documents', icon: FileText        },
+] as const;
+
+type AnyTabId = 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages' | 'financial'
+  | 'policies' | 'docs' | 'transport_rates' | 'extras' | 'airline_rates';
+
+function getTabsForCategory(name: string) {
+  if (name === 'Hotel / Lodge') return HOTEL_TABS     as readonly { id: AnyTabId; label: string; icon: any }[];
+  if (name === 'Transport')     return TRANSPORT_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
+  if (name === 'Airline')       return AIRLINE_TABS   as readonly { id: AnyTabId; label: string; icon: any }[];
   return DEFAULT_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
 }
 
-// ── Parse transport grid from flat mealExtraServices ─────────────────────────
-/** Rebuild vehicleRates[routeKey][vehicleKey] = {nett,fit,git} from stored flat rows */
-function parseTransportGrid(
-  mealExtraServices: any[]
-): Record<string, Record<string, { nett: number; fit: number; git: number }>> {
-  const grid: Record<string, Record<string, { nett: number; fit: number; git: number }>> = {};
+// ── Shared rate-table header ───────────────────────────────────────────────────
+function RateTableHead({ currency }: { currency: string }) {
+  return (
+    <tr className="bg-stone-50 border-b border-stone-200">
+      <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Tier / Type</th>
+      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">
+        Net <span className="font-normal opacity-60">({currency})</span>
+      </th>
+      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+    </tr>
+  );
+}
 
-  for (const row of (mealExtraServices ?? [])) {
-    if (!row.name) continue;
+// ── Net cell (plain, no USD conversion) ──────────────────────────────────────
+function NetCell({ value, currency }: { value: number | null | undefined; currency: string }) {
+  const sym = getCurrSymbol(currency);
+  if (!value) return (
+    <div className="rounded-lg px-2 py-1.5 text-xs text-center bg-stone-50 text-stone-300 border border-stone-100">—</div>
+  );
+  return (
+    <div className="rounded-lg px-2 py-1.5 text-xs text-center bg-stone-50 text-stone-600 border border-stone-200 font-semibold tabular-nums">
+      {sym} {value.toLocaleString()}
+    </div>
+  );
+}
 
-    // Split: "City Transfer / Car (1–3 Pax)"
-    const [routeRaw, vehicleRaw] = row.name.split('/').map((s: string) => s.trim());
+// ── TAB: DASHBOARD ────────────────────────────────────────────────────────────
+function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+}) {
+  const catName    = vendor.category?.name ?? '';
+  const isHotel    = catName === 'Hotel / Lodge';
+  const isTransport = catName === 'Transport';
+  const isAirline  = catName === 'Airline';
 
-    if (!routeRaw || !vehicleRaw) continue;
+  const hotelRooms   = ((vendor as any).hotelRooms ?? []) as any[];
+  const roomTypes    = (vendor.roomTypeRates ?? []) as any[];
+  const meals        = (vendor.mealExtraServices ?? []) as any[];
+  const mealRows     = meals.filter((m: any) => !m.routeType && !m.vehicleType);
+  const extra        = ((vendor as any).additionalProducts ?? []) as any[];
+  const pkgs         = extra.filter((p: any) => p.unit === '__package__');
+  const childPolicies = ((vendor as any).childPricing ?? []) as any[];
+  const cancelPols   = (vendor.cancellationPolicy ?? []) as any[];
+  const agentPricing = (vendor.agentPricing ?? []) as any[];
+  const docs = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean);
 
-    // Match with your constants
-    const routeKey = ROUTE_TYPES.find(r =>
-      routeRaw.toLowerCase().includes(r.label.toLowerCase())
-    )?.key;
+  const transportGrid = isTransport ? parseTransportGrid(meals) : {};
+  const configuredRoutes = Object.values(transportGrid).reduce((acc, vmap) =>
+    acc + Object.values(vmap).filter(r => r.nett > 0).length, 0);
 
-    const vehicleKey = VEHICLE_TYPES.find(v =>
-      vehicleRaw.toLowerCase().includes(v.label.toLowerCase())
-    )?.key;
-
-    if (!routeKey || !vehicleKey) continue;
-
-    if (!grid[routeKey]) grid[routeKey] = {};
-
-    grid[routeKey][vehicleKey] = {
-      nett: Number(row.nettRate ?? 0),
-      fit:  Number(row.fitRate  ?? 0),
-      git:  Number(row.gitRate  ?? 0),
-    };
+  const sectorMap: Record<string, boolean> = {};
+  if (isAirline) {
+    for (const row of meals) {
+      const m = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})/i);
+      if (m) sectorMap[`${m[1]}-${m[2]}`] = true;
+    }
   }
 
-  return grid;
+  const pricedRooms = roomTypes.filter((r: any) => {
+    const seasons = Array.isArray(r.seasons) ? r.seasons : [{ nettPayable: r.nettPayable ?? {} }];
+    return seasons.some((s: any) => Object.values(s.nettPayable ?? {}).some((v: any) => Number(v) > 0));
+  });
+
+  let maxFit = 0, minFit = Infinity;
+  for (const room of roomTypes) {
+    const seasons = Array.isArray(room.seasons) ? room.seasons : [{ fit: room.fit ?? {} }];
+    for (const s of seasons) {
+      for (const v of Object.values(s.fit ?? {})) {
+        const n = Number(v);
+        if (n > maxFit) maxFit = n;
+        if (n > 0 && n < minFit) minFit = n;
+      }
+    }
+  }
+  if (minFit === Infinity) minFit = 0;
+
+  let contractDaysRemaining: number | null = null;
+  if (vendor.contractEnd) contractDaysRemaining = Math.round((new Date(vendor.contractEnd).getTime() - Date.now()) / 86400000);
+
+  const fmtMoney = (v: number) => {
+    if (!v) return '—';
+    const usd = toUsd(v);
+    if (usd !== null) return `$${Math.ceil(usd).toLocaleString()}`;
+    return `${getCurrSymbol(currency)} ${v.toLocaleString()}`;
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Stats */}
+      {isHotel && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <StatCard label="Room Types"     value={hotelRooms.length}  sub={`${pricedRooms.length} priced`} icon={<Hotel className="w-4 h-4" />} colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
+            <StatCard label="Rate Entries"   value={roomTypes.length}   sub={`Across all seasons`}           icon={<Calendar className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+            <StatCard label="Meals & Extras" value={mealRows.length}    sub={mealRows.filter((m: any) => m.mandatory).length > 0 ? `${mealRows.filter((m: any) => m.mandatory).length} mandatory` : 'None mandatory'} icon={<Utensils className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
+            <StatCard label="Packages"       value={pkgs.length}        sub={pkgs.length > 0 ? `${pkgs.filter((p: any) => p.days?.length > 0).length} with itinerary` : 'None added'} icon={<Package className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+          </div>
+          {maxFit > 0 && (
+            <Card title="FIT Pricing Range" icon={<TrendingUp className="w-3.5 h-3.5" />}>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs text-stone-500 font-medium">Min FIT</span>
+                <span className="text-xs text-stone-500 font-medium">Max FIT</span>
+              </div>
+              <div className="flex items-center gap-3 mb-1.5">
+                <span className="text-sm font-bold text-amber-700 tabular-nums">{fmtMoney(minFit)}</span>
+                <div className="flex-1 h-2.5 bg-amber-100 rounded-full overflow-hidden">
+                  <div className="h-full w-full bg-gradient-to-r from-amber-200 to-amber-500 rounded-full" />
+                </div>
+                <span className="text-sm font-bold text-amber-700 tabular-nums">{fmtMoney(maxFit)}</span>
+              </div>
+              {currency !== 'USD' && maxFit > 0 && (
+                <p className="text-[10px] text-stone-400">
+                  {getCurrSymbol(currency)} {minFit.toLocaleString()} – {getCurrSymbol(currency)} {maxFit.toLocaleString()} ({currency})
+                </p>
+              )}
+            </Card>
+          )}
+        </>
+      )}
+
+      {isTransport && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <StatCard label="Route Combos"    value={configuredRoutes}                           sub={`Of ${ROUTE_TYPES.length * VEHICLE_TYPES.length} possible`} icon={<Truck className="w-4 h-4" />}   colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+          <StatCard label="Route Types"     value={Object.keys(transportGrid).length}          sub="With at least one rate"                                     icon={<MapPin className="w-4 h-4" />}   colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
+          <StatCard label="Add-on Products" value={extra.length}                               sub="Extra services"                                             icon={<Package className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
+          <StatCard label="Child Brackets"  value={childPolicies.length}                       sub={childPolicies.length > 0 ? `Ages ${Math.min(...childPolicies.map((b: any) => b.ageFrom ?? 0))}–${Math.max(...childPolicies.map((b: any) => b.ageTo ?? 0))}` : 'None'} icon={<Users className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+        </div>
+      )}
+
+      {isAirline && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <StatCard label="Sectors"         value={Object.keys(sectorMap).length} sub="Route pairs"    icon={<Package className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+          <StatCard label="Add-on Products" value={extra.length}                  sub="Ancillaries"    icon={<Package className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
+          <StatCard label="Child Brackets"  value={childPolicies.length}                               icon={<Users className="w-4 h-4" />}   colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
+          <StatCard label="Cancel Tiers"    value={cancelPols.length}                                  icon={<Ban className="w-4 h-4" />}     colorCls="text-red-700" bgCls="bg-red-50" borderCls="border-red-200" />
+        </div>
+      )}
+
+      {!isHotel && !isTransport && !isAirline && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <StatCard label="Services"        value={mealRows.length}    icon={<Utensils className="w-4 h-4" />} colorCls="text-amber-700"  bgCls="bg-amber-50"  borderCls="border-amber-200" />
+          <StatCard label="Child Brackets"  value={childPolicies.length} icon={<Users className="w-4 h-4" />} colorCls="text-sky-700"    bgCls="bg-sky-50"    borderCls="border-sky-200" />
+          <StatCard label="Cancel Tiers"    value={cancelPols.length}  icon={<Ban className="w-4 h-4" />}     colorCls="text-red-700"    bgCls="bg-red-50"    borderCls="border-red-200" />
+          <StatCard label="Documents"       value={`${docs.length}/5`} icon={<FileText className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+        </div>
+      )}
+
+      {/* Compliance & Contract */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Card title="Policies" icon={<ShieldCheck className="w-3.5 h-3.5" />}>
+          <div className="space-y-3.5">
+            {[
+              { label: 'Child brackets',       value: childPolicies.length, max: 5,  bar: 'bg-sky-400' },
+              { label: 'Cancellation tiers',   value: cancelPols.length,    max: 5,  bar: 'bg-red-400' },
+              { label: 'Agent pricing rules',  value: agentPricing.length,  max: 10, bar: 'bg-violet-400', hide: agentPricing.length === 0 },
+            ].filter(r => !r.hide).map(r => (
+              <div key={r.label}>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs text-stone-500">{r.label}</span>
+                  <span className="text-xs font-bold text-stone-700">{r.value}</span>
+                </div>
+                <ProgressBar value={r.value} max={r.max} colorCls={r.bar} />
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card title="Compliance & Contract" icon={<FileText className="w-3.5 h-3.5" />}>
+          <div className="space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs text-stone-500">KYC documents</span>
+                <span className={cn('text-xs font-bold', docs.length === 5 ? 'text-emerald-600' : 'text-amber-600')}>{docs.length}/5</span>
+              </div>
+              <ProgressBar value={docs.length} max={5} colorCls={docs.length === 5 ? 'bg-emerald-500' : 'bg-amber-400'} />
+            </div>
+            {contractDaysRemaining !== null && (
+              <div className={cn('flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium',
+                contractDaysRemaining < 0 ? 'bg-red-50 border-red-200 text-red-700'
+                : contractDaysRemaining < 30 ? 'bg-amber-50 border-amber-200 text-amber-700'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-700')}>
+                <span>Contract</span>
+                <span className="font-bold">
+                  {contractDaysRemaining < 0 ? `Expired ${Math.abs(contractDaysRemaining)}d ago` : `${contractDaysRemaining}d remaining`}
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <div><p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-0.5">Start</p><p className="text-xs text-stone-700 font-medium">{fmtDate(vendor.contractStart)}</p></div>
+              <div><p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-0.5">End</p><p className="text-xs text-stone-700 font-medium">{fmtDate(vendor.contractEnd)}</p></div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      {/* Margins */}
+      {(fitMargin > 0 || gitMargin > 0) && (
+        <Card title="Applied Margins" icon={<BadgePercent className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-amber-500 mb-1">FIT Margin</p>
+              <p className="text-2xl font-bold text-amber-700">{fitMargin}%</p>
+              <p className="text-[10px] text-amber-400 mt-0.5">Individual traveller markup</p>
+            </div>
+            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-blue-500 mb-1">GIT Margin</p>
+              <p className="text-2xl font-bold text-blue-700">{gitMargin}%</p>
+              <p className="text-[10px] text-blue-400 mt-0.5">Group inclusive tour markup</p>
+            </div>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
 }
 
-/** Check if the mealExtraServices contain transport-style rows */
-function isTransportData(mealExtraServices: any[]): boolean {
-  return (mealExtraServices ?? []).some(r => r.routeType || r.vehicleType);
+// ── TAB: Hotel Inventory ──────────────────────────────────────────────────────
+function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
+  const rooms = ((vendor as any).hotelRooms ?? []) as any[];
+  const salesEmail = (vendor as any).salesEmail as string | undefined;
+  if (rooms.length === 0 && !salesEmail)
+    return <Empty icon={<Hotel className="w-8 h-8" />} text="No hotel inventory defined yet." />;
+
+  return (
+    <div className="space-y-4">
+      {(vendor.email || salesEmail) && (
+        <Card title="Contact Details" icon={<Mail className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <KV label="Primary Email" value={vendor.email} />
+            {salesEmail && <KV label="Sales Email" value={salesEmail} />}
+          </div>
+        </Card>
+      )}
+      {rooms.length > 0 && (
+        <Card title="Room Inventory" icon={<Hotel className="w-3.5 h-3.5" />}
+          badge={<span className="text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{rooms.length} types</span>}>
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">#</th>
+                  <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">Room Type</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rooms.map((room: any, idx: number) => (
+                  <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                    <td className="px-4 py-2.5 text-stone-400 font-bold">{idx + 1}</td>
+                    <td className="px-3 py-2.5 font-medium text-stone-800">{room.name || '—'}</td>
+                    <td className="px-3 py-2.5 text-center">
+                      <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700">{room.quantity ?? 1}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
 }
 
-// ── Tab: Room Rates (Hotel) ───────────────────────────────────────────────────
-function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes, usdRate }: {
+// ── TAB: Room Rates ───────────────────────────────────────────────────────────
+function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd, currency, mealPlanCodes }: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
-  roomTypes: { name: string; sortOrder: number }[]; usdRate: number | null;
+  inventoryRoomTypes: { name: string; sortOrder: number }[];
+  toUsd: (v: number) => number | null; currency: string;
+  mealPlanCodes: { code: string; name: string; items?: string[] }[];
 }) {
   const rooms = vendor.roomTypeRates ?? [];
-  if (rooms.length === 0) return <Empty icon={<BedDouble className="w-8 h-8" />} text="No room types or rates configured." />;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  if (rooms.length === 0) return <Empty icon={<BedDouble className="w-8 h-8" />} text="No room rates configured." />;
 
-  function fmtUSD(nprAmount: number): string | null {
-    if (!nprAmount || !usdRate || usdRate <= 0) return null;
-    const usd = nprAmount / usdRate;
-    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
+  // Resolve a meal plan code from inventory codes
+  const resolveMealPlan = (code: string) => mealPlanCodes.find(p => p.code.toUpperCase() === code.toUpperCase());
 
   return (
     <div className="space-y-4">
       {(fitMargin > 0 || gitMargin > 0) && (
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] text-stone-400 font-medium">Margins from partner group:</span>
-          <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">FIT {fitMargin}%</span>
-          <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">GIT {gitMargin}%</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-stone-400 font-medium">Margins from partner group:</span>
+          <span className="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">FIT {fitMargin}%</span>
+          <span className="font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">GIT {gitMargin}%</span>
+          <span className="text-stone-300">·</span>
+          <span className="text-stone-400">Rates shown in USD (local {currency} below)</span>
         </div>
       )}
       {rooms.map((room: any, rIdx: number) => {
-        const seasons = Array.isArray(room.seasons) && room.seasons.length > 0
+        const roomKey = room.id ?? `room-${rIdx}`;
+        const isExpanded = expanded[roomKey] !== false; // default open
+        const seasons: any[] = Array.isArray(room.seasons) && room.seasons.length > 0
           ? room.seasons
           : [{ name: 'Default', dateFrom: '', dateTo: '', nettPayable: room.nettPayable ?? {}, fit: room.fit ?? {}, git: room.git ?? {} }];
+        const detectedInclusions: DetectedInclusion[] = room.detectedInclusions ?? [];
+
         return (
-          <div key={rIdx} className="border border-stone-200 rounded-xl overflow-hidden">
+          <div key={roomKey} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
             {/* Room header */}
-            <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
-              <span className="text-base">🛏️</span>
-              <span className="text-sm font-semibold text-stone-800 flex-1">
-                {room.roomTypeName || `Room ${rIdx + 1}`}
-              </span>
-              <span className="text-[11px] text-stone-500">
-                {seasons.length} season{seasons.length !== 1 ? 's' : ''}
-              </span>
-            </div>
-
-            {/* Description */}
-            {room.description && (
-              <div className="px-4 py-3 bg-white border-b border-stone-100">
-                <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">{room.description}</p>
+            <button
+              className="w-full flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200 hover:bg-stone-50 transition-colors text-left"
+              onClick={() => setExpanded(p => ({ ...p, [roomKey]: !isExpanded }))}
+            >
+              <span className="text-lg shrink-0">🛏️</span>
+              <span className="text-sm font-bold text-stone-800 flex-1">{room.roomTypeName || `Room ${rIdx + 1}`}</span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                {detectedInclusions.map((det: DetectedInclusion) => {
+                  const inv = resolveMealPlan(det.code);
+                  return (
+                    <span key={det.code} className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider', BADGE_COLOURS[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
+                      {det.code}
+                    </span>
+                  );
+                })}
+                <span className="text-[11px] text-stone-400">{seasons.length} season{seasons.length !== 1 ? 's' : ''}</span>
+                {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-stone-400" /> : <ChevronDown className="w-3.5 h-3.5 text-stone-400" />}
               </div>
-            )}
+            </button>
 
-            {/* Seasons */}
-            {seasons.map((season: any, sIdx: number) => {
-              const nett = season.nettPayable ?? {};
-              const fit  = season.fit  ?? {};
-              const git  = season.git  ?? {};
-              const hasData = Object.keys(nett).some(t => Number(nett[t]) > 0);
+            {isExpanded && (
+              <>
+                {/* Meal plan inclusions detail bar */}
+                {detectedInclusions.length > 0 && (
+                  <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-start gap-2">
+                    <Utensils className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="flex flex-wrap gap-2 flex-1">
+                      {detectedInclusions.map((det: DetectedInclusion) => {
+                        const inv = resolveMealPlan(det.code);
+                        const mealsToShow = inv?.items && inv.items.length > 0
+                          ? inv.items
+                          : det.meals;
+                        return (
+                          <div key={det.code} className={cn('inline-flex items-center gap-1.5 text-[10px] font-medium px-2.5 py-1 rounded-lg border', BADGE_COLOURS[det.code] ?? BADGE_COLOURS[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
+                            <span className="font-bold">{det.code}</span>
+                            {inv?.name && <span className="opacity-70">· {inv.name}</span>}
+                            {mealsToShow.length > 0 && (
+                              <span className="opacity-60">· {mealsToShow.join(' + ')}</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <span className="text-[10px] text-emerald-600 font-medium whitespace-nowrap">Included in room rate</span>
+                  </div>
+                )}
 
-              const sortedTiers = Object.keys(nett).sort((a, b) => {
-                const ai = roomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
-                const bi = roomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
-                const as_ = ai === -1 ? 9999 : roomTypes[ai].sortOrder;
-                const bs_ = bi === -1 ? 9999 : roomTypes[bi].sortOrder;
-                return as_ !== bs_ ? as_ - bs_ : a.localeCompare(b);
-              });
+                {room.description && (
+                  <div className="px-4 py-3 bg-white border-b border-stone-100">
+                    <p className="text-xs text-stone-500 leading-relaxed whitespace-pre-line">{room.description}</p>
+                  </div>
+                )}
 
-              return (
-                <div key={sIdx} className={cn('bg-white', sIdx < seasons.length - 1 && 'border-b border-stone-100')}>
-                  {/* Season header */}
-                  {(seasons.length > 1 || season.name !== 'Default') && (
-                    <div className="flex items-center gap-2 px-4 py-2 border-b border-stone-50">
-                      <Calendar className="w-3 h-3 text-stone-400" />
-                      <span className="text-[11px] font-semibold text-stone-600">{season.name}</span>
-                      {(season.dateFrom || season.dateTo) && (
-                        <span className="ml-auto text-[10px] text-stone-400">
-                          {fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}
-                        </span>
+                {seasons.map((season: any, sIdx: number) => {
+                  const nett = season.nettPayable ?? {};
+                  const fit  = season.fit ?? {};
+                  const git  = season.git ?? {};
+                  const hasData = Object.keys(nett).some(t => Number(nett[t]) > 0);
+                  const sortedTiers = Object.keys(nett).sort((a, b) => {
+                    const ai = inventoryRoomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
+                    const bi = inventoryRoomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
+                    return (ai === -1 ? 9999 : inventoryRoomTypes[ai].sortOrder) - (bi === -1 ? 9999 : inventoryRoomTypes[bi].sortOrder) || a.localeCompare(b);
+                  });
+
+                  return (
+                    <div key={sIdx} className={cn('bg-white', sIdx < seasons.length - 1 && 'border-b border-stone-100')}>
+                      {(seasons.length > 1 || season.name !== 'Default') && (
+                        <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-stone-50/50 border-b border-stone-50">
+                          <Calendar className="w-3 h-3 text-stone-400 shrink-0" />
+                          <span className="text-[11px] font-semibold text-stone-600">{season.name}</span>
+                          {(season.dateFrom || season.dateTo) && (
+                            <span className="ml-auto text-[10px] text-stone-400">
+                              {fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {!hasData ? (
+                        <p className="text-center text-[11px] text-stone-300 py-3 italic">No rates entered</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs min-w-[400px]">
+                            <thead><RateTableHead currency={currency} /></thead>
+                            <tbody>
+                              {sortedTiers.map((tier, tIdx) => {
+                                const nv = Number(nett[tier] ?? 0);
+                                const fv = Number(fit[tier] ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                                const gv = Number(git[tier] ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                                return (
+                                  <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                                    <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
+                                    <td className="px-2 py-1.5 min-w-[90px]"><NetCell value={nv || null} currency={currency} /></td>
+                                    <td className="px-2 py-1.5 min-w-[100px]">
+                                      <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                                    </td>
+                                    <td className="px-2 py-1.5 min-w-[100px]">
+                                      <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
                       )}
                     </div>
-                  )}
-
-                  {!hasData ? (
-                    <p className="text-center text-[11px] text-stone-300 py-3 italic">No rates entered</p>
-                  ) : (
-                    <table className="w-full text-xs">
-                      <thead>
-                        <tr className="border-b border-stone-50">
-                          <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Tier</th>
-                          <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Net Payable</th>
-                          <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
-                          <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {sortedTiers.length > 0
-                          ? sortedTiers.map((tier, tIdx) => {
-                              const nv = Number(nett[tier] ?? 0);
-                              const fv = Number(fit[tier]  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
-                              const gv = Number(git[tier]  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
-                              const usdDisplay = fmtUSD(fv);
-                              return (
-                                <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                                  <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
-                                  <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
-                                  <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} usdRate={usdRate} /></td>
-                                  <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} usdRate={usdRate} /></td>
-                                </tr>
-                              );
-                            })
-                          : (
-                            <tr>
-                              <td colSpan={4} className="text-center py-3 text-xs text-stone-300 italic">
-                                No rates entered
-                              </td>
-                            </tr>
-                          )
-                        }
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
+              </>
+            )}
           </div>
         );
       })}
 
-      {/* Supplements row */}
       {(vendor.singleSupplementPct || vendor.extraBedRate || vendor.focEveryNRooms) && (
         <div className="flex flex-wrap gap-3">
           {vendor.singleSupplementPct != null && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-stone-50 rounded-lg border border-stone-200 text-xs">
+            <div className="flex items-center gap-2 px-3 py-2 bg-stone-50 rounded-xl border border-stone-200 text-xs">
               <span className="text-stone-500">Single Supplement</span>
               <span className="font-bold text-stone-700">{vendor.singleSupplementPct}%</span>
             </div>
           )}
           {vendor.extraBedRate != null && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-stone-50 rounded-lg border border-stone-200 text-xs">
+            <div className="flex items-center gap-2 px-3 py-2 bg-stone-50 rounded-xl border border-stone-200 text-xs">
               <span className="text-stone-500">Extra Bed</span>
-              <span className="font-bold text-stone-700">{Number(vendor.extraBedRate).toLocaleString()} {vendor.currency}</span>
+              <span className="font-bold text-stone-700">{Number(vendor.extraBedRate).toLocaleString()} {currency}</span>
             </div>
           )}
           {vendor.focEveryNRooms != null && (
-            <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-700">
+            <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-700">
               FOC every <strong>{vendor.focEveryNRooms}</strong> rooms
             </div>
           )}
@@ -386,40 +656,35 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, roomTypes, usdRate }: {
   );
 }
 
-// ── Tab: Vehicle & Route Rates (Transport) ────────────────────────────────────
-function TransportRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
+// ── TAB: Transport Rates ──────────────────────────────────────────────────────
+function TransportRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+}) {
   const meals = (vendor.mealExtraServices ?? []) as any[];
   const grid = parseTransportGrid(meals);
-
   const hasAnyRate = ROUTE_TYPES.some(r => VEHICLE_TYPES.some(v => (grid[r.key]?.[v.key]?.nett ?? 0) > 0));
-
-  if (!hasAnyRate) {
-    return <Empty icon={<Truck className="w-8 h-8" />} text="No vehicle or route rates configured." />;
-  }
+  if (!hasAnyRate) return <Empty icon={<Truck className="w-8 h-8" />} text="No vehicle or route rates configured." />;
 
   return (
     <div className="space-y-4">
-      {/* Margin banner */}
       {(fitMargin > 0 || gitMargin > 0) && (
-        <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-100 rounded-xl">
-          <span className="text-xs text-emerald-700 font-medium">Margins from partner group:</span>
-          <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">FIT {fitMargin}%</span>
-          <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">GIT {gitMargin}%</span>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-stone-400">Margins:</span>
+          <span className="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">FIT {fitMargin}%</span>
+          <span className="font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">GIT {gitMargin}%</span>
         </div>
       )}
-
-      <div className="border border-stone-200 rounded-xl overflow-hidden">
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
+      <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
           <Truck className="w-3.5 h-3.5 text-stone-400" />
-          <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Route × Vehicle Rate Grid</span>
+          <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Route × Vehicle Rate Grid</span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-xs border-separate border-spacing-0">
+          <table className="w-full text-xs border-separate border-spacing-0 min-w-[600px]">
             <thead>
               <tr>
-                <th className="text-left px-4 py-3 bg-stone-50/80 border-b border-stone-200 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-36 sticky left-0">
-                  Route Type
-                </th>
+                <th className="text-left px-4 py-3 bg-stone-50/80 border-b border-stone-200 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-36 sticky left-0 z-10 bg-stone-50">Route</th>
                 {VEHICLE_TYPES.map(v => (
                   <th key={v.key} className="text-center px-3 py-3 bg-stone-50/80 border-b border-stone-200 text-[10px] font-bold tracking-widest text-stone-600 uppercase min-w-[110px]">
                     <div>{v.label}</div>
@@ -429,55 +694,32 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; f
               </tr>
             </thead>
             <tbody>
-              {ROUTE_TYPES.map((route, rIdx) => {
-                const isLast = rIdx === ROUTE_TYPES.length - 1;
-                return (
-                  <tr key={route.key}>
-                    <td className={cn(
-                      'px-4 py-3 bg-white border-b border-stone-100 font-semibold text-xs text-stone-700 sticky left-0',
-                      isLast && 'border-b-0',
-                    )}>
-                      {route.label}
-                    </td>
-                    {VEHICLE_TYPES.map((vehicle, vIdx) => {
-                      const rate = grid[route.key]?.[vehicle.key];
-                      const nett = rate?.nett ?? 0;
-                      const fit  = rate?.fit  || (nett ? calcFIT(nett, fitMargin) : 0);
-                      const git  = rate?.git  || (nett ? calcGIT(nett, gitMargin) : 0);
-                      const isLastV = vIdx === VEHICLE_TYPES.length - 1;
-                      return (
-                        <td key={vehicle.key} className={cn(
-                          'px-2 py-2 bg-white border-b border-l border-stone-100',
-                          isLast && 'border-b-0',
-                          isLastV && 'border-r-0',
-                        )}>
-                          {nett > 0 ? (
-                            <div className="space-y-1 min-w-[90px]">
-                              {/* Nett */}
-                              <div className="bg-stone-50 border border-stone-200 rounded-md px-2 py-1 text-center">
-                                <div className="text-[9px] text-stone-400 uppercase tracking-wider font-bold">Net</div>
-                                <div className="text-xs font-semibold text-stone-700 tabular-nums">{nett.toLocaleString()}</div>
-                              </div>
-                              {/* FIT */}
-                              <div className="bg-amber-50 border border-amber-200 rounded-md px-2 py-1 text-center">
-                                <div className="text-[9px] text-amber-500 uppercase tracking-wider font-bold">FIT</div>
-                                <div className="text-xs font-semibold text-amber-700 tabular-nums">{fit.toLocaleString()}</div>
-                              </div>
-                              {/* GIT */}
-                              <div className="bg-blue-50 border border-blue-200 rounded-md px-2 py-1 text-center">
-                                <div className="text-[9px] text-blue-500 uppercase tracking-wider font-bold">GIT</div>
-                                <div className="text-xs font-semibold text-blue-700 tabular-nums">{git.toLocaleString()}</div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="text-center text-stone-200 text-lg py-1">—</div>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
+              {ROUTE_TYPES.map((route, rIdx) => (
+                <tr key={route.key}>
+                  <td className={cn('px-4 py-3 bg-white border-b border-stone-100 font-semibold text-xs text-stone-700 sticky left-0 z-10', rIdx === ROUTE_TYPES.length - 1 && 'border-b-0')}>
+                    {route.label}
+                  </td>
+                  {VEHICLE_TYPES.map((vehicle, vIdx) => {
+                    const rate = grid[route.key]?.[vehicle.key];
+                    const nett = rate?.nett ?? 0;
+                    const fit  = rate?.fit || (nett ? calcFIT(nett, fitMargin) : 0);
+                    const git  = rate?.git || (nett ? calcGIT(nett, gitMargin) : 0);
+                    return (
+                      <td key={vehicle.key} className={cn('px-2 py-2 bg-white border-b border-l border-stone-100', rIdx === ROUTE_TYPES.length - 1 && 'border-b-0')}>
+                        {nett > 0 ? (
+                          <div className="space-y-1 min-w-[90px]">
+                            <NetCell value={nett} currency={currency} />
+                            <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                            <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                          </div>
+                        ) : (
+                          <div className="text-center text-stone-200 text-lg py-1">—</div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -486,214 +728,199 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; f
   );
 }
 
-// ── Tab: Additional Products (Transport extras) ───────────────────────────────
-function TransportExtrasTab({ vendor }: { vendor: Vendor }) {
+// ── TAB: Additional Products ──────────────────────────────────────────────────
+function TransportExtrasTab({ vendor, toUsd, currency }: {
+  vendor: Vendor; toUsd: (v: number) => number | null; currency: string;
+}) {
   const extra = (vendor.additionalProducts ?? []) as any[];
-  if (extra.length === 0)
-    return <Empty icon={<Package className="w-8 h-8" />} text="No additional products or services configured." />;
-
+  if (extra.length === 0) return <Empty icon={<Package className="w-8 h-8" />} text="No additional products configured." />;
   return (
-    <div className="border border-stone-200 rounded-xl overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
+    <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+      <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
         <Package className="w-3.5 h-3.5 text-stone-400" />
-        <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Additional Products & Services</span>
-        <span className="ml-auto text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{extra.length}</span>
+        <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">Additional Products & Services</span>
+        <span className="text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{extra.length}</span>
       </div>
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-stone-100 bg-white">
-            <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Product</th>
-            <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Unit</th>
-            <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Currency</th>
-            <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT Rate</th>
-            <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT Rate</th>
-          </tr>
-        </thead>
-        <tbody>
-          {extra.map((p: any, idx: number) => (
-            <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-              <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
-              <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
-              <td className="px-3 py-2 text-center">
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200 text-stone-600">{p.currency || 'NPR'}</span>
-              </td>
-              <td className="px-2 py-1.5"><RateCell value={Number(p.fitRate) || null} color="amber" /></td>
-              <td className="px-2 py-1.5"><RateCell value={Number(p.gitRate) || null} color="blue" /></td>
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs min-w-[480px]">
+          <thead>
+            <tr className="bg-stone-50 border-b border-stone-200">
+              <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
+              <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Unit</th>
+              <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+              <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {extra.map((p: any, idx: number) => (
+              <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
+                <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
+                <td className="px-2 py-1.5 min-w-[100px]">
+                  <PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                </td>
+                <td className="px-2 py-1.5 min-w-[100px]">
+                  <PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
-// ── Tab: Meals & Services (Hotel / Generic) ───────────────────────────────────
-function MealsTab({ vendor, fitMargin, gitMargin, usdRate }: {
-  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+// ── TAB: Meals & Services ─────────────────────────────────────────────────────
+function MealsTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
 }) {
-  const meals = (vendor.mealExtraServices ?? []) as any[];
-  const extra = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit !== '__package__');
+  const meals    = (vendor.mealExtraServices ?? []) as any[];
+  const extra    = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit !== '__package__');
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
-
   if (mealRows.length === 0 && extra.length === 0)
     return <Empty icon={<Utensils className="w-8 h-8" />} text="No meals or services configured." />;
-
-  function fmtUSD(nprAmount: number): string | null {
-    if (!nprAmount || !usdRate || usdRate <= 0) return null;
-    const usd = nprAmount / usdRate;
-    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
 
   return (
     <div className="space-y-4">
       {mealRows.length > 0 && (
-        <div className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
             <Utensils className="w-3.5 h-3.5 text-stone-400" />
-            <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Meals & Services</span>
-            <span className="ml-auto text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{mealRows.length}</span>
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">Meals & Services</span>
+            <span className="text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{mealRows.length}</span>
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-stone-100 bg-white">
-                <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Service</th>
-                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Unit</th>
-                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Net</th>
-                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
-                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
-                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Mand.</th>
-              </tr>
-            </thead>
-            <tbody>
-              {mealRows.map((m: any, idx: number) => {
-                const nv = Number(m.nettRate ?? 0);
-                const fv = Number(m.fitRate  ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
-                const gv = Number(m.gitRate  ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
-                const usdDisplay = fmtUSD(fv);
-                return (
-                  <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="text-base">{m.emoji ?? '🍴'}</span>
-                        <span className="font-medium text-stone-800">{m.name}</span>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 text-center text-stone-500">{m.unit || '—'}</td>
-                    <td className="px-2 py-1.5"><RateCell value={nv || null} color="stone" /></td>
-                    <td className="px-2 py-1.5"><RateCell value={fv || null} color={fv ? 'amber' : 'stone'} usdRate={usdRate} /></td>
-                    <td className="px-2 py-1.5"><RateCell value={gv || null} color={gv ? 'blue' : 'stone'} usdRate={usdRate} /></td>
-                    <td className="px-3 py-2 text-center">
-                      {m.mandatory
-                        ? <span className="w-5 h-5 rounded-full bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span>
-                        : <span className="text-stone-200">—</span>}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs min-w-[520px]">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Service</th>
+                  <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Unit</th>
+                  <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Net ({currency})</th>
+                  <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                  <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                  <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Mand.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mealRows.map((m: any, idx: number) => {
+                  const nv = Number(m.nettRate ?? 0);
+                  const fv = Number(m.fitRate ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                  const gv = Number(m.gitRate ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                  return (
+                    <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-base shrink-0">{m.emoji ?? '🍴'}</span>
+                          <span className="font-medium text-stone-800">{m.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-center text-stone-500">{m.unit || '—'}</td>
+                      <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nv || null} currency={currency} /></td>
+                      <td className="px-2 py-1.5 min-w-[100px]">
+                        <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                      </td>
+                      <td className="px-2 py-1.5 min-w-[100px]">
+                        <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        {m.mandatory
+                          ? <span className="w-5 h-5 rounded-full bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span>
+                          : <span className="text-stone-200">—</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
       {extra.length > 0 && (
-        <div className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
             <Tag className="w-3.5 h-3.5 text-stone-400" />
-            <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Additional Products</span>
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Additional Products</span>
           </div>
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-stone-100 bg-white">
-                <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-400 uppercase">Product</th>
-                <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-400 uppercase text-center">Unit</th>
-                <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT Rate</th>
-                <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT Rate</th>
-                {usdRate && <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-emerald-600 uppercase text-center">USD ≈</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {extra.map((p: any, idx: number) => {
-                const fv = Number(p.fitRate) || 0;
-                const usdDisplay = fmtUSD(fv);
-                return (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs min-w-[440px]">
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200">
+                  <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
+                  <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Unit</th>
+                  <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                  <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {extra.map((p: any, idx: number) => (
                   <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
                     <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
                     <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
-                    <td className="px-2 py-1.5"><RateCell value={fv || null} color="amber" /></td>
-                    <td className="px-2 py-1.5"><RateCell value={Number(p.gitRate) || null} color="blue" /></td>
-                    {usdRate && (
-                      <td className="px-2 py-1.5">
-                        <div className={cn('rounded-lg px-2 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                          usdDisplay ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-stone-50 text-stone-400 border-stone-100')}>
-                          {usdDisplay ?? '—'}
-                        </div>
-                      </td>
-                    )}
+                    <td className="px-2 py-1.5 min-w-[100px]">
+                      <PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                    </td>
+                    <td className="px-2 py-1.5 min-w-[100px]">
+                      <PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                    </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function PackagesTab({ vendor, fitMargin, gitMargin, usdRate }: {
-  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+// ── TAB: Packages ─────────────────────────────────────────────────────────────
+function PackagesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
 }) {
   const pkgs = ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__');
-
-  if (pkgs.length === 0)
-    return <Empty icon={<Package className="w-8 h-8" />} text="No packages configured." />;
-
-  function fmtUSD(nprAmount: number): string | null {
-    if (!nprAmount || !usdRate || usdRate <= 0) return null;
-    const usd = nprAmount / usdRate;
-    return `$ ${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
+  if (pkgs.length === 0) return <Empty icon={<Package className="w-8 h-8" />} text="No packages configured." />;
 
   return (
     <div className="space-y-5">
       {pkgs.map((pkg: any, pIdx: number) => (
-        <div key={pIdx} className="border border-stone-200 rounded-xl overflow-hidden bg-white">
-          {/* Header */}
-          <div className="flex items-center gap-2.5 px-5 py-3.5 bg-stone-50 border-b border-stone-200">
+        <div key={pIdx} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm bg-white">
+          <div className="flex flex-wrap items-center gap-2.5 px-5 py-3.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
             <span className="text-xl">🗺️</span>
-            <span className="text-sm font-semibold text-stone-800">{pkg.name}</span>
-            {pkg.duration && (
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">
-                {pkg.duration}
-              </span>
-            )}
-            <span className="ml-auto text-[10px] text-stone-400">{(pkg.days ?? []).length} days</span>
+            <span className="text-sm font-bold text-stone-800 flex-1">{pkg.name}</span>
+            {pkg.duration && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">{pkg.duration}</span>}
+            <span className="text-[10px] text-stone-400">{(pkg.days ?? []).length} days</span>
           </div>
 
-          {/* Pricing grid */}
           {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
-              <div className="border border-stone-200 rounded-xl overflow-hidden">
-                <table className="w-full text-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs min-w-[400px]">
                   <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200">
-                      <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Net</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                    <tr className="bg-stone-50 border border-stone-200 rounded-xl">
+                      <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
+                      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Net ({currency})</th>
+                      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                      <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase text-center">GIT</th>
                     </tr>
                   </thead>
                   <tbody>
                     {pkg.pricing.map((row: any, idx: number) => {
                       const nett = Number(row.nett ?? 0);
-                      const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
-                      const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
-                      const usdDisplay = fmtUSD(fit);
+                      const fit  = Number(row.fit ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
+                      const git  = Number(row.git ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
                       return (
                         <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                           <td className="px-4 py-2.5 font-semibold text-stone-700">{row.label || '—'}</td>
-                          <td className="px-2 py-1.5"><RateCell value={nett || null} color="stone" /></td>
-                          <td className="px-2 py-1.5"><RateCell value={fit  || null} color={fit ? 'amber' : 'stone'} usdRate={usdRate} /></td>
-                          <td className="px-2 py-1.5"><RateCell value={git  || null} color={git ? 'blue'  : 'stone'} usdRate={usdRate} /></td>
+                          <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                          <td className="px-2 py-1.5 min-w-[100px]">
+                            <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                          </td>
+                          <td className="px-2 py-1.5 min-w-[100px]">
+                            <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                          </td>
                         </tr>
                       );
                     })}
@@ -716,78 +943,13 @@ function PackagesTab({ vendor, fitMargin, gitMargin, usdRate }: {
             </div>
           )}
 
-          {Array.isArray(pkg.surcharges) && pkg.surcharges.length > 0 && (
-            <div className="px-5 py-4 border-b border-stone-100">
-              <p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-3">Surcharges & Supplements</p>
-              <div className="border border-stone-200 rounded-xl overflow-hidden">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="bg-stone-50 border-b border-stone-200">
-                      <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Label</th>
-                      <th className="text-left px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Net</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                      <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
-                      {usdRate && <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">USD ≈</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pkg.surcharges.map((s: any, sIdx: number) => {
-                      const fitVal = Number(s.fitRate) || 0;
-                      const usdDisplay = fmtUSD(fitVal);
-                      return (
-                        <tr key={sIdx} className={cn('border-b border-stone-50 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                          <td className="px-4 py-2.5 font-semibold text-stone-700">{s.label || '—'}</td>
-                          <td className="px-3 py-2.5">
-                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">
-                              {s.basis || 'Per Person'}
-                            </span>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <div className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border bg-stone-50 text-stone-500 border-stone-200 tabular-nums">
-                              {s.nettRate ? Number(s.nettRate).toLocaleString() : '—'}
-                            </div>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                              s.fitRate ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                              {s.fitRate ? Number(s.fitRate).toLocaleString() : '—'}
-                            </div>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                              s.gitRate ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                              {s.gitRate ? Number(s.gitRate).toLocaleString() : '—'}
-                            </div>
-                          </td>
-                          {usdRate && (
-                            <td className="px-2 py-1.5">
-                              <div className={cn('rounded-lg px-2.5 py-1.5 text-xs font-semibold text-center border tabular-nums',
-                                usdDisplay ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                                {usdDisplay ?? '—'}
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* Day-by-day itinerary — unchanged */}
           <div className="divide-y divide-stone-100">
             {(pkg.days ?? []).map((day: any, dIdx: number) => (
               <div key={dIdx} className="px-5 py-4">
                 <div className="flex items-center gap-3 mb-3">
-                  <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-bold shrink-0">
-                    {day.dayNumber}
-                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-bold shrink-0">{day.dayNumber}</div>
                   <span className="text-sm font-semibold text-stone-800">{day.title || `Day ${day.dayNumber}`}</span>
                 </div>
-                <div className="ml-11 mb-2 border-b border-dashed border-stone-200" />
                 <ul className="ml-11 space-y-1.5">
                   {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
                     <li key={aIdx} className="flex items-start gap-2 text-sm text-stone-600">
@@ -805,338 +967,37 @@ function PackagesTab({ vendor, fitMargin, gitMargin, usdRate }: {
   );
 }
 
-// ── Tab: Financial ────────────────────────────────────────────────────────────
-function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDetail | null }) {
-  const fitMargin  = Number(group?.fitMargin        ?? 0);
-  const gitMargin  = Number(group?.gitMargin        ?? 0);
-  const commMargin = Number(group?.commissionMargin ?? 0);
-
-  return (
-    <div className="space-y-4">
-      {group && (
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            { label: 'FIT Margin',  value: `${fitMargin}%`,  sub: 'Individual traveller', barCls: 'from-amber-50 border-amber-200 text-amber-700',   dot: 'bg-amber-400' },
-            { label: 'GIT Margin',  value: `${gitMargin}%`,  sub: 'Group inclusive tour',  barCls: 'from-blue-50 border-blue-200 text-blue-700',     dot: 'bg-blue-400' },
-            { label: 'Commission',  value: `${commMargin}%`, sub: group.name,               barCls: 'from-violet-50 border-violet-200 text-violet-700', dot: 'bg-violet-400' },
-          ].map(c => (
-            <div key={c.label} className={cn('rounded-xl border bg-gradient-to-br to-white px-4 py-3', c.barCls)}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <div className={cn('w-1.5 h-1.5 rounded-full', c.dot)} />
-                <p className="text-[10px] font-bold uppercase tracking-widest opacity-60">{c.label}</p>
-              </div>
-              <p className="text-2xl font-bold">{c.value}</p>
-              <p className="text-[10px] opacity-50 mt-0.5 truncate">{c.sub}</p>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <SectionCard title="Tax & Registration" icon={<BadgePercent className="w-3.5 h-3.5" />}>
-        <div className="grid grid-cols-3 gap-x-6 gap-y-4">
-          <KV label="VAT / PAN Number" value={vendor.vatPan} mono />
-          <KV label="Currency" value={vendor.currency} />
-          <KV label="Internal Rating" value={
-            vendor.internalRating
-              ? <span className="text-amber-500 text-base leading-none">
-                  {'★'.repeat(vendor.internalRating)}
-                  <span className="text-stone-200">{'★'.repeat(5 - vendor.internalRating)}</span>
-                </span>
-              : undefined
-          } />
-        </div>
-        {vendor.tdsApplicable && (
-          <div className="mt-4 flex items-center gap-3 p-3 bg-amber-50 rounded-xl border border-amber-200">
-            <div className="w-7 h-7 rounded-lg bg-amber-100 flex items-center justify-center shrink-0">
-              <BadgePercent className="w-3.5 h-3.5 text-amber-600" />
-            </div>
-            <div>
-              <p className="text-xs font-semibold text-amber-800">TDS Applicable</p>
-              <p className="text-[11px] text-amber-600 mt-0.5">
-                Effective rate: <strong>{vendor.tdsRateOverride ?? '(uses policy default)'}%</strong>
-              </p>
-            </div>
-          </div>
-        )}
-      </SectionCard>
-
-      <SectionCard title="Bank Details" icon={<CreditCard className="w-3.5 h-3.5" />}>
-        <div className="grid grid-cols-3 gap-x-6 gap-y-4">
-          <KV label="Bank Name" value={vendor.bankName} />
-          <KV label="Account Number" value={vendor.accountNumber} mono />
-          <KV label="Payment Terms" value={vendor.paymentTerms} />
-        </div>
-      </SectionCard>
-
-      <SectionCard title="Contract" icon={<Calendar className="w-3.5 h-3.5" />}>
-        <div className="grid grid-cols-3 gap-x-6 gap-y-4">
-          <KV label="Start Date" value={fmtDate(vendor.contractStart)} />
-          <KV label="End Date" value={fmtDate(vendor.contractEnd)} />
-          <KV label="Duration" value={
-            vendor.contractStart && vendor.contractEnd
-              ? (() => {
-                  const days = Math.round((new Date(vendor.contractEnd).getTime() - new Date(vendor.contractStart).getTime()) / 86400000);
-                  return days > 0 ? `${days} days` : '—';
-                })()
-              : undefined
-          } />
-        </div>
-      </SectionCard>
-
-      {group && (
-        <SectionCard title="Partner Group" icon={<Layers className="w-3.5 h-3.5" />}>
-          <div className="flex items-center gap-4 p-4 bg-stone-50 rounded-xl border border-stone-200">
-            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-sm font-bold shadow-sm shrink-0"
-              style={{ background: group.color ?? '#6b7280' }}>
-              {group.code?.slice(0, 2) ?? group.name.slice(0, 2).toUpperCase()}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-bold text-stone-800">{group.name}</p>
-              {group.description && <p className="text-xs text-stone-500 mt-0.5">{group.description}</p>}
-            </div>
-            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-              {[
-                { l: 'FIT',  v: group.fitMargin,        c: 'bg-amber-50 text-amber-700 border-amber-200' },
-                { l: 'GIT',  v: group.gitMargin,        c: 'bg-blue-50 text-blue-700 border-blue-200' },
-              ].map(b => (
-                <span key={b.l} className={cn('text-[10px] font-bold px-2.5 py-1 rounded-lg border', b.c)}>
-                  {b.l} {b.v}%
-                </span>
-              ))}
-            </div>
-          </div>
-        </SectionCard>
-      )}
-    </div>
-  );
-}
-
-// ── Tab: Policies ─────────────────────────────────────────────────────────────
-function PoliciesTab({ vendor, fitMargin, gitMargin, usdRate }: {
-  vendor: Vendor; fitMargin: number; gitMargin: number; usdRate: number | null;
+// ── TAB: Airline Rates ────────────────────────────────────────────────────────
+function AirlineRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
 }) {
-  const children   = (vendor.childPricing       ?? []) as any[];
-  const cancelPols = (vendor.cancellationPolicy ?? []) as any[];
-  const agentP     = (vendor.agentPricing       ?? []) as any[];
-  const currency   = vendor.currency ?? 'NPR';
-
-  if (children.length === 0 && cancelPols.length === 0 && agentP.length === 0)
-    return <Empty icon={<ShieldCheck className="w-8 h-8" />} text="No policies configured." />;
-
-  return (
-    <div className="space-y-4">
-      {children.length > 0 && (
-        <div className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
-            <Users className="w-3.5 h-3.5 text-stone-400" />
-            <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Child Pricing</span>
-            <span className="ml-auto text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{children.length}</span>
-          </div>
-          <div className="divide-y divide-stone-100">
-            {children.map((b: any, idx: number) => {
-            const fitVal = Number(b.fitValue ?? b.fitPct ?? 0);
-            const gitVal = Number(b.gitValue ?? b.gitPct ?? 0);
-            const isFixed = b.chargeType === 'fixed';
-            return (
-              <div key={idx} className="px-4 py-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-base">👦</span>
-                    <span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">
-                      Age {b.ageFrom}–{b.ageTo}
-                    </span>
-                    {b.withExtraBed && <Pill className="bg-slate-100 text-slate-600 border-slate-200">Extra Bed</Pill>}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-amber-50 rounded-xl border border-amber-200 px-4 py-3">
-                    <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1.5">FIT Rate</p>
-                    <p className="text-sm font-bold text-amber-700">
-                      {fitVal ? (isFixed ? `${fitVal.toLocaleString()} ${currency}` : `${fitVal}% of adult FIT`) : '—'}
-                    </p>
-                    {isFixed && fitVal && usdRate && (
-                      <p className="text-[10px] font-medium text-amber-500 mt-1 whitespace-nowrap">
-                        ${(fitVal / usdRate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </p>
-                    )}
-                  </div>
-                  <div className="bg-blue-50 rounded-xl border border-blue-200 px-4 py-3">
-                    <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1.5">GIT Rate</p>
-                    <p className="text-sm font-bold text-blue-700">
-                      {gitVal ? (isFixed ? `${gitVal.toLocaleString()} ${currency}` : `${gitVal}% of adult GIT`) : '—'}
-                    </p>
-                    {isFixed && gitVal && usdRate && (
-                      <p className="text-[10px] font-medium text-blue-500 mt-1 whitespace-nowrap">
-                        ${(gitVal / usdRate).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-          </div>
-        </div>
-      )}
-
-      {/* Cancellation Policy — unchanged, no USD needed */}
-      {cancelPols.length > 0 && (
-        <div className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
-            <Ban className="w-3.5 h-3.5 text-stone-400" />
-            <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Cancellation Policy</span>
-          </div>
-          <div className="divide-y divide-stone-100">
-            {cancelPols.map((t: any, idx: number) => {
-              const charge = t.chargeValue ?? t.chargePct;
-              const isPct  = t.chargeType === 'percent' || t.chargePct != null;
-              return (
-                <div key={idx} className="flex items-center gap-3 px-4 py-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0">
-                    <Ban className="w-3.5 h-3.5 text-red-400" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold text-stone-700">
-                      Cancel within <span className="text-red-600 font-bold">{t.daysBeforeArrival} days</span> of arrival →
-                      charge <span className="text-red-600 font-bold">{charge}{isPct ? '%' : ` ${currency}`}</span>
-                    </p>
-                    {t.note && <p className="text-[11px] text-stone-400 mt-0.5">{t.note}</p>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Agent Pricing — unchanged */}
-      {agentP.length > 0 && (
-        <div className="border border-stone-200 rounded-xl overflow-hidden">
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
-            <Tag className="w-3.5 h-3.5 text-stone-400" />
-            <span className="text-xs font-semibold text-stone-600 uppercase tracking-wide">Agent-Specific Pricing</span>
-          </div>
-          <div className="divide-y divide-stone-100">
-            {agentP.map((ap: any, idx: number) => (
-              <div key={idx} className="flex items-center gap-3 px-4 py-3.5">
-                <div className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
-                  <Users className="w-3.5 h-3.5 text-violet-400" />
-                </div>
-                <span className="font-medium text-stone-800 flex-1 text-sm">{ap.agent || '—'}</span>
-                <Pill className="bg-stone-100 text-stone-600 border-stone-200">{ap.currency}</Pill>
-                <span className="text-xs font-bold text-violet-700 bg-violet-50 px-2.5 py-1 rounded-lg border border-violet-200">+{ap.markup}%</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ── Tab: Documents ────────────────────────────────────────────────────────────
-function DocsTab({ vendor }: { vendor: Vendor }) {
-  const docs = [
-    { key: 'docPanVat',          label: 'PAN / VAT Registration',    icon: '📄' },
-    { key: 'docCompanyReg',      label: 'Company Registration',       icon: '🏢' },
-    { key: 'docTaxClearance',    label: 'Tax Clearance Certificate',  icon: '✅' },
-    { key: 'docMasterAgreement', label: 'Signed Master Agreement',    icon: '📝' },
-    { key: 'docBusinessLicense', label: 'Business License',           icon: '🪪' },
-  ] as const;
-  const uploaded = docs.filter(d => (vendor as any)[d.key]).length;
-
-  return (
-    <div className="space-y-4">
-      <div className="bg-white rounded-xl border border-stone-200 px-5 py-4">
-        <div className="flex items-center justify-between mb-2.5">
-          <span className="text-xs font-semibold text-stone-600">KYC Completion</span>
-          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border',
-            uploaded === 5 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>
-            {uploaded} / 5
-          </span>
-        </div>
-        <div className="h-1.5 bg-stone-100 rounded-full overflow-hidden">
-          <div className={cn('h-full rounded-full transition-all duration-500', uploaded === 5 ? 'bg-emerald-500' : 'bg-amber-400')}
-            style={{ width: `${(uploaded / 5) * 100}%` }} />
-        </div>
-      </div>
-      <div className="border border-stone-200 rounded-xl overflow-hidden divide-y divide-stone-100">
-        {docs.map(({ key, label, icon }) => {
-          const val = (vendor as any)[key] as string | null;
-          return (
-            <div key={key} className="flex items-center gap-3.5 px-5 py-4 hover:bg-stone-50/60 transition-colors">
-              <span className="text-xl w-7 text-center">{icon}</span>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-stone-700">{label}</p>
-                {val && <p className="text-[10px] text-stone-400 font-mono truncate mt-0.5">{val.split('/').pop()?.slice(0, 40)}</p>}
-              </div>
-              {val ? (
-                <a href={val} target="_blank" rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full hover:bg-emerald-100 transition-colors shrink-0">
-                  <Check className="w-3 h-3" /> Uploaded
-                </a>
-              ) : (
-                <span className="text-xs text-stone-400 border border-stone-200 px-3 py-1.5 rounded-full bg-stone-50 shrink-0">Not uploaded</span>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function AirlineRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fitMargin: number; gitMargin: number }) {
-  // Rebuild sector pairs from mealExtraServices (same storage as transport)
-
   const mealRows = (vendor.mealExtraServices ?? []) as any[];
-  // Parse sector pair and class from name: "KTM-DEL / Economy" or "KTM-DEL / Business"
   const sectorMap: Record<string, any> = {};
   for (const row of mealRows) {
-    // match "XXX-YYY / Economy" or "XXX-YYY / Business"
     const match = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})\s*\/\s*(Economy|Business)/i);
     if (!match) continue;
     const [, from, to, cls] = match;
     const key = `${from}-${to}`;
-    if (!sectorMap[key]) sectorMap[key] = {
-      from, to,
-      economyNett: 0, economyFIT: 0, economyGIT: 0,
-      businessNett: 0, businessFIT: 0, businessGIT: 0,
-      baggageAllowance: row.baggageAllowance,
-      commissionPct: row.commissionPct,
-    };
+    if (!sectorMap[key]) sectorMap[key] = { from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
     if (cls.toLowerCase() === 'economy') {
       sectorMap[key].economyNett = Number(row.nettRate ?? 0);
-      sectorMap[key].economyFIT  = Number(row.fitRate  ?? 0);
-      sectorMap[key].economyGIT  = Number(row.gitRate  ?? 0);
+      sectorMap[key].economyFIT  = Number(row.fitRate ?? 0);
+      sectorMap[key].economyGIT  = Number(row.gitRate ?? 0);
     } else {
       sectorMap[key].businessNett = Number(row.nettRate ?? 0);
-      sectorMap[key].businessFIT  = Number(row.fitRate  ?? 0);
-      sectorMap[key].businessGIT  = Number(row.gitRate  ?? 0);
+      sectorMap[key].businessFIT  = Number(row.fitRate ?? 0);
+      sectorMap[key].businessGIT  = Number(row.gitRate ?? 0);
     }
   }
   const sectors = Object.values(sectorMap);
   const baggageAllowance = (vendor as any).baggageAllowance ?? sectors[0]?.baggageAllowance;
   const commissionPct    = (vendor as any).commissionPct    ?? sectors[0]?.commissionPct;
-
-  if (sectors.length === 0)
-    return <Empty icon={<Package className="w-8 h-8" />} text="No sector fares configured." />;
+  if (sectors.length === 0) return <Empty icon={<Package className="w-8 h-8" />} text="No sector fares configured." />;
 
   return (
     <div className="space-y-4">
-      {(fitMargin > 0 || gitMargin > 0) && (
-        <div className="flex items-center gap-3 p-3 bg-violet-50 border border-violet-100 rounded-xl">
-          <span className="text-xs text-violet-700 font-medium">Margins from partner group:</span>
-          <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">FIT {fitMargin}%</span>
-          <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">GIT {gitMargin}%</span>
-        </div>
-      )}
-
-      {/* Baggage & Commission summary */}
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-3">
         {baggageAllowance != null && (
           <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 rounded-xl border border-stone-200 text-xs">
             <span className="text-stone-500">Baggage Allowance</span>
@@ -1150,57 +1011,303 @@ function AirlineRatesTab({ vendor, fitMargin, gitMargin }: { vendor: Vendor; fit
           </div>
         )}
       </div>
-
-      {/* Sector table */}
-      <div className="border border-stone-200 rounded-xl overflow-hidden">
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-stone-50 border-b border-stone-200">
-          <span className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Sector × Class Fare Table</span>
+      <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+          <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Sector × Class Fare Table</span>
         </div>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-white border-b border-stone-100">
-              <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-24">FROM</th>
-              <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-24">TO</th>
-              <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase text-center" colSpan={3}>ECONOMY</th>
-              <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase text-center" colSpan={3}>BUSINESS</th>
-            </tr>
-            <tr className="bg-stone-50/60 border-b border-stone-100">
-              <th colSpan={2} />
-              <th className="px-3 py-1.5 text-[10px] font-bold text-stone-400 uppercase text-center">Net</th>
-              <th className="px-3 py-1.5 text-[10px] font-bold text-amber-500 uppercase text-center">FIT</th>
-              <th className="px-3 py-1.5 text-[10px] font-bold text-blue-500 uppercase text-center">GIT</th>
-              <th className="px-3 py-1.5 text-[10px] font-bold text-stone-400 uppercase text-center">Net</th>
-              <th className="px-3 py-1.5 text-[10px] font-bold text-amber-500 uppercase text-center">FIT</th>
-              <th className="px-3 py-1.5 text-[10px] font-bold text-blue-500 uppercase text-center">GIT</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sectors.map((s: any, idx: number) => {
-              const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0);
-              const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0);
-              const bFIT = Number(s.businessFIT) || (s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0);
-              const bGIT = Number(s.businessGIT) || (s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0);
-              return (
-                <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                  <td className="px-4 py-2.5 font-bold font-mono text-stone-800">{s.from}</td>
-                  <td className="px-3 py-2.5 font-bold font-mono text-stone-800">{s.to}</td>
-                  <td className="px-2 py-1.5"><RateCell value={s.economyNett  || null} color="stone" /></td>
-                  <td className="px-2 py-1.5"><RateCell value={eFIT || null} color={eFIT ? 'amber' : 'stone'} /></td>
-                  <td className="px-2 py-1.5"><RateCell value={eGIT || null} color={eGIT ? 'blue'  : 'stone'} /></td>
-                  <td className="px-2 py-1.5"><RateCell value={s.businessNett || null} color="stone" /></td>
-                  <td className="px-2 py-1.5"><RateCell value={bFIT || null} color={bFIT ? 'amber' : 'stone'} /></td>
-                  <td className="px-2 py-1.5"><RateCell value={bGIT || null} color={bGIT ? 'blue'  : 'stone'} /></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[580px]">
+            <thead>
+              <tr className="bg-white border-b border-stone-100">
+                <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-16">FROM</th>
+                <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-16">TO</th>
+                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase text-center" colSpan={3}>ECONOMY</th>
+                <th className="px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase text-center" colSpan={3}>BUSINESS</th>
+              </tr>
+              <tr className="bg-stone-50/60 border-b border-stone-100">
+                <th colSpan={2} />
+                {['Net', 'FIT', 'GIT', 'Net', 'FIT', 'GIT'].map((h, i) => (
+                  <th key={i} className={cn('px-2 py-1.5 text-[10px] font-bold uppercase text-center min-w-[90px]',
+                    h === 'FIT' ? 'text-amber-500' : h === 'GIT' ? 'text-blue-500' : 'text-stone-400')}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sectors.map((s: any, idx: number) => {
+                const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett, fitMargin)  : 0);
+                const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett, gitMargin)  : 0);
+                const bFIT = Number(s.businessFIT) || (s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0);
+                const bGIT = Number(s.businessGIT) || (s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0);
+                return (
+                  <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
+                    <td className="px-4 py-2.5 font-bold font-mono text-stone-800 text-xs">{s.from}</td>
+                    <td className="px-3 py-2.5 font-bold font-mono text-stone-800 text-xs">{s.to}</td>
+                    <td className="px-2 py-1.5"><NetCell value={s.economyNett || null} currency={currency} /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={eFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={eGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
+                    <td className="px-2 py-1.5"><NetCell value={s.businessNett || null} currency={currency} /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={bFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={bGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
 }
 
-// ── Main ──────────────────────────────────────────────────────────────────────
+// ── TAB: Financial ────────────────────────────────────────────────────────────
+function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDetail | null }) {
+  const fitMargin  = Number(group?.fitMargin        ?? 0);
+  const gitMargin  = Number(group?.gitMargin        ?? 0);
+  const commMargin = Number(group?.commissionMargin ?? 0);
+
+  return (
+    <div className="space-y-4">
+      {group && (
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { label: 'FIT Margin',  value: `${fitMargin}%`,  sub: 'Individual traveller', cls: 'from-amber-50 border-amber-200 text-amber-700',   dot: 'bg-amber-400' },
+            { label: 'GIT Margin',  value: `${gitMargin}%`,  sub: 'Group inclusive tour',  cls: 'from-blue-50 border-blue-200 text-blue-700',     dot: 'bg-blue-400' },
+            { label: 'Commission',  value: `${commMargin}%`, sub: group.name,               cls: 'from-violet-50 border-violet-200 text-violet-700', dot: 'bg-violet-400' },
+          ].map(c => (
+            <div key={c.label} className={cn('rounded-2xl border bg-gradient-to-br to-white px-4 py-3 shadow-sm', c.cls)}>
+              <div className="flex items-center gap-1.5 mb-2">
+                <div className={cn('w-1.5 h-1.5 rounded-full', c.dot)} />
+                <p className="text-[10px] font-bold uppercase tracking-widest opacity-60">{c.label}</p>
+              </div>
+              <p className="text-2xl font-bold tabular-nums">{c.value}</p>
+              <p className="text-[10px] opacity-50 mt-0.5 truncate">{c.sub}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      <Card title="Tax & Registration" icon={<BadgePercent className="w-3.5 h-3.5" />}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+          <KV label="VAT / PAN Number" value={vendor.vatPan} mono />
+          <KV label="Currency" value={vendor.currency} />
+          <KV label="Internal Rating" value={vendor.internalRating
+            ? <span className="text-amber-500 text-base">{'★'.repeat(vendor.internalRating)}<span className="text-stone-200">{'★'.repeat(5 - vendor.internalRating)}</span></span>
+            : undefined} />
+        </div>
+        {vendor.tdsApplicable && (
+          <div className="mt-4 flex items-center gap-3 p-3 bg-amber-50 rounded-xl border border-amber-200">
+            <BadgePercent className="w-4 h-4 text-amber-600 shrink-0" />
+            <div>
+              <p className="text-xs font-semibold text-amber-800">TDS Applicable</p>
+              <p className="text-[11px] text-amber-600 mt-0.5">Rate: <strong>{vendor.tdsRateOverride ?? '(policy default)'}%</strong></p>
+            </div>
+          </div>
+        )}
+      </Card>
+      <Card title="Bank Details" icon={<CreditCard className="w-3.5 h-3.5" />}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+          <KV label="Bank Name"       value={vendor.bankName} />
+          <KV label="Account Number"  value={vendor.accountNumber} mono />
+          <KV label="Payment Terms"   value={vendor.paymentTerms} />
+        </div>
+      </Card>
+      <Card title="Contract" icon={<Calendar className="w-3.5 h-3.5" />}>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+          <KV label="Start Date" value={fmtDate(vendor.contractStart)} />
+          <KV label="End Date"   value={fmtDate(vendor.contractEnd)} />
+          <KV label="Duration"   value={vendor.contractStart && vendor.contractEnd ? (() => {
+            const days = Math.round((new Date(vendor.contractEnd).getTime() - new Date(vendor.contractStart).getTime()) / 86400000);
+            return days > 0 ? `${days} days` : '—';
+          })() : undefined} />
+        </div>
+      </Card>
+      {group && (
+        <Card title="Partner Group" icon={<Layers className="w-3.5 h-3.5" />}>
+          <div className="flex items-center gap-4 p-4 bg-stone-50 rounded-xl border border-stone-200">
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-sm font-bold shadow-sm shrink-0"
+              style={{ background: group.color ?? '#6b7280' }}>
+              {group.code?.slice(0, 2) ?? group.name.slice(0, 2).toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-stone-800">{group.name}</p>
+              {group.description && <p className="text-xs text-stone-500 mt-0.5">{group.description}</p>}
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+              {[{ l: 'FIT', v: group.fitMargin, c: 'bg-amber-50 text-amber-700 border-amber-200' },
+                { l: 'GIT', v: group.gitMargin, c: 'bg-blue-50 text-blue-700 border-blue-200' }].map(b => (
+                <span key={b.l} className={cn('text-[10px] font-bold px-2.5 py-1 rounded-lg border', b.c)}>{b.l} {b.v}%</span>
+              ))}
+            </div>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// ── TAB: Policies ─────────────────────────────────────────────────────────────
+function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+}) {
+  const children   = (vendor.childPricing       ?? []) as any[];
+  const cancelPols = (vendor.cancellationPolicy  ?? []) as any[];
+  const agentP     = (vendor.agentPricing        ?? []) as any[];
+  if (children.length === 0 && cancelPols.length === 0 && agentP.length === 0)
+    return <Empty icon={<ShieldCheck className="w-8 h-8" />} text="No policies configured." />;
+
+  return (
+    <div className="space-y-4">
+      {children.length > 0 && (
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+            <Users className="w-3.5 h-3.5 text-stone-400" />
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">Child Pricing</span>
+            <span className="text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{children.length}</span>
+          </div>
+          <div className="divide-y divide-stone-100">
+            {children.map((b: any, idx: number) => {
+              const fitVal = Number(b.fitValue ?? b.fitPct ?? 0);
+              const gitVal = Number(b.gitValue ?? b.gitPct ?? 0);
+              const isFixed = b.chargeType === 'fixed';
+              return (
+                <div key={idx} className="px-4 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-base">👦</span>
+                      <span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">Age {b.ageFrom}–{b.ageTo}</span>
+                      {b.withExtraBed && <Chip className="bg-slate-100 text-slate-600 border-slate-200">Extra Bed</Chip>}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-amber-50 rounded-xl border border-amber-200 px-4 py-3">
+                      <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1.5">FIT Rate</p>
+                      {isFixed && fitVal ? (
+                        <PriceCell amount={fitVal} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                      ) : (
+                        <p className="text-sm font-bold text-amber-700">{fitVal ? `${fitVal}% of adult FIT` : '—'}</p>
+                      )}
+                    </div>
+                    <div className="bg-blue-50 rounded-xl border border-blue-200 px-4 py-3">
+                      <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1.5">GIT Rate</p>
+                      {isFixed && gitVal ? (
+                        <PriceCell amount={gitVal} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                      ) : (
+                        <p className="text-sm font-bold text-blue-700">{gitVal ? `${gitVal}% of adult GIT` : '—'}</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {cancelPols.length > 0 && (
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+            <Ban className="w-3.5 h-3.5 text-stone-400" />
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Cancellation Policy</span>
+          </div>
+          <div className="divide-y divide-stone-100">
+            {cancelPols.map((t: any, idx: number) => {
+              const charge = t.chargeValue ?? t.chargePct;
+              const isPct  = t.chargeType === 'percent' || t.chargePct != null;
+              return (
+                <div key={idx} className="flex items-start gap-3 px-4 py-3.5">
+                  <div className="w-8 h-8 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0 mt-0.5">
+                    <Ban className="w-3.5 h-3.5 text-red-400" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-stone-700">
+                      Cancel within <span className="text-red-600 font-bold">{t.daysBeforeArrival} days</span> → charge <span className="text-red-600 font-bold">{charge}{isPct ? '%' : ` ${currency}`}</span>
+                    </p>
+                    {t.note && <p className="text-[11px] text-stone-400 mt-0.5">{t.note}</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {agentP.length > 0 && (
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+            <Tag className="w-3.5 h-3.5 text-stone-400" />
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Agent-Specific Pricing</span>
+          </div>
+          <div className="divide-y divide-stone-100">
+            {agentP.map((ap: any, idx: number) => (
+              <div key={idx} className="flex items-center gap-3 px-4 py-3.5">
+                <div className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
+                  <Users className="w-3.5 h-3.5 text-violet-400" />
+                </div>
+                <span className="font-medium text-stone-800 flex-1 text-sm">{ap.agent || '—'}</span>
+                <Chip className="bg-stone-100 text-stone-600 border-stone-200">{ap.currency}</Chip>
+                <span className="text-xs font-bold text-violet-700 bg-violet-50 px-2.5 py-1 rounded-lg border border-violet-200">+{ap.markup}%</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── TAB: Documents ────────────────────────────────────────────────────────────
+function DocsTab({ vendor }: { vendor: Vendor }) {
+  const docs = [
+    { key: 'docPanVat',          label: 'PAN / VAT Registration',   icon: '📄' },
+    { key: 'docCompanyReg',      label: 'Company Registration',      icon: '🏢' },
+    { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: '✅' },
+    { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: '📝' },
+    { key: 'docBusinessLicense', label: 'Business License',          icon: '🪪' },
+  ] as const;
+  const uploaded = docs.filter(d => (vendor as any)[d.key]).length;
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-white rounded-2xl border border-stone-200 px-5 py-4 shadow-sm">
+        <div className="flex items-center justify-between mb-2.5">
+          <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">KYC Completion</span>
+          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border',
+            uploaded === 5 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>
+            {uploaded} / 5
+          </span>
+        </div>
+        <ProgressBar value={uploaded} max={5} colorCls={uploaded === 5 ? 'bg-emerald-500' : 'bg-amber-400'} />
+      </div>
+      <div className="border border-stone-200 rounded-2xl overflow-hidden divide-y divide-stone-100 shadow-sm">
+        {docs.map(({ key, label, icon }) => {
+          const val = (vendor as any)[key] as string | null;
+          return (
+            <div key={key} className="flex items-center gap-3.5 px-5 py-4 hover:bg-stone-50/60 transition-colors">
+              <span className="text-xl w-7 text-center shrink-0">{icon}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium text-stone-700">{label}</p>
+                {val && <p className="text-[10px] text-stone-400 font-mono truncate mt-0.5">{val.split('/').pop()?.slice(0, 40)}</p>}
+              </div>
+              {val ? (
+                <a href={val} target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full hover:bg-emerald-100 transition-colors shrink-0">
+                  <Check className="w-3 h-3" /> View
+                </a>
+              ) : (
+                <span className="text-xs text-stone-400 border border-stone-200 px-3 py-1.5 rounded-full bg-stone-50 shrink-0">Not uploaded</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── MAIN PAGE ─────────────────────────────────────────────────────────────────
 interface VendorDetailPageProps { vendorId?: string; }
 
 export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageProps) {
@@ -1210,39 +1317,33 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
 
   const [vendor,        setVendor]        = useState<Vendor | null>(null);
   const [group,         setGroup]         = useState<PartnerGroupDetail | null>(null);
-  const [roomTypes,     setRoomTypes]     = useState<{ name: string; sortOrder: number }[]>([]);
-  const [usdRate, setUsdRate] = useState<number | null>(null);
+  const [inventoryRTs,  setInventoryRTs]  = useState<{ name: string; sortOrder: number }[]>([]);
+  const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
+  const [usdRate,       setUsdRate]       = useState<number | null>(null);
   const [loading,       setLoading]       = useState(true);
   const [error,         setError]         = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting,      setDeleting]      = useState(false);
-  const [activeTab,     setActiveTab]     = useState<AnyTabId | null>(null);
+  const [activeTab,     setActiveTab]     = useState<AnyTabId>('dashboard');
 
   const load = useCallback(async () => {
     if (!id) return;
     setLoading(true); setError(null);
     try {
-      const [{ vendor: v, partnerGroup: g }, rt, usd] = await Promise.all([
+      const [{ vendor: v, partnerGroup: g }, rt, usd, mp] = await Promise.all([
         vendorApi.getWithGroup(id as string),
-        inventoryApi.listRoomTypes(),    
-        inventoryApi.getUSDRate(),      // ← add this endpoint
+        inventoryApi.listRoomTypes(),
+        inventoryApi.getUSDRate(),
+        inventoryApi.getMealPlans().catch(() => []),
       ]);
-      setVendor(v); setGroup(g); setRoomTypes(rt); setUsdRate(usd);
+      setVendor(v); setGroup(g); setInventoryRTs(rt); setUsdRate(usd);
+      setMealPlanCodes(mp ?? []);
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
-
-  // Set default tab when vendor loads based on category
-  useEffect(() => {
-    if (!vendor) return;
-    const catName = vendor.category?.name ?? '';
-    if (catName === 'Hotel / Lodge') setActiveTab('rates');
-    else if (catName === 'Transport') setActiveTab('transport_rates');
-    else if (catName === 'Airline')   setActiveTab('airline_rates'); 
-    else setActiveTab('meals');
-  }, [vendor?.category?.name]);
+  useEffect(() => { if (vendor) setActiveTab('dashboard'); }, [vendor?.id]);
 
   const handleDelete = async () => {
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
@@ -1251,13 +1352,17 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     catch (e: any) { setError(e?.message ?? 'Failed to delete.'); setDeleting(false); setDeleteConfirm(false); }
   };
 
-  const fitMargin = Number(group?.fitMargin  ?? 0);
-  const gitMargin = Number(group?.gitMargin  ?? 0);
+  const currency   = vendor?.currency ?? 'NPR';
+  const fitMargin  = Number(group?.fitMargin  ?? 0);
+  const gitMargin  = Number(group?.gitMargin  ?? 0);
+
+  // Always convert to USD regardless of currency
+  const { toUsd } = useCurrencyConverter(currency, usdRate);
 
   if (loading) return <LoadingSkeleton />;
   if (error || !vendor) {
     return (
-      <div className="flex items-center justify-center h-full">
+      <div className="flex items-center justify-center h-full p-8">
         <div className="bg-white rounded-2xl border border-red-200 px-8 py-10 text-center max-w-sm shadow-sm">
           <AlertCircle className="w-10 h-10 text-red-400 mx-auto mb-3" />
           <p className="text-sm font-semibold text-stone-800 mb-1">Failed to load vendor</p>
@@ -1268,110 +1373,119 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     );
   }
 
-  const catName   = vendor.category?.name ?? '';
-  const catEmoji  = CATEGORY_EMOJI[catName] ?? '🏢';
-  const statusCfg = STATUS_STYLES[vendor.status] ?? STATUS_STYLES.pending;
-  const isTransport = catName === 'Transport';
-  const isHotel     = catName === 'Hotel / Lodge';
+  const catName    = vendor.category?.name ?? '';
+  const catEmoji   = CATEGORY_EMOJI[catName] ?? '🏢';
+  const statusCfg  = STATUS_CFG[vendor.status] ?? STATUS_CFG.pending;
+  const salesEmail = (vendor as any).salesEmail as string | undefined;
+  const tabs       = getTabsForCategory(catName);
 
-  const tabs = getTabsForCategory(catName);
   // Tab counts
-  const meals = (vendor.mealExtraServices ?? []) as any[];
-  const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
-  const transportRows = meals.filter(m => m.routeType || m.vehicleType);
-  const extra = (vendor.additionalProducts ?? []) as any[];
-  const nonPkgExtra = extra.filter((p: any) => p.unit !== '__package__');
-
+  const meals       = (vendor.mealExtraServices ?? []) as any[];
+  const mealRows    = meals.filter(m => !m.routeType && !m.vehicleType);
+  const extra       = ((vendor as any).additionalProducts ?? []) as any[];
   const tabCounts: Record<string, number> = {
-    rates:           (vendor.roomTypeRates     ?? []).length,
-    meals: mealRows.length + nonPkgExtra.length,
-    packages: ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__').length,
+    dashboard:       0,
+    inventory:       ((vendor as any).hotelRooms ?? []).length,
+    rates:           (vendor.roomTypeRates ?? []).length,
+    meals:           mealRows.length + extra.filter((p: any) => p.unit !== '__package__').length,
+    packages:        extra.filter((p: any) => p.unit === '__package__').length,
     financial:       0,
-    policies:        ((vendor.childPricing ?? []) as any[]).length +
-                     ((vendor.cancellationPolicy ?? []) as any[]).length +
-                     ((vendor.agentPricing ?? []) as any[]).length,
-    docs:            [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance,
-                      vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean).length,
-    transport_rates: transportRows.length,
+    policies:        ((vendor.childPricing ?? []) as any[]).length + ((vendor.cancellationPolicy ?? []) as any[]).length + ((vendor.agentPricing ?? []) as any[]).length,
+    docs:            [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean).length,
+    transport_rates: meals.filter(m => m.routeType || m.vehicleType).length,
+    airline_rates:   0,
     extras:          extra.length,
   };
 
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden">
-      {/* ══ Header ══════════════════════════════════════════════════════════════ */}
-      <div className="shrink-0 bg-white border-b border-stone-200">
+    <div className="flex flex-col h-full w-full overflow-hidden bg-stone-50">
+      {/* ══ HEADER ══════════════════════════════════════════════════════════════ */}
+      <div className="shrink-0 bg-white border-b border-stone-200 shadow-sm">
+        {/* Status bar */}
         <div className={cn('h-0.5 w-full', statusCfg.bar)} />
 
-        <div className="flex items-center gap-3 px-5 py-3.5">
-          <div className="w-10 h-10 rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-xl shrink-0 shadow-sm">
+        {/* Main header row */}
+        <div className="flex items-start gap-3 px-4 sm:px-5 py-3.5">
+          {/* Avatar */}
+          <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-stone-100 to-stone-200 border border-stone-200 flex items-center justify-center text-xl shrink-0 shadow-sm">
             {catEmoji}
           </div>
+
+          {/* Name + meta */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-sm font-bold text-stone-900 leading-tight truncate">{vendor.name}</h1>
-              {vendor.businessName && <span className="text-xs text-stone-400 truncate hidden sm:inline">· {vendor.businessName}</span>}
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <h1 className="text-sm sm:text-base font-bold text-stone-900 leading-tight">{vendor.name}</h1>
+              {vendor.businessName && <span className="text-xs text-stone-400 hidden sm:inline truncate">· {vendor.businessName}</span>}
             </div>
-            <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-              <span className="text-[10px] font-mono text-stone-400">{vendor.code}</span>
-              <span className="text-stone-300 text-[10px]">·</span>
-              <Pill className="bg-slate-50 text-slate-600 border-slate-200">{vendor.category?.name ?? 'Uncategorised'}</Pill>
-              {vendor.starRating ? <Pill className="bg-amber-50 text-amber-600 border-amber-200">{'★'.repeat(vendor.starRating)}</Pill> : null}
-              {vendor.tier && <Pill className="bg-violet-50 text-violet-700 border-violet-200">{vendor.tier}</Pill>}
-              <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize', statusCfg.badge)}>{vendor.status}</span>
-            </div>
-          </div>
-
-          <div className="hidden xl:flex items-center gap-5 shrink-0">
-            {vendor.contactPerson && (
-              <span className="flex items-center gap-1.5 text-xs text-stone-500">
-                <Users className="w-3 h-3 text-stone-400" />{vendor.contactPerson}
-                {vendor.position && <span className="text-stone-400 hidden 2xl:inline">· {vendor.position}</span>}
+            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+              <span className="text-[10px] font-mono text-stone-400 bg-stone-50 px-1.5 py-0.5 rounded border border-stone-200">{vendor.code}</span>
+              <Chip className="bg-slate-50 text-slate-600 border-slate-200">{vendor.category?.name ?? 'Uncategorised'}</Chip>
+              {vendor.starRating ? <Chip className="bg-amber-50 text-amber-600 border-amber-200">{'★'.repeat(vendor.starRating)}</Chip> : null}
+              {vendor.tier && <Chip className="bg-violet-50 text-violet-700 border-violet-200">{vendor.tier}</Chip>}
+              <span className={cn('inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border capitalize', statusCfg.badge)}>
+                <span className={cn('w-1.5 h-1.5 rounded-full', statusCfg.dot)} />
+                {vendor.status}
               </span>
-            )}
-            {vendor.phone && <a href={`tel:${vendor.phone}`} className="flex items-center gap-1.5 text-xs text-stone-500 hover:text-stone-800 transition-colors"><Phone className="w-3 h-3 text-stone-400" />{vendor.phone}</a>}
-            {vendor.email && <a href={`mailto:${vendor.email}`} className="flex items-center gap-1.5 text-xs text-stone-500 hover:text-stone-800 transition-colors"><Mail className="w-3 h-3 text-stone-400" />{vendor.email}</a>}
-            {vendor.city  && <span className="flex items-center gap-1.5 text-xs text-stone-500"><MapPin className="w-3 h-3 text-stone-400" />{vendor.city}</span>}
+            </div>
+
+            {/* Contact row — visible on md+ */}
+            <div className="hidden md:flex flex-wrap items-center gap-3 mt-1.5">
+              {vendor.contactPerson && <span className="flex items-center gap-1 text-[11px] text-stone-500"><Users className="w-3 h-3 text-stone-400" />{vendor.contactPerson}</span>}
+              {vendor.phone && <a href={`tel:${vendor.phone}`} className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800 transition-colors"><Phone className="w-3 h-3 text-stone-400" />{vendor.phone}</a>}
+              {vendor.email && <a href={`mailto:${vendor.email}`} className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800 transition-colors"><Mail className="w-3 h-3 text-stone-400" />{vendor.email}</a>}
+              {salesEmail && <a href={`mailto:${salesEmail}`} className="flex items-center gap-1 text-[11px] text-emerald-600 hover:text-emerald-800 transition-colors"><Mail className="w-3 h-3 text-emerald-400" />Sales</a>}
+              {vendor.city && <span className="flex items-center gap-1 text-[11px] text-stone-500"><MapPin className="w-3 h-3 text-stone-400" />{vendor.city}</span>}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-2">
-            <button onClick={() => router.push(`/vendors/edit/${id}`)}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-semibold hover:bg-stone-700 transition-colors">
-              <Edit3 className="w-3 h-3" /> Edit
+          {/* Action buttons */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => router.push(`/vendors/edit/${id}`)}
+              className="flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 transition-all shadow-sm hover:shadow-md"
+            >
+              <Edit3 className="w-3 h-3" /> <span className="hidden sm:inline">Edit</span>
             </button>
-            <button onClick={handleDelete} disabled={deleting}
-              className={cn('flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all',
-                deleteConfirm ? 'bg-red-600 text-white hover:bg-red-700' : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50')}>
-              {deleting ? <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" /> : <Trash2 className="w-3 h-3" />}
-              {deleteConfirm ? 'Confirm' : 'Delete'}
+            <button
+              onClick={handleDelete}
+              disabled={deleting}
+              className={cn('flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-semibold transition-all shadow-sm',
+                deleteConfirm ? 'bg-red-600 text-white hover:bg-red-700 shadow-red-200' : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50')}
+            >
+              {deleting
+                ? <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" />
+                : <Trash2 className="w-3 h-3" />}
+              <span className="hidden sm:inline">{deleteConfirm ? 'Confirm' : 'Delete'}</span>
             </button>
           </div>
         </div>
 
         {vendor.description && (
-          <div className="px-5 pb-3">
-            <p className="text-xs text-stone-500 leading-relaxed border-l-2 border-stone-200 pl-3">{vendor.description}</p>
+          <div className="px-4 sm:px-5 pb-2.5">
+            <p className="text-xs text-stone-500 leading-relaxed border-l-2 border-stone-200 pl-3 italic">{vendor.description}</p>
           </div>
         )}
 
-        {/* Tab bar — driven by category */}
-        <div className="flex overflow-x-auto border-t border-stone-100">
+        {/* Tab bar */}
+        <div className="flex overflow-x-auto border-t border-stone-100" style={{ scrollbarWidth: 'none' }}>
           {tabs.map(tab => {
             const count  = tabCounts[tab.id] ?? 0;
             const Icon   = tab.icon;
             const active = activeTab === tab.id;
             return (
-              <button key={tab.id} onClick={() => setActiveTab(tab.id as AnyTabId)}
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as AnyTabId)}
                 className={cn(
-                  'flex items-center gap-2 px-5 py-3 text-xs font-semibold whitespace-nowrap transition-all border-b-2 -mb-px',
-                  active
-                    ? 'text-stone-900 border-stone-900 bg-white'
-                    : 'text-stone-500 border-transparent hover:text-stone-700 hover:bg-stone-50/60',
-                )}>
-                <Icon className="w-3.5 h-3.5" />
-                {tab.label}
+                  'flex items-center gap-1.5 px-3 sm:px-4 py-3 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all border-b-2 -mb-px shrink-0',
+                  active ? 'text-slate-900 border-slate-900' : 'text-stone-500 border-transparent hover:text-stone-700 hover:bg-stone-50/80',
+                )}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xs:inline sm:inline">{tab.label}</span>
                 {count > 0 && (
-                  <span className={cn('text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full inline-flex items-center justify-center',
-                    active ? 'bg-stone-900 text-white' : 'bg-stone-100 text-stone-500')}>
+                  <span className={cn('text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full inline-flex items-center justify-center tabular-nums',
+                    active ? 'bg-slate-900 text-white' : 'bg-stone-100 text-stone-500')}>
                     {count}
                   </span>
                 )}
@@ -1381,25 +1495,22 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         </div>
       </div>
 
-      {/* ══ Tab content ═══════════════════════════════════════════════════════ */}
-      <div className="flex-1 overflow-y-auto bg-stone-50/60">
-        <div className="p-5 w-full">
-          {/* Hotel tabs */}
-          {activeTab === 'rates' && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} roomTypes={roomTypes} usdRate={usdRate} />}
-          {activeTab === 'meals' && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
-          {activeTab === 'packages' && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
+      {/* ══ TAB CONTENT ═══════════════════════════════════════════════════════ */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="p-4 sm:p-5 w-full max-w-5xl mx-auto">
+          {activeTab === 'dashboard'       && <DashboardTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'inventory'       && <HotelInventoryTab vendor={vendor} />}
+          {activeTab === 'rates'           && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} inventoryRoomTypes={inventoryRTs} toUsd={toUsd} currency={currency} mealPlanCodes={mealPlanCodes} />}
+          {activeTab === 'meals'           && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'packages'        && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'transport_rates' && <TransportRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'airline_rates'   && <AirlineRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'extras'          && <TransportExtrasTab vendor={vendor} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}
+          {activeTab === 'policies'        && <PoliciesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'docs'            && <DocsTab vendor={vendor} />}
 
-          {/* Transport tabs */}
-          {activeTab === 'transport_rates' && <TransportRatesTab  vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
-          {activeTab === 'airline_rates' && <AirlineRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} />}
-          {activeTab === 'extras'          && <TransportExtrasTab vendor={vendor} />}
-
-          {/* Shared tabs */}
-          {activeTab === 'financial' && <FinancialTab  vendor={vendor} group={group} />}
-          {activeTab === 'policies'  && <PoliciesTab   vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} usdRate={usdRate} />}
-          {activeTab === 'docs'      && <DocsTab       vendor={vendor} />}
-
-          <div className="flex items-center justify-between text-[11px] text-stone-400 mt-6 pt-4 border-t border-stone-200">
+          <div className="flex items-center justify-between text-[10px] text-stone-400 mt-6 pt-4 border-t border-stone-200">
             <span>Created {fmtDate(vendor.createdAt?.toString())}</span>
             <span>Updated {fmtDate(vendor.updatedAt?.toString())}</span>
           </div>

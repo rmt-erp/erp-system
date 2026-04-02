@@ -31,6 +31,10 @@ import {
   useCreateMealPlan,
   useDeleteMealPlan,
   useUpdateMealPlan,
+  useUnits,
+  useCreateUnit,
+  useDeleteUnit,
+  useUpdateUnit,
   usePassengerThresholds,
   useUpsertPassengerThreshold,
   NamedItem,
@@ -48,6 +52,7 @@ const TABS = [
   { id: "room-types",        label: "Room Types" },
   { id: "vehicle-types",     label: "Vehicle Types" },
   { id: "meal-plan-codes",   label: "Meal Plan Codes" },
+  { id: "units",             label: "Unit" },
   { id: "permit-types",      label: "Permit Types" },
   { id: "product-types",     label: "Product Types" },
   { id: "passenger-types",   label: "Passenger Types" },
@@ -597,6 +602,12 @@ export default function InventorySetupPage() {
   const deleteProd   = useDeleteProductType();
   const updateProd   = useUpdateProductType();
 
+  // Units
+  const units      = useUnits();
+  const createUnit = useCreateUnit();
+  const deleteUnit = useDeleteUnit();
+  const updateUnit = useUpdateUnit();
+
   const makeReorderFn = (
     items: NamedItem[],
     updateFn: ReturnType<typeof useUpdateRoomType>,
@@ -667,6 +678,19 @@ export default function InventorySetupPage() {
       case "meal-plan-codes":
         return <MealPlanTab />;
 
+      case "units":
+        return (
+          <DraggableSimpleList
+            title="Units"
+            description="Define pricing units used in meals and extra services (e.g. Per Person, Per Room, Per Night, Per Pax)."
+            items={units.data ?? []}
+            isLoading={units.isLoading}
+            onCreate={async (n) => { if (!canManage) return; await createUnit.mutateAsync(n); toast.success("Added"); }}
+            onDelete={async (id) => { if (!canManage) return; await deleteUnit.mutateAsync(id); toast.success("Deleted"); }}
+            onReorder={makeReorderFn(units.data ?? [], updateUnit)}
+          />
+        );
+
       case "passenger-types":
         return <PassengerTypesTab />;
     }
@@ -735,6 +759,7 @@ export default function InventorySetupPage() {
                   {activeTab === "meal-plan-codes" ? "🍽️"
                     : activeTab === "passenger-types" ? "👥"
                     : activeTab === "vendor-categories" ? "🏷️"
+                    : activeTab === "units" ? "📐"
                     : "🏷️"}
                 </span>
                 <h2 className="text-base font-semibold text-slate-900">
