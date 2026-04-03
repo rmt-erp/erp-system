@@ -16,6 +16,8 @@ import {
     SeasonDefinition,
     PassengerTypeThreshold,
     Unit,
+    PackageBasis,
+    Agent,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 
@@ -32,7 +34,9 @@ import { InventoryController } from './controllers/inventory.controller';
             WorldAreaCode,
             SeasonDefinition,
             PassengerTypeThreshold,
-            Unit
+            Unit,
+            PackageBasis,
+            Agent
         ]),
     ],
     controllers: [InventoryController],

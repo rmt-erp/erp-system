@@ -6,6 +6,7 @@ import { ArrowLeft, Check, ChevronRight, ChevronLeft, AlertCircle, Loader2 } fro
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../../types/vendor';
+import type { InventoryAgentItem } from '@/lib/api/vendorApi'; // ── NEW ──
 
 import {
   // Types
@@ -21,10 +22,14 @@ import {
   // Helpers
   calcFIT, calcGIT, uid, scrollToTop, detectInclusions,
   // Components
-  StepBar, Step1, Step2, Step3, Step4Hotel, Step4Transport, Step4Airline, Step5,
+  StepBar, Step1, Step2, Step3, Step5,
   // Payload builder
   buildVendorPayload,
 } from '../../components/vendorShared';
+
+import { Step4Hotel } from '../../components/HotelStep4';
+import { Step4Airline } from '../../components/AirlineStep4';
+import  { Step4Transport } from '../../components/TransportStep4';
 
 // ── Hydration helpers — raw API data → typed form state ───────────────────────
 function hydrateHotelRooms(raw: any[]): HotelRoomInventory[] {
@@ -45,7 +50,7 @@ function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
         nettPayable: s.nettPayable || s.nett_payable || {},
         fit: s.fit || {},
         git: s.git || {},
-        tiers: s.tiers || Object.keys(s.nettPayable || s.nett_payable || {}), // ← ADDED
+        tiers: s.tiers || Object.keys(s.nettPayable || s.nett_payable || {}),
       }));
     } else {
       const nettPayable = r.nettPayable || r.nett_payable || {};
@@ -57,7 +62,7 @@ function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
         nettPayable,
         fit: r.fit || {},
         git: r.git || {},
-        tiers: Object.keys(nettPayable), // ← ADDED: derive tiers from existing nettPayable keys
+        tiers: Object.keys(nettPayable),
       }];
     }
     const name = r.roomTypeName || r.room_type_name || '';
@@ -193,6 +198,8 @@ export default function EditVendorPage() {
   const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
   const [inventoryUnits, setInvUnits] = useState<string[]>([]);
   const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
+  const [inventoryPackageBases, setInventoryPackageBases] = useState<{ id: string; name: string }[]>([]); // ── NEW ──
+  const [inventoryAgents, setInventoryAgents] = useState<InventoryAgentItem[]>([]);                       // ── NEW ──
   const [catId, setCatId] = useState('');
   const [partnerGrpId, setPartnerGrpId] = useState('');
   const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
@@ -216,7 +223,9 @@ export default function EditVendorPage() {
       inventoryApi.getUSDRate().catch(() => null),
       inventoryApi.getUnits().catch(() => []),
       inventoryApi.getMealPlans().catch(() => []),
-    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans]) => {
+      inventoryApi.getPackageBases().catch(() => []),   // ── NEW ──
+      inventoryApi.getAgents().catch(() => []),          // ── NEW ──
+    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents]) => {
       const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -224,6 +233,8 @@ export default function EditVendorPage() {
       const unitNames = (units as any[]).filter(u => u.isActive !== false).map((u: any) => u.name);
       setInvUnits(unitNames.length > 0 ? unitNames : ['Per Person', 'Per Room', 'Per Transfer', 'Flat']);
       setMealPlanCodes((mealPlans as any[]).map((m: any) => ({ code: m.code, name: m.name, items: m.items ?? [] })));
+      setInventoryPackageBases((packageBases as any[]).filter((b: any) => b.isActive !== false)); // ── NEW ──
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));     // ── NEW ──
       setVendorCode(vendor.code ?? '');
 
       const resolvedCatId = vendor.categoryId ?? vendor.category?.id ?? '';
@@ -456,7 +467,10 @@ export default function EditVendorPage() {
               fitMargin={fitMargin} gitMargin={gitMargin}
               usdRate={usdRate} currency={s3.currency}
               inventoryUnits={inventoryUnits}
-              mealPlanCodes={mealPlanCodes} />
+              mealPlanCodes={mealPlanCodes}
+              inventoryPackageBases={inventoryPackageBases}  // ── NEW ──
+              inventoryAgents={inventoryAgents}              // ── NEW ──
+            />
           )
         )}
         {step === 5 && (

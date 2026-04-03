@@ -12,6 +12,8 @@ import {
     CreateWorldAreaCodeDto, UpdateWorldAreaCodeDto,
     CreateSeasonDto, UpdateSeasonDto,
     UpsertPassengerThresholdDto,
+    CreatePackageBasisDto, UpdatePackageBasisDto,
+    CreateAgentDto, UpdateAgentDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -149,6 +151,7 @@ export class InventoryController {
     @Post('passenger-thresholds')   @RequirePermission('settings.manage')
     upsertPassengerThreshold(@Body() dto: UpsertPassengerThresholdDto) { return this.svc.upsertPassengerThreshold(dto); }
 
+    // ── Units ─────────────────────────────────────────────────────────────────
     @Get('units')    @RequirePermission('settings.view')
     getUnits() { return this.svc.units.findAll(); }
 
@@ -160,4 +163,30 @@ export class InventoryController {
 
     @Delete('units/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteUnit(@Param('id', UUID) id: string) { return this.svc.units.remove(id); }
+
+    // ── Package Bases ─────────────────────────────────────────────────────────
+    @Get('package-bases')    @RequirePermission('settings.view')
+    getPackageBases() { return this.svc.packageBases.findAll(); }
+
+    @Post('package-bases')   @RequirePermission('settings.manage')
+    createPackageBasis(@Body() dto: CreatePackageBasisDto) { return this.svc.packageBases.create(dto); }
+
+    @Patch('package-bases/:id') @RequirePermission('settings.manage')
+    updatePackageBasis(@Param('id', UUID) id: string, @Body() dto: UpdatePackageBasisDto) { return this.svc.packageBases.update(id, dto); }
+
+    @Delete('package-bases/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deletePackageBasis(@Param('id', UUID) id: string) { return this.svc.packageBases.remove(id); }
+
+    // ── Agents ────────────────────────────────────────────────────────────────
+    @Get('agents')    @RequirePermission('settings.view')
+    getAgents() { return this.svc.getAgents(); }
+
+    @Post('agents')   @RequirePermission('settings.manage')
+    createAgent(@Body() dto: CreateAgentDto) { return this.svc.createAgent(dto); }
+
+    @Patch('agents/:id') @RequirePermission('settings.manage')
+    updateAgent(@Param('id', UUID) id: string, @Body() dto: UpdateAgentDto) { return this.svc.updateAgent(id, dto); }
+
+    @Delete('agents/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteAgent(@Param('id', UUID) id: string) { return this.svc.deleteAgent(id); }
 }
