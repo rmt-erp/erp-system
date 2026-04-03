@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef } from "react";
 import { toast } from "sonner";
-import { Loader2, X, GripVertical, HelpCircle, ChevronDown } from "lucide-react";
+import { Loader2, X, GripVertical, Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -37,16 +37,24 @@ import {
   useUpdateUnit,
   usePassengerThresholds,
   useUpsertPassengerThreshold,
+  // NEW hooks
+  usePackageBases,
+  useCreatePackageBasis,
+  useDeletePackageBasis,
+  useUpdatePackageBasis,
+  useInventoryAgents,
+  useCreateInventoryAgent,
+  useDeleteInventoryAgent,
+  useUpdateInventoryAgent,
   NamedItem,
   MealPlanCode,
+  InventoryAgent,
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
 
-// ── Tab config — Destination Codes, World Area Codes, Season Definitions
-// have been moved to their own pages (/settings/destinations and /settings/seasons).
-// They no longer appear as tabs here.
+// ── Tab config ────────────────────────────────────────────────────────────────
 const TABS = [
   { id: "vendor-categories", label: "Vendor Categories" },
   { id: "room-types",        label: "Room Types" },
@@ -56,9 +64,13 @@ const TABS = [
   { id: "permit-types",      label: "Permit Types" },
   { id: "product-types",     label: "Product Types" },
   { id: "passenger-types",   label: "Passenger Types" },
+  { id: "package-bases",     label: "Package Basis" },   // NEW
+  { id: "agents",            label: "Agents" },           // NEW
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
+
+const CURRENCY_OPTIONS = ["USD", "NPR", "INR", "EUR", "GBP"] as const;
 
 const CATEGORY_ICON_MAP: Record<string, string> = {
   hotel: "🏨", lodge: "🏨", resort: "🏨",
@@ -84,7 +96,6 @@ function getCategoryIcon(name: string): string {
 }
 
 // ── Native HTML5 drag-and-drop reorder helper ─────────────────────────────────
-// No external library needed — uses dragover/drop events with data transfer.
 function useDragOrder<T extends { id: string }>(
   items: T[],
   onReorder: (reordered: T[]) => void,
@@ -130,7 +141,6 @@ function VendorCategoriesTab() {
       setNewName("");
       toast.success("Category added");
     } catch (e: any) {
-      // FIX: use e.message — apiClient converts errors to plain Error objects
       toast.error(e instanceof Error ? e.message : "Failed to add");
     } finally {
       setPending(false);
@@ -214,10 +224,6 @@ function VendorCategoriesTab() {
 }
 
 // ── DraggableSimpleList ───────────────────────────────────────────────────────
-// Generic draggable list for NamedItem arrays (room types, vehicle types, etc.)
-// Drag handle on the left, delete button on the right, name in the middle.
-// On drop, calls the update mutation with the new sortOrder for each moved item.
-
 interface DraggableSimpleListProps {
   title: string;
   description?: string;
@@ -226,6 +232,8 @@ interface DraggableSimpleListProps {
   onCreate: (name: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onReorder: (ids: string[]) => Promise<void>;
+  addPlaceholder?: string;
+  emptyEmoji?: string;
 }
 
 function DraggableSimpleList({
@@ -236,6 +244,8 @@ function DraggableSimpleList({
   onCreate,
   onDelete,
   onReorder,
+  addPlaceholder,
+  emptyEmoji = "🏷️",
 }: DraggableSimpleListProps) {
   const canManage = usePermission("settings.manage");
   const [newName, setNewName] = useState("");
@@ -249,7 +259,7 @@ function DraggableSimpleList({
     try {
       await onCreate(newName.trim());
       setNewName("");
-      setLocalItems(null); // reset local order after add so new item shows up
+      setLocalItems(null);
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : "Failed to add");
     } finally {
@@ -263,7 +273,7 @@ function DraggableSimpleList({
       try {
         await onReorder(reordered.map((i) => i.id));
       } catch {
-        setLocalItems(null); // revert on error
+        setLocalItems(null);
         toast.error("Failed to save order");
       }
     },
@@ -288,9 +298,9 @@ function DraggableSimpleList({
 
         {/* Add row */}
         <div className="flex items-center gap-2 px-4 py-3 bg-white border-b border-slate-200">
-          <div className="w-5" /> {/* spacer for drag handle column */}
+          <div className="w-5" />
           <Input
-            placeholder={`${title} name`}
+            placeholder={addPlaceholder ?? `${title} name`}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleAdd()}
@@ -314,7 +324,7 @@ function DraggableSimpleList({
           </div>
         ) : displayItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 bg-white gap-2">
-            <span className="text-2xl">🏷️</span>
+            <span className="text-2xl">{emptyEmoji}</span>
             <p className="text-sm text-slate-400">
               No {title.toLowerCase()} defined yet.
             </p>
@@ -333,7 +343,6 @@ function DraggableSimpleList({
                 canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50/60",
               )}
             >
-              {/* Drag handle */}
               {canManage && (
                 <GripVertical className="w-4 h-4 text-slate-300 shrink-0 cursor-grab" />
               )}
@@ -356,7 +365,7 @@ function DraggableSimpleList({
   );
 }
 
-// ── Meal Plan Codes tab (draggable) ───────────────────────────────────────────
+// ── Meal Plan Codes tab ───────────────────────────────────────────────────────
 function MealPlanTab() {
   const canManage = usePermission("settings.manage");
   const { data: items = [], isLoading } = useMealPlans();
@@ -477,9 +486,7 @@ function MealPlanTab() {
               <span className="text-sm text-slate-700">{item.name}</span>
               <Can permissions={["settings.manage"]}>
                 <button
-                  onClick={() =>
-                    remove.mutate(item.id)
-                  }
+                  onClick={() => remove.mutate(item.id)}
                   className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -506,7 +513,6 @@ function PassengerTypesTab() {
   const [gitDesc, setGitDesc] = useState("");
   const [synced, setSynced] = useState(false);
 
-  // Sync from server once
   if (!synced && thresholds.length > 0) {
     const fit = thresholds.find((t) => t.category === "FIT");
     const git = thresholds.find((t) => t.category === "GIT");
@@ -572,8 +578,284 @@ function PassengerTypesTab() {
   );
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+// ── NEW: Package Basis Tab ────────────────────────────────────────────────────
+function PackageBasesTab() {
+  const canManage = usePermission("settings.manage");
+  const { data: bases = [], isLoading } = usePackageBases();
+  const create = useCreatePackageBasis();
+  const remove = useDeletePackageBasis();
+  const update = useUpdatePackageBasis();
 
+  return (
+    <DraggableSimpleList
+      title="Package Bases"
+      description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Person Single, Per Group."
+      items={bases as NamedItem[]}
+      isLoading={isLoading}
+      onCreate={async (name) => {
+        if (!canManage) return;
+        await create.mutateAsync(name);
+        toast.success("Added");
+      }}
+      onDelete={async (id) => {
+        if (!canManage) return;
+        await remove.mutateAsync(id);
+        toast.success("Deleted");
+      }}
+      onReorder={async (ids) => {
+        await Promise.all(
+          ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx })),
+        );
+      }}
+      addPlaceholder="e.g. Per Person Twin Sharing…"
+      emptyEmoji="📦"
+    />
+  );
+}
+
+// ── NEW: Agents Tab ───────────────────────────────────────────────────────────
+function AgentsTab() {
+  const canManage = usePermission("settings.manage");
+  const { data: agents = [], isLoading } = useInventoryAgents();
+  const create = useCreateInventoryAgent();
+  const remove = useDeleteInventoryAgent();
+  const update = useUpdateInventoryAgent();
+
+  const [newName, setNewName] = useState("");
+  const [newCurrency, setNewCurrency] = useState<string>("USD");
+  const [newMarkup, setNewMarkup] = useState<string>("");
+  const [pending, setPending] = useState(false);
+
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editData, setEditData] = useState<{ name: string; currency: string; markup: string }>({
+    name: "", currency: "USD", markup: "",
+  });
+
+  const handleAdd = async () => {
+    if (!canManage || !newName.trim()) return;
+    setPending(true);
+    try {
+      await create.mutateAsync({
+        name: newName.trim(),
+        currency: newCurrency,
+        markupPct: parseFloat(newMarkup) || 0,
+      });
+      setNewName("");
+      setNewCurrency("USD");
+      setNewMarkup("");
+      toast.success("Agent added");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to add");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const startEdit = (agent: InventoryAgent) => {
+    setEditId(agent.id);
+    setEditData({ name: agent.name, currency: agent.currency, markup: String(agent.markupPct) });
+  };
+
+  const commitEdit = async () => {
+    if (!editId) return;
+    try {
+      await update.mutateAsync({
+        id: editId,
+        name: editData.name.trim() || undefined,
+        currency: editData.currency,
+        markupPct: parseFloat(editData.markup) || 0,
+      });
+      toast.success("Updated");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to update");
+    } finally {
+      setEditId(null);
+    }
+  };
+
+  return (
+    <div className="flex flex-col">
+      <p className="text-sm text-slate-500 mb-6">
+        Define travel agents with their billing currency and markup percentage. Agents defined here are available during vendor onboarding.
+      </p>
+
+      <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
+        {/* Header */}
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">
+            🧑‍💼 Agents
+          </span>
+          <span className="text-[10px] text-slate-400 font-medium">
+            {agents.length} {agents.length === 1 ? "agent" : "agents"}
+          </span>
+        </div>
+
+        {/* Add row */}
+        <div className="grid grid-cols-[1fr_110px_130px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
+          <Input
+            placeholder="Agent name…"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+            className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white"
+          />
+          <select
+            value={newCurrency}
+            onChange={(e) => setNewCurrency(e.target.value)}
+            disabled={!canManage}
+            className="h-9 text-sm border border-slate-200 rounded-md bg-slate-50 px-2 focus:outline-none focus:ring-1 focus:ring-slate-300 disabled:opacity-50"
+          >
+            {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <div className="relative">
+            <Input
+              type="number"
+              min={0}
+              value={newMarkup}
+              onChange={(e) => setNewMarkup(e.target.value)}
+              placeholder="Markup %"
+              className="h-9 text-sm border-slate-200 bg-slate-50 pr-7 focus:bg-white"
+              disabled={!canManage}
+            />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
+          </div>
+          <Can permissions={["settings.manage"]}>
+            <Button
+              size="sm"
+              onClick={handleAdd}
+              disabled={pending || !newName.trim()}
+              className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0"
+            >
+              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
+            </Button>
+          </Can>
+        </div>
+
+        {/* Column labels */}
+        {agents.length > 0 && (
+          <div className="grid grid-cols-[1fr_110px_130px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Agent Name</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 text-center">Currency</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 text-center">Markup</span>
+            <span />
+          </div>
+        )}
+
+        {/* List */}
+        {isLoading ? (
+          <div className="flex justify-center py-10 bg-white">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
+          </div>
+        ) : agents.length === 0 ? (
+          <div className="flex flex-col items-center py-10 bg-white gap-2">
+            <span className="text-2xl">🧑‍💼</span>
+            <p className="text-sm text-slate-400">No agents defined yet.</p>
+            <p className="text-xs text-slate-300">Agents will be available in the Vendor onboarding form.</p>
+          </div>
+        ) : (
+          agents.map((agent, i) => (
+            <div
+              key={agent.id}
+              className={cn(
+                "grid gap-2 items-center px-4 py-3 bg-white transition-colors group",
+                i < agents.length - 1 && "border-b border-slate-100",
+                editId === agent.id
+                  ? "grid-cols-[1fr_110px_130px_60px]"
+                  : "grid-cols-[1fr_110px_130px_80px]",
+                "hover:bg-slate-50/60",
+              )}
+            >
+              {editId === agent.id ? (
+                <>
+                  {/* Edit mode */}
+                  <Input
+                    value={editData.name}
+                    onChange={(e) => setEditData((d) => ({ ...d, name: e.target.value }))}
+                    onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); if (e.key === "Escape") setEditId(null); }}
+                    className="h-8 text-sm border-slate-300 bg-white"
+                    autoFocus
+                  />
+                  <select
+                    value={editData.currency}
+                    onChange={(e) => setEditData((d) => ({ ...d, currency: e.target.value }))}
+                    className="h-8 text-sm border border-slate-300 rounded-md bg-white px-2 focus:outline-none focus:ring-1 focus:ring-slate-300"
+                  >
+                    {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
+                  </select>
+                  <div className="relative">
+                    <Input
+                      type="number"
+                      value={editData.markup}
+                      onChange={(e) => setEditData((d) => ({ ...d, markup: e.target.value }))}
+                      className="h-8 text-sm border-slate-300 bg-white pr-6"
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={commitEdit}
+                      className="w-7 h-7 flex items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setEditId(null)}
+                      className="w-7 h-7 flex items-center justify-center rounded text-slate-400 hover:bg-slate-100 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {/* View mode */}
+                  <span className="text-sm text-slate-700 font-medium truncate">{agent.name}</span>
+                  <span className="text-center">
+                    <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
+                      {agent.currency}
+                    </span>
+                  </span>
+                  <span className="text-center">
+                    <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
+                      {agent.markupPct}%
+                    </span>
+                  </span>
+                  <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Can permissions={["settings.manage"]}>
+                      <button
+                        onClick={() => startEdit(agent)}
+                        className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+                        title="Edit"
+                      >
+                        {/* pencil icon inline to avoid extra import */}
+                        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                        </svg>
+                      </button>
+                      <button
+                        onClick={() =>
+                          remove.mutateAsync(agent.id)
+                            .then(() => toast.success("Deleted"))
+                            .catch(() => toast.error("Failed to delete"))
+                        }
+                        className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
+                        title="Delete"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </Can>
+                  </div>
+                </>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Main page ─────────────────────────────────────────────────────────────────
 export default function InventorySetupPage() {
   const canManage = usePermission("settings.manage");
   const [activeTab, setActiveTab] = useState<TabId>("vendor-categories");
@@ -693,6 +975,13 @@ export default function InventorySetupPage() {
 
       case "passenger-types":
         return <PassengerTypesTab />;
+
+      // ── NEW ──────────────────────────────────────────────────────────────
+      case "package-bases":
+        return <PackageBasesTab />;
+
+      case "agents":
+        return <AgentsTab />;
     }
   };
 
@@ -760,6 +1049,8 @@ export default function InventorySetupPage() {
                     : activeTab === "passenger-types" ? "👥"
                     : activeTab === "vendor-categories" ? "🏷️"
                     : activeTab === "units" ? "📐"
+                    : activeTab === "package-bases" ? "📦"
+                    : activeTab === "agents" ? "🧑‍💼"
                     : "🏷️"}
                 </span>
                 <h2 className="text-base font-semibold text-slate-900">

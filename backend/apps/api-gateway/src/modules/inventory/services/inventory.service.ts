@@ -5,7 +5,7 @@ import { Repository } from 'typeorm';
 import {
     VendorCategory, RoomType, VehicleType, PermitType, ProductType,
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
-    Unit,
+    Unit, PackageBasis, Agent,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -14,6 +14,7 @@ import {
     CreateWorldAreaCodeDto, UpdateWorldAreaCodeDto,
     CreateSeasonDto, UpdateSeasonDto,
     UpsertPassengerThresholdDto,
+    CreateAgentDto, UpdateAgentDto,
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
@@ -48,27 +49,29 @@ function makeSimpleService<T extends { id: string; name: string; sortOrder: numb
 @Injectable()
 export class InventoryService {
     constructor(
-        @InjectRepository(VendorCategory)   private vendorCatRepo: Repository<VendorCategory>,
-        @InjectRepository(RoomType)         private roomTypeRepo: Repository<RoomType>,
-        @InjectRepository(VehicleType)      private vehicleTypeRepo: Repository<VehicleType>,
-        @InjectRepository(PermitType)       private permitTypeRepo: Repository<PermitType>,
-        @InjectRepository(ProductType)      private productTypeRepo: Repository<ProductType>,
-        @InjectRepository(MealPlanCode)     private mealPlanRepo: Repository<MealPlanCode>,
-        @InjectRepository(DestinationCode)  private destCodeRepo: Repository<DestinationCode>,
-        @InjectRepository(WorldAreaCode)    private worldAreaRepo: Repository<WorldAreaCode>,
-        @InjectRepository(SeasonDefinition) private seasonRepo: Repository<SeasonDefinition>,
+        @InjectRepository(VendorCategory)         private vendorCatRepo: Repository<VendorCategory>,
+        @InjectRepository(RoomType)               private roomTypeRepo: Repository<RoomType>,
+        @InjectRepository(VehicleType)            private vehicleTypeRepo: Repository<VehicleType>,
+        @InjectRepository(PermitType)             private permitTypeRepo: Repository<PermitType>,
+        @InjectRepository(ProductType)            private productTypeRepo: Repository<ProductType>,
+        @InjectRepository(MealPlanCode)           private mealPlanRepo: Repository<MealPlanCode>,
+        @InjectRepository(DestinationCode)        private destCodeRepo: Repository<DestinationCode>,
+        @InjectRepository(WorldAreaCode)          private worldAreaRepo: Repository<WorldAreaCode>,
+        @InjectRepository(SeasonDefinition)       private seasonRepo: Repository<SeasonDefinition>,
         @InjectRepository(PassengerTypeThreshold) private paxThresholdRepo: Repository<PassengerTypeThreshold>,
-        @InjectRepository(Unit) private unitRepo: Repository<Unit>,
+        @InjectRepository(Unit)                   private unitRepo: Repository<Unit>,
+        @InjectRepository(PackageBasis)           private packageBasisRepo: Repository<PackageBasis>,
+        @InjectRepository(Agent)                  private agentRepo: Repository<Agent>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
-    readonly vendorCategories = makeSimpleService(this.vendorCatRepo, 'Vendor category');
-    readonly roomTypes        = makeSimpleService(this.roomTypeRepo, 'Room type');
-    readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo, 'Vehicle type');
-    readonly permitTypes      = makeSimpleService(this.permitTypeRepo, 'Permit type');
-    readonly productTypes     = makeSimpleService(this.productTypeRepo, 'Product type');
-    readonly units            = makeSimpleService(this.unitRepo, 'Unit');
-
+    readonly vendorCategories = makeSimpleService(this.vendorCatRepo,      'Vendor category');
+    readonly roomTypes        = makeSimpleService(this.roomTypeRepo,        'Room type');
+    readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo,     'Vehicle type');
+    readonly permitTypes      = makeSimpleService(this.permitTypeRepo,      'Permit type');
+    readonly productTypes     = makeSimpleService(this.productTypeRepo,     'Product type');
+    readonly units            = makeSimpleService(this.unitRepo,            'Unit');
+    readonly packageBases     = makeSimpleService(this.packageBasisRepo,    'Package basis');
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
     getMealPlans() { return this.mealPlanRepo.find({ order: { sortOrder: 'ASC' } }); }
@@ -163,7 +166,6 @@ export class InventoryService {
     async upsertPassengerThreshold(dto: UpsertPassengerThresholdDto) {
         const existing = await this.paxThresholdRepo.findOne({ where: { category: dto.category } });
         if (existing) {
-            // Explicitly assign only the fields we want to update — never overwrite id
             existing.minPax      = dto.minPax;
             existing.maxPax      = dto.maxPax ?? null;
             existing.description = dto.description ?? null;
@@ -176,5 +178,34 @@ export class InventoryService {
             description: dto.description ?? null,
         });
         return this.paxThresholdRepo.save(created);
+    }
+
+    // ── Agents ────────────────────────────────────────────────────────────────
+    getAgents() {
+        return this.agentRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createAgent(dto: CreateAgentDto) {
+        const count = await this.agentRepo.count();
+        const agent = this.agentRepo.create({
+            name:      dto.name,
+            currency:  dto.currency  ?? 'USD',
+            markupPct: dto.markupPct ?? 0,
+            sortOrder: count,
+        });
+        return this.agentRepo.save(agent);
+    }
+
+    async updateAgent(id: string, dto: UpdateAgentDto) {
+        const agent = await this.agentRepo.findOne({ where: { id } });
+        if (!agent) throw new NotFoundException('Agent not found');
+        Object.assign(agent, dto);
+        return this.agentRepo.save(agent);
+    }
+
+    async deleteAgent(id: string) {
+        const agent = await this.agentRepo.findOne({ where: { id } });
+        if (!agent) throw new NotFoundException('Agent not found');
+        await this.agentRepo.softDelete(id);
     }
 }

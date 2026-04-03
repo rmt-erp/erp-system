@@ -98,3 +98,40 @@ export class UpsertPassengerThresholdDto {
     @IsOptional() @IsString() @Length(0, 255)
     description?: string;
 }
+
+export class CreatePackageBasisDto {
+    @ApiProperty({ example: 'Per Person Twin Sharing' })
+    @IsString() @Length(1, 255)
+    name: string;
+}
+ 
+export class UpdatePackageBasisDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+ 
+// ── Agent ─────────────────────────────────────────────────────────────────────
+export class CreateAgentDto {
+    @ApiProperty({ example: 'TravelCo Asia' })
+    @IsString() @Length(1, 255)
+    name: string;
+ 
+    @ApiPropertyOptional({ example: 'USD', enum: ['USD', 'NPR', 'INR', 'EUR', 'GBP'] })
+    @IsOptional()
+    @IsIn(['USD', 'NPR', 'INR', 'EUR', 'GBP'])
+    currency?: string;
+ 
+    @ApiPropertyOptional({ example: 10 })
+    @IsOptional()
+    @Transform(toNum) @IsNumber() @Min(0)
+    markupPct?: number;
+}
+ 
+export class UpdateAgentDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @IsIn(['USD', 'NPR', 'INR', 'EUR', 'GBP']) currency?: string;
+    @IsOptional() @Transform(toNum) @IsNumber() @Min(0) markupPct?: number;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}

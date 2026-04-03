@@ -136,3 +136,27 @@ export class Unit {
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
+
+@Entity({ schema: 'inventory_schema', name: 'package_bases' })
+export class PackageBasis {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+ 
+@Entity({ schema: 'inventory_schema', name: 'agents' })
+export class Agent {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ type: 'varchar', length: 10, default: 'USD' }) currency: string;
+    @Column({ name: 'markup_pct', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPct: number;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}

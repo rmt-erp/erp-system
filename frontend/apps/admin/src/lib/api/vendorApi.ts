@@ -53,7 +53,7 @@ export interface PartnerGroupDetail {
 export const fetchVendorCategories = () =>
   apiClient.get<VendorCategory[]>('/inventory/vendor-categories').then(r => r.data);
 
-/** Inventory module helpers — room types and financial policy */
+/** Inventory module helpers — room types, financial policy, package bases, agents */
 export const inventoryApi = {
   getRoomTypes: () =>
     apiClient.get('/inventory/room-types').then(r => r.data),
@@ -70,6 +70,14 @@ export const inventoryApi = {
 
   getMealPlans: () =>
     apiClient.get('/inventory/meal-plans').then(r => r.data).catch(() => []),
+
+  /** Fetch package pricing bases defined in Inventory Setup */
+  getPackageBases: () =>
+    apiClient.get('/inventory/package-bases').then(r => r.data).catch(() => []),
+
+  /** Fetch travel agents defined in Inventory Setup */
+  getAgents: (): Promise<InventoryAgentItem[]> =>
+    apiClient.get('/inventory/agents').then(r => r.data).catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
@@ -101,6 +109,15 @@ export const inventoryApi = {
     }
   },
 };
+
+/** Agent item returned from inventory */
+export interface InventoryAgentItem {
+  id: string;
+  name: string;
+  currency: string;
+  markupPct: number;
+  isActive: boolean;
+}
 
 // ── Fields the backend DTO allows on CreatePartnerGroupDto / UpdatePartnerGroupDto ──
 const ALLOWED_GROUP_FIELDS = new Set([
@@ -145,7 +162,6 @@ export const partnerGroupApi = {
       for (const g of groups) {
         if (String(g.id).startsWith('new-')) {
           const { id: _tempId, ...rest } = g;
-          // ✅ catId from the loop key always wins — never trust g.categoryId
           const payload = sanitizeGroupPayload({ ...rest, categoryId: catId });
           promises.push(apiClient.post('/vendor-partner-groups', payload));
         } else {
