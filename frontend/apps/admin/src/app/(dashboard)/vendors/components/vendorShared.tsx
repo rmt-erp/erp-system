@@ -802,9 +802,27 @@ export function Step2({
         </div>
         <div className="mt-4">
           <Field label="Description">
-            <textarea rows={3} className={cn(inputCls, 'resize-none')} value={data.description}
+            <textarea
+              rows={3}
+              ref={(el) => {
+                if (!el) return;
+                el.style.height = "auto";
+                el.style.height = el.scrollHeight + "px";
+              }}
+              className={cn(inputCls, "resize-none overflow-hidden")}
+              value={data.description}
               placeholder="Brief overview — services offered, specialties, location details…"
-              onChange={e => onChange('description', e.target.value)} />
+              onChange={(e) => {
+                const el = e.target;
+
+                // auto resize
+                el.style.height = "auto";
+                el.style.height = el.scrollHeight + "px";
+
+                // update state
+                onChange("description", el.value);
+              }}
+            />
           </Field>
         </div>
       </Sec>
@@ -1052,7 +1070,7 @@ export function Step4Hotel({
   // ── Derive the full list of available tier names ────────────────────────────
   // Priority: rooms from Step 2 hotel inventory, then system inventory room types
   const allAvailableTiers: string[] = Array.from(new Set([
-    ...(hotelRooms ?? []).map(r => r.name).filter(Boolean),
+    // ...(hotelRooms ?? []).map(r => r.name).filter(Boolean),
     ...inventoryRoomTypes.map(r => r.name),
   ]));
 
