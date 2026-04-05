@@ -256,6 +256,8 @@ export default function EditVendorPage() {
         address: vendor.address ?? '',
         starRating: vendor.starRating ?? 0,
         hotelRooms: hydrateHotelRooms((vendor as any).hotelRooms ?? []),
+        checkInTime:  (vendor as any).checkInTime ?? '',
+        checkOutTime: (vendor as any).checkOutTime ?? '',
       });
 
       // Step 3
@@ -470,6 +472,10 @@ export default function EditVendorPage() {
               mealPlanCodes={mealPlanCodes}
               inventoryPackageBases={inventoryPackageBases}  // ── NEW ──
               inventoryAgents={inventoryAgents}              // ── NEW ──
+              checkInTime={s2.checkInTime}
+              checkOutTime={s2.checkOutTime}
+              onCheckInChange={v => setS2(d => ({ ...d, checkInTime: v }))}
+              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))}
             />
           )
         )}

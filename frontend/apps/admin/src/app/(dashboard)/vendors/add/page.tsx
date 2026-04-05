@@ -193,6 +193,10 @@ export default function AddVendorPage() {
               mealPlanCodes={mealPlanCodes}
               inventoryPackageBases={inventoryPackageBases}  // ── NEW ──
               inventoryAgents={inventoryAgents}              // ── NEW ──
+              checkInTime={s2.checkInTime}
+              checkOutTime={s2.checkOutTime}
+              onCheckInChange={v => setS2(d => ({ ...d, checkInTime: v }))}
+              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))}
             />
           )
         )}

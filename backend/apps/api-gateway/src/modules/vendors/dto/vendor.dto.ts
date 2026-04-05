@@ -46,6 +46,8 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) childPricing?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) agentPricing?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) marketPricing?: any[]; // @deprecated alias
+  @ApiPropertyOptional() @IsOptional() @IsString() checkInTime?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() checkOutTime?: string;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) customRoomTypes?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) rateSeasons?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) cancellationPolicy?: any[];

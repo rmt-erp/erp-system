@@ -65,6 +65,8 @@ export interface S2 {
   contactPerson: string; position: string; phone: string; whatsapp: string;
   email: string; salesEmail: string; city: string; address: string;
   starRating: number; hotelRooms: HotelRoomInventory[];
+  checkInTime: string;
+  checkOutTime: string;
 }
 export interface S3 {
   vatPan: string; tdsApplicable: boolean; tdsRateOverride: number;
@@ -182,6 +184,8 @@ export const EMPTY_S2: S2 = {
   name: '', businessName: '', description: '', contactPerson: '', position: '',
   phone: '', whatsapp: '', email: '', salesEmail: '', city: '', address: '',
   starRating: 0, hotelRooms: [],
+  checkInTime: '',
+  checkOutTime: '',
 };
 export const EMPTY_S3: S3 = {
   vatPan: '', tdsApplicable: false, tdsRateOverride: 0, tdsFromPolicy: 0,
@@ -1197,6 +1201,8 @@ export function buildVendorPayload({
     currency: strOrUndef(s3.currency),
     internalRating: s3.internalRating || undefined,
     ...productsPayload,
+    checkInTime:  isTransport || isAirline ? undefined : strOrUndef(s2.checkInTime),
+    checkOutTime: isTransport || isAirline ? undefined : strOrUndef(s2.checkOutTime),
     cancellationPolicy: cancellationPolicy.length ? cancellationPolicy : undefined,
     childPricing: childPricing.length ? childPricing : undefined,
     ...s5.docs,

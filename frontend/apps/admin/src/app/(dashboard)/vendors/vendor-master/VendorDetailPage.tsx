@@ -81,6 +81,8 @@ const FIELD_LABELS: Record<string, string> = {
   paymentTerms: 'Payment Terms', currency: 'Currency', internalRating: 'Internal Rating',
   status: 'Status', tier: 'Tier', notes: 'Notes',
   partnerGroupId: 'Partner Group', partnerGroupName: 'Partner Group Name',
+  checkInTime:  'Check-in Time',
+  checkOutTime: 'Check-out Time',
   roomTypeRates: 'Room Type Rates', mealExtraServices: 'Meals & Services',
   childPricing: 'Child Pricing', agentPricing: 'Agent Pricing',
   cancellationPolicy: 'Cancellation Policy', inclusionTags: 'Inclusion Tags',
@@ -266,6 +268,7 @@ const HOTEL_TABS = [
   { id: 'financial',   label: 'Financial',        icon: CreditCard      },
   { id: 'policies',    label: 'Policies',         icon: ShieldCheck     },
   { id: 'docs',        label: 'Documents',        icon: FileText        },
+  { id: 'agent',       label: 'Agent',            icon: Users           },
   { id: 'change-logs', label: 'Change Logs',      icon: History         },
 ] as const;
 const TRANSPORT_TABS = [
@@ -275,6 +278,7 @@ const TRANSPORT_TABS = [
   { id: 'financial',       label: 'Financial',           icon: CreditCard      },
   { id: 'policies',        label: 'Policies',            icon: ShieldCheck     },
   { id: 'docs',            label: 'Documents',           icon: FileText        },
+  { id: 'agent',       label: 'Agent',            icon: Users           },
   { id: 'change-logs',     label: 'Change Logs',         icon: History         },
 ] as const;
 const AIRLINE_TABS = [
@@ -284,6 +288,7 @@ const AIRLINE_TABS = [
   { id: 'financial',     label: 'Financial',           icon: CreditCard      },
   { id: 'policies',      label: 'Policies',            icon: ShieldCheck     },
   { id: 'docs',          label: 'Documents',           icon: FileText        },
+  { id: 'agent',       label: 'Agent',            icon: Users           },
   { id: 'change-logs',   label: 'Change Logs',         icon: History         },
 ] as const;
 const DEFAULT_TABS = [
@@ -292,13 +297,14 @@ const DEFAULT_TABS = [
   { id: 'financial',   label: 'Financial',   icon: CreditCard      },
   { id: 'policies',    label: 'Policies',    icon: ShieldCheck     },
   { id: 'docs',        label: 'Documents',   icon: FileText        },
+  { id: 'agent',       label: 'Agent',            icon: Users           },
   { id: 'change-logs', label: 'Change Logs', icon: History         },
 ] as const;
 
 type AnyTabId =
   | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
   | 'financial'  | 'policies' | 'docs' | 'transport_rates' | 'extras'
-  | 'airline_rates' | 'change-logs';
+  | 'airline_rates' | 'change-logs' | 'agent';
 
 function getTabsForCategory(name: string) {
   if (name === 'Hotel / Lodge') return HOTEL_TABS     as readonly { id: AnyTabId; label: string; icon: any }[];
@@ -720,6 +726,38 @@ function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <KV label="Primary Email" value={vendor.email} />
             {salesEmail && <KV label="Sales Email" value={salesEmail} />}
+          </div>
+        </Card>
+      )}
+      {((vendor as any).checkInTime || (vendor as any).checkOutTime) && (
+        <Card title="Check-in & Check-out" icon={<Clock className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-2 gap-6">
+            <div className="flex items-center gap-3 p-3 bg-emerald-50 rounded-xl border border-emerald-200">
+              <div className="w-9 h-9 rounded-lg bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-500 mb-0.5">Check-in</p>
+                <p className="text-sm font-bold text-emerald-800">
+                  {(vendor as any).checkInTime
+                    ? new Date(`1970-01-01T${(vendor as any).checkInTime}`).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                    : '—'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 p-3 bg-amber-50 rounded-xl border border-amber-200">
+              <div className="w-9 h-9 rounded-lg bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4 text-amber-600" />
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-amber-500 mb-0.5">Check-out</p>
+                <p className="text-sm font-bold text-amber-800">
+                  {(vendor as any).checkOutTime
+                    ? new Date(`1970-01-01T${(vendor as any).checkOutTime}`).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                    : '—'}
+                </p>
+              </div>
+            </div>
           </div>
         </Card>
       )}
@@ -1482,6 +1520,570 @@ function DocsTab({ vendor }: { vendor: Vendor }) {
   );
 }
 
+function AgentPriceCell({
+  nett, selling, currency, toUsd,
+}: {
+  nett: number; selling: number; currency: string;
+  toUsd: (v: number) => number | null;
+}) {
+  const sym = getCurrSymbol(currency);
+  if (!nett && !selling) {
+    return (
+      <div className="rounded-lg px-2 py-1.5 text-xs text-center bg-stone-50 text-stone-300 border border-stone-100">—</div>
+    );
+  }
+  const usdSelling = toUsd(selling);
+  const isUsd      = currency === 'USD';
+  return (
+    <div className="rounded-lg px-2 py-1.5 text-center bg-violet-50 border border-violet-200">
+      {!isUsd && usdSelling !== null && (
+        <div className="text-xs font-bold text-violet-700">$ {Math.ceil(usdSelling).toLocaleString()}</div>
+      )}
+      <div className={cn('font-semibold tabular-nums', isUsd ? 'text-xs text-violet-700' : 'text-[10px] text-violet-500')}>
+        {isUsd ? `$ ${selling.toLocaleString()}` : `${sym} ${selling.toLocaleString()}`}
+      </div>
+    </div>
+  );
+}
+
+function calcAgentPrice(nett: number, markupPct: number): number {
+  if (!nett) return 0;
+  return Math.ceil(nett * (1 + markupPct / 100));
+}
+
+function AgentTab({
+  vendor, toUsd, currency,
+}: {
+  vendor: Vendor; toUsd: (v: number) => number | null; currency: string;
+}) {
+  const agentPricing  = (vendor.agentPricing ?? []) as any[];
+  const catName       = vendor.category?.name ?? '';
+  const isHotel       = catName === 'Hotel / Lodge';
+  const isTransport   = catName === 'Transport';
+  const isAirline     = catName === 'Airline';
+
+  const rooms         = (vendor.roomTypeRates       ?? []) as any[];
+  const meals         = (vendor.mealExtraServices   ?? []) as any[];
+  const mealRows      = meals.filter((m: any) => !m.routeType && !m.vehicleType && !m.sectorType);
+  const extra         = ((vendor as any).additionalProducts ?? []) as any[];
+  const packages      = extra.filter((p: any) => p.unit === '__package__');
+  const services      = extra.filter((p: any) => p.unit !== '__package__');
+
+  const transportGrid = isTransport ? (() => {
+    const grid: Record<string, Record<string, { nett: number }>> = {};
+    for (const row of meals) {
+      if (!row.name) continue;
+      const [routeRaw, vehicleRaw] = row.name.split('/').map((s: string) => s.trim());
+      const routeKey   = ROUTE_TYPES.find(r => routeRaw?.toLowerCase().includes(r.label.toLowerCase()))?.key;
+      const vehicleKey = VEHICLE_TYPES.find(v => vehicleRaw?.toLowerCase().includes(v.label.toLowerCase()))?.key;
+      if (!routeKey || !vehicleKey) continue;
+      if (!grid[routeKey]) grid[routeKey] = {};
+      grid[routeKey][vehicleKey] = { nett: Number(row.nettRate ?? 0) };
+    }
+    return grid;
+  })() : {};
+
+  const sectorMap: Record<string, any> = {};
+  if (isAirline) {
+    for (const row of meals) {
+      const match = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})\s*\/\s*(Economy|Business)/i);
+      if (!match) continue;
+      const [, from, to, cls] = match;
+      const key = `${from}-${to}`;
+      if (!sectorMap[key]) sectorMap[key] = { from, to, economyNett: 0, businessNett: 0 };
+      if (cls.toLowerCase() === 'economy') sectorMap[key].economyNett = Number(row.nettRate ?? 0);
+      else                                 sectorMap[key].businessNett = Number(row.nettRate ?? 0);
+    }
+  }
+  const sectors = Object.values(sectorMap);
+
+  const hasAgents = agentPricing.length > 0;
+
+  if (!hasAgents) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-2xl">
+          <Users className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-xs font-semibold text-amber-800">No agent pricing configured</p>
+            <p className="text-[11px] text-amber-600 mt-0.5">
+              Add agent-specific markup rules in the vendor edit form (Step 4 → Agent Pricing) to see calculated selling prices here.
+            </p>
+          </div>
+        </div>
+        <AgentPriceTable
+          vendor={vendor} markupPct={0} agentName="Base (No Agent)"
+          toUsd={toUsd} currency={currency}
+          rooms={rooms} mealRows={mealRows} packages={packages}
+          services={services} transportGrid={transportGrid}
+          sectors={sectors}
+          isHotel={isHotel} isTransport={isTransport} isAirline={isAirline}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-white border border-stone-200 rounded-2xl shadow-sm">
+        <div className="flex items-center gap-2">
+          <div className="w-3 h-3 rounded bg-violet-200 border border-violet-300" />
+          <span className="text-[11px] font-semibold text-violet-600">Selling (nett + markup)</span>
+        </div>
+        <p className="text-[10px] text-stone-400 ml-auto">Formula: Selling = Nett × (1 + Markup%)</p>
+      </div>
+
+      {agentPricing.map((agent: any, idx: number) => (
+        <AgentPriceTable
+          key={idx}
+          vendor={vendor}
+          markupPct={Number(agent.markup ?? 0)}
+          agentName={agent.agent || `Agent ${idx + 1}`}
+          agentCurrency={agent.currency}
+          toUsd={toUsd}
+          currency={currency}
+          rooms={rooms} mealRows={mealRows} packages={packages}
+          services={services} transportGrid={transportGrid}
+          sectors={sectors}
+          isHotel={isHotel} isTransport={isTransport} isAirline={isAirline}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AgentPriceTable({
+  vendor, markupPct, agentName, agentCurrency, toUsd, currency,
+  rooms, mealRows, packages, services, transportGrid, sectors,
+  isHotel, isTransport, isAirline,
+}: {
+  vendor: Vendor; markupPct: number; agentName: string; agentCurrency?: string;
+  toUsd: (v: number) => number | null; currency: string;
+  rooms: any[]; mealRows: any[]; packages: any[]; services: any[];
+  transportGrid: Record<string, Record<string, { nett: number }>>;
+  sectors: any[];
+  isHotel: boolean; isTransport: boolean; isAirline: boolean;
+}) {
+  const [agentOpen, setAgentOpen] = useState(true);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({
+    meals: true, transport: true, airline: true, products: true, packages: true,
+  });
+
+  const toggle     = (key: string) => setExpanded(p => ({ ...p, [key]: !p[key] }));
+  const toggleRoom = (key: string) => setExpanded(p => ({ ...p, [key]: !(p[key] !== false) }));
+
+  const colHead = (label: string, colorCls = 'text-stone-500') => (
+    <th className={cn('px-3 py-2.5 text-[10px] font-bold tracking-widest uppercase text-center', colorCls)}>
+      {label}
+    </th>
+  );
+
+  const SectionHeader = ({
+    sectionKey, icon, label, count,
+  }: {
+    sectionKey: string; icon: React.ReactNode; label: string; count?: number;
+  }) => (
+    <button
+      className="w-full flex items-center gap-2 px-5 py-2.5 bg-stone-50/80 hover:bg-stone-100/60 transition-colors text-left"
+      onClick={() => toggle(sectionKey)}
+    >
+      {icon}
+      <span className="text-[10px] font-bold uppercase tracking-widest text-stone-500">{label}</span>
+      {count !== undefined && (
+        <span className="text-[10px] bg-white border border-stone-200 px-1.5 py-0.5 rounded-full text-stone-400">{count}</span>
+      )}
+      {expanded[sectionKey]
+        ? <ChevronUp className="w-3.5 h-3.5 text-stone-400 ml-auto" />
+        : <ChevronDown className="w-3.5 h-3.5 text-stone-400 ml-auto" />}
+    </button>
+  );
+
+  return (
+    <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+      {/* Agent header — clickable to expand/collapse entire agent block */}
+      <button
+        className="w-full flex items-center gap-3 px-5 py-3.5 bg-gradient-to-r from-violet-50 to-white border-b border-violet-100 hover:from-violet-100/60 transition-colors text-left"
+        onClick={() => setAgentOpen(o => !o)}
+      >
+        <div className="w-9 h-9 rounded-xl bg-violet-100 border border-violet-200 flex items-center justify-center shrink-0">
+          <Users className="w-4 h-4 text-violet-600" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-bold text-violet-900">{agentName}</p>
+          <p className="text-[11px] text-violet-500 mt-0.5">
+            {markupPct > 0
+              ? `+${markupPct}% markup applied to all nett prices`
+              : 'No markup — selling price equals nett'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {agentCurrency && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-stone-100 border border-stone-200 text-stone-600">
+              {agentCurrency}
+            </span>
+          )}
+          <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-violet-100 border border-violet-200 text-violet-700">
+            {markupPct > 0 ? `+${markupPct}%` : 'Base Rate'}
+          </span>
+          {agentOpen
+            ? <ChevronUp className="w-4 h-4 text-violet-400 ml-1" />
+            : <ChevronDown className="w-4 h-4 text-violet-400 ml-1" />}
+        </div>
+      </button>
+
+      {agentOpen && (
+        <div className="divide-y divide-stone-100">
+
+          {/* ── Hotel: Room Rates ── */}
+          {isHotel && rooms.length > 0 && (
+            <div>
+              <div className="flex items-center gap-2 px-5 py-2.5 bg-stone-50/80">
+                <BedDouble className="w-3.5 h-3.5 text-stone-400" />
+                <span className="text-[10px] font-bold uppercase tracking-widest text-stone-500">Room Rates</span>
+                <span className="text-[10px] bg-white border border-stone-200 px-1.5 py-0.5 rounded-full text-stone-400">{rooms.length}</span>
+              </div>
+              {rooms.map((room: any, rIdx: number) => {
+                const roomKey = room.id ?? `r-${rIdx}`;
+                const isOpen  = expanded[roomKey] !== false;
+                const seasons: any[] = Array.isArray(room.seasons) && room.seasons.length > 0
+                  ? room.seasons
+                  : [{ name: 'Default', nettPayable: room.nettPayable ?? {}, dateFrom: '', dateTo: '' }];
+
+                return (
+                  <div key={roomKey} className="border-t border-stone-100 first:border-t-0">
+                    <button
+                      className="w-full flex items-center gap-2 px-5 py-3 hover:bg-stone-50/60 transition-colors text-left"
+                      onClick={() => toggleRoom(roomKey)}
+                    >
+                      <span className="text-base shrink-0">🛏️</span>
+                      <span className="text-sm font-semibold text-stone-800 flex-1">{room.roomTypeName || `Room ${rIdx + 1}`}</span>
+                      <span className="text-[10px] text-stone-400">{seasons.length} season{seasons.length !== 1 ? 's' : ''}</span>
+                      {isOpen ? <ChevronUp className="w-3.5 h-3.5 text-stone-400" /> : <ChevronDown className="w-3.5 h-3.5 text-stone-400" />}
+                    </button>
+
+                    {isOpen && seasons.map((season: any, sIdx: number) => {
+                      const nettPayable = season.nettPayable ?? {};
+                      const tiers = Object.keys(nettPayable).filter(k => Number(nettPayable[k]) > 0);
+                      if (tiers.length === 0) return null;
+                      return (
+                        <div key={sIdx} className="border-t border-stone-50">
+                          {(seasons.length > 1 || season.name !== 'Default') && (
+                            <div className="flex items-center gap-2 px-5 py-1.5 bg-stone-50/50">
+                              <Calendar className="w-3 h-3 text-stone-400" />
+                              <span className="text-[10px] font-semibold text-stone-500">{season.name}</span>
+                              {(season.dateFrom || season.dateTo) && (
+                                <span className="ml-auto text-[10px] text-stone-400">
+                                  {season.dateFrom ? new Date(season.dateFrom).toLocaleDateString('en-US', { day: 'numeric', month: 'short' }) : '—'}
+                                  {' → '}
+                                  {season.dateTo ? new Date(season.dateTo).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-xs min-w-[360px]">
+                              <thead>
+                                <tr className="bg-stone-50 border-y border-stone-100">
+                                  <th className="text-left px-5 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Tier</th>
+                                  {colHead(`Nett (${currency})`)}
+                                  {colHead('Selling', 'text-violet-600')}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {tiers.map((tier, tIdx) => {
+                                  const nett    = Number(nettPayable[tier] ?? 0);
+                                  const selling = calcAgentPrice(nett, markupPct);
+                                  return (
+                                    <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                                      <td className="px-5 py-2 font-semibold text-stone-700">{tier}</td>
+                                      <td className="px-2 py-1.5 min-w-[110px]">
+                                        <AgentPriceCell nett={nett} selling={nett} currency={currency} toUsd={toUsd} />
+                                      </td>
+                                      <td className="px-2 py-1.5 min-w-[110px]">
+                                        <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ── Meals & Extra Services ── */}
+          {mealRows.length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="meals"
+                icon={<Utensils className="w-3.5 h-3.5 text-stone-400" />}
+                label="Meals & Services"
+                count={mealRows.length}
+              />
+              {expanded.meals && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs min-w-[420px]">
+                    <thead>
+                      <tr className="bg-stone-50 border-y border-stone-100">
+                        <th className="text-left px-5 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Service</th>
+                        <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Unit</th>
+                        {colHead(`Nett (${currency})`)}
+                        {colHead('Selling', 'text-violet-600')}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {mealRows.map((m: any, idx: number) => {
+                        const nett    = Number(m.nettRate ?? 0);
+                        const selling = calcAgentPrice(nett, markupPct);
+                        return (
+                          <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                            <td className="px-5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <span className="text-base shrink-0">{m.emoji ?? '🍴'}</span>
+                                <span className="font-medium text-stone-800">{m.name}</span>
+                                {m.mandatory && (
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 uppercase tracking-wider">Mandatory</span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-center text-stone-500">{m.unit || '—'}</td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={nett} selling={nett} currency={currency} toUsd={toUsd} />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Transport: Vehicle × Route Grid ── */}
+          {isTransport && Object.keys(transportGrid).length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="transport"
+                icon={<Truck className="w-3.5 h-3.5 text-stone-400" />}
+                label="Vehicle & Routes"
+              />
+              {expanded.transport && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs border-separate border-spacing-0 min-w-[520px]">
+                    <thead>
+                      <tr>
+                        <th className="text-left px-5 py-2 bg-stone-50 border-y border-stone-100 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 z-10 w-36">Route</th>
+                        {VEHICLE_TYPES.map(v => (
+                          <th key={v.key} className="px-2 py-2 bg-stone-50 border-y border-stone-100 text-[10px] font-bold tracking-widest text-stone-600 uppercase text-center min-w-[140px]">
+                            <div>{v.label}</div>
+                            <div className="font-normal text-stone-400 text-[9px] normal-case tracking-normal">{v.sub}</div>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ROUTE_TYPES.map((route, rIdx) => (
+                        <tr key={route.key}>
+                          <td className={cn('px-5 py-2 bg-white border-b border-stone-100 font-semibold text-xs text-stone-700 sticky left-0 z-10', rIdx === ROUTE_TYPES.length - 1 && 'border-b-0')}>
+                            {route.label}
+                          </td>
+                          {VEHICLE_TYPES.map(vehicle => {
+                            const rate    = transportGrid[route.key]?.[vehicle.key];
+                            const nett    = rate?.nett ?? 0;
+                            const selling = calcAgentPrice(nett, markupPct);
+                            return (
+                              <td key={vehicle.key} className={cn('px-2 py-2 bg-white border-b border-l border-stone-100', rIdx === ROUTE_TYPES.length - 1 && 'border-b-0')}>
+                                {nett > 0
+                                  ? <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
+                                  : <div className="text-center text-stone-200 text-base py-1">—</div>
+                                }
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Airline: Sector Fares ── */}
+          {isAirline && sectors.length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="airline"
+                icon={<Package className="w-3.5 h-3.5 text-stone-400" />}
+                label="Sector Fares"
+              />
+              {expanded.airline && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs min-w-[560px]">
+                    <thead>
+                      <tr className="bg-stone-50 border-y border-stone-100">
+                        <th className="text-left px-5 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-16">From</th>
+                        <th className="text-left px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-16">To</th>
+                        {colHead(`Economy Nett (${currency})`)}
+                        {colHead('Economy Selling', 'text-violet-600')}
+                        {colHead(`Business Nett (${currency})`)}
+                        {colHead('Business Selling', 'text-violet-600')}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sectors.map((s: any, idx: number) => {
+                        const eNett    = Number(s.economyNett  ?? 0);
+                        const bNett    = Number(s.businessNett ?? 0);
+                        const eSelling = calcAgentPrice(eNett, markupPct);
+                        const bSelling = calcAgentPrice(bNett, markupPct);
+                        return (
+                          <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                            <td className="px-5 py-2 font-bold font-mono text-stone-800">{s.from}</td>
+                            <td className="px-3 py-2 font-bold font-mono text-stone-800">{s.to}</td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={eNett} selling={eNett} currency={currency} toUsd={toUsd} />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={eNett} selling={eSelling} currency={currency} toUsd={toUsd} />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={bNett} selling={bNett} currency={currency} toUsd={toUsd} />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={bNett} selling={bSelling} currency={currency} toUsd={toUsd} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Additional Products / Services ── */}
+          {services.length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="products"
+                icon={<Tag className="w-3.5 h-3.5 text-stone-400" />}
+                label="Additional Products"
+                count={services.length}
+              />
+              {expanded.products && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs min-w-[420px]">
+                    <thead>
+                      <tr className="bg-stone-50 border-y border-stone-100">
+                        <th className="text-left px-5 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
+                        <th className="px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase text-center">Unit</th>
+                        {colHead(`Nett (${currency})`)}
+                        {colHead('Selling', 'text-violet-600')}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {services.map((p: any, idx: number) => {
+                        const nett    = Number(p.fitRate ?? p.nettRate ?? 0);
+                        const selling = calcAgentPrice(nett, markupPct);
+                        return (
+                          <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                            <td className="px-5 py-2.5 font-medium text-stone-800">{p.name}</td>
+                            <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={nett} selling={nett} currency={currency} toUsd={toUsd} />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[110px]">
+                              <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Packages ── */}
+          {packages.length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="packages"
+                icon={<Package className="w-3.5 h-3.5 text-stone-400" />}
+                label="Packages"
+                count={packages.length}
+              />
+              {expanded.packages && packages.map((pkg: any, pIdx: number) => {
+                const pricingRows: any[] = Array.isArray(pkg.pricing) ? pkg.pricing : [];
+                if (pricingRows.length === 0) return null;
+                return (
+                  <div key={pIdx} className="border-t border-stone-100 first:border-t-0">
+                    <div className="flex items-center gap-2 px-5 py-2.5 bg-stone-50/40">
+                      <span className="text-base">🗺️</span>
+                      <span className="text-sm font-semibold text-stone-800">{pkg.name}</span>
+                      {pkg.duration && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">{pkg.duration}</span>
+                      )}
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs min-w-[360px]">
+                        <thead>
+                          <tr className="bg-stone-50 border-y border-stone-100">
+                            <th className="text-left px-5 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
+                            {colHead(`Nett (${currency})`)}
+                            {colHead('Selling', 'text-violet-600')}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pricingRows.map((row: any, rIdx: number) => {
+                            const nett    = Number(row.nett ?? 0);
+                            const selling = calcAgentPrice(nett, markupPct);
+                            return (
+                              <tr key={rIdx} className={cn('border-b border-stone-50 last:border-0', rIdx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                                <td className="px-5 py-2.5 font-semibold text-stone-700">{row.label || '—'}</td>
+                                <td className="px-2 py-1.5 min-w-[110px]">
+                                  <AgentPriceCell nett={nett} selling={nett} currency={currency} toUsd={toUsd} />
+                                </td>
+                                <td className="px-2 py-1.5 min-w-[110px]">
+                                  <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* ── Empty state ── */}
+          {!isHotel && !isTransport && !isAirline && mealRows.length === 0 && services.length === 0 && packages.length === 0 && (
+            <div className="px-5 py-10 text-center">
+              <Package className="w-8 h-8 text-stone-200 mx-auto mb-2" />
+              <p className="text-xs text-stone-400">No pricing data available for this vendor.</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── TAB: Change Logs ──────────────────────────────────────────────────────────
 function ChangeLogsTab({
   vendorId,
@@ -1947,6 +2549,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     transport_rates: meals.filter(m => m.routeType || m.vehicleType).length,
     airline_rates:   0,
     extras:          extra.length,
+    'agent': ((vendor.agentPricing ?? []) as any[]).length,
     'change-logs':   0,
   };
 
@@ -2059,6 +2662,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}
           {activeTab === 'policies'        && <PoliciesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'docs'            && <DocsTab vendor={vendor} />}
+          {activeTab === 'agent'           && (<AgentTab vendor={vendor} toUsd={toUsd} currency={currency} />)}
           {activeTab === 'change-logs'     && (
             <ChangeLogsTab
               vendorId={id as string}

@@ -1,27 +1,10 @@
 'use client';
 
-/**
- * HotelStep4.tsx
- * ─────────────────────────────────────────────────────────────────────────────
- * Step 4 component for Hotel / Lodge vendors.
- * Handles: Room Types & Seasonal Rates, Meals & Extra Services,
- *          Packages & Itineraries, Agent-Specific Pricing.
- *
- * Changes:
- *   1. Room tier table: inventory tiers are NOT auto-added. A dropdown lets
- *      the user pick and add tiers one at a time.
- *   2. PackagesSection: inventory package bases are NOT pre-loaded. A dropdown
- *      lets the user pick and add basis rows one at a time.
- *   3. PackagesSection: new `inventoryPackageBases` prop — default pricing rows
- *      are auto-populated from inventory when present.
- *   4. Step4Hotel: new `inventoryPackageBases` and `inventoryAgents` props.
- *   5. Replaced inline agent pricing block with <AgentPricingSection />.
- */
-
 import { useState, useEffect } from 'react';
 import {
   Plus, X, Trash2, Info,
   BedDouble, CalendarRange, Utensils, Package, Users, ChevronRight, ChevronDown, Check,
+  Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { InventoryAgentItem } from '@/lib/api/vendorApi';
@@ -774,16 +757,22 @@ export function Step4Hotel({
   inventoryUnits = [], mealPlanCodes = [],
   inventoryPackageBases = [],
   inventoryAgents = [],
+  checkInTime = '',
+  checkOutTime = '',
+  onCheckInChange,
+  onCheckOutChange,
 }: {
   data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[]; hotelRooms?: HotelRoomInventory[];
   fitMargin: number; gitMargin: number; usdRate: number | null; currency: string;
   inventoryUnits?: string[];
   mealPlanCodes?: MealPlanCode[];
-  /** Package pricing bases from Inventory Setup */
   inventoryPackageBases?: { id: string; name: string }[];
-  /** Agents from Inventory Setup */
   inventoryAgents?: InventoryAgentItem[];
+  checkInTime?: string;
+  checkOutTime?: string;
+  onCheckInChange?: (v: string) => void;
+  onCheckOutChange?: (v: string) => void;
 }) {
   const [expandedRoom, setExpandedRoom] = useState<string | null>(null);
   const [customMealName, setCustomMealName] = useState('');
@@ -910,6 +899,53 @@ export function Step4Hotel({
 
   return (
     <div className="space-y-5">
+      {/* Check-in / Check-out */}
+      <Sec
+        title="Check-in & Check-out"
+        subtitle="Standard times shown on guest documents and proposals"
+        icon={<Clock className="w-4 h-4" />}
+      >
+        <div className="grid grid-cols-2 gap-6">
+          <div>
+            <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5 block">
+              Check-in Time
+            </label>
+            <div className="relative">
+              <input
+                type="time"
+                value={checkInTime ?? ''}
+                onChange={e => onCheckInChange?.(e.target.value)}
+                className="w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+              />
+              {checkInTime && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                  {checkInTime}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-stone-400 mt-1.5">Standard hotel check-in (e.g. 14:00)</p>
+          </div>
+          <div>
+            <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5 block">
+              Check-out Time
+            </label>
+            <div className="relative">
+              <input
+                type="time"
+                value={checkOutTime ?? ''}
+                onChange={e => onCheckOutChange?.(e.target.value)}
+                className="w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+              />
+              {checkOutTime && (
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">
+                  {checkOutTime}
+                </span>
+              )}
+            </div>
+            <p className="text-[10px] text-stone-400 mt-1.5">Standard hotel check-out (e.g. 12:00)</p>
+          </div>
+        </div>
+      </Sec>
       {/* Room Types */}
       <Sec
         title="Room Types & Seasonal Rates"
