@@ -7,11 +7,15 @@
  * Handles: Room Types & Seasonal Rates, Meals & Extra Services,
  *          Packages & Itineraries, Agent-Specific Pricing.
  *
- * Changes from original:
- *   1. PackagesSection: new `inventoryPackageBases` prop — default pricing rows
+ * Changes:
+ *   1. Room tier table: inventory tiers are NOT auto-added. A dropdown lets
+ *      the user pick and add tiers one at a time.
+ *   2. PackagesSection: inventory package bases are NOT pre-loaded. A dropdown
+ *      lets the user pick and add basis rows one at a time.
+ *   3. PackagesSection: new `inventoryPackageBases` prop — default pricing rows
  *      are auto-populated from inventory when present.
- *   2. Step4Hotel: new `inventoryPackageBases` and `inventoryAgents` props.
- *   3. Replaced inline agent pricing block with new <AgentPricingSection />.
+ *   4. Step4Hotel: new `inventoryPackageBases` and `inventoryAgents` props.
+ *   5. Replaced inline agent pricing block with <AgentPricingSection />.
  */
 
 import { useState, useEffect } from 'react';
@@ -68,9 +72,58 @@ function detectAllInclusions(name: string, mealPlanCodes: MealPlanCode[]): Detec
   return [...builtin, ...fromInventory];
 }
 
+// ── TierDropdown ──────────────────────────────────────────────────────────────
+// A small inline dropdown + add button for selecting inventory tiers one at a time.
+function TierDropdown({
+  availableTiers,
+  activeTiers,
+  onAdd,
+}: {
+  availableTiers: string[];
+  activeTiers: string[];
+  onAdd: (tier: string) => void;
+}) {
+  const [selected, setSelected] = useState('');
+
+  const remaining = availableTiers.filter(t => !activeTiers.includes(t));
+
+  // Keep selection valid when remaining list shrinks
+  useEffect(() => {
+    if (selected && !remaining.includes(selected)) setSelected('');
+  }, [remaining, selected]);
+
+  if (remaining.length === 0) return null;
+
+  return (
+    <div className="flex items-center gap-2 mt-2">
+      <select
+        value={selected}
+        onChange={e => setSelected(e.target.value)}
+        className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300 text-stone-600"
+      >
+        <option value="">— select room type tier —</option>
+        {remaining.map(t => (
+          <option key={t} value={t}>{t}</option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={!selected}
+        onClick={() => { if (selected) { onAdd(selected); setSelected(''); } }}
+        className={cn(
+          'flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0',
+          selected
+            ? 'bg-slate-900 text-white hover:bg-slate-700'
+            : 'bg-stone-100 text-stone-400 cursor-not-allowed',
+        )}
+      >
+        <Plus className="w-3 h-3" /> Add Tier
+      </button>
+    </div>
+  );
+}
+
 // ── AgentPricingSection ───────────────────────────────────────────────────────
-// Replaces the old inline agent block in Step4Hotel.
-// Loads agents from inventory; allows selecting existing or adding inline.
 export function AgentPricingSection({
   data,
   onChange,
@@ -91,7 +144,6 @@ export function AgentPricingSection({
     a.name.toLowerCase().includes(agentSearch.toLowerCase())
   );
 
-  // Names already added to this vendor
   const addedAgentNames = new Set(data.agentPricing.map(a => a.agent.toLowerCase()));
 
   const addAgentFromInventory = (agent: InventoryAgentItem) => {
@@ -321,13 +373,15 @@ export function PackagesSection({
   toUsd: (v: number) => number | null;
   currency: string;
   mealPlanCodes?: MealPlanCode[];
-  /** Basis rows from Inventory Setup → Package Basis */
+  /** Basis options from Inventory Setup → Package Basis */
   inventoryPackageBases?: { id: string; name: string }[];
 }) {
   const [newPkgName, setNewPkgName]     = useState('');
   const [newInclusion, setNewInclusion] = useState<Record<string, string>>({});
   const [expandedPkg, setExpandedPkg]   = useState<string | null>(null);
   const [durationOpen, setDurationOpen] = useState<Record<string, boolean>>({});
+  // Per-package selected basis from the inventory dropdown
+  const [selectedBasis, setSelectedBasis] = useState<Record<string, string>>({});
 
   const resolveInclusion = (raw: string): { label: string; meals: string[] } => {
     const upper = raw.trim().toUpperCase();
@@ -344,30 +398,12 @@ export function PackagesSection({
     return Array.from({ length: numDays }, (_, i) => ({ id: uid(), dayNumber: i + 1, title: `Day ${i + 1}`, activities: [''] }));
   };
 
-  // Build default pricing rows from inventory bases when available
-  const buildDefaultPricing = (): PackagePricingRow[] => {
-    if (inventoryPackageBases.length > 0) {
-      return inventoryPackageBases.map(b => ({
-        id: `inv-${b.id}-${Math.random().toString(36).slice(2)}`,
-        label: b.name,
-        nett: 0, fit: 0, git: 0,
-      }));
-    }
-    // Fallback to hardcoded defaults
-    return [
-      { id: uid(), label: 'Per Person Basis', nett: 0, fit: 0, git: 0 },
-      { id: uid(), label: 'Per Person on Single Room Basis', nett: 0, fit: 0, git: 0 },
-      { id: uid(), label: 'Per Person on Twin Room sharing Basis', nett: 0, fit: 0, git: 0 },
-      { id: uid(), label: 'Per Person on Double Room sharing basis', nett: 0, fit: 0, git: 0 },
-      { id: uid(), label: 'Single Supplement Surcharge', nett: 0, fit: 0, git: 0 },
-    ];
-  };
-
   const addPackage = () => {
     if (!newPkgName.trim()) return;
     const pkg: VendorPackage = {
       id: uid(), name: newPkgName.trim(), duration: '', description: '', inclusions: [],
-      pricing: buildDefaultPricing(),
+      // Start with an empty pricing table — user will add rows from inventory dropdown or manually
+      pricing: [],
       days: [{ id: uid(), dayNumber: 1, title: '', activities: [''] }],
     };
     onChange([pkg, ...packages]); setNewPkgName(''); setExpandedPkg(pkg.id);
@@ -418,6 +454,26 @@ export function PackagesSection({
   const setPricingNett   = (pkgId: string, rowId: string, nett: number) => onChange(packages.map(p =>
     p.id !== pkgId ? p : { ...p, pricing: p.pricing.map(r => r.id !== rowId ? r : { ...r, nett, fit: nett ? calcFIT(nett, fitMargin) : 0, git: nett ? calcGIT(nett, gitMargin) : 0 }) }));
 
+  /** Add a basis row chosen from the inventory dropdown */
+  const addBasisFromInventory = (pkgId: string) => {
+    const basisName = selectedBasis[pkgId];
+    if (!basisName) return;
+    const pkg = packages.find(p => p.id === pkgId);
+    if (!pkg) return;
+    // Avoid duplicates
+    if (pkg.pricing.some(r => r.label === basisName)) {
+      setSelectedBasis(prev => ({ ...prev, [pkgId]: '' }));
+      return;
+    }
+    onChange(packages.map(p =>
+      p.id !== pkgId ? p : {
+        ...p,
+        pricing: [...p.pricing, { id: uid(), label: basisName, nett: 0, fit: 0, git: 0 }],
+      }
+    ));
+    setSelectedBasis(prev => ({ ...prev, [pkgId]: '' }));
+  };
+
   const openDuration  = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: true }));
   const closeDuration = (pkgId: string) => setTimeout(() => setDurationOpen(prev => ({ ...prev, [pkgId]: false })), 150);
 
@@ -434,15 +490,6 @@ export function PackagesSection({
         </button>
       </div>
 
-      {inventoryPackageBases.length > 0 && (
-        <div className="mb-4 flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3.5 py-2.5">
-          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
-          New packages will be pre-filled with <strong>{inventoryPackageBases.length}</strong> pricing
-          basis row{inventoryPackageBases.length !== 1 ? 's' : ''} from inventory. You can still add
-          or remove rows per package.
-        </div>
-      )}
-
       {packages.length === 0 && (
         <div className="text-center py-10 border-2 border-dashed border-stone-200 rounded-xl">
           <Package className="w-8 h-8 text-stone-300 mx-auto mb-2" />
@@ -456,6 +503,10 @@ export function PackagesSection({
           const isDurationOpen = durationOpen[pkg.id] ?? false;
           const hasAnyPrice   = Array.isArray(pkg.pricing) && pkg.pricing.some(r => r.nett > 0);
           const filledDays    = pkg.days.filter(d => d.title || d.activities.some(a => a.trim()));
+
+          // Inventory bases not yet added to this package
+          const addedLabels   = new Set(pkg.pricing.map(r => r.label));
+          const remainingBases = inventoryPackageBases.filter(b => !addedLabels.has(b.name));
 
           return (
             <div key={pkg.id} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
@@ -565,54 +616,95 @@ export function PackagesSection({
                         <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">GIT {gitMargin}%</span>
                       </div>
                     )}
-                    <div className="border border-stone-200 rounded-xl overflow-hidden">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="bg-stone-50 border-b border-stone-200">
-                            <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
-                            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">Net ({currency})</th>
-                            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                            <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
-                            <th className="w-8" />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {pkg.pricing.map((row, idx) => (
-                            <tr key={row.id} className={cn('border-b border-stone-50 last:border-0 group', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                              <td className="px-3 py-2">
-                                <input value={row.label} onChange={e => updatePricingRow(pkg.id, row.id, { label: e.target.value })}
-                                  placeholder="e.g. Single Room, Twin Sharing…"
-                                  className="w-full border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
-                              </td>
-                              <td className="px-2 py-2">
-                                <input type="number" min={0} value={row.nett || ''} placeholder="0"
-                                  onChange={e => setPricingNett(pkg.id, row.id, parseFloat(e.target.value) || 0)}
-                                  className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
-                              </td>
-                              <td className="px-2 py-2">
-                                <PriceCell amount={row.fit} currency={currency} toUsd={toUsd}
-                                  colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                              </td>
-                              <td className="px-2 py-2">
-                                <PriceCell amount={row.git} currency={currency} toUsd={toUsd}
-                                  colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                              </td>
-                              <td className="pr-2 py-2 text-center">
-                                {pkg.pricing.length > 1 && (
+
+                    {/* ── Inventory basis picker ── */}
+                    {inventoryPackageBases.length > 0 && remainingBases.length > 0 && (
+                      <div className="flex items-center gap-2 mb-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
+                        <Info className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        <select
+                          value={selectedBasis[pkg.id] ?? ''}
+                          onChange={e => setSelectedBasis(prev => ({ ...prev, [pkg.id]: e.target.value }))}
+                          className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300 text-stone-600"
+                        >
+                          <option value="">— select basis from inventory —</option>
+                          {remainingBases.map(b => (
+                            <option key={b.id} value={b.name}>{b.name}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!selectedBasis[pkg.id]}
+                          onClick={() => addBasisFromInventory(pkg.id)}
+                          className={cn(
+                            'flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors shrink-0',
+                            selectedBasis[pkg.id]
+                              ? 'bg-slate-900 text-white hover:bg-slate-700'
+                              : 'bg-stone-100 text-stone-400 cursor-not-allowed',
+                          )}
+                        >
+                          <Plus className="w-3 h-3" /> Add
+                        </button>
+                      </div>
+                    )}
+
+                    {pkg.pricing.length > 0 ? (
+                      <div className="border border-stone-200 rounded-xl overflow-hidden">
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="bg-stone-50 border-b border-stone-200">
+                              <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
+                              <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">Net ({currency})</th>
+                              <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
+                              <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                              <th className="w-8" />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {pkg.pricing.map((row, idx) => (
+                              <tr key={row.id} className={cn('border-b border-stone-50 last:border-0 group', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
+                                <td className="px-3 py-2">
+                                  <input value={row.label} onChange={e => updatePricingRow(pkg.id, row.id, { label: e.target.value })}
+                                    placeholder="e.g. Single Room, Twin Sharing…"
+                                    className="w-full border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <input type="number" min={0} value={row.nett || ''} placeholder="0"
+                                    onChange={e => setPricingNett(pkg.id, row.id, parseFloat(e.target.value) || 0)}
+                                    className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <PriceCell amount={row.fit} currency={currency} toUsd={toUsd}
+                                    colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                                </td>
+                                <td className="px-2 py-2">
+                                  <PriceCell amount={row.git} currency={currency} toUsd={toUsd}
+                                    colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                                </td>
+                                <td className="pr-2 py-2 text-center">
                                   <button type="button" onClick={() => removePricingRow(pkg.id, row.id)}
                                     className="p-1 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100">
                                     <X className="w-3.5 h-3.5" />
                                   </button>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="text-center py-6 border-2 border-dashed border-stone-200 rounded-xl mb-2">
+                        <p className="text-xs text-stone-400">No pricing rows yet.</p>
+                        <p className="text-[10px] text-stone-300 mt-0.5">
+                          {inventoryPackageBases.length > 0
+                            ? 'Pick a basis from inventory above or add a custom row below.'
+                            : 'Add a custom pricing row below.'}
+                        </p>
+                      </div>
+                    )}
+
                     <button type="button" onClick={() => addPricingRow(pkg.id)}
                       className="mt-2.5 flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 hover:text-slate-800 transition-colors">
-                      <Plus className="w-3.5 h-3.5" /> Add package variant
+                      <Plus className="w-3.5 h-3.5" /> Add custom variant
                     </button>
                   </div>
 
@@ -706,27 +798,11 @@ export function Step4Hotel({
     ...inventoryRoomTypes.map(r => r.name),
   ]));
 
-  // Backfill inventory tiers onto any existing seasons that have an empty tiers array.
-  // Runs once when inventoryRoomTypes first resolves (useful in edit mode).
-  useEffect(() => {
-    if (inventoryRoomTypes.length === 0) return;
-    const defaultTiers = inventoryRoomTypes.map(r => r.name);
-    let needsUpdate = false;
-    const updated = data.roomTypes.map(room => ({
-      ...room,
-      seasons: room.seasons.map(season => {
-        if ((season.tiers ?? []).length === 0) {
-          needsUpdate = true;
-          return { ...season, tiers: defaultTiers };
-        }
-        return season;
-      }),
-    }));
-    if (needsUpdate) onChange('roomTypes', updated);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inventoryRoomTypes]);
+  // NOTE: We no longer auto-backfill tiers onto existing seasons.
+  // The PricingTable's TierDropdown lets users add tiers manually.
 
-  // Auto-sync rooms from Step 2
+  // Auto-sync room *names* from Step 2 (hotel rooms) — but start seasons with
+  // an empty tier list so the user picks their own tiers via the dropdown.
   useEffect(() => {
     const validRooms = (hotelRooms ?? []).filter(r => r.name.trim());
     if (validRooms.length === 0) return;
@@ -739,10 +815,11 @@ export function Step4Hotel({
       .map(r => r.roomTypeName);
     if (toAdd.length === 0 && toRemove.length === 0) return;
 
+    // Empty tiers — user will add via dropdown
     const makeDefault = (): SeasonBlock => ({
       id: uid(), name: 'Default Season', dateFrom: '', dateTo: '',
       nettPayable: {}, fit: {}, git: {},
-      tiers: inventoryRoomTypes.map(r => r.name),
+      tiers: [],
     });
 
     let updated = [...data.roomTypes];
@@ -761,11 +838,11 @@ export function Step4Hotel({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hotelRooms]);
 
-  // Build a fresh season pre-seeded with all active inventory room-type tiers
+  // Build a fresh season with an empty tier list
   const makeDefaultSeason = (): SeasonBlock => ({
     id: uid(), name: 'Default Season', dateFrom: '', dateTo: '',
     nettPayable: {}, fit: {}, git: {},
-    tiers: inventoryRoomTypes.map(r => r.name),
+    tiers: [],
   });
 
   const updateRoomName = (id: string, name: string) =>
@@ -962,6 +1039,7 @@ export function Step4Hotel({
                             )}
                           </div>
                         </div>
+
                         <div className="p-3">
                           <PricingTable
                             season={season} fitMargin={fitMargin} gitMargin={gitMargin}
@@ -971,6 +1049,14 @@ export function Step4Hotel({
                             onRemoveTier={tier => removeTier(room.id, season.id, tier)}
                             toUsd={toUsd} currency={currency}
                           />
+                          {/* Tier picker — only shown when inventory tiers exist */}
+                          {allAvailableTiers.length > 0 && (
+                            <TierDropdown
+                              availableTiers={allAvailableTiers}
+                              activeTiers={season.tiers ?? []}
+                              onAdd={tier => addTier(room.id, season.id, tier)}
+                            />
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1080,7 +1166,7 @@ export function Step4Hotel({
         )}
       </Sec>
 
-      {/* Packages — now passes inventoryPackageBases */}
+      {/* Packages */}
       <PackagesSection
         packages={data.packages} onChange={updated => onChange('packages', updated)}
         fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency}
@@ -1088,7 +1174,7 @@ export function Step4Hotel({
         inventoryPackageBases={inventoryPackageBases}
       />
 
-      {/* Agent Pricing — now uses AgentPricingSection */}
+      {/* Agent Pricing */}
       <AgentPricingSection
         data={data}
         onChange={onChange}
