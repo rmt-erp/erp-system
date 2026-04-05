@@ -4,6 +4,7 @@ import type {
   Vendor, VendorCategory, CategoryStat,
   CreateVendorPayload, UpdateVendorPayload, VendorQuery,
 } from '../../app/types/vendor';
+import type { VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs } from '../../app/types/vendor';
 
 export const vendorApi = {
   list: (query?: VendorQuery) =>
@@ -13,8 +14,8 @@ export const vendorApi = {
     apiClient.get<Vendor>(`/vendors/${id}`).then(r => r.data),
 
   /**
-   * Returns { vendor, partnerGroup } — use this on the detail page so you
-   * get fitMargin / gitMargin / commissionMargin from the group in one call.
+   * Returns { vendor, partnerGroup } — use on the detail page so you get
+   * fitMargin / gitMargin / commissionMargin from the group in one call.
    */
   getWithGroup: (id: string) =>
     apiClient
@@ -32,28 +33,54 @@ export const vendorApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/vendors/${id}`).then(() => undefined),
+
+  // ── Change Logs ────────────────────────────────────────────────────────────
+
+  /** Last 5 log entries for the Dashboard Recent Activity widget. */
+  getRecentChangeLogs: (id: string): Promise<VendorChangeLog[]> =>
+    apiClient
+      .get<VendorChangeLog[]>(`/vendors/${id}/change-logs/recent`)
+      .then(r => r.data),
+
+  /** Full paginated audit trail for the Change Logs tab. */
+  getChangeLogs: (id: string, query?: VendorChangeLogQuery): Promise<PaginatedChangeLogs> =>
+    apiClient
+      .get<PaginatedChangeLogs>(`/vendors/${id}/change-logs`, { params: query })
+      .then(r => r.data),
+
+  /**
+   * Revert a vendor to the state captured in a specific change-log entry.
+   * The backend restores `previousData` from the log and writes a new
+   * audit entry marking the revert.
+   *
+   * Not available for CREATE logs (returns 400).
+   */
+  revertToLog: (vendorId: string, logId: string): Promise<Vendor> =>
+    apiClient
+      .post<Vendor>(`/vendors/${vendorId}/change-logs/${logId}/revert`)
+      .then(r => r.data),
 };
 
 /** Shape returned by GET /vendors/:id/with-group */
 export interface PartnerGroupDetail {
-  id: string;
-  categoryId: string;
-  name: string;
-  color: string | null;
-  description: string | null;
-  baseCommPct: number;
-  fitMargin: number;
-  gitMargin: number;
+  id:               string;
+  categoryId:       string;
+  name:             string;
+  color:            string | null;
+  description:      string | null;
+  baseCommPct:      number;
+  fitMargin:        number;
+  gitMargin:        number;
   commissionMargin: number;
-  code: string | null;
-  sortOrder: number;
+  code:             string | null;
+  sortOrder:        number;
 }
 
 /** Active vendor categories from inventory module */
 export const fetchVendorCategories = () =>
   apiClient.get<VendorCategory[]>('/inventory/vendor-categories').then(r => r.data);
 
-/** Inventory module helpers — room types, financial policy, package bases, agents */
+/** Inventory module helpers */
 export const inventoryApi = {
   getRoomTypes: () =>
     apiClient.get('/inventory/room-types').then(r => r.data),
@@ -62,8 +89,7 @@ export const inventoryApi = {
     apiClient.get('/settings/financial-policy').then(r => r.data),
 
   listRoomTypes: () =>
-    apiClient.get(`/inventory/room-types?active=true`)
-      .then(r => r.data),
+    apiClient.get('/inventory/room-types?active=true').then(r => r.data),
 
   getUnits: () =>
     apiClient.get('/inventory/units').then(r => r.data).catch(() => []),
@@ -71,21 +97,17 @@ export const inventoryApi = {
   getMealPlans: () =>
     apiClient.get('/inventory/meal-plans').then(r => r.data).catch(() => []),
 
-  /** Fetch package pricing bases defined in Inventory Setup */
   getPackageBases: () =>
     apiClient.get('/inventory/package-bases').then(r => r.data).catch(() => []),
 
-  /** Fetch travel agents defined in Inventory Setup */
   getAgents: (): Promise<InventoryAgentItem[]> =>
     apiClient.get('/inventory/agents').then(r => r.data).catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
-      // Step 1: get all fiscal years and pick the best one
-      const fyRes = await apiClient.get<any[]>('/settings/fiscal-years');
-      const fiscalYears: any[] = Array.isArray(fyRes.data) ? fyRes.data : [];
+      const fyRes       = await apiClient.get<any[]>('/settings/fiscal-years');
+      const fiscalYears = Array.isArray(fyRes.data) ? fyRes.data : [];
 
-      // Prefer active → not closed → most recent by startDateAd
       const bestFY =
         fiscalYears.find(fy => fy.isActive && !fy.isClosed) ??
         fiscalYears.find(fy => !fy.isClosed) ??
@@ -95,14 +117,11 @@ export const inventoryApi = {
 
       if (!bestFY) return null;
 
-      // Step 2: get currencies with rates for that fiscal year
-      const currRes = await apiClient.get<any[]>('/settings/currency', {
+      const currRes    = await apiClient.get<any[]>('/settings/currency', {
         params: { fiscalYearId: bestFY.id },
       });
-
-      const currencies: any[] = Array.isArray(currRes.data) ? currRes.data : [];
-      const usd = currencies.find(c => String(c.code ?? '').toUpperCase() === 'USD');
-
+      const currencies = Array.isArray(currRes.data) ? currRes.data : [];
+      const usd        = currencies.find(c => String(c.code ?? '').toUpperCase() === 'USD');
       return usd?.currentRateToNpr ? Number(usd.currentRateToNpr) : null;
     } catch {
       return null;
@@ -112,14 +131,13 @@ export const inventoryApi = {
 
 /** Agent item returned from inventory */
 export interface InventoryAgentItem {
-  id: string;
-  name: string;
-  currency: string;
+  id:        string;
+  name:      string;
+  currency:  string;
   markupPct: number;
-  isActive: boolean;
+  isActive:  boolean;
 }
 
-// ── Fields the backend DTO allows on CreatePartnerGroupDto / UpdatePartnerGroupDto ──
 const ALLOWED_GROUP_FIELDS = new Set([
   'categoryId', 'name', 'color', 'description',
   'baseCommPct', 'fitMargin', 'gitMargin', 'commissionMargin', 'code',
@@ -131,7 +149,6 @@ function sanitizeGroupPayload(g: any): Record<string, any> {
   );
 }
 
-/** Partner groups API */
 export const partnerGroupApi = {
   listAll: () =>
     apiClient.get('/vendor-partner-groups').then(r => r.data),
@@ -162,8 +179,9 @@ export const partnerGroupApi = {
       for (const g of groups) {
         if (String(g.id).startsWith('new-')) {
           const { id: _tempId, ...rest } = g;
-          const payload = sanitizeGroupPayload({ ...rest, categoryId: catId });
-          promises.push(apiClient.post('/vendor-partner-groups', payload));
+          promises.push(
+            apiClient.post('/vendor-partner-groups', sanitizeGroupPayload({ ...rest, categoryId: catId }))
+          );
         } else {
           promises.push(
             apiClient.patch(`/vendor-partner-groups/${g.id}`, sanitizeGroupPayload(g))

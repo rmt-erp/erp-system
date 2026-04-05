@@ -1,7 +1,5 @@
 // types/vendor.ts
 
-// types/vendor.ts
-
 export interface VendorCategory {
   id: string; name: string; sortOrder: number; isActive: boolean;
 }
@@ -71,139 +69,50 @@ export type CreateVendorPayload = Partial<Omit<Vendor, 'id' | 'category' | 'crea
 export type UpdateVendorPayload = Partial<CreateVendorPayload>;
 export interface VendorQuery { search?: string; categoryId?: string; status?: string; tier?: string; }
 
-// ── Category (from inventory module) ─────────────────────────────────────────
-// export interface VendorCategory {
-//   id: string;
-//   name: string;
-//   sortOrder: number;
-//   isActive: boolean;
-// }
+// ── Change Log types ──────────────────────────────────────────────────────────
 
-// // ── Additional product row ────────────────────────────────────────────────────
-// export interface AdditionalProduct {
-//   name: string;
-//   unit: string;
-//   currency: string;
-//   fitRate: number;
-//   gitRate: number;
-// }
+export interface VendorChangeLogUser {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}
 
-// // ── Main Vendor interface ─────────────────────────────────────────────────────
-// export interface Vendor {
-//   id: string;
-//   categoryId: string;
-//   category: VendorCategory;
-//   code: string;                         // auto-generated ERP code
+export interface FieldChange {
+  field: string;
+  oldValue: any;
+  newValue: any;
+}
 
-//   // Classification
-//   partnerGroup: string | null;
+export type VendorChangeType = 'CREATE' | 'UPDATE' | 'DELETE';
 
-//   // Basic Details
-//   name: string;
-//   contactPerson: string | null;
-//   position: string | null;
-//   phone: string | null;
-//   whatsapp: string | null;
-//   email: string | null;
-//   city: string | null;
-//   address: string | null;
-//   starRating: number | null;
+export interface VendorChangeLog {
+  id: string;
+  vendorId: string;
+  changedBy: string | null;
+  changedByUser: VendorChangeLogUser | null;
+  changeType: VendorChangeType;
+  /** Populated for UPDATE logs; empty array for CREATE / DELETE */
+  changes: FieldChange[];
+  /** Full vendor snapshot before the change. null for CREATE. */
+  previousData: Record<string, any> | null;
+  /** Full vendor snapshot after the change. null for DELETE. */
+  newData: Record<string, any> | null;
+  createdAt: string;
+}
 
-//   // Financial & Contract
-//   vatPan: string | null;
-//   tdsApplicable: boolean;
-//   tdsRate: number | null;
-//   bankName: string | null;
-//   accountNumber: string | null;
-//   contractStart: string | null;
-//   contractEnd: string | null;
-//   paymentTerms: string | null;
-//   currency: string;
-//   internalRating: number | null;
+export interface VendorChangeLogQuery {
+  page?: number;
+  limit?: number;
+  changeType?: VendorChangeType;
+  startDate?: string;
+  endDate?: string;
+}
 
-//   // Products & Rates
-//   roomRates: Record<string, Record<string, number>> | null;
-//   singleSupplementPct: number | null;
-//   extraBedRate: number | null;
-//   focEveryNRooms: number | null;
-//   additionalProducts: AdditionalProduct[] | null;
-
-//   // Compliance docs (file paths / URLs)
-//   docPanVat: string | null;
-//   docCompanyReg: string | null;
-//   docTaxClearance: string | null;
-//   docMasterAgreement: string | null;
-//   docBusinessLicense: string | null;
-
-//   // Meta
-//   status: 'active' | 'inactive' | 'pending';
-//   tier: 'Primary' | 'Secondary' | 'Tertiary';
-//   notes: string | null;
-//   createdAt: string;
-//   updatedAt: string;
-// }
-
-// // ── Stats (overview grid) ─────────────────────────────────────────────────────
-// export interface CategoryStat {
-//   categoryId: string;
-//   categoryName: string;
-//   count: number;
-// }
-
-// // ── API payloads ──────────────────────────────────────────────────────────────
-// export interface CreateVendorPayload {
-//   // Step 1 — Classification
-//   categoryId: string;
-//   partnerGroup?: string;
-
-//   // Step 2 — Basic Details
-//   name: string;
-//   contactPerson?: string;
-//   position?: string;
-//   phone?: string;
-//   whatsapp?: string;
-//   email?: string;
-//   city?: string;
-//   address?: string;
-//   starRating?: number;
-
-//   // Step 3 — Financial & Contract
-//   vatPan?: string;
-//   tdsApplicable?: boolean;
-//   tdsRate?: number;
-//   bankName?: string;
-//   accountNumber?: string;
-//   contractStart?: string;
-//   contractEnd?: string;
-//   paymentTerms?: string;
-//   currency?: string;
-//   internalRating?: number;
-
-//   // Step 4 — Products & Rates
-//   roomRates?: Record<string, Record<string, number>>;
-//   singleSupplementPct?: number;
-//   extraBedRate?: number;
-//   focEveryNRooms?: number;
-//   additionalProducts?: AdditionalProduct[];
-
-//   // Step 5 — Compliance (uploaded file paths)
-//   docPanVat?: string;
-//   docCompanyReg?: string;
-//   docTaxClearance?: string;
-//   docMasterAgreement?: string;
-//   docBusinessLicense?: string;
-
-//   // Meta
-//   status?: 'active' | 'inactive' | 'pending';
-//   tier?: 'Primary' | 'Secondary' | 'Tertiary';
-//   notes?: string;
-// }
-
-// export type UpdateVendorPayload = Partial<CreateVendorPayload>;
-
-// export interface VendorQuery {
-//   search?: string;
-//   categoryId?: string;
-//   status?: string;
-//   tier?: string;
-// }
+export interface PaginatedChangeLogs {
+  data: VendorChangeLog[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}

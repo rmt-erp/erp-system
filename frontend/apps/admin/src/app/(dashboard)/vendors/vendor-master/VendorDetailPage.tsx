@@ -8,7 +8,9 @@ import {
   ShieldCheck, BedDouble, Utensils, Tag, Layers,
   FileText, CreditCard, Truck, Package, Hotel,
   LayoutDashboard, TrendingUp, Star, ChevronDown, ChevronUp,
-  ExternalLink, Sparkles,
+  ExternalLink, Sparkles, History, Plus, Pencil, X,
+  Clock, ChevronLeft, ChevronRight, Filter, RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -18,7 +20,9 @@ import {
   useCurrencyConverter, getCurrSymbol, PriceCell, calcFIT, calcGIT,
   type DetectedInclusion,
 } from '@/app/(dashboard)/vendors/components/vendorShared';
-import type { Vendor } from '../../../types/vendor';
+import type {
+  Vendor, VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs,
+} from '../../../types/vendor';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function fmtDate(d: string | null | undefined) {
@@ -27,16 +31,97 @@ function fmtDate(d: string | null | undefined) {
   catch { return d; }
 }
 
+function fmtRelative(d: string): string {
+  const diff = Date.now() - new Date(d).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1)  return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24)  return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7)  return `${days}d ago`;
+  return fmtDate(d);
+}
+
+function fmtDateTime(d: string): string {
+  try {
+    return new Date(d).toLocaleString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
+    });
+  } catch { return d; }
+}
+
 const STATUS_CFG: Record<string, { bar: string; badge: string; dot: string }> = {
   active:   { bar: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
-  inactive: { bar: 'bg-stone-300',   badge: 'bg-stone-100 text-stone-500 border-stone-200',   dot: 'bg-stone-400' },
-  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200',     dot: 'bg-amber-400' },
+  inactive: { bar: 'bg-stone-300',   badge: 'bg-stone-100 text-stone-500 border-stone-200',     dot: 'bg-stone-400' },
+  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200',       dot: 'bg-amber-400' },
 };
 
 const CATEGORY_EMOJI: Record<string, string> = {
   'Hotel / Lodge': '🏨', 'Transport': '🚐', 'Airline': '✈️',
   'Guide / Staff': '🧭', 'DMC / Receptive': '🌐', 'Activity': '🎯', 'Miscellaneous': '📦',
 };
+
+// ── Change-log helpers ────────────────────────────────────────────────────────
+const CHANGE_TYPE_CFG = {
+  CREATE: { label: 'Created', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', icon: Plus },
+  UPDATE: { label: 'Updated', badge: 'bg-amber-50 text-amber-700 border-amber-200',       dot: 'bg-amber-400',  icon: Pencil },
+  DELETE: { label: 'Deleted', badge: 'bg-red-50 text-red-700 border-red-200',             dot: 'bg-red-500',    icon: X },
+} as const;
+
+const FIELD_LABELS: Record<string, string> = {
+  name: 'Name', businessName: 'Business Name', description: 'Description',
+  contactPerson: 'Contact Person', position: 'Position', phone: 'Phone',
+  whatsapp: 'WhatsApp', email: 'Email', salesEmail: 'Sales Email',
+  city: 'City', address: 'Address', starRating: 'Star Rating',
+  vatPan: 'VAT/PAN', tdsApplicable: 'TDS Applicable', tdsRateOverride: 'TDS Rate Override',
+  bankName: 'Bank Name', accountNumber: 'Account Number',
+  contractStart: 'Contract Start', contractEnd: 'Contract End',
+  paymentTerms: 'Payment Terms', currency: 'Currency', internalRating: 'Internal Rating',
+  status: 'Status', tier: 'Tier', notes: 'Notes',
+  partnerGroupId: 'Partner Group', partnerGroupName: 'Partner Group Name',
+  roomTypeRates: 'Room Type Rates', mealExtraServices: 'Meals & Services',
+  childPricing: 'Child Pricing', agentPricing: 'Agent Pricing',
+  cancellationPolicy: 'Cancellation Policy', inclusionTags: 'Inclusion Tags',
+  additionalProducts: 'Additional Products', hotelRooms: 'Hotel Rooms',
+  singleSupplementPct: 'Single Supplement %', extraBedRate: 'Extra Bed Rate',
+  focEveryNRooms: 'FOC Every N Rooms',
+  docPanVat: 'Doc: PAN/VAT', docCompanyReg: 'Doc: Company Reg',
+  docTaxClearance: 'Doc: Tax Clearance', docMasterAgreement: 'Doc: Master Agreement',
+  docBusinessLicense: 'Doc: Business License',
+};
+
+function fieldLabel(f: string): string {
+  return FIELD_LABELS[f] ?? f.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase());
+}
+
+function buildChangeDescription(log: VendorChangeLog): string {
+  // Detect revert marker in newData
+  if ((log as any).newData?.__revertOf) return `Reverted to earlier state`;
+  if (log.changeType === 'CREATE') return 'Vendor created';
+  if (log.changeType === 'DELETE') return 'Vendor deleted';
+  if (!log.changes?.length) return 'No changes recorded';
+  const labels = log.changes.slice(0, 3).map(c => fieldLabel(c.field).toLowerCase());
+  const suffix = log.changes.length > 3 ? ` +${log.changes.length - 3} more` : '';
+  return `Updated ${labels.join(', ')}${suffix}`;
+}
+
+function userDisplayName(log: VendorChangeLog): string {
+  if (log.changedByUser) {
+    return `${log.changedByUser.firstName} ${log.changedByUser.lastName}`.trim();
+  }
+  return 'System';
+}
+
+/** Whether a log entry supports revert (has a previousData snapshot and is not a CREATE) */
+function canRevert(log: VendorChangeLog): boolean {
+  return (
+    log.changeType !== 'CREATE' &&
+    !!log.previousData &&
+    Object.keys(log.previousData).length > 0
+  );
+}
 
 // ── Transport constants ───────────────────────────────────────────────────────
 const VEHICLE_TYPES = [
@@ -91,9 +176,9 @@ function KV({ label, value, mono = false, span2 = false }: {
   );
 }
 
-function Card({ title, icon, children, badge, className }: {
+function Card({ title, icon, children, badge, className, action }: {
   title: string; icon: React.ReactNode; children: React.ReactNode;
-  badge?: React.ReactNode; className?: string;
+  badge?: React.ReactNode; className?: string; action?: React.ReactNode;
 }) {
   return (
     <div className={cn('bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm', className)}>
@@ -101,6 +186,7 @@ function Card({ title, icon, children, badge, className }: {
         <span className="text-stone-400 shrink-0">{icon}</span>
         <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">{title}</span>
         {badge}
+        {action}
       </div>
       <div className="p-4">{children}</div>
     </div>
@@ -156,7 +242,6 @@ function ProgressBar({ value, max, colorCls }: { value: number; max: number; col
   );
 }
 
-// ── Inclusion badge colours ────────────────────────────────────────────────────
 const BADGE_COLOURS: Record<string, string> = {
   amber:   'bg-amber-50 text-amber-700 border-amber-200',
   orange:  'bg-orange-50 text-orange-700 border-orange-200',
@@ -172,15 +257,16 @@ const BADGE_COLOURS: Record<string, string> = {
 };
 
 // ── Tab configs ────────────────────────────────────────────────────────────────
-const HOTEL_TABS     = [
-  { id: 'dashboard', label: 'Dashboard',       icon: LayoutDashboard },
-  { id: 'inventory', label: 'Hotel Inventory',  icon: Hotel           },
-  { id: 'rates',     label: 'Room Rates',       icon: BedDouble       },
-  { id: 'meals',     label: 'Meals & Services', icon: Utensils        },
-  { id: 'packages',  label: 'Packages',         icon: Package         },
-  { id: 'financial', label: 'Financial',        icon: CreditCard      },
-  { id: 'policies',  label: 'Policies',         icon: ShieldCheck     },
-  { id: 'docs',      label: 'Documents',        icon: FileText        },
+const HOTEL_TABS = [
+  { id: 'dashboard',   label: 'Dashboard',       icon: LayoutDashboard },
+  { id: 'inventory',   label: 'Hotel Inventory',  icon: Hotel           },
+  { id: 'rates',       label: 'Room Rates',       icon: BedDouble       },
+  { id: 'meals',       label: 'Meals & Services', icon: Utensils        },
+  { id: 'packages',    label: 'Packages',         icon: Package         },
+  { id: 'financial',   label: 'Financial',        icon: CreditCard      },
+  { id: 'policies',    label: 'Policies',         icon: ShieldCheck     },
+  { id: 'docs',        label: 'Documents',        icon: FileText        },
+  { id: 'change-logs', label: 'Change Logs',      icon: History         },
 ] as const;
 const TRANSPORT_TABS = [
   { id: 'dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
@@ -189,25 +275,30 @@ const TRANSPORT_TABS = [
   { id: 'financial',       label: 'Financial',           icon: CreditCard      },
   { id: 'policies',        label: 'Policies',            icon: ShieldCheck     },
   { id: 'docs',            label: 'Documents',           icon: FileText        },
+  { id: 'change-logs',     label: 'Change Logs',         icon: History         },
 ] as const;
-const AIRLINE_TABS   = [
+const AIRLINE_TABS = [
   { id: 'dashboard',     label: 'Dashboard',           icon: LayoutDashboard },
   { id: 'airline_rates', label: 'Sector Fares',        icon: Package         },
   { id: 'extras',        label: 'Additional Products', icon: Package         },
   { id: 'financial',     label: 'Financial',           icon: CreditCard      },
   { id: 'policies',      label: 'Policies',            icon: ShieldCheck     },
   { id: 'docs',          label: 'Documents',           icon: FileText        },
+  { id: 'change-logs',   label: 'Change Logs',         icon: History         },
 ] as const;
-const DEFAULT_TABS   = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'meals',     label: 'Services',  icon: Utensils        },
-  { id: 'financial', label: 'Financial', icon: CreditCard      },
-  { id: 'policies',  label: 'Policies',  icon: ShieldCheck     },
-  { id: 'docs',      label: 'Documents', icon: FileText        },
+const DEFAULT_TABS = [
+  { id: 'dashboard',   label: 'Dashboard',   icon: LayoutDashboard },
+  { id: 'meals',       label: 'Services',    icon: Utensils        },
+  { id: 'financial',   label: 'Financial',   icon: CreditCard      },
+  { id: 'policies',    label: 'Policies',    icon: ShieldCheck     },
+  { id: 'docs',        label: 'Documents',   icon: FileText        },
+  { id: 'change-logs', label: 'Change Logs', icon: History         },
 ] as const;
 
-type AnyTabId = 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages' | 'financial'
-  | 'policies' | 'docs' | 'transport_rates' | 'extras' | 'airline_rates';
+type AnyTabId =
+  | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
+  | 'financial'  | 'policies' | 'docs' | 'transport_rates' | 'extras'
+  | 'airline_rates' | 'change-logs';
 
 function getTabsForCategory(name: string) {
   if (name === 'Hotel / Lodge') return HOTEL_TABS     as readonly { id: AnyTabId; label: string; icon: any }[];
@@ -216,7 +307,6 @@ function getTabsForCategory(name: string) {
   return DEFAULT_TABS as readonly { id: AnyTabId; label: string; icon: any }[];
 }
 
-// ── Shared rate-table header ───────────────────────────────────────────────────
 function RateTableHead({ currency }: { currency: string }) {
   return (
     <tr className="bg-stone-50 border-b border-stone-200">
@@ -230,7 +320,6 @@ function RateTableHead({ currency }: { currency: string }) {
   );
 }
 
-// ── Net cell (plain, no USD conversion) ──────────────────────────────────────
 function NetCell({ value, currency }: { value: number | null | undefined; currency: string }) {
   const sym = getCurrSymbol(currency);
   if (!value) return (
@@ -243,28 +332,161 @@ function NetCell({ value, currency }: { value: number | null | undefined; curren
   );
 }
 
+// ── Revert confirmation modal ─────────────────────────────────────────────────
+function RevertModal({
+  log,
+  onConfirm,
+  onCancel,
+  loading,
+}: {
+  log: VendorChangeLog;
+  onConfirm: () => void;
+  onCancel: () => void;
+  loading: boolean;
+}) {
+  const isDelete = log.changeType === 'DELETE';
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+      <div className="bg-white rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center gap-3 px-5 py-4 bg-amber-50 border-b border-amber-200">
+          <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+            <RotateCcw className="w-4 h-4 text-amber-700" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-amber-900">Revert Change</p>
+            <p className="text-xs text-amber-600 mt-0.5">This action will overwrite the current vendor state</p>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="px-5 py-4 space-y-3">
+          <p className="text-sm text-stone-700">
+            You are about to revert this vendor to the state it was in{' '}
+            <strong className="text-stone-900">before the following change:</strong>
+          </p>
+          <div className="bg-stone-50 border border-stone-200 rounded-xl px-4 py-3 space-y-1">
+            <p className="text-xs font-semibold text-stone-700">{buildChangeDescription(log)}</p>
+            <p className="text-[11px] text-stone-500">
+              by {userDisplayName(log)} · {fmtDateTime(log.createdAt as any)}
+            </p>
+            {log.changes?.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {log.changes.slice(0, 6).map((c, i) => (
+                  <span key={i} className="text-[10px] bg-white border border-stone-200 px-1.5 py-0.5 rounded font-mono text-stone-600">
+                    {fieldLabel(c.field)}
+                  </span>
+                ))}
+                {log.changes.length > 6 && (
+                  <span className="text-[10px] text-stone-400">+{log.changes.length - 6} more</span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isDelete && (
+            <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+              <p className="text-xs text-emerald-700 font-medium">
+                This vendor was <strong>deleted</strong> in this log. Reverting will restore it.
+              </p>
+            </div>
+          )}
+
+          <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-700">
+              The revert itself will be recorded as a new change-log entry so it can be undone.
+            </p>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center gap-2 px-5 py-4 border-t border-stone-100 bg-stone-50/50">
+          <button
+            onClick={onCancel}
+            disabled={loading}
+            className="flex-1 py-2 text-sm font-semibold text-stone-600 border border-stone-200 rounded-xl hover:bg-stone-100 transition-colors disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onConfirm}
+            disabled={loading}
+            className="flex-1 py-2 text-sm font-bold text-white bg-amber-600 rounded-xl hover:bg-amber-700 transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            {loading ? (
+              <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5" />
+            )}
+            Revert
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Value formatter for diff display ─────────────────────────────────────────
+function DiffValue({ value, colorCls }: { value: any; colorCls: string }) {
+  if (value === null || value === undefined) {
+    return <span className="text-stone-300 italic text-[11px]">null</span>;
+  }
+  if (typeof value === 'boolean') {
+    return <span className={cn('font-semibold text-xs', colorCls)}>{value ? 'true' : 'false'}</span>;
+  }
+  if (typeof value === 'object') {
+    const str = JSON.stringify(value, null, 2);
+    // Short arrays / objects — inline
+    if (str.length < 120) {
+      return (
+        <span className={cn('font-mono text-[10px] leading-relaxed break-all', colorCls)}>
+          {str}
+        </span>
+      );
+    }
+    // Long blobs — collapsible
+    return (
+      <details className="group">
+        <summary className="cursor-pointer text-[10px] font-semibold text-stone-400 hover:text-stone-700 list-none select-none">
+          <span className="underline underline-offset-2">Show JSON</span>
+        </summary>
+        <pre className={cn('mt-1 text-[10px] font-mono whitespace-pre-wrap break-all leading-relaxed max-h-48 overflow-y-auto', colorCls)}>
+          {str}
+        </pre>
+      </details>
+    );
+  }
+  return <span className={cn('text-xs font-medium break-all', colorCls)}>{String(value)}</span>;
+}
+
 // ── TAB: DASHBOARD ────────────────────────────────────────────────────────────
-function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
+function DashboardTab({
+  vendor, fitMargin, gitMargin, toUsd, currency, recentLogs, onViewAllLogs,
+}: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
+  recentLogs: VendorChangeLog[];
+  onViewAllLogs: () => void;
 }) {
-  const catName    = vendor.category?.name ?? '';
-  const isHotel    = catName === 'Hotel / Lodge';
+  const catName     = vendor.category?.name ?? '';
+  const isHotel     = catName === 'Hotel / Lodge';
   const isTransport = catName === 'Transport';
-  const isAirline  = catName === 'Airline';
+  const isAirline   = catName === 'Airline';
 
-  const hotelRooms   = ((vendor as any).hotelRooms ?? []) as any[];
-  const roomTypes    = (vendor.roomTypeRates ?? []) as any[];
-  const meals        = (vendor.mealExtraServices ?? []) as any[];
-  const mealRows     = meals.filter((m: any) => !m.routeType && !m.vehicleType);
-  const extra        = ((vendor as any).additionalProducts ?? []) as any[];
-  const pkgs         = extra.filter((p: any) => p.unit === '__package__');
+  const hotelRooms    = ((vendor as any).hotelRooms ?? []) as any[];
+  const roomTypes     = (vendor.roomTypeRates ?? []) as any[];
+  const meals         = (vendor.mealExtraServices ?? []) as any[];
+  const mealRows      = meals.filter((m: any) => !m.routeType && !m.vehicleType);
+  const extra         = ((vendor as any).additionalProducts ?? []) as any[];
+  const pkgs          = extra.filter((p: any) => p.unit === '__package__');
   const childPolicies = ((vendor as any).childPricing ?? []) as any[];
-  const cancelPols   = (vendor.cancellationPolicy ?? []) as any[];
-  const agentPricing = (vendor.agentPricing ?? []) as any[];
-  const docs = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean);
+  const cancelPols    = (vendor.cancellationPolicy ?? []) as any[];
+  const agentPricing  = (vendor.agentPricing ?? []) as any[];
+  const docs          = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean);
 
-  const transportGrid = isTransport ? parseTransportGrid(meals) : {};
+  const transportGrid    = isTransport ? parseTransportGrid(meals) : {};
   const configuredRoutes = Object.values(transportGrid).reduce((acc, vmap) =>
     acc + Object.values(vmap).filter(r => r.nett > 0).length, 0);
 
@@ -306,12 +528,11 @@ function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
 
   return (
     <div className="space-y-5">
-      {/* Stats */}
       {isHotel && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <StatCard label="Room Types"     value={hotelRooms.length}  sub={`${pricedRooms.length} priced`} icon={<Hotel className="w-4 h-4" />} colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
-            <StatCard label="Rate Entries"   value={roomTypes.length}   sub={`Across all seasons`}           icon={<Calendar className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+            <StatCard label="Room Types"     value={hotelRooms.length}  sub={`${pricedRooms.length} priced`} icon={<Hotel className="w-4 h-4" />}    colorCls="text-sky-700"     bgCls="bg-sky-50"     borderCls="border-sky-200" />
+            <StatCard label="Rate Entries"   value={roomTypes.length}   sub="Across all seasons"             icon={<Calendar className="w-4 h-4" />}  colorCls="text-violet-700"  bgCls="bg-violet-50"  borderCls="border-violet-200" />
             <StatCard label="Meals & Extras" value={mealRows.length}    sub={mealRows.filter((m: any) => m.mandatory).length > 0 ? `${mealRows.filter((m: any) => m.mandatory).length} mandatory` : 'None mandatory'} icon={<Utensils className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
             <StatCard label="Packages"       value={pkgs.length}        sub={pkgs.length > 0 ? `${pkgs.filter((p: any) => p.days?.length > 0).length} with itinerary` : 'None added'} icon={<Package className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
           </div>
@@ -340,39 +561,38 @@ function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
 
       {isTransport && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatCard label="Route Combos"    value={configuredRoutes}                           sub={`Of ${ROUTE_TYPES.length * VEHICLE_TYPES.length} possible`} icon={<Truck className="w-4 h-4" />}   colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
-          <StatCard label="Route Types"     value={Object.keys(transportGrid).length}          sub="With at least one rate"                                     icon={<MapPin className="w-4 h-4" />}   colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
-          <StatCard label="Add-on Products" value={extra.length}                               sub="Extra services"                                             icon={<Package className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
-          <StatCard label="Child Brackets"  value={childPolicies.length}                       sub={childPolicies.length > 0 ? `Ages ${Math.min(...childPolicies.map((b: any) => b.ageFrom ?? 0))}–${Math.max(...childPolicies.map((b: any) => b.ageTo ?? 0))}` : 'None'} icon={<Users className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+          <StatCard label="Route Combos"    value={configuredRoutes}                  sub={`Of ${ROUTE_TYPES.length * VEHICLE_TYPES.length} possible`} icon={<Truck className="w-4 h-4" />}   colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+          <StatCard label="Route Types"     value={Object.keys(transportGrid).length} sub="With at least one rate"                                    icon={<MapPin className="w-4 h-4" />}   colorCls="text-sky-700"     bgCls="bg-sky-50"     borderCls="border-sky-200" />
+          <StatCard label="Add-on Products" value={extra.length}                      sub="Extra services"                                            icon={<Package className="w-4 h-4" />} colorCls="text-amber-700"  bgCls="bg-amber-50"   borderCls="border-amber-200" />
+          <StatCard label="Child Brackets"  value={childPolicies.length}              sub={childPolicies.length > 0 ? `Ages ${Math.min(...childPolicies.map((b: any) => b.ageFrom ?? 0))}–${Math.max(...childPolicies.map((b: any) => b.ageTo ?? 0))}` : 'None'} icon={<Users className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
         </div>
       )}
 
       {isAirline && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatCard label="Sectors"         value={Object.keys(sectorMap).length} sub="Route pairs"    icon={<Package className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
-          <StatCard label="Add-on Products" value={extra.length}                  sub="Ancillaries"    icon={<Package className="w-4 h-4" />} colorCls="text-amber-700" bgCls="bg-amber-50" borderCls="border-amber-200" />
-          <StatCard label="Child Brackets"  value={childPolicies.length}                               icon={<Users className="w-4 h-4" />}   colorCls="text-sky-700" bgCls="bg-sky-50" borderCls="border-sky-200" />
-          <StatCard label="Cancel Tiers"    value={cancelPols.length}                                  icon={<Ban className="w-4 h-4" />}     colorCls="text-red-700" bgCls="bg-red-50" borderCls="border-red-200" />
+          <StatCard label="Sectors"         value={Object.keys(sectorMap).length} sub="Route pairs" icon={<Package className="w-4 h-4" />} colorCls="text-violet-700" bgCls="bg-violet-50" borderCls="border-violet-200" />
+          <StatCard label="Add-on Products" value={extra.length}                  sub="Ancillaries" icon={<Package className="w-4 h-4" />} colorCls="text-amber-700"  bgCls="bg-amber-50"  borderCls="border-amber-200" />
+          <StatCard label="Child Brackets"  value={childPolicies.length}                            icon={<Users className="w-4 h-4" />}   colorCls="text-sky-700"    bgCls="bg-sky-50"    borderCls="border-sky-200" />
+          <StatCard label="Cancel Tiers"    value={cancelPols.length}                               icon={<Ban className="w-4 h-4" />}     colorCls="text-red-700"    bgCls="bg-red-50"    borderCls="border-red-200" />
         </div>
       )}
 
       {!isHotel && !isTransport && !isAirline && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <StatCard label="Services"        value={mealRows.length}    icon={<Utensils className="w-4 h-4" />} colorCls="text-amber-700"  bgCls="bg-amber-50"  borderCls="border-amber-200" />
-          <StatCard label="Child Brackets"  value={childPolicies.length} icon={<Users className="w-4 h-4" />} colorCls="text-sky-700"    bgCls="bg-sky-50"    borderCls="border-sky-200" />
-          <StatCard label="Cancel Tiers"    value={cancelPols.length}  icon={<Ban className="w-4 h-4" />}     colorCls="text-red-700"    bgCls="bg-red-50"    borderCls="border-red-200" />
-          <StatCard label="Documents"       value={`${docs.length}/5`} icon={<FileText className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+          <StatCard label="Services"       value={mealRows.length}      icon={<Utensils className="w-4 h-4" />}  colorCls="text-amber-700"   bgCls="bg-amber-50"   borderCls="border-amber-200" />
+          <StatCard label="Child Brackets" value={childPolicies.length} icon={<Users className="w-4 h-4" />}    colorCls="text-sky-700"     bgCls="bg-sky-50"     borderCls="border-sky-200" />
+          <StatCard label="Cancel Tiers"   value={cancelPols.length}    icon={<Ban className="w-4 h-4" />}      colorCls="text-red-700"     bgCls="bg-red-50"     borderCls="border-red-200" />
+          <StatCard label="Documents"      value={`${docs.length}/5`}   icon={<FileText className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
         </div>
       )}
 
-      {/* Compliance & Contract */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Card title="Policies" icon={<ShieldCheck className="w-3.5 h-3.5" />}>
           <div className="space-y-3.5">
             {[
-              { label: 'Child brackets',       value: childPolicies.length, max: 5,  bar: 'bg-sky-400' },
-              { label: 'Cancellation tiers',   value: cancelPols.length,    max: 5,  bar: 'bg-red-400' },
-              { label: 'Agent pricing rules',  value: agentPricing.length,  max: 10, bar: 'bg-violet-400', hide: agentPricing.length === 0 },
+              { label: 'Child brackets',      value: childPolicies.length, max: 5,  bar: 'bg-sky-400' },
+              { label: 'Cancellation tiers',  value: cancelPols.length,    max: 5,  bar: 'bg-red-400' },
+              { label: 'Agent pricing rules', value: agentPricing.length,  max: 10, bar: 'bg-violet-400', hide: agentPricing.length === 0 },
             ].filter(r => !r.hide).map(r => (
               <div key={r.label}>
                 <div className="flex items-center justify-between mb-1.5">
@@ -412,7 +632,6 @@ function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
         </Card>
       </div>
 
-      {/* Margins */}
       {(fitMargin > 0 || gitMargin > 0) && (
         <Card title="Applied Margins" icon={<BadgePercent className="w-3.5 h-3.5" />}>
           <div className="grid grid-cols-2 gap-3">
@@ -429,17 +648,71 @@ function DashboardTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
           </div>
         </Card>
       )}
+
+      {/* Recent Activity */}
+      <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
+          <History className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+          <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">Recent Activity</span>
+          {recentLogs.length > 0 && (
+            <button onClick={onViewAllLogs} className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 transition-colors">
+              View All <ChevronRight className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+        {recentLogs.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 text-stone-400">
+            <History className="w-7 h-7 mb-2 opacity-30" />
+            <p className="text-xs font-medium">No activity recorded yet</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-50">
+            {recentLogs.map(log => {
+              const cfg  = CHANGE_TYPE_CFG[log.changeType];
+              const Icon = cfg.icon;
+              const isRevert = !!(log as any).newData?.__revertOf;
+              return (
+                <div key={log.id} className="flex items-start gap-3 px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
+                  <div className={cn('w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 border', isRevert ? 'bg-violet-50 border-violet-200' : cfg.badge)}>
+                    {isRevert ? <RotateCcw className="w-3.5 h-3.5 text-violet-600" /> : <Icon className="w-3.5 h-3.5" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {isRevert
+                        ? <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide bg-violet-50 text-violet-700 border-violet-200">Reverted</span>
+                        : <span className={cn('text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide', cfg.badge)}>{cfg.label}</span>
+                      }
+                      <span className="text-xs text-stone-700 font-medium leading-snug">{buildChangeDescription(log)}</span>
+                    </div>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span className="text-[11px] text-stone-500">{userDisplayName(log)}</span>
+                      <span className="text-stone-300">·</span>
+                      <span className="text-[11px] text-stone-400">{fmtRelative(log.createdAt as any)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {recentLogs.length > 0 && (
+          <div className="px-4 py-3 border-t border-stone-100 bg-stone-50/40">
+            <button onClick={onViewAllLogs} className="w-full text-center text-xs font-semibold text-slate-700 hover:text-slate-900 transition-colors py-1">
+              View All Logs →
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 // ── TAB: Hotel Inventory ──────────────────────────────────────────────────────
 function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
-  const rooms = ((vendor as any).hotelRooms ?? []) as any[];
+  const rooms      = ((vendor as any).hotelRooms ?? []) as any[];
   const salesEmail = (vendor as any).salesEmail as string | undefined;
   if (rooms.length === 0 && !salesEmail)
     return <Empty icon={<Hotel className="w-8 h-8" />} text="No hotel inventory defined yet." />;
-
   return (
     <div className="space-y-4">
       {(vendor.email || salesEmail) && (
@@ -492,7 +765,6 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   if (rooms.length === 0) return <Empty icon={<BedDouble className="w-8 h-8" />} text="No room rates configured." />;
 
-  // Resolve a meal plan code from inventory codes
   const resolveMealPlan = (code: string) => mealPlanCodes.find(p => p.code.toUpperCase() === code.toUpperCase());
 
   return (
@@ -502,21 +774,17 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
           <span className="text-stone-400 font-medium">Margins from partner group:</span>
           <span className="font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">FIT {fitMargin}%</span>
           <span className="font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">GIT {gitMargin}%</span>
-          <span className="text-stone-300">·</span>
-          <span className="text-stone-400">Rates shown in USD (local {currency} below)</span>
         </div>
       )}
       {rooms.map((room: any, rIdx: number) => {
-        const roomKey = room.id ?? `room-${rIdx}`;
-        const isExpanded = expanded[roomKey] !== false; // default open
+        const roomKey   = room.id ?? `room-${rIdx}`;
+        const isExpanded = expanded[roomKey] !== false;
         const seasons: any[] = Array.isArray(room.seasons) && room.seasons.length > 0
           ? room.seasons
           : [{ name: 'Default', dateFrom: '', dateTo: '', nettPayable: room.nettPayable ?? {}, fit: room.fit ?? {}, git: room.git ?? {} }];
         const detectedInclusions: DetectedInclusion[] = room.detectedInclusions ?? [];
-
         return (
           <div key={roomKey} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
-            {/* Room header */}
             <button
               className="w-full flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200 hover:bg-stone-50 transition-colors text-left"
               onClick={() => setExpanded(p => ({ ...p, [roomKey]: !isExpanded }))}
@@ -524,38 +792,29 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
               <span className="text-lg shrink-0">🛏️</span>
               <span className="text-sm font-bold text-stone-800 flex-1">{room.roomTypeName || `Room ${rIdx + 1}`}</span>
               <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
-                {detectedInclusions.map((det: DetectedInclusion) => {
-                  const inv = resolveMealPlan(det.code);
-                  return (
-                    <span key={det.code} className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider', BADGE_COLOURS[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
-                      {det.code}
-                    </span>
-                  );
-                })}
+                {detectedInclusions.map((det: DetectedInclusion) => (
+                  <span key={det.code} className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded-md border uppercase tracking-wider', BADGE_COLOURS[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
+                    {det.code}
+                  </span>
+                ))}
                 <span className="text-[11px] text-stone-400">{seasons.length} season{seasons.length !== 1 ? 's' : ''}</span>
                 {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-stone-400" /> : <ChevronDown className="w-3.5 h-3.5 text-stone-400" />}
               </div>
             </button>
-
             {isExpanded && (
               <>
-                {/* Meal plan inclusions detail bar */}
                 {detectedInclusions.length > 0 && (
                   <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-start gap-2">
                     <Utensils className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                     <div className="flex flex-wrap gap-2 flex-1">
                       {detectedInclusions.map((det: DetectedInclusion) => {
                         const inv = resolveMealPlan(det.code);
-                        const mealsToShow = inv?.items && inv.items.length > 0
-                          ? inv.items
-                          : det.meals;
+                        const mealsToShow = inv?.items && inv.items.length > 0 ? inv.items : det.meals;
                         return (
                           <div key={det.code} className={cn('inline-flex items-center gap-1.5 text-[10px] font-medium px-2.5 py-1 rounded-lg border', BADGE_COLOURS[det.code] ?? BADGE_COLOURS[det.color] ?? 'bg-stone-100 text-stone-600 border-stone-300')}>
                             <span className="font-bold">{det.code}</span>
                             {inv?.name && <span className="opacity-70">· {inv.name}</span>}
-                            {mealsToShow.length > 0 && (
-                              <span className="opacity-60">· {mealsToShow.join(' + ')}</span>
-                            )}
+                            {mealsToShow.length > 0 && <span className="opacity-60">· {mealsToShow.join(' + ')}</span>}
                           </div>
                         );
                       })}
@@ -563,13 +822,11 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
                     <span className="text-[10px] text-emerald-600 font-medium whitespace-nowrap">Included in room rate</span>
                   </div>
                 )}
-
                 {room.description && (
                   <div className="px-4 py-3 bg-white border-b border-stone-100">
                     <p className="text-xs text-stone-500 leading-relaxed whitespace-pre-line">{room.description}</p>
                   </div>
                 )}
-
                 {seasons.map((season: any, sIdx: number) => {
                   const nett = season.nettPayable ?? {};
                   const fit  = season.fit ?? {};
@@ -580,7 +837,6 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
                     const bi = inventoryRoomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
                     return (ai === -1 ? 9999 : inventoryRoomTypes[ai].sortOrder) - (bi === -1 ? 9999 : inventoryRoomTypes[bi].sortOrder) || a.localeCompare(b);
                   });
-
                   return (
                     <div key={sIdx} className={cn('bg-white', sIdx < seasons.length - 1 && 'border-b border-stone-100')}>
                       {(seasons.length > 1 || season.name !== 'Default') && (
@@ -588,9 +844,7 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
                           <Calendar className="w-3 h-3 text-stone-400 shrink-0" />
                           <span className="text-[11px] font-semibold text-stone-600">{season.name}</span>
                           {(season.dateFrom || season.dateTo) && (
-                            <span className="ml-auto text-[10px] text-stone-400">
-                              {fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}
-                            </span>
+                            <span className="ml-auto text-[10px] text-stone-400">{fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}</span>
                           )}
                         </div>
                       )}
@@ -609,12 +863,8 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
                                   <tr key={tier} className={cn('border-b border-stone-50 last:border-0', tIdx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
                                     <td className="px-4 py-2 font-semibold text-stone-700">{tier}</td>
                                     <td className="px-2 py-1.5 min-w-[90px]"><NetCell value={nv || null} currency={currency} /></td>
-                                    <td className="px-2 py-1.5 min-w-[100px]">
-                                      <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                                    </td>
-                                    <td className="px-2 py-1.5 min-w-[100px]">
-                                      <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                                    </td>
+                                    <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                                    <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
                                   </tr>
                                 );
                               })}
@@ -630,7 +880,6 @@ function RoomRatesTab({ vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd,
           </div>
         );
       })}
-
       {(vendor.singleSupplementPct || vendor.extraBedRate || vendor.focEveryNRooms) && (
         <div className="flex flex-wrap gap-3">
           {vendor.singleSupplementPct != null && (
@@ -661,8 +910,8 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
-  const meals = (vendor.mealExtraServices ?? []) as any[];
-  const grid = parseTransportGrid(meals);
+  const meals      = (vendor.mealExtraServices ?? []) as any[];
+  const grid       = parseTransportGrid(meals);
   const hasAnyRate = ROUTE_TYPES.some(r => VEHICLE_TYPES.some(v => (grid[r.key]?.[v.key]?.nett ?? 0) > 0));
   if (!hasAnyRate) return <Empty icon={<Truck className="w-8 h-8" />} text="No vehicle or route rates configured." />;
 
@@ -699,7 +948,7 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                   <td className={cn('px-4 py-3 bg-white border-b border-stone-100 font-semibold text-xs text-stone-700 sticky left-0 z-10', rIdx === ROUTE_TYPES.length - 1 && 'border-b-0')}>
                     {route.label}
                   </td>
-                  {VEHICLE_TYPES.map((vehicle, vIdx) => {
+                  {VEHICLE_TYPES.map(vehicle => {
                     const rate = grid[route.key]?.[vehicle.key];
                     const nett = rate?.nett ?? 0;
                     const fit  = rate?.fit || (nett ? calcFIT(nett, fitMargin) : 0);
@@ -756,12 +1005,8 @@ function TransportExtrasTab({ vendor, toUsd, currency }: {
               <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
                 <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
                 <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
-                <td className="px-2 py-1.5 min-w-[100px]">
-                  <PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                </td>
-                <td className="px-2 py-1.5 min-w-[100px]">
-                  <PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                </td>
+                <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
               </tr>
             ))}
           </tbody>
@@ -810,25 +1055,12 @@ function MealsTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                   const gv = Number(m.gitRate ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
                   return (
                     <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-base shrink-0">{m.emoji ?? '🍴'}</span>
-                          <span className="font-medium text-stone-800">{m.name}</span>
-                        </div>
-                      </td>
+                      <td className="px-4 py-2.5"><div className="flex items-center gap-2"><span className="text-base shrink-0">{m.emoji ?? '🍴'}</span><span className="font-medium text-stone-800">{m.name}</span></div></td>
                       <td className="px-3 py-2 text-center text-stone-500">{m.unit || '—'}</td>
                       <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nv || null} currency={currency} /></td>
-                      <td className="px-2 py-1.5 min-w-[100px]">
-                        <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                      </td>
-                      <td className="px-2 py-1.5 min-w-[100px]">
-                        <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {m.mandatory
-                          ? <span className="w-5 h-5 rounded-full bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span>
-                          : <span className="text-stone-200">—</span>}
-                      </td>
+                      <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                      <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
+                      <td className="px-3 py-2 text-center">{m.mandatory ? <span className="w-5 h-5 rounded-full bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span> : <span className="text-stone-200">—</span>}</td>
                     </tr>
                   );
                 })}
@@ -858,12 +1090,8 @@ function MealsTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                   <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
                     <td className="px-4 py-2.5 font-medium text-stone-800">{p.name}</td>
                     <td className="px-3 py-2 text-center text-stone-500">{p.unit || '—'}</td>
-                    <td className="px-2 py-1.5 min-w-[100px]">
-                      <PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                    </td>
-                    <td className="px-2 py-1.5 min-w-[100px]">
-                      <PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                    </td>
+                    <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                    <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
                   </tr>
                 ))}
               </tbody>
@@ -893,7 +1121,6 @@ function PackagesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
             {pkg.duration && <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600">{pkg.duration}</span>}
             <span className="text-[10px] text-stone-400">{(pkg.days ?? []).length} days</span>
           </div>
-
           {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
               <div className="overflow-x-auto">
@@ -909,18 +1136,14 @@ function PackagesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                   <tbody>
                     {pkg.pricing.map((row: any, idx: number) => {
                       const nett = Number(row.nett ?? 0);
-                      const fit  = Number(row.fit ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
-                      const git  = Number(row.git ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
+                      const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
+                      const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
                       return (
                         <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
                           <td className="px-4 py-2.5 font-semibold text-stone-700">{row.label || '—'}</td>
                           <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
-                          <td className="px-2 py-1.5 min-w-[100px]">
-                            <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                          </td>
-                          <td className="px-2 py-1.5 min-w-[100px]">
-                            <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                          </td>
+                          <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                          <td className="px-2 py-1.5 min-w-[100px]"><PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
                         </tr>
                       );
                     })}
@@ -929,7 +1152,6 @@ function PackagesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
               </div>
             </div>
           )}
-
           {Array.isArray(pkg.inclusions) && pkg.inclusions.length > 0 && (
             <div className="px-5 py-4 border-b border-stone-100">
               <p className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mb-3">What's Included</p>
@@ -942,7 +1164,6 @@ function PackagesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
               </div>
             </div>
           )}
-
           <div className="divide-y divide-stone-100">
             {(pkg.days ?? []).map((day: any, dIdx: number) => (
               <div key={dIdx} className="px-5 py-4">
@@ -982,35 +1203,19 @@ function AirlineRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
     if (!sectorMap[key]) sectorMap[key] = { from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
     if (cls.toLowerCase() === 'economy') {
       sectorMap[key].economyNett = Number(row.nettRate ?? 0);
-      sectorMap[key].economyFIT  = Number(row.fitRate ?? 0);
-      sectorMap[key].economyGIT  = Number(row.gitRate ?? 0);
+      sectorMap[key].economyFIT  = Number(row.fitRate  ?? 0);
+      sectorMap[key].economyGIT  = Number(row.gitRate  ?? 0);
     } else {
       sectorMap[key].businessNett = Number(row.nettRate ?? 0);
-      sectorMap[key].businessFIT  = Number(row.fitRate ?? 0);
-      sectorMap[key].businessGIT  = Number(row.gitRate ?? 0);
+      sectorMap[key].businessFIT  = Number(row.fitRate  ?? 0);
+      sectorMap[key].businessGIT  = Number(row.gitRate  ?? 0);
     }
   }
   const sectors = Object.values(sectorMap);
-  const baggageAllowance = (vendor as any).baggageAllowance ?? sectors[0]?.baggageAllowance;
-  const commissionPct    = (vendor as any).commissionPct    ?? sectors[0]?.commissionPct;
   if (sectors.length === 0) return <Empty icon={<Package className="w-8 h-8" />} text="No sector fares configured." />;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        {baggageAllowance != null && (
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 rounded-xl border border-stone-200 text-xs">
-            <span className="text-stone-500">Baggage Allowance</span>
-            <span className="font-bold text-stone-800">{baggageAllowance} kg</span>
-          </div>
-        )}
-        {commissionPct != null && (
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-violet-50 rounded-xl border border-violet-200 text-xs">
-            <span className="text-violet-600">Commission</span>
-            <span className="font-bold text-violet-800">{commissionPct}%</span>
-          </div>
-        )}
-      </div>
       <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
         <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
           <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Sector × Class Fare Table</span>
@@ -1034,8 +1239,8 @@ function AirlineRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
             </thead>
             <tbody>
               {sectors.map((s: any, idx: number) => {
-                const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett, fitMargin)  : 0);
-                const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett, gitMargin)  : 0);
+                const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0);
+                const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0);
                 const bFIT = Number(s.businessFIT) || (s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0);
                 const bGIT = Number(s.businessGIT) || (s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0);
                 return (
@@ -1070,15 +1275,12 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
       {group && (
         <div className="grid grid-cols-3 gap-3">
           {[
-            { label: 'FIT Margin',  value: `${fitMargin}%`,  sub: 'Individual traveller', cls: 'from-amber-50 border-amber-200 text-amber-700',   dot: 'bg-amber-400' },
-            { label: 'GIT Margin',  value: `${gitMargin}%`,  sub: 'Group inclusive tour',  cls: 'from-blue-50 border-blue-200 text-blue-700',     dot: 'bg-blue-400' },
-            { label: 'Commission',  value: `${commMargin}%`, sub: group.name,               cls: 'from-violet-50 border-violet-200 text-violet-700', dot: 'bg-violet-400' },
+            { label: 'FIT Margin', value: `${fitMargin}%`,  sub: 'Individual traveller', cls: 'from-amber-50 border-amber-200 text-amber-700',    dot: 'bg-amber-400' },
+            { label: 'GIT Margin', value: `${gitMargin}%`,  sub: 'Group inclusive tour',  cls: 'from-blue-50 border-blue-200 text-blue-700',       dot: 'bg-blue-400' },
+            { label: 'Commission', value: `${commMargin}%`, sub: group.name,               cls: 'from-violet-50 border-violet-200 text-violet-700', dot: 'bg-violet-400' },
           ].map(c => (
             <div key={c.label} className={cn('rounded-2xl border bg-gradient-to-br to-white px-4 py-3 shadow-sm', c.cls)}>
-              <div className="flex items-center gap-1.5 mb-2">
-                <div className={cn('w-1.5 h-1.5 rounded-full', c.dot)} />
-                <p className="text-[10px] font-bold uppercase tracking-widest opacity-60">{c.label}</p>
-              </div>
+              <div className="flex items-center gap-1.5 mb-2"><div className={cn('w-1.5 h-1.5 rounded-full', c.dot)} /><p className="text-[10px] font-bold uppercase tracking-widest opacity-60">{c.label}</p></div>
               <p className="text-2xl font-bold tabular-nums">{c.value}</p>
               <p className="text-[10px] opacity-50 mt-0.5 truncate">{c.sub}</p>
             </div>
@@ -1089,9 +1291,7 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
           <KV label="VAT / PAN Number" value={vendor.vatPan} mono />
           <KV label="Currency" value={vendor.currency} />
-          <KV label="Internal Rating" value={vendor.internalRating
-            ? <span className="text-amber-500 text-base">{'★'.repeat(vendor.internalRating)}<span className="text-stone-200">{'★'.repeat(5 - vendor.internalRating)}</span></span>
-            : undefined} />
+          <KV label="Internal Rating" value={vendor.internalRating ? <span className="text-amber-500 text-base">{'★'.repeat(vendor.internalRating)}<span className="text-stone-200">{'★'.repeat(5 - vendor.internalRating)}</span></span> : undefined} />
         </div>
         {vendor.tdsApplicable && (
           <div className="mt-4 flex items-center gap-3 p-3 bg-amber-50 rounded-xl border border-amber-200">
@@ -1105,9 +1305,9 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
       </Card>
       <Card title="Bank Details" icon={<CreditCard className="w-3.5 h-3.5" />}>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-          <KV label="Bank Name"       value={vendor.bankName} />
-          <KV label="Account Number"  value={vendor.accountNumber} mono />
-          <KV label="Payment Terms"   value={vendor.paymentTerms} />
+          <KV label="Bank Name"      value={vendor.bankName} />
+          <KV label="Account Number" value={vendor.accountNumber} mono />
+          <KV label="Payment Terms"  value={vendor.paymentTerms} />
         </div>
       </Card>
       <Card title="Contract" icon={<Calendar className="w-3.5 h-3.5" />}>
@@ -1123,8 +1323,7 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
       {group && (
         <Card title="Partner Group" icon={<Layers className="w-3.5 h-3.5" />}>
           <div className="flex items-center gap-4 p-4 bg-stone-50 rounded-xl border border-stone-200">
-            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-sm font-bold shadow-sm shrink-0"
-              style={{ background: group.color ?? '#6b7280' }}>
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-white text-sm font-bold shadow-sm shrink-0" style={{ background: group.color ?? '#6b7280' }}>
               {group.code?.slice(0, 2) ?? group.name.slice(0, 2).toUpperCase()}
             </div>
             <div className="flex-1 min-w-0">
@@ -1132,8 +1331,7 @@ function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDe
               {group.description && <p className="text-xs text-stone-500 mt-0.5">{group.description}</p>}
             </div>
             <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-              {[{ l: 'FIT', v: group.fitMargin, c: 'bg-amber-50 text-amber-700 border-amber-200' },
-                { l: 'GIT', v: group.gitMargin, c: 'bg-blue-50 text-blue-700 border-blue-200' }].map(b => (
+              {[{ l: 'FIT', v: group.fitMargin, c: 'bg-amber-50 text-amber-700 border-amber-200' }, { l: 'GIT', v: group.gitMargin, c: 'bg-blue-50 text-blue-700 border-blue-200' }].map(b => (
                 <span key={b.l} className={cn('text-[10px] font-bold px-2.5 py-1 rounded-lg border', b.c)}>{b.l} {b.v}%</span>
               ))}
             </div>
@@ -1149,9 +1347,9 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
-  const children   = (vendor.childPricing       ?? []) as any[];
-  const cancelPols = (vendor.cancellationPolicy  ?? []) as any[];
-  const agentP     = (vendor.agentPricing        ?? []) as any[];
+  const children   = (vendor.childPricing      ?? []) as any[];
+  const cancelPols = (vendor.cancellationPolicy ?? []) as any[];
+  const agentP     = (vendor.agentPricing       ?? []) as any[];
   if (children.length === 0 && cancelPols.length === 0 && agentP.length === 0)
     return <Empty icon={<ShieldCheck className="w-8 h-8" />} text="No policies configured." />;
 
@@ -1172,10 +1370,7 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
               return (
                 <div key={idx} className="px-4 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base">👦</span>
-                      <span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span>
-                    </div>
+                    <div className="flex items-center gap-2"><span className="text-base">👦</span><span className="text-sm font-semibold text-stone-800">{b.label || `Bracket ${idx + 1}`}</span></div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md border border-stone-200">Age {b.ageFrom}–{b.ageTo}</span>
                       {b.withExtraBed && <Chip className="bg-slate-100 text-slate-600 border-slate-200">Extra Bed</Chip>}
@@ -1184,19 +1379,11 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                   <div className="grid grid-cols-2 gap-3">
                     <div className="bg-amber-50 rounded-xl border border-amber-200 px-4 py-3">
                       <p className="text-[10px] font-bold text-amber-500 uppercase tracking-widest mb-1.5">FIT Rate</p>
-                      {isFixed && fitVal ? (
-                        <PriceCell amount={fitVal} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                      ) : (
-                        <p className="text-sm font-bold text-amber-700">{fitVal ? `${fitVal}% of adult FIT` : '—'}</p>
-                      )}
+                      {isFixed && fitVal ? <PriceCell amount={fitVal} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /> : <p className="text-sm font-bold text-amber-700">{fitVal ? `${fitVal}% of adult FIT` : '—'}</p>}
                     </div>
                     <div className="bg-blue-50 rounded-xl border border-blue-200 px-4 py-3">
                       <p className="text-[10px] font-bold text-blue-500 uppercase tracking-widest mb-1.5">GIT Rate</p>
-                      {isFixed && gitVal ? (
-                        <PriceCell amount={gitVal} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                      ) : (
-                        <p className="text-sm font-bold text-blue-700">{gitVal ? `${gitVal}% of adult GIT` : '—'}</p>
-                      )}
+                      {isFixed && gitVal ? <PriceCell amount={gitVal} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /> : <p className="text-sm font-bold text-blue-700">{gitVal ? `${gitVal}% of adult GIT` : '—'}</p>}
                     </div>
                   </div>
                 </div>
@@ -1205,7 +1392,6 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
           </div>
         </div>
       )}
-
       {cancelPols.length > 0 && (
         <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
           <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
@@ -1218,13 +1404,9 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
               const isPct  = t.chargeType === 'percent' || t.chargePct != null;
               return (
                 <div key={idx} className="flex items-start gap-3 px-4 py-3.5">
-                  <div className="w-8 h-8 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0 mt-0.5">
-                    <Ban className="w-3.5 h-3.5 text-red-400" />
-                  </div>
+                  <div className="w-8 h-8 rounded-lg bg-red-50 border border-red-100 flex items-center justify-center shrink-0 mt-0.5"><Ban className="w-3.5 h-3.5 text-red-400" /></div>
                   <div>
-                    <p className="text-xs font-semibold text-stone-700">
-                      Cancel within <span className="text-red-600 font-bold">{t.daysBeforeArrival} days</span> → charge <span className="text-red-600 font-bold">{charge}{isPct ? '%' : ` ${currency}`}</span>
-                    </p>
+                    <p className="text-xs font-semibold text-stone-700">Cancel within <span className="text-red-600 font-bold">{t.daysBeforeArrival} days</span> → charge <span className="text-red-600 font-bold">{charge}{isPct ? '%' : ` ${currency}`}</span></p>
                     {t.note && <p className="text-[11px] text-stone-400 mt-0.5">{t.note}</p>}
                   </div>
                 </div>
@@ -1233,7 +1415,6 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
           </div>
         </div>
       )}
-
       {agentP.length > 0 && (
         <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
           <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
@@ -1243,9 +1424,7 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
           <div className="divide-y divide-stone-100">
             {agentP.map((ap: any, idx: number) => (
               <div key={idx} className="flex items-center gap-3 px-4 py-3.5">
-                <div className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0">
-                  <Users className="w-3.5 h-3.5 text-violet-400" />
-                </div>
+                <div className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-100 flex items-center justify-center shrink-0"><Users className="w-3.5 h-3.5 text-violet-400" /></div>
                 <span className="font-medium text-stone-800 flex-1 text-sm">{ap.agent || '—'}</span>
                 <Chip className="bg-stone-100 text-stone-600 border-stone-200">{ap.currency}</Chip>
                 <span className="text-xs font-bold text-violet-700 bg-violet-50 px-2.5 py-1 rounded-lg border border-violet-200">+{ap.markup}%</span>
@@ -1274,10 +1453,7 @@ function DocsTab({ vendor }: { vendor: Vendor }) {
       <div className="bg-white rounded-2xl border border-stone-200 px-5 py-4 shadow-sm">
         <div className="flex items-center justify-between mb-2.5">
           <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">KYC Completion</span>
-          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border',
-            uploaded === 5 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>
-            {uploaded} / 5
-          </span>
+          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border', uploaded === 5 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>{uploaded} / 5</span>
         </div>
         <ProgressBar value={uploaded} max={5} colorCls={uploaded === 5 ? 'bg-emerald-500' : 'bg-amber-400'} />
       </div>
@@ -1292,8 +1468,7 @@ function DocsTab({ vendor }: { vendor: Vendor }) {
                 {val && <p className="text-[10px] text-stone-400 font-mono truncate mt-0.5">{val.split('/').pop()?.slice(0, 40)}</p>}
               </div>
               {val ? (
-                <a href={val} target="_blank" rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full hover:bg-emerald-100 transition-colors shrink-0">
+                <a href={val} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full hover:bg-emerald-100 transition-colors shrink-0">
                   <Check className="w-3 h-3" /> View
                 </a>
               ) : (
@@ -1307,13 +1482,375 @@ function DocsTab({ vendor }: { vendor: Vendor }) {
   );
 }
 
+// ── TAB: Change Logs ──────────────────────────────────────────────────────────
+function ChangeLogsTab({
+  vendorId,
+  onRevertSuccess,
+}: {
+  vendorId: string;
+  onRevertSuccess: () => void;
+}) {
+  const [result,       setResult]       = useState<PaginatedChangeLogs | null>(null);
+  const [loading,      setLoading]      = useState(true);
+  const [filters,      setFilters]      = useState<VendorChangeLogQuery>({ page: 1, limit: 20 });
+  const [expanded,     setExpanded]     = useState<Record<string, boolean>>({});
+  const [revertTarget, setRevertTarget] = useState<VendorChangeLog | null>(null);
+  const [reverting,    setReverting]    = useState(false);
+  const [revertError,  setRevertError]  = useState<string | null>(null);
+  const [revertOkId,   setRevertOkId]   = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await vendorApi.getChangeLogs(vendorId, filters);
+      setResult(data);
+    } catch (e: any) {
+      setResult(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [vendorId, filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const setPage = (p: number) => setFilters(f => ({ ...f, page: p }));
+  const setType = (t: VendorChangeLogQuery['changeType'] | undefined) =>
+    setFilters(f => ({ ...f, changeType: t, page: 1 }));
+
+  const handleRevertConfirm = async () => {
+    if (!revertTarget) return;
+    setReverting(true);
+    setRevertError(null);
+    try {
+      await vendorApi.revertToLog(vendorId, revertTarget.id);
+      setRevertOkId(revertTarget.id);
+      setRevertTarget(null);
+      // Reload logs so the new REVERT entry appears at top
+      await load();
+      // Notify parent to refresh the vendor data shown in other tabs
+      onRevertSuccess();
+    } catch (e: any) {
+      setRevertError(e?.response?.data?.message ?? e?.message ?? 'Revert failed. Please try again.');
+    } finally {
+      setReverting(false);
+    }
+  };
+
+  const TYPE_FILTERS: { label: string; value: VendorChangeLogQuery['changeType'] | undefined }[] = [
+    { label: 'All',     value: undefined },
+    { label: 'Created', value: 'CREATE'  },
+    { label: 'Updated', value: 'UPDATE'  },
+    { label: 'Deleted', value: 'DELETE'  },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* Revert Modal */}
+      {revertTarget && (
+        <RevertModal
+          log={revertTarget}
+          onConfirm={handleRevertConfirm}
+          onCancel={() => { setRevertTarget(null); setRevertError(null); }}
+          loading={reverting}
+        />
+      )}
+
+      {/* Revert error toast */}
+      {revertError && (
+        <div className="flex items-start gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-500" />
+          <div className="flex-1">{revertError}</div>
+          <button onClick={() => setRevertError(null)} className="shrink-0 text-red-400 hover:text-red-700"><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
+
+      {/* Revert success flash */}
+      {revertOkId && (
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-700">
+          <Check className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+          <span className="flex-1 font-medium">Vendor successfully reverted. A new log entry has been recorded.</span>
+          <button onClick={() => setRevertOkId(null)} className="shrink-0 text-emerald-400 hover:text-emerald-700"><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
+
+      {/* Filters bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Filter className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {TYPE_FILTERS.map(f => (
+            <button
+              key={String(f.value)}
+              onClick={() => setType(f.value)}
+              className={cn(
+                'text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all',
+                filters.changeType === f.value
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-stone-600 border-stone-200 hover:border-stone-400',
+              )}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 ml-auto">
+          <input
+            type="date"
+            value={filters.startDate ?? ''}
+            onChange={e => setFilters(f => ({ ...f, startDate: e.target.value || undefined, page: 1 }))}
+            className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 text-stone-600 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
+          />
+          <span className="text-stone-400 text-xs">→</span>
+          <input
+            type="date"
+            value={filters.endDate ?? ''}
+            onChange={e => setFilters(f => ({ ...f, endDate: e.target.value || undefined, page: 1 }))}
+            className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 text-stone-600 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
+          />
+        </div>
+      </div>
+
+      {/* Log list */}
+      {loading ? (
+        <div className="space-y-3 animate-pulse">
+          {[1, 2, 3].map(i => <div key={i} className="h-24 bg-stone-100 rounded-2xl" />)}
+        </div>
+      ) : !result || result.data.length === 0 ? (
+        <Empty icon={<History className="w-8 h-8" />} text="No change logs found for this vendor." />
+      ) : (
+        <div className="space-y-3">
+          {result.data.map(log => {
+            const isRevert  = !!(log as any).newData?.__revertOf;
+            const cfg       = CHANGE_TYPE_CFG[log.changeType];
+            const Icon      = cfg.icon;
+            const isOpen    = expanded[log.id] ?? false;
+            const hasDetail = (log.changes?.length > 0) || !!log.previousData || !!log.newData;
+            const revertable = canRevert(log);
+            const wasOk     = revertOkId === log.id;
+
+            return (
+              <div
+                key={log.id}
+                className={cn(
+                  'bg-white border rounded-2xl overflow-hidden shadow-sm transition-all',
+                  wasOk ? 'border-emerald-300 shadow-emerald-100' : 'border-stone-200',
+                )}
+              >
+                {/* Log header */}
+                <div className="flex items-start gap-3 px-4 py-3.5">
+                  {/* Type icon */}
+                  <div className={cn(
+                    'w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 border',
+                    isRevert ? 'bg-violet-50 border-violet-200' : cfg.badge,
+                  )}>
+                    {isRevert ? <RotateCcw className="w-3.5 h-3.5 text-violet-600" /> : <Icon className="w-3.5 h-3.5" />}
+                  </div>
+
+                  {/* Content */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      {isRevert ? (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide bg-violet-50 text-violet-700 border-violet-200">
+                          Reverted
+                        </span>
+                      ) : (
+                        <span className={cn('text-[10px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide', cfg.badge)}>
+                          {cfg.label}
+                        </span>
+                      )}
+                      <span className="text-xs font-semibold text-stone-800">
+                        {buildChangeDescription(log)}
+                      </span>
+                      {/* Changed field count badge */}
+                      {log.changes?.length > 0 && (
+                        <span className="text-[10px] text-stone-400 bg-stone-100 px-1.5 py-0.5 rounded-md border border-stone-200">
+                          {log.changes.length} field{log.changes.length !== 1 ? 's' : ''} changed
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
+                      <span className="font-medium">{userDisplayName(log)}</span>
+                      <span className="text-stone-300">·</span>
+                      <span title={fmtDateTime(log.createdAt as any)}>{fmtRelative(log.createdAt as any)}</span>
+                      <span className="text-stone-300">·</span>
+                      <span className="text-stone-400 font-mono">{fmtDateTime(log.createdAt as any)}</span>
+                    </div>
+                  </div>
+
+                  {/* Action buttons */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Revert button */}
+                    {revertable && !isRevert && (
+                      <button
+                        onClick={() => { setRevertTarget(log); setRevertError(null); setRevertOkId(null); }}
+                        title="Revert vendor to this state"
+                        className="flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg hover:bg-amber-100 hover:border-amber-300 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span className="hidden sm:inline">Revert</span>
+                      </button>
+                    )}
+                    {/* Expand toggle */}
+                    {hasDetail && (
+                      <button
+                        onClick={() => setExpanded(p => ({ ...p, [log.id]: !isOpen }))}
+                        className="p-1.5 rounded-lg hover:bg-stone-100 transition-colors text-stone-400"
+                        title={isOpen ? 'Collapse' : 'Show changes'}
+                      >
+                        {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Expanded detail */}
+                {isOpen && (
+                  <div className="border-t border-stone-100">
+
+                    {/* Field diff table — shown for UPDATE (and REVERT which is stored as UPDATE) */}
+                    {log.changeType === 'UPDATE' && log.changes?.length > 0 && (
+                      <div className="px-4 py-4">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-3">
+                          {isRevert ? 'Fields Restored' : 'Field Changes'}
+                        </p>
+                        <div className="border border-stone-200 rounded-xl overflow-hidden">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="bg-stone-50 border-b border-stone-200">
+                                <th className="text-left px-3 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-1/4">Field</th>
+                                <th className="text-left px-3 py-2 text-[10px] font-bold tracking-widest text-red-400 uppercase">
+                                  {isRevert ? 'Reverted From' : 'Before'}
+                                </th>
+                                <th className="text-left px-3 py-2 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">
+                                  {isRevert ? 'Restored To' : 'After'}
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {log.changes.map((change, idx) => (
+                                <tr key={idx} className={cn('border-b border-stone-50 last:border-0 align-top', idx % 2 ? 'bg-stone-50/30' : 'bg-white')}>
+                                  <td className="px-3 py-2.5 font-semibold text-stone-700 whitespace-nowrap">
+                                    {fieldLabel(change.field)}
+                                  </td>
+                                  <td className="px-3 py-2.5 max-w-[220px]">
+                                    <DiffValue value={change.oldValue} colorCls="text-red-600" />
+                                  </td>
+                                  <td className="px-3 py-2.5 max-w-[220px]">
+                                    <DiffValue value={change.newValue} colorCls="text-emerald-700" />
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* CREATE note */}
+                    {log.changeType === 'CREATE' && (
+                      <div className="px-4 py-3 bg-emerald-50/40">
+                        <p className="text-xs text-emerald-700 font-semibold mb-1">Vendor Created</p>
+                        <p className="text-[11px] text-emerald-600">Initial snapshot is stored below. This entry cannot be reverted.</p>
+                      </div>
+                    )}
+
+                    {/* DELETE note */}
+                    {log.changeType === 'DELETE' && (
+                      <div className="px-4 py-3 bg-red-50/60">
+                        <p className="text-xs font-semibold text-red-700">⚠ Vendor was deleted at this point.</p>
+                        <p className="text-[11px] text-red-600 mt-0.5">Reverting this entry will restore the vendor from the snapshot below.</p>
+                      </div>
+                    )}
+
+                    {/* Full JSON snapshots (collapsible) */}
+                    {(log.previousData || log.newData) && (
+                      <div className="px-4 pb-4 space-y-2 mt-1">
+                        {log.previousData && (
+                          <details className="group">
+                            <summary className="cursor-pointer flex items-center gap-2 text-xs font-semibold text-stone-500 hover:text-stone-800 transition-colors py-1.5 select-none list-none">
+                              <ChevronDown className="w-3.5 h-3.5 group-open:rotate-180 transition-transform shrink-0" />
+                              {isRevert ? 'State Before Revert' : 'Previous Snapshot (Before)'}
+                            </summary>
+                            <pre className="mt-2 text-[10px] font-mono bg-red-50/40 border border-red-100 rounded-xl p-3 overflow-x-auto text-stone-600 max-h-60 leading-relaxed">
+                              {JSON.stringify(log.previousData, null, 2)}
+                            </pre>
+                          </details>
+                        )}
+                        {log.newData && (
+                          <details className="group">
+                            <summary className="cursor-pointer flex items-center gap-2 text-xs font-semibold text-stone-500 hover:text-stone-800 transition-colors py-1.5 select-none list-none">
+                              <ChevronDown className="w-3.5 h-3.5 group-open:rotate-180 transition-transform shrink-0" />
+                              {isRevert ? 'State After Revert (Current)' : 'New Snapshot (After)'}
+                            </summary>
+                            <pre className="mt-2 text-[10px] font-mono bg-emerald-50/50 border border-emerald-100 rounded-xl p-3 overflow-x-auto text-stone-600 max-h-60 leading-relaxed">
+                              {JSON.stringify(
+                                // Strip internal revert markers from display
+                                Object.fromEntries(
+                                  Object.entries(log.newData).filter(([k]) => !k.startsWith('__'))
+                                ),
+                                null,
+                                2,
+                              )}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination */}
+      {result && result.totalPages > 1 && (
+        <div className="flex items-center justify-between pt-2">
+          <p className="text-xs text-stone-500">
+            Showing {((result.page - 1) * result.limit) + 1}–{Math.min(result.page * result.limit, result.total)} of {result.total}
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setPage(result.page - 1)}
+              disabled={result.page <= 1}
+              className="p-1.5 rounded-lg border border-stone-200 hover:border-stone-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4 text-stone-600" />
+            </button>
+            {Array.from({ length: Math.min(result.totalPages, 7) }, (_, i) => {
+              const p = i + 1;
+              return (
+                <button
+                  key={p}
+                  onClick={() => setPage(p)}
+                  className={cn('w-8 h-8 rounded-lg text-xs font-semibold transition-colors',
+                    result.page === p ? 'bg-slate-900 text-white' : 'border border-stone-200 text-stone-600 hover:border-stone-400')}
+                >
+                  {p}
+                </button>
+              );
+            })}
+            <button
+              onClick={() => setPage(result.page + 1)}
+              disabled={result.page >= result.totalPages}
+              className="p-1.5 rounded-lg border border-stone-200 hover:border-stone-400 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+            >
+              <ChevronRight className="w-4 h-4 text-stone-600" />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── MAIN PAGE ─────────────────────────────────────────────────────────────────
 interface VendorDetailPageProps { vendorId?: string; }
 
 export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageProps) {
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const id = propId ?? params?.id;
+  const id     = propId ?? params?.id;
 
   const [vendor,        setVendor]        = useState<Vendor | null>(null);
   const [group,         setGroup]         = useState<PartnerGroupDetail | null>(null);
@@ -1325,25 +1862,43 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting,      setDeleting]      = useState(false);
   const [activeTab,     setActiveTab]     = useState<AnyTabId>('dashboard');
+  const [recentLogs,    setRecentLogs]    = useState<VendorChangeLog[]>([]);
 
   const load = useCallback(async () => {
     if (!id) return;
     setLoading(true); setError(null);
     try {
-      const [{ vendor: v, partnerGroup: g }, rt, usd, mp] = await Promise.all([
+      const [{ vendor: v, partnerGroup: g }, rt, usd, mp, logs] = await Promise.all([
         vendorApi.getWithGroup(id as string),
         inventoryApi.listRoomTypes(),
         inventoryApi.getUSDRate(),
         inventoryApi.getMealPlans().catch(() => []),
+        vendorApi.getRecentChangeLogs(id as string).catch(() => []),
       ]);
       setVendor(v); setGroup(g); setInventoryRTs(rt); setUsdRate(usd);
       setMealPlanCodes(mp ?? []);
+      setRecentLogs(logs);
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (vendor) setActiveTab('dashboard'); }, [vendor?.id]);
+
+  // Called after a successful revert — refreshes vendor data without
+  // switching tabs so the user stays in Change Logs.
+  const handleRevertSuccess = useCallback(async () => {
+    if (!id) return;
+    try {
+      const [{ vendor: v, partnerGroup: g }, logs] = await Promise.all([
+        vendorApi.getWithGroup(id as string),
+        vendorApi.getRecentChangeLogs(id as string).catch(() => []),
+      ]);
+      setVendor(v); setGroup(g); setRecentLogs(logs);
+    } catch {
+      // Non-fatal — the revert already succeeded, just the refresh failed
+    }
+  }, [id]);
 
   const handleDelete = async () => {
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
@@ -1352,11 +1907,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     catch (e: any) { setError(e?.message ?? 'Failed to delete.'); setDeleting(false); setDeleteConfirm(false); }
   };
 
-  const currency   = vendor?.currency ?? 'NPR';
-  const fitMargin  = Number(group?.fitMargin  ?? 0);
-  const gitMargin  = Number(group?.gitMargin  ?? 0);
-
-  // Always convert to USD regardless of currency
+  const currency  = vendor?.currency ?? 'NPR';
+  const fitMargin = Number(group?.fitMargin  ?? 0);
+  const gitMargin = Number(group?.gitMargin  ?? 0);
   const { toUsd } = useCurrencyConverter(currency, usdRate);
 
   if (loading) return <LoadingSkeleton />;
@@ -1379,10 +1932,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const salesEmail = (vendor as any).salesEmail as string | undefined;
   const tabs       = getTabsForCategory(catName);
 
-  // Tab counts
-  const meals       = (vendor.mealExtraServices ?? []) as any[];
-  const mealRows    = meals.filter(m => !m.routeType && !m.vehicleType);
-  const extra       = ((vendor as any).additionalProducts ?? []) as any[];
+  const meals    = (vendor.mealExtraServices ?? []) as any[];
+  const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
+  const extra    = ((vendor as any).additionalProducts ?? []) as any[];
   const tabCounts: Record<string, number> = {
     dashboard:       0,
     inventory:       ((vendor as any).hotelRooms ?? []).length,
@@ -1395,23 +1947,19 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     transport_rates: meals.filter(m => m.routeType || m.vehicleType).length,
     airline_rates:   0,
     extras:          extra.length,
+    'change-logs':   0,
   };
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-stone-50">
       {/* ══ HEADER ══════════════════════════════════════════════════════════════ */}
       <div className="shrink-0 bg-white border-b border-stone-200 shadow-sm">
-        {/* Status bar */}
         <div className={cn('h-0.5 w-full', statusCfg.bar)} />
 
-        {/* Main header row */}
         <div className="flex items-start gap-3 px-4 sm:px-5 py-3.5">
-          {/* Avatar */}
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-stone-100 to-stone-200 border border-stone-200 flex items-center justify-center text-xl shrink-0 shadow-sm">
             {catEmoji}
           </div>
-
-          {/* Name + meta */}
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-baseline gap-1.5">
               <h1 className="text-sm sm:text-base font-bold text-stone-900 leading-tight">{vendor.name}</h1>
@@ -1427,8 +1975,6 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
                 {vendor.status}
               </span>
             </div>
-
-            {/* Contact row — visible on md+ */}
             <div className="hidden md:flex flex-wrap items-center gap-3 mt-1.5">
               {vendor.contactPerson && <span className="flex items-center gap-1 text-[11px] text-stone-500"><Users className="w-3 h-3 text-stone-400" />{vendor.contactPerson}</span>}
               {vendor.phone && <a href={`tel:${vendor.phone}`} className="flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800 transition-colors"><Phone className="w-3 h-3 text-stone-400" />{vendor.phone}</a>}
@@ -1437,8 +1983,6 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
               {vendor.city && <span className="flex items-center gap-1 text-[11px] text-stone-500"><MapPin className="w-3 h-3 text-stone-400" />{vendor.city}</span>}
             </div>
           </div>
-
-          {/* Action buttons */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => router.push(`/vendors/edit/${id}`)}
@@ -1498,7 +2042,13 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       {/* ══ TAB CONTENT ═══════════════════════════════════════════════════════ */}
       <div className="flex-1 overflow-y-auto">
         <div className="p-4 sm:p-5 w-full max-w-5xl mx-auto">
-          {activeTab === 'dashboard'       && <DashboardTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'dashboard'       && (
+            <DashboardTab
+              vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin}
+              toUsd={toUsd} currency={currency} recentLogs={recentLogs}
+              onViewAllLogs={() => setActiveTab('change-logs')}
+            />
+          )}
           {activeTab === 'inventory'       && <HotelInventoryTab vendor={vendor} />}
           {activeTab === 'rates'           && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} inventoryRoomTypes={inventoryRTs} toUsd={toUsd} currency={currency} mealPlanCodes={mealPlanCodes} />}
           {activeTab === 'meals'           && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
@@ -1509,6 +2059,12 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}
           {activeTab === 'policies'        && <PoliciesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'docs'            && <DocsTab vendor={vendor} />}
+          {activeTab === 'change-logs'     && (
+            <ChangeLogsTab
+              vendorId={id as string}
+              onRevertSuccess={handleRevertSuccess}
+            />
+          )}
 
           <div className="flex items-center justify-between text-[10px] text-stone-400 mt-6 pt-4 border-t border-stone-200">
             <span>Created {fmtDate(vendor.createdAt?.toString())}</span>

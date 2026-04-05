@@ -1,5 +1,5 @@
 import {
-  Injectable, NotFoundException,
+  Injectable, NotFoundException, BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -8,6 +8,12 @@ import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
 import { VendorContractScheduler } from '../scheduler/vendor-contract.schedular';
+import { VendorChangeLog, VendorChangeType } from '../entities/vendor-change-log.entity';
+import {
+  VendorChangeLogQueryDto,
+  PaginatedChangeLogs,
+} from '../dto/vendor-change-log-dto';
+import { compareEntities, sanitizeVendorSnapshot } from '../utils/compare-entities.util';
 
 const CATEGORY_PREFIXES: Record<string, string> = {
   'Hotel / Lodge':   'HTL',
@@ -19,14 +25,10 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Miscellaneous':   'MSC',
 };
 
-// ── Normalize JSONB sub-arrays to always use camelCase keys ──────────────────
+// ── JSONB normalisation helpers ───────────────────────────────────────────────
 
-// ── Defensive unwrap: handles [[obj]] → [obj] for any JSONB arrays that were
-// saved before @Type(() => Object) was added to the DTO (class-transformer bug
-// with enableImplicitConversion wraps array-of-objects as array-of-arrays).
 function unwrapArray(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
-  // If first element is itself an array, flatten one level
   if (arr.length > 0 && Array.isArray(arr[0])) return arr[0];
   return arr;
 }
@@ -44,92 +46,73 @@ function normalizeMealServices(arr: any[]): any[] {
   }));
 }
 
-// ✅ Preserve extra fields (e.g. days[] on __package__ rows)
 function normalizeAdditionalProducts(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   arr = unwrapArray(arr);
   return arr.map(p => {
     const base: any = {
-      name:     p.name     ?? p.product_name ?? '',
-      unit:     p.unit     ?? '',
-      fitRate:  p.fitRate  ?? p.fit_rate  ?? p.fitrate  ?? 0,
-      gitRate:  p.gitRate  ?? p.git_rate  ?? p.gitrate  ?? 0,
+      name:    p.name    ?? p.product_name ?? '',
+      unit:    p.unit    ?? '',
+      fitRate: p.fitRate ?? p.fit_rate ?? p.fitrate ?? 0,
+      gitRate: p.gitRate ?? p.git_rate ?? p.gitrate ?? 0,
     };
     if (p.unit === '__package__') {
-      if (p.duration    != null)       base.duration     = p.duration;
-      if (p.description != null)       base.description  = p.description;
-      if (Array.isArray(p.inclusions)) base.inclusions   = p.inclusions;
-      if (Array.isArray(p.days))       base.days         = p.days;
+      if (p.duration    != null)       base.duration    = p.duration;
+      if (p.description != null)       base.description = p.description;
+      if (Array.isArray(p.inclusions)) base.inclusions  = p.inclusions;
+      if (Array.isArray(p.days))       base.days        = p.days;
       if (Array.isArray(p.pricing)) {
         base.pricing = p.pricing.map((r: any) => ({
-          id:       r.id       ?? undefined,
-          label:    r.label    ?? '',
-          nett:     Number(r.nett    ?? 0),
-          fit:      Number(r.fit     ?? r.fitRate  ?? r.fit_rate  ?? 0),
-          git:      Number(r.git     ?? r.gitRate  ?? r.git_rate  ?? 0),
+          id:    r.id    ?? undefined,
+          label: r.label ?? '',
+          nett:  Number(r.nett  ?? 0),
+          fit:   Number(r.fit   ?? r.fitRate ?? r.fit_rate ?? 0),
+          git:   Number(r.git   ?? r.gitRate ?? r.git_rate ?? 0),
         }));
       }
     }
     return base;
   });
 }
-/**
- * FIX: Preserve the full seasons[] array that the frontend now sends.
- * Previous normalizer silently dropped seasons, making the detail view
- * show nothing for meals and seasonal pricing.
- *
- * Also handles both new shape (seasons[]) and legacy shape (flat nettPayable)
- * so old records still render correctly.
- */
+
 function normalizeRoomTypeRates(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   arr = unwrapArray(arr);
   return arr.map(r => {
-    // Normalize seasons first so we can back-fill top-level fields from them
     let seasons: any[] | undefined;
     if (Array.isArray(r.seasons) && r.seasons.length > 0) {
       seasons = r.seasons.map((s: any) => ({
         id:          s.id          ?? '',
         name:        s.name        ?? 'Default Season',
-        dateFrom:    s.dateFrom    ?? s.date_from    ?? '',
-        dateTo:      s.dateTo      ?? s.date_to      ?? '',
+        dateFrom:    s.dateFrom    ?? s.date_from ?? '',
+        dateTo:      s.dateTo      ?? s.date_to   ?? '',
         nettPayable: s.nettPayable ?? s.nett_payable ?? {},
-        fit:         s.fit         ?? {},
-        git:         s.git         ?? {},
+        fit:         s.fit ?? {},
+        git:         s.git ?? {},
       }));
     }
 
-    // Top-level nett/fit/git: prefer stored flat values; if empty fall back
-    // to seasons[0] so the detail view always has data to render.
-    const storedNett = r.nettPayable ?? r.nett_payable ?? r.nettpayable ?? {};
-    const storedFit  = r.fit ?? {};
-    const storedGit  = r.git ?? {};
+    const storedNett  = r.nettPayable ?? r.nett_payable ?? r.nettpayable ?? {};
+    const storedFit   = r.fit ?? {};
+    const storedGit   = r.git ?? {};
     const firstSeason = seasons?.[0];
-    const hasTopLevel = Object.keys(storedNett).length > 0 ||
-                        Object.keys(storedFit).length  > 0 ||
-                        Object.keys(storedGit).length  > 0;
+    const hasTopLevel =
+      Object.keys(storedNett).length > 0 ||
+      Object.keys(storedFit).length  > 0 ||
+      Object.keys(storedGit).length  > 0;
 
     const base: any = {
       roomTypeName: r.roomTypeName ?? r.room_type_name ?? r.roomtypename ?? '',
-      description:  r.description ?? undefined,
+      description:  r.description  ?? undefined,
       nettPayable:  hasTopLevel ? storedNett : (firstSeason?.nettPayable ?? {}),
       fit:          hasTopLevel ? storedFit  : (firstSeason?.fit         ?? {}),
       git:          hasTopLevel ? storedGit  : (firstSeason?.git         ?? {}),
     };
-
     if (seasons) base.seasons = seasons;
-
     return base;
   });
 }
 
-/**
- * FIX: Normalize childPricing field name variants.
- *
- * The entity interface uses fitPct/gitPct, but the frontend DTO (ChildBracket)
- * sends fitValue/gitValue. Normalise on the way out so consumers always get
- * both aliases and never see undefined.
- */
 function normalizeChildPricing(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   arr = unwrapArray(arr);
@@ -139,10 +122,8 @@ function normalizeChildPricing(arr: any[]): any[] {
     ageFrom:      c.ageFrom      ?? c.age_from      ?? 0,
     ageTo:        c.ageTo        ?? c.age_to        ?? 0,
     chargeType:   c.chargeType   ?? c.charge_type   ?? 'percent',
-    // Support both naming conventions
     fitValue:     c.fitValue     ?? c.fitPct        ?? c.fit_pct  ?? 0,
     gitValue:     c.gitValue     ?? c.gitPct        ?? c.git_pct  ?? 0,
-    // Also keep the entity-spec names for any downstream consumers
     fitPct:       c.fitPct       ?? c.fitValue      ?? c.fit_pct  ?? 0,
     gitPct:       c.gitPct       ?? c.gitValue      ?? c.git_pct  ?? 0,
     withExtraBed: c.withExtraBed ?? c.with_extra_bed ?? false,
@@ -157,20 +138,18 @@ function normalizeCancellationPolicy(arr: any[]): any[] {
     daysBeforeArrival: t.daysBeforeArrival ?? t.days_before_arrival ?? 0,
     chargeType:        t.chargeType        ?? t.charge_type         ?? 'percent',
     chargeValue:       t.chargeValue       ?? t.charge_value        ?? t.chargePct ?? 0,
-    // Keep legacy chargePct alias too
     chargePct:         t.chargePct         ?? t.chargeValue         ?? 0,
     note:              t.note              ?? '',
   }));
 }
 
 function normalizeVendor(vendor: Vendor): Vendor {
-  if (vendor.mealExtraServices)    vendor.mealExtraServices    = normalizeMealServices(vendor.mealExtraServices);
-  if (vendor.additionalProducts)   vendor.additionalProducts   = normalizeAdditionalProducts(vendor.additionalProducts);
-  if (vendor.roomTypeRates)        vendor.roomTypeRates        = normalizeRoomTypeRates(vendor.roomTypeRates);
-  if (vendor.childPricing)         (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
-  if (vendor.cancellationPolicy)   vendor.cancellationPolicy   = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
+  if (vendor.mealExtraServices)  vendor.mealExtraServices  = normalizeMealServices(vendor.mealExtraServices);
+  if (vendor.additionalProducts) vendor.additionalProducts = normalizeAdditionalProducts(vendor.additionalProducts);
+  if (vendor.roomTypeRates)      vendor.roomTypeRates      = normalizeRoomTypeRates(vendor.roomTypeRates);
+  if (vendor.childPricing)       (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
+  if (vendor.cancellationPolicy) vendor.cancellationPolicy = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
 
-  // Normalize hotelRooms JSONB — pass through as-is, just unwrap if double-nested
   if ((vendor as any).hotelRooms) {
     (vendor as any).hotelRooms = unwrapArray((vendor as any).hotelRooms).map((r: any) => ({
       name:     r.name     ?? '',
@@ -178,24 +157,25 @@ function normalizeVendor(vendor: Vendor): Vendor {
     }));
   }
 
-  // Normalize salesEmail (pass through)
-  // salesEmail is a plain column so TypeORM returns it automatically.
-
-  // Backward-compat: if agentPricing is null but marketPricing existed in older data, alias it
   if (!vendor.agentPricing && (vendor as any).marketPricing) {
     vendor.agentPricing = (vendor as any).marketPricing;
   }
   return vendor;
 }
 
+// ── Service ───────────────────────────────────────────────────────────────────
+
 @Injectable()
 export class VendorService {
   constructor(
-    @InjectRepository(Vendor)               private vendorRepo:        Repository<Vendor>,
-    @InjectRepository(VendorCategory)       private categoryRepo:      Repository<VendorCategory>,
-    @InjectRepository(VendorPartnerGroup)   private partnerGroupRepo:  Repository<VendorPartnerGroup>,
-    private readonly contractScheduler:   VendorContractScheduler,
+    @InjectRepository(Vendor)             private vendorRepo:       Repository<Vendor>,
+    @InjectRepository(VendorCategory)     private categoryRepo:     Repository<VendorCategory>,
+    @InjectRepository(VendorPartnerGroup) private partnerGroupRepo: Repository<VendorPartnerGroup>,
+    @InjectRepository(VendorChangeLog)    private changeLogRepo:    Repository<VendorChangeLog>,
+    private readonly contractScheduler: VendorContractScheduler,
   ) {}
+
+  // ── Read methods ──────────────────────────────────────────────────────────
 
   async list(query: VendorQueryDto = {}): Promise<Vendor[]> {
     const qb = this.vendorRepo
@@ -228,7 +208,11 @@ export class VendorService {
       .groupBy('v.category_id')
       .addGroupBy('cat.name')
       .getRawMany();
-    return rows.map(r => ({ categoryId: r.categoryId, categoryName: r.categoryName, count: Number(r.count) }));
+    return rows.map(r => ({
+      categoryId:   r.categoryId,
+      categoryName: r.categoryName,
+      count:        Number(r.count),
+    }));
   }
 
   async findOne(id: string): Promise<Vendor> {
@@ -240,13 +224,9 @@ export class VendorService {
   async findOneWithGroup(id: string): Promise<{ vendor: Vendor; partnerGroup: VendorPartnerGroup | null }> {
     const vendor = await this.findOne(id);
     let partnerGroup: VendorPartnerGroup | null = null;
-
     if (vendor.partnerGroupId) {
-      partnerGroup = await this.partnerGroupRepo.findOne({
-        where: { id: vendor.partnerGroupId },
-      });
+      partnerGroup = await this.partnerGroupRepo.findOne({ where: { id: vendor.partnerGroupId } });
     }
-
     return { vendor, partnerGroup };
   }
 
@@ -261,11 +241,15 @@ export class VendorService {
     return (await qb.getMany()).map(normalizeVendor);
   }
 
-  async create(dto: CreateVendorDto): Promise<Vendor> {
+  // ── CRUD with audit logging ───────────────────────────────────────────────
+
+  async create(dto: CreateVendorDto, userId?: string | null): Promise<Vendor> {
     const category = await this.categoryRepo.findOne({ where: { id: dto.categoryId } });
     if (!category) throw new NotFoundException('Category not found');
-    const code = await this.generateCode(category.name);
+
+    const code         = await this.generateCode(category.name);
     const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? undefined;
+
     const vendor = this.vendorRepo.create({
       ...dto,
       agentPricing,
@@ -273,21 +257,46 @@ export class VendorService {
       status: (dto.status ?? 'pending') as VendorStatus,
       tier:   (dto.tier   ?? 'Primary') as VendorTier,
     });
-    const saved = await this.vendorRepo.save(vendor);
-    return this.findOne(saved.id);
+    const saved   = await this.vendorRepo.save(vendor);
+    const created = await this.findOne(saved.id);
+
+    await this.writeLog({
+      vendorId:     created.id,
+      changedBy:    userId ?? null,
+      changeType:   VendorChangeType.CREATE,
+      changes:      [],
+      previousData: null,
+      newData:      sanitizeVendorSnapshot(created as any),
+    });
+
+    return created;
   }
 
-  async update(id: string, dto: UpdateVendorDto): Promise<Vendor> {
-    const vendor = await this.findOne(id);
-    const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? (vendor as any).agentPricing;
-    Object.assign(vendor, dto, { agentPricing });
-    const saved = await this.vendorRepo.save(vendor);
+  async update(id: string, dto: UpdateVendorDto, userId?: string | null): Promise<Vendor> {
+    const before      = await this.findOne(id);
+    const oldSnapshot = sanitizeVendorSnapshot(before as any);
+
+    const agentPricing = (dto as any).agentPricing ?? (dto as any).marketPricing ?? (before as any).agentPricing;
+    Object.assign(before, dto, { agentPricing });
+    const saved   = await this.vendorRepo.save(before);
     const updated = await this.findOne(saved.id);
 
-    // ← Fire contract notification immediately if contractEnd was touched
+    const newSnapshot = sanitizeVendorSnapshot(updated as any);
+    const changes     = compareEntities(oldSnapshot, newSnapshot);
+
+    if (changes.length > 0) {
+      await this.writeLog({
+        vendorId:     id,
+        changedBy:    userId ?? null,
+        changeType:   VendorChangeType.UPDATE,
+        changes,
+        previousData: oldSnapshot,
+        newData:      newSnapshot,
+      });
+    }
+
     if (dto.contractEnd !== undefined) {
       await this.contractScheduler.checkContractForVendor(updated).catch(err =>
-        // Don't fail the update if email fails
         console.error('Contract notification error after update:', err),
       );
     }
@@ -295,7 +304,12 @@ export class VendorService {
     return updated;
   }
 
-  async propagateGroupMargins(groupId: string, fitMargin: number, gitMargin: number, commissionMargin: number): Promise<void> {
+  async propagateGroupMargins(
+    groupId: string,
+    _fitMargin: number,
+    _gitMargin: number,
+    _commissionMargin: number,
+  ): Promise<void> {
     await this.vendorRepo
       .createQueryBuilder()
       .update(Vendor)
@@ -304,9 +318,158 @@ export class VendorService {
       .execute();
   }
 
-  async remove(id: string): Promise<void> {
-    await this.findOne(id);
+  async remove(id: string, userId?: string | null): Promise<void> {
+    const vendor      = await this.findOne(id);
+    const oldSnapshot = sanitizeVendorSnapshot(vendor as any);
+
     await this.vendorRepo.softDelete(id);
+
+    await this.writeLog({
+      vendorId:     id,
+      changedBy:    userId ?? null,
+      changeType:   VendorChangeType.DELETE,
+      changes:      [],
+      previousData: oldSnapshot,
+      newData:      null,
+    });
+  }
+
+  // ── Revert ────────────────────────────────────────────────────────────────
+
+  /**
+   * Reverts a vendor to the snapshot stored in a specific change-log entry.
+   *
+   * - UPDATE log → restore `previousData` (the state before that edit)
+   * - DELETE log → un-delete the vendor and restore `previousData`
+   * - CREATE log → not reversible via this endpoint (use delete instead)
+   *
+   * A new REVERT change-log entry is written so the revert itself is audited.
+   */
+  async revertToLog(
+    vendorId: string,
+    logId:    string,
+    userId?:  string | null,
+  ): Promise<Vendor> {
+    // 1. Load the log entry
+    const log = await this.changeLogRepo.findOne({ where: { id: logId, vendorId } });
+    if (!log) throw new NotFoundException('Change-log entry not found');
+
+    if (log.changeType === VendorChangeType.CREATE) {
+      throw new BadRequestException(
+        'Cannot revert a CREATE log — the vendor would be deleted. Use the delete endpoint instead.',
+      );
+    }
+
+    const snapshot = log.previousData;
+    if (!snapshot) {
+      throw new BadRequestException('This log entry has no previous snapshot to revert to.');
+    }
+
+    // 2. If this was a DELETE log, restore the soft-deleted row first
+    if (log.changeType === VendorChangeType.DELETE) {
+      await this.vendorRepo.restore(vendorId);
+    }
+
+    // 3. Load current state for the diff (may have just been restored)
+    let current: Vendor;
+    try {
+      current = await this.findOne(vendorId);
+    } catch {
+      throw new NotFoundException('Vendor not found even after restore attempt.');
+    }
+    const beforeRevertSnapshot = sanitizeVendorSnapshot(current as any);
+
+    // 4. Strip fields that must not be overwritten from the snapshot
+    const {
+      id: _id,
+      code: _code,
+      createdAt: _ca,
+      updatedAt: _ua,
+      deletedAt: _da,
+      category:  _cat,
+      ...restorable
+    } = snapshot as any;
+
+    // 5. Apply the snapshot
+    Object.assign(current, restorable);
+    const saved   = await this.vendorRepo.save(current);
+    const reverted = await this.findOne(saved.id);
+
+    // 6. Compute what changed in this revert
+    const afterRevertSnapshot = sanitizeVendorSnapshot(reverted as any);
+    const changes             = compareEntities(beforeRevertSnapshot, afterRevertSnapshot);
+
+    // 7. Write a REVERT audit log (stored as UPDATE type, flagged in newData)
+    await this.writeLog({
+      vendorId:     vendorId,
+      changedBy:    userId ?? null,
+      changeType:   VendorChangeType.UPDATE,
+      changes,
+      previousData: beforeRevertSnapshot,
+      newData:      {
+        ...afterRevertSnapshot,
+        __revertOf: logId,          // marker so the UI can display "Reverted"
+        __revertedAt: new Date().toISOString(),
+      },
+    });
+
+    return reverted;
+  }
+
+  // ── Change-log read API ───────────────────────────────────────────────────
+
+  async getRecentChangeLogs(vendorId: string, limit = 5): Promise<VendorChangeLog[]> {
+    return this.changeLogRepo.find({
+      where:     { vendorId },
+      order:     { createdAt: 'DESC' },
+      take:      limit,
+      relations: ['changedByUser'],
+    });
+  }
+
+  async getChangeLogs(
+    vendorId: string,
+    query: VendorChangeLogQueryDto,
+  ): Promise<PaginatedChangeLogs<VendorChangeLog>> {
+    const { page = 1, limit = 20, changeType, startDate, endDate } = query;
+
+    const qb = this.changeLogRepo
+      .createQueryBuilder('log')
+      .leftJoinAndSelect('log.changedByUser', 'user')
+      .where('log.vendor_id = :vendorId', { vendorId })
+      .orderBy('log.createdAt', 'DESC');  // ← camelCase, not snake_case
+
+    if (changeType) qb.andWhere('log.change_type = :changeType', { changeType });
+    if (startDate)  qb.andWhere('log.createdAt >= :startDate', { startDate: new Date(startDate) });
+    if (endDate) {
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      qb.andWhere('log.createdAt <= :endDate', { endDate: end });
+    }
+
+    const total = await qb.getCount();
+    const data  = await qb
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getMany();
+
+    return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
+  }
+
+  // ── Private helpers ───────────────────────────────────────────────────────
+
+  private async writeLog(payload: {
+    vendorId:     string;
+    changedBy:    string | null;
+    changeType:   VendorChangeType;
+    changes:      VendorChangeLog['changes'];
+    previousData: Record<string, any> | null;
+    newData:      Record<string, any> | null;
+  }): Promise<void> {
+    const log = this.changeLogRepo.create(payload);
+    await this.changeLogRepo.save(log).catch((err) =>
+      console.error('[VendorChangeLog] Failed to persist audit entry:', err),
+    );
   }
 
   private async generateCode(categoryName: string): Promise<string> {
@@ -319,13 +482,13 @@ export class VendorService {
       .withDeleted()
       .getCount();
 
-    let seq = base + 1;
+    let seq      = base + 1;
     const MAX_TRIES = 200;
 
     for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
       const candidate = `${prefix}-${String(seq).padStart(3, '0')}`;
-      const exists = await this.vendorRepo.findOne({
-        where: { code: candidate },
+      const exists    = await this.vendorRepo.findOne({
+        where:       { code: candidate },
         withDeleted: true,
       });
       if (!exists) return candidate;

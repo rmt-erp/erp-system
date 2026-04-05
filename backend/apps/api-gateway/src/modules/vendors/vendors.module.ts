@@ -14,6 +14,7 @@ import { VendorService } from './services/vendors.service';
 import { Vendor, VendorPartnerGroup } from './entities/vendor.entity';
 import { VendorContractScheduler } from './scheduler/vendor-contract.schedular';
 import { NotificationsModule } from '@app/notification';
+import { VendorChangeLog } from './entities/vendor-change-log.entity';
 
 
 @Module({
@@ -22,6 +23,7 @@ import { NotificationsModule } from '@app/notification';
             Vendor,
             VendorCategory,
             VendorPartnerGroup,
+            VendorChangeLog,
             FinancialPolicy,
         ]),
         NotificationsModule,
