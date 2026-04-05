@@ -221,6 +221,12 @@ export class Vendor {
   @Column({ name: 'rate_seasons', type: 'jsonb', nullable: true })
   rateSeasons: RateSeason[] | null;
 
+  @Column({ name: 'check_in_time', type: 'varchar', length: 10, nullable: true })
+  checkInTime: string | null;   // e.g. "14:00"
+
+  @Column({ name: 'check_out_time', type: 'varchar', length: 10, nullable: true })
+  checkOutTime: string | null;  // e.g. "12:00"
+
   // Cancellation policy tiers
   @Column({ name: 'cancellation_policy', type: 'jsonb', nullable: true })
   cancellationPolicy: CancellationPolicy[] | null;
