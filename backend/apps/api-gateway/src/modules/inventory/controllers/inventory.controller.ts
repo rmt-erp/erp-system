@@ -13,10 +13,10 @@ import {
     CreateSeasonDto, UpdateSeasonDto,
     UpsertPassengerThresholdDto,
     CreatePackageBasisDto, UpdatePackageBasisDto,
+    CreateSalesPersonDto, UpdateSalesPersonDto,
     CreateAgentDto, UpdateAgentDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
-
 
 const BASE = '/inventory';
 const UUID = new ParseUUIDPipe();
@@ -176,6 +176,20 @@ export class InventoryController {
 
     @Delete('package-bases/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deletePackageBasis(@Param('id', UUID) id: string) { return this.svc.packageBases.remove(id); }
+
+    // ── Sales Persons ─────────────────────────────────────────────────────────
+    @Get('sales-persons')    @RequirePermission('settings.view')
+    @ApiOperation({ summary: 'List all sales persons' })
+    getSalesPersons() { return this.svc.getSalesPersons(); }
+
+    @Post('sales-persons')   @RequirePermission('settings.manage')
+    createSalesPerson(@Body() dto: CreateSalesPersonDto) { return this.svc.createSalesPerson(dto); }
+
+    @Patch('sales-persons/:id') @RequirePermission('settings.manage')
+    updateSalesPerson(@Param('id', UUID) id: string, @Body() dto: UpdateSalesPersonDto) { return this.svc.updateSalesPerson(id, dto); }
+
+    @Delete('sales-persons/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteSalesPerson(@Param('id', UUID) id: string) { return this.svc.deleteSalesPerson(id); }
 
     // ── Agents ────────────────────────────────────────────────────────────────
     @Get('agents')    @RequirePermission('settings.view')

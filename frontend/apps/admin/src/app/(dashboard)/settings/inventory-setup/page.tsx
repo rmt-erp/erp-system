@@ -1,54 +1,27 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { toast } from "sonner";
-import { Loader2, X, GripVertical, Check } from "lucide-react";
+import {
+  Loader2, X, GripVertical, Check, ChevronRight,
+  Building2, Phone, Mail, CreditCard, FileText, User, Users,
+} from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  useVendorCategories,
-  useCreateVendorCategory,
-  useDeleteVendorCategory,
-  useUpdateVendorCategory,
-  useRoomTypes,
-  useCreateRoomType,
-  useDeleteRoomType,
-  useUpdateRoomType,
-  useVehicleTypes,
-  useCreateVehicleType,
-  useDeleteVehicleType,
-  useUpdateVehicleType,
-  usePermitTypes,
-  useCreatePermitType,
-  useDeletePermitType,
-  useUpdatePermitType,
-  useProductTypes,
-  useCreateProductType,
-  useDeleteProductType,
-  useUpdateProductType,
-  useMealPlans,
-  useCreateMealPlan,
-  useDeleteMealPlan,
-  useUpdateMealPlan,
-  useUnits,
-  useCreateUnit,
-  useDeleteUnit,
-  useUpdateUnit,
-  usePassengerThresholds,
-  useUpsertPassengerThreshold,
-  // NEW hooks
-  usePackageBases,
-  useCreatePackageBasis,
-  useDeletePackageBasis,
-  useUpdatePackageBasis,
-  useInventoryAgents,
-  useCreateInventoryAgent,
-  useDeleteInventoryAgent,
-  useUpdateInventoryAgent,
-  NamedItem,
-  MealPlanCode,
-  InventoryAgent,
+  useVendorCategories, useCreateVendorCategory, useDeleteVendorCategory,
+  useRoomTypes, useCreateRoomType, useDeleteRoomType, useUpdateRoomType,
+  useVehicleTypes, useCreateVehicleType, useDeleteVehicleType, useUpdateVehicleType,
+  usePermitTypes, useCreatePermitType, useDeletePermitType, useUpdatePermitType,
+  useProductTypes, useCreateProductType, useDeleteProductType, useUpdateProductType,
+  useMealPlans, useCreateMealPlan, useDeleteMealPlan, useUpdateMealPlan,
+  useUnits, useCreateUnit, useDeleteUnit, useUpdateUnit,
+  usePassengerThresholds, useUpsertPassengerThreshold,
+  usePackageBases, useCreatePackageBasis, useDeletePackageBasis, useUpdatePackageBasis,
+  useSalesPersons, useCreateSalesPerson, useDeleteSalesPerson, useUpdateSalesPerson,
+  useInventoryAgents, useCreateInventoryAgent, useDeleteInventoryAgent, useUpdateInventoryAgent,
+  NamedItem, MealPlanCode, InventoryAgent, SalesPerson,
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -64,8 +37,9 @@ const TABS = [
   { id: "permit-types",      label: "Permit Types" },
   { id: "product-types",     label: "Product Types" },
   { id: "passenger-types",   label: "Passenger Types" },
-  { id: "package-bases",     label: "Package Basis" },   // NEW
-  { id: "agents",            label: "Agents" },           // NEW
+  { id: "package-bases",     label: "Package Basis" },
+  { id: "sales-persons",     label: "Sales Persons" },
+  { id: "agents",            label: "Agents" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -102,27 +76,452 @@ function useDragOrder<T extends { id: string }>(
 ) {
   const dragId = useRef<string | null>(null);
 
-  const onDragStart = useCallback((id: string) => {
-    dragId.current = id;
-  }, []);
+  const onDragStart = useCallback((id: string) => { dragId.current = id; }, []);
 
-  const onDrop = useCallback(
-    (targetId: string) => {
-      if (!dragId.current || dragId.current === targetId) return;
-      const from = items.findIndex((i) => i.id === dragId.current);
-      const to   = items.findIndex((i) => i.id === targetId);
-      if (from === -1 || to === -1) return;
-      const next = [...items];
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      onReorder(next);
-      dragId.current = null;
-    },
-    [items, onReorder],
-  );
+  const onDrop = useCallback((targetId: string) => {
+    if (!dragId.current || dragId.current === targetId) return;
+    const from = items.findIndex((i) => i.id === dragId.current);
+    const to   = items.findIndex((i) => i.id === targetId);
+    if (from === -1 || to === -1) return;
+    const next = [...items];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    onReorder(next);
+    dragId.current = null;
+  }, [items, onReorder]);
 
   return { onDragStart, onDrop };
 }
+
+// ── Agent Form Drawer ─────────────────────────────────────────────────────────
+interface AgentFormDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  initial?: InventoryAgent | null;
+  salesPersons: SalesPerson[];
+}
+
+const EMPTY_AGENT = {
+  name: "",
+  agencyAddress: "",
+  contactPerson: "",
+  contactNumber: "",
+  emailId: "",
+  invoicingEmailId: "",
+  invoicingCurrency: "USD",
+  markupPct: "",
+  creditFacility: false,
+  creditTerms: "",
+  invoicingTerms: "",
+  paymentTerms: "",
+  invoicingCompany: "",
+  salesPersonId: "",
+};
+
+function Field ({
+    label, children, required,
+  }: { label: string; children: React.ReactNode; required?: boolean }) {
+    return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-slate-500 uppercase tracking-wider">
+        {label}{required && <span className="text-red-400 ml-0.5">*</span>}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+type AgentFormState = typeof EMPTY_AGENT;
+
+const AgentFormDrawer = React.memo(function AgentFormDrawer({
+  open,
+  onClose,
+  initial,
+  salesPersons,
+}: AgentFormDrawerProps) {
+  const canManage = usePermission("settings.manage");
+  const create = useCreateInventoryAgent();
+  const update = useUpdateInventoryAgent();
+  const [pending, setPending] = useState(false);
+
+  const [form, setForm] = useState<AgentFormState>(() =>
+    initial
+      ? {
+          name:              initial.name ?? "",
+          agencyAddress:     initial.agencyAddress ?? "",
+          contactPerson:     initial.contactPerson ?? "",
+          contactNumber:     initial.contactNumber ?? "",
+          emailId:           initial.emailId ?? "",
+          invoicingEmailId:  initial.invoicingEmailId ?? "",
+          invoicingCurrency: initial.invoicingCurrency ?? "USD",
+          markupPct:         String(initial.markupPct ?? 0),
+          creditFacility:    initial.creditFacility ?? false,
+          creditTerms:       initial.creditTerms ?? "",
+          invoicingTerms:    initial.invoicingTerms ?? "",
+          paymentTerms:      initial.paymentTerms ?? "",
+          invoicingCompany:  initial.invoicingCompany ?? "",
+          salesPersonId:     initial.salesPersonId ?? "",
+        }
+      : { ...EMPTY_AGENT }
+  );
+
+  // ── Sync form when editing a different agent ──────────────────────────────
+  const prevIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (initial?.id === prevIdRef.current) return;
+
+    prevIdRef.current = initial?.id ?? null;
+
+    if (initial) {
+      setForm({
+        name: initial.name ?? "",
+        agencyAddress: initial.agencyAddress ?? "",
+        contactPerson: initial.contactPerson ?? "",
+        contactNumber: initial.contactNumber ?? "",
+        emailId: initial.emailId ?? "",
+        invoicingEmailId: initial.invoicingEmailId ?? "",
+        invoicingCurrency: initial.invoicingCurrency ?? "USD",
+        markupPct: String(initial.markupPct ?? 0),
+        creditFacility: initial.creditFacility ?? false,
+        creditTerms: initial.creditTerms ?? "",
+        invoicingTerms: initial.invoicingTerms ?? "",
+        paymentTerms: initial.paymentTerms ?? "",
+        invoicingCompany: initial.invoicingCompany ?? "",
+        salesPersonId: initial.salesPersonId ?? "",
+      });
+    } else {
+      setForm({ ...EMPTY_AGENT });
+    }
+  }, [initial]);
+
+  const set = useCallback(
+    (key: keyof AgentFormState) =>
+      (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+        setForm((f) => ({ ...f, [key]: e.target.value })),
+    []
+  );
+
+  const handleSubmit = async () => {
+    if (!canManage || !form.name.trim()) return;
+    setPending(true);
+    try {
+      const payload = {
+        name:              form.name.trim(),
+        agencyAddress:     form.agencyAddress  || undefined,
+        contactPerson:     form.contactPerson  || undefined,
+        contactNumber:     form.contactNumber  || undefined,
+        emailId:           form.emailId        || undefined,
+        invoicingEmailId:  form.invoicingEmailId || undefined,
+        invoicingCurrency: form.invoicingCurrency,
+        currency:          form.invoicingCurrency,
+        markupPct:         parseFloat(form.markupPct) || 0,
+        creditFacility:    form.creditFacility,
+        creditTerms:       form.creditTerms    || undefined,
+        invoicingTerms:    form.invoicingTerms || undefined,
+        paymentTerms:      form.paymentTerms   || undefined,
+        invoicingCompany:  form.invoicingCompany || undefined,
+        salesPersonId:     form.salesPersonId  || undefined,
+      };
+      if (initial) {
+        await update.mutateAsync({ id: initial.id, ...payload });
+        toast.success("Agent updated");
+      } else {
+        await create.mutateAsync(payload as any);
+        toast.success("Agent created");
+      }
+      onClose();
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to save agent");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const inputCls = "h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white disabled:opacity-50";
+  const textareaCls = "text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-md px-3 py-2 resize-none disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-slate-300";
+  const selectCls = "h-9 text-sm border border-slate-200 rounded-md bg-slate-50 px-2 focus:outline-none focus:ring-1 focus:ring-slate-300 disabled:opacity-50 w-full";
+
+  return (
+    <>
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 bg-black/20 backdrop-blur-[1px] z-40"
+        onClick={onClose}
+      />
+
+      {/* Drawer */}
+      <div className="fixed inset-y-0 right-0 w-full max-w-lg bg-white shadow-2xl z-50 flex flex-col overflow-hidden border-l border-slate-200">
+        {/* Header */}
+        <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-[#eef3fb] flex items-center justify-center text-lg shrink-0">
+            🧑‍💼
+          </div>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 leading-tight">
+              {initial ? "Edit Agent" : "Add New Agent"}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {initial ? `Editing: ${initial.name}` : "Fill in the agent's profile details"}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+          {/* ── Section: Identity ── */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <Building2 className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Agency Details</span>
+            </div>
+            <div className="grid grid-cols-1 gap-4">
+              <Field label="Agent / Agency Name" required>
+                <Input
+                  value={form.name}
+                  onChange={set("name")}
+                  placeholder="e.g. TravelCo Asia"
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Agency Address">
+                <textarea
+                  value={form.agencyAddress}
+                  onChange={set("agencyAddress")}
+                  placeholder="Full address…"
+                  rows={2}
+                  className={textareaCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Invoicing Company">
+                <Input
+                  value={form.invoicingCompany}
+                  onChange={set("invoicingCompany")}
+                  placeholder="e.g. Trek Nepal Pvt. Ltd."
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* ── Section: Contact ── */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <Phone className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Contact Information</span>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Contact Person">
+                <Input
+                  value={form.contactPerson}
+                  onChange={set("contactPerson")}
+                  placeholder="Full name"
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Contact Number">
+                <Input
+                  value={form.contactNumber}
+                  onChange={set("contactNumber")}
+                  placeholder="+977-9800000000"
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Email ID">
+                <Input
+                  type="email"
+                  value={form.emailId}
+                  onChange={set("emailId")}
+                  placeholder="info@agency.com"
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Invoicing Email ID">
+                <Input
+                  type="email"
+                  value={form.invoicingEmailId}
+                  onChange={set("invoicingEmailId")}
+                  placeholder="billing@agency.com"
+                  className={inputCls}
+                  disabled={!canManage}
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* ── Section: Financial ── */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <CreditCard className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Financial Settings</span>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Invoicing Currency">
+                <select
+                  value={form.invoicingCurrency}
+                  onChange={set("invoicingCurrency")}
+                  disabled={!canManage}
+                  className={selectCls}
+                >
+                  {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </Field>
+              <Field label="Markup %">
+                <div className="relative">
+                  <Input
+                    type="number"
+                    min={0}
+                    value={form.markupPct}
+                    onChange={set("markupPct")}
+                    placeholder="0"
+                    className={cn(inputCls, "pr-7")}
+                    disabled={!canManage}
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
+                </div>
+              </Field>
+            </div>
+
+            {/* Credit facility toggle */}
+            <div className="mt-4 flex items-center justify-between p-3.5 rounded-lg border border-slate-200 bg-slate-50">
+              <div>
+                <p className="text-sm font-medium text-slate-700">Credit Facility</p>
+                <p className="text-xs text-slate-400 mt-0.5">Allow deferred payment for this agent</p>
+              </div>
+              <button
+                type="button"
+                disabled={!canManage}
+                onClick={() => setForm((f) => ({ ...f, creditFacility: !f.creditFacility }))}
+                className={cn(
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50",
+                  form.creditFacility ? "bg-[#1e3a5f]" : "bg-slate-200"
+                )}
+              >
+                <span
+                  className={cn(
+                    "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200",
+                    form.creditFacility ? "translate-x-4" : "translate-x-0"
+                  )}
+                />
+              </button>
+            </div>
+
+            {form.creditFacility && (
+              <div className="mt-3">
+                <Field label="Credit Terms">
+                  <Input
+                    value={form.creditTerms}
+                    onChange={set("creditTerms")}
+                    placeholder="e.g. Net 30 days"
+                    className={inputCls}
+                    disabled={!canManage}
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
+
+          {/* ── Section: Terms ── */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <FileText className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Terms & Conditions</span>
+            </div>
+            <div className="grid grid-cols-1 gap-4">
+              <Field label="Invoicing Terms">
+                <textarea
+                  value={form.invoicingTerms}
+                  onChange={set("invoicingTerms")}
+                  placeholder="e.g. Invoice on booking confirmation…"
+                  rows={2}
+                  className={textareaCls}
+                  disabled={!canManage}
+                />
+              </Field>
+              <Field label="Payment Terms">
+                <textarea
+                  value={form.paymentTerms}
+                  onChange={set("paymentTerms")}
+                  placeholder="e.g. 50% advance, balance 30 days before departure…"
+                  rows={2}
+                  className={textareaCls}
+                  disabled={!canManage}
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* ── Section: Sales Person ── */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <User className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Assigned Sales Person</span>
+            </div>
+            <Field label="Sales Person">
+              <select
+                value={form.salesPersonId}
+                onChange={set("salesPersonId")}
+                disabled={!canManage}
+                className={selectCls}
+              >
+                <option value="">— None —</option>
+                {salesPersons.map((sp) => (
+                  <option key={sp.id} value={sp.id}>
+                    {sp.name}{sp.email ? ` (${sp.email})` : ""}
+                  </option>
+                ))}
+              </select>
+              {salesPersons.length === 0 && (
+                <p className="text-xs text-slate-400 mt-1">
+                  No sales persons defined yet. Add them in the "Sales Persons" tab.
+                </p>
+              )}
+            </Field>
+          </div>
+
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0 bg-slate-50">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            className="h-9 px-4 text-slate-600"
+          >
+            Cancel
+          </Button>
+          <Can permissions={["settings.manage"]}>
+            <Button
+              size="sm"
+              onClick={handleSubmit}
+              disabled={pending || !form.name.trim()}
+              className="h-9 px-6 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium"
+            >
+              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-2" /> : null}
+              {initial ? "Save Changes" : "Create Agent"}
+            </Button>
+          </Can>
+        </div>
+      </div>
+    </>
+  );
+});
 
 // ── Vendor Categories Tab ─────────────────────────────────────────────────────
 function VendorCategoriesTab() {
@@ -152,18 +551,14 @@ function VendorCategoriesTab() {
       <p className="text-sm text-slate-500 mb-5">
         Categorise your suppliers — hotels, guides, transport, and more.
       </p>
-
       <div className="flex items-center justify-between mb-4">
         <span className="text-sm text-slate-500">Vendor categories</span>
         <span className="text-sm font-medium text-slate-800">
           {items.length} {items.length === 1 ? "category" : "categories"} configured
         </span>
       </div>
-
       {isLoading ? (
-        <div className="flex justify-center py-10">
-          <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
-        </div>
+        <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
       ) : items.length === 0 ? (
         <div className="flex flex-col items-center py-10 gap-2">
           <span className="text-2xl">🏷️</span>
@@ -172,10 +567,7 @@ function VendorCategoriesTab() {
       ) : (
         <div className="grid grid-cols-2 gap-3 mb-4">
           {items.map((item) => (
-            <div
-              key={item.id}
-              className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center gap-3 relative group"
-            >
+            <div key={item.id} className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center gap-3 relative group">
               <div className="w-11 h-11 rounded-[10px] bg-slate-50 border border-slate-100 flex items-center justify-center text-xl shrink-0">
                 {getCategoryIcon(item.name)}
               </div>
@@ -184,9 +576,7 @@ function VendorCategoriesTab() {
               </div>
               <Can permissions={["settings.manage"]}>
                 <button
-                  onClick={() =>
-                    remove.mutateAsync(item.id).catch(() => toast.error("Failed to delete"))
-                  }
+                  onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed to delete"))}
                   className="absolute top-2.5 right-2.5 w-6 h-6 flex items-center justify-center rounded-md bg-red-50 text-red-400 hover:bg-red-100 hover:text-red-600 transition-colors opacity-0 group-hover:opacity-100"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -196,7 +586,6 @@ function VendorCategoriesTab() {
           ))}
         </div>
       )}
-
       <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50">
         <p className="text-sm font-medium text-slate-600 mb-3">+ Add Category</p>
         <div className="flex gap-2">
@@ -208,12 +597,7 @@ function VendorCategoriesTab() {
             className="flex-1 h-9 text-sm border-slate-200 bg-white"
           />
           <Can permissions={["settings.manage"]}>
-            <Button
-              size="sm"
-              onClick={handleAdd}
-              disabled={pending || !newName.trim()}
-              className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium"
-            >
+            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()} className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium">
               {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
             </Button>
           </Can>
@@ -221,7 +605,7 @@ function VendorCategoriesTab() {
       </div>
     </div>
   );
-}
+};
 
 // ── DraggableSimpleList ───────────────────────────────────────────────────────
 interface DraggableSimpleListProps {
@@ -237,15 +621,7 @@ interface DraggableSimpleListProps {
 }
 
 function DraggableSimpleList({
-  title,
-  description,
-  items,
-  isLoading,
-  onCreate,
-  onDelete,
-  onReorder,
-  addPlaceholder,
-  emptyEmoji = "🏷️",
+  title, description, items, isLoading, onCreate, onDelete, onReorder, addPlaceholder, emptyEmoji = "🏷️",
 }: DraggableSimpleListProps) {
   const canManage = usePermission("settings.manage");
   const [newName, setNewName] = useState("");
@@ -267,36 +643,26 @@ function DraggableSimpleList({
     }
   };
 
-  const handleReorder = useCallback(
-    async (reordered: NamedItem[]) => {
-      setLocalItems(reordered);
-      try {
-        await onReorder(reordered.map((i) => i.id));
-      } catch {
-        setLocalItems(null);
-        toast.error("Failed to save order");
-      }
-    },
-    [onReorder],
-  );
+  const handleReorder = useCallback(async (reordered: NamedItem[]) => {
+    setLocalItems(reordered);
+    try {
+      await onReorder(reordered.map((i) => i.id));
+    } catch {
+      setLocalItems(null);
+      toast.error("Failed to save order");
+    }
+  }, [onReorder]);
 
   const { onDragStart, onDrop } = useDragOrder(displayItems, handleReorder);
 
   return (
     <div className="flex flex-col">
-      {description && (
-        <p className="text-sm text-slate-500 mb-6">{description}</p>
-      )}
-
+      {description && <p className="text-sm text-slate-500 mb-6">{description}</p>}
       <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
         <div className="flex items-center gap-3 px-4 py-2.5 border-b border-slate-200">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">
-            🏷️ {title}
-          </span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">🏷️ {title}</span>
           <span className="text-[10px] text-slate-400 font-medium">Drag to reorder</span>
         </div>
-
-        {/* Add row */}
         <div className="flex items-center gap-2 px-4 py-3 bg-white border-b border-slate-200">
           <div className="w-5" />
           <Input
@@ -307,27 +673,17 @@ function DraggableSimpleList({
             className="flex-1 h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white"
           />
           <Can permissions={["settings.manage"]}>
-            <Button
-              size="sm"
-              onClick={handleAdd}
-              disabled={pending || !newName.trim()}
-              className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md"
-            >
+            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()} className="h-9 px-5 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
               {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
             </Button>
           </Can>
         </div>
-
         {isLoading ? (
-          <div className="flex justify-center py-10 bg-white">
-            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
-          </div>
+          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
         ) : displayItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 bg-white gap-2">
             <span className="text-2xl">{emptyEmoji}</span>
-            <p className="text-sm text-slate-400">
-              No {title.toLowerCase()} defined yet.
-            </p>
+            <p className="text-sm text-slate-400">No {title.toLowerCase()} defined yet.</p>
           </div>
         ) : (
           displayItems.map((item, i) => (
@@ -343,15 +699,11 @@ function DraggableSimpleList({
                 canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50/60",
               )}
             >
-              {canManage && (
-                <GripVertical className="w-4 h-4 text-slate-300 shrink-0 cursor-grab" />
-              )}
+              {canManage && <GripVertical className="w-4 h-4 text-slate-300 shrink-0 cursor-grab" />}
               <span className="flex-1 text-sm text-slate-700">{item.name}</span>
               <Can permissions={["settings.manage"]}>
                 <button
-                  onClick={() =>
-                    onDelete(item.id).catch(() => toast.error("Failed to delete"))
-                  }
+                  onClick={() => onDelete(item.id).catch(() => toast.error("Failed to delete"))}
                   className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -381,114 +733,49 @@ function MealPlanTab() {
     if (!canManage || !code.trim() || !name.trim()) return;
     try {
       await create.mutateAsync({ code: code.toUpperCase(), name });
-      setCode("");
-      setName("");
-      setLocalItems(null);
+      setCode(""); setName(""); setLocalItems(null);
       toast.success("Added");
-    } catch (e: any) {
-      toast.error(e instanceof Error ? e.message : "Failed");
-    }
+    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
   };
 
-  const handleReorder = useCallback(
-    async (reordered: MealPlanCode[]) => {
-      setLocalItems(reordered);
-      try {
-        await Promise.all(
-          reordered.map((item, idx) =>
-            update.mutateAsync({ id: item.id, sortOrder: idx }),
-          ),
-        );
-      } catch {
-        setLocalItems(null);
-        toast.error("Failed to save order");
-      }
-    },
-    [update],
-  );
+  const handleReorder = useCallback(async (reordered: MealPlanCode[]) => {
+    setLocalItems(reordered);
+    try {
+      await Promise.all(reordered.map((item, idx) => update.mutateAsync({ id: item.id, sortOrder: idx })));
+    } catch { setLocalItems(null); toast.error("Failed to save order"); }
+  }, [update]);
 
   const { onDragStart, onDrop } = useDragOrder(displayItems, handleReorder);
 
   return (
     <div className="flex flex-col">
-      <p className="text-sm text-slate-500 mb-6">
-        Define meal plan codes used in accommodation packages and itinerary pricing.
-      </p>
-
+      <p className="text-sm text-slate-500 mb-6">Define meal plan codes used in accommodation packages and itinerary pricing.</p>
       <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">
-            Meal Plans
-          </span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">Meal Plans</span>
           <span className="text-[10px] text-slate-400 font-medium">Drag to reorder</span>
         </div>
-
-        {/* Add row */}
         <div className="grid grid-cols-[28px_100px_1fr_44px] gap-3 items-center px-4 py-3 bg-white border-b border-slate-200">
           <div />
-          <Input
-            placeholder="CODE"
-            value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
-            maxLength={10}
-            className="h-9 text-sm font-mono border-slate-200 bg-slate-50"
-            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-          />
-          <Input
-            placeholder="e.g. Bed & Breakfast"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="h-9 text-sm border-slate-200 bg-slate-50"
-            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-          />
+          <Input placeholder="CODE" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={10} className="h-9 text-sm font-mono border-slate-200 bg-slate-50" onKeyDown={(e) => e.key === "Enter" && handleAdd()} />
+          <Input placeholder="e.g. Bed & Breakfast" value={name} onChange={(e) => setName(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50" onKeyDown={(e) => e.key === "Enter" && handleAdd()} />
           <Can permissions={["settings.manage"]}>
-            <Button
-              size="sm"
-              onClick={handleAdd}
-              disabled={!code || !name}
-              className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0"
-            >
-              + Add
-            </Button>
+            <Button size="sm" onClick={handleAdd} disabled={!code || !name} className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">+ Add</Button>
           </Can>
         </div>
-
         {isLoading ? (
-          <div className="flex justify-center py-10 bg-white">
-            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
-          </div>
+          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
         ) : displayItems.length === 0 ? (
-          <div className="flex flex-col items-center py-10 bg-white gap-2">
-            <span className="text-2xl">🍽️</span>
-            <p className="text-sm text-slate-400">No meal plans defined yet.</p>
-          </div>
+          <div className="flex flex-col items-center py-10 bg-white gap-2"><span className="text-2xl">🍽️</span><p className="text-sm text-slate-400">No meal plans defined yet.</p></div>
         ) : (
           displayItems.map((item, i) => (
-            <div
-              key={item.id}
-              draggable={canManage}
-              onDragStart={() => onDragStart(item.id)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => onDrop(item.id)}
-              className={cn(
-                "grid grid-cols-[28px_100px_1fr_44px] gap-3 items-center px-4 py-3 bg-white",
-                i < displayItems.length - 1 && "border-b border-slate-100",
-                canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50/60",
-              )}
-            >
-              {canManage
-                ? <GripVertical className="w-4 h-4 text-slate-300 cursor-grab" />
-                : <div />
-              }
-              <span className="text-xs font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded w-fit">
-                {item.code}
-              </span>
+            <div key={item.id} draggable={canManage} onDragStart={() => onDragStart(item.id)} onDragOver={(e) => e.preventDefault()} onDrop={() => onDrop(item.id)}
+              className={cn("grid grid-cols-[28px_100px_1fr_44px] gap-3 items-center px-4 py-3 bg-white", i < displayItems.length - 1 && "border-b border-slate-100", canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50/60")}>
+              {canManage ? <GripVertical className="w-4 h-4 text-slate-300 cursor-grab" /> : <div />}
+              <span className="text-xs font-mono font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded w-fit">{item.code}</span>
               <span className="text-sm text-slate-700">{item.name}</span>
               <Can permissions={["settings.manage"]}>
-                <button
-                  onClick={() => remove.mutate(item.id)}
-                  className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
-                >
+                <button onClick={() => remove.mutate(item.id)} className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </Can>
@@ -505,12 +792,8 @@ function PassengerTypesTab() {
   const canManage = usePermission("settings.manage");
   const { data: thresholds = [] } = usePassengerThresholds();
   const upsert = useUpsertPassengerThreshold();
-
-  const [fitMin, setFitMin] = useState(1);
-  const [fitMax, setFitMax] = useState(5);
-  const [fitDesc, setFitDesc] = useState("");
-  const [gitMin, setGitMin] = useState(6);
-  const [gitDesc, setGitDesc] = useState("");
+  const [fitMin, setFitMin] = useState(1); const [fitMax, setFitMax] = useState(5); const [fitDesc, setFitDesc] = useState("");
+  const [gitMin, setGitMin] = useState(6); const [gitDesc, setGitDesc] = useState("");
   const [synced, setSynced] = useState(false);
 
   if (!synced && thresholds.length > 0) {
@@ -532,9 +815,7 @@ function PassengerTypesTab() {
 
   return (
     <div className="flex flex-col">
-      <p className="text-sm text-slate-500 mb-6">
-        Set the passenger count thresholds that distinguish FIT (individual) from GIT (group) bookings.
-      </p>
+      <p className="text-sm text-slate-500 mb-6">Set the passenger count thresholds that distinguish FIT (individual) from GIT (group) bookings.</p>
       <div className="space-y-3 mb-6">
         {[
           { emoji: "👤", label: "FIT", sublabel: "Foreign Independent Traveller", min: fitMin, setMin: setFitMin, max: fitMax, setMax: setFitMax, desc: fitDesc, setDesc: setFitDesc, hasMax: true },
@@ -547,21 +828,10 @@ function PassengerTypesTab() {
               <span className="text-sm text-slate-400">— {sublabel}</span>
             </div>
             <div className="flex items-end gap-4 flex-wrap">
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Min Pax</label>
-                <Input type="number" min={1} value={min} onChange={(e) => canManage && setMin(+e.target.value || 1)} className="w-20 h-8 text-sm" disabled={!canManage} />
-              </div>
-              {hasMax && setMax && (
-                <div>
-                  <label className="block text-xs text-slate-500 mb-1">Max Pax</label>
-                  <Input type="number" min={1} value={max ?? ""} onChange={(e) => canManage && setMax(+e.target.value || 1)} className="w-20 h-8 text-sm" disabled={!canManage} />
-                </div>
-              )}
+              <div><label className="block text-xs text-slate-500 mb-1">Min Pax</label><Input type="number" min={1} value={min} onChange={(e) => canManage && setMin(+e.target.value || 1)} className="w-20 h-8 text-sm" disabled={!canManage} /></div>
+              {hasMax && setMax && <div><label className="block text-xs text-slate-500 mb-1">Max Pax</label><Input type="number" min={1} value={max ?? ""} onChange={(e) => canManage && setMax(+e.target.value || 1)} className="w-20 h-8 text-sm" disabled={!canManage} /></div>}
               {!hasMax && <div className="text-xs text-slate-400 self-end pb-1">No upper limit</div>}
-              <div className="flex-1 min-w-[140px]">
-                <label className="block text-xs text-slate-500 mb-1">Description</label>
-                <Input value={desc} onChange={(e) => canManage && setDesc(e.target.value)} placeholder="Optional note" className="h-8 text-sm" disabled={!canManage} />
-              </div>
+              <div className="flex-1 min-w-[140px]"><label className="block text-xs text-slate-500 mb-1">Description</label><Input value={desc} onChange={(e) => canManage && setDesc(e.target.value)} placeholder="Optional note" className="h-8 text-sm" disabled={!canManage} /></div>
             </div>
           </div>
         ))}
@@ -569,8 +839,7 @@ function PassengerTypesTab() {
       <Can permissions={["settings.manage"]}>
         <div className="flex justify-end">
           <Button onClick={handleSave} disabled={upsert.isPending} className="h-9 px-7 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium rounded-md">
-            {upsert.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-            Save
+            {upsert.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}Save
           </Button>
         </div>
       </Can>
@@ -578,7 +847,7 @@ function PassengerTypesTab() {
   );
 }
 
-// ── NEW: Package Basis Tab ────────────────────────────────────────────────────
+// ── Package Basis Tab ─────────────────────────────────────────────────────────
 function PackageBasesTab() {
   const canManage = usePermission("settings.manage");
   const { data: bases = [], isLoading } = usePackageBases();
@@ -592,255 +861,128 @@ function PackageBasesTab() {
       description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Person Single, Per Group."
       items={bases as NamedItem[]}
       isLoading={isLoading}
-      onCreate={async (name) => {
-        if (!canManage) return;
-        await create.mutateAsync(name);
-        toast.success("Added");
-      }}
-      onDelete={async (id) => {
-        if (!canManage) return;
-        await remove.mutateAsync(id);
-        toast.success("Deleted");
-      }}
-      onReorder={async (ids) => {
-        await Promise.all(
-          ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx })),
-        );
-      }}
+      onCreate={async (name) => { if (!canManage) return; await create.mutateAsync(name); toast.success("Added"); }}
+      onDelete={async (id) => { if (!canManage) return; await remove.mutateAsync(id); toast.success("Deleted"); }}
+      onReorder={async (ids) => { await Promise.all(ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx }))); }}
       addPlaceholder="e.g. Per Person Twin Sharing…"
       emptyEmoji="📦"
     />
   );
 }
 
-// ── NEW: Agents Tab ───────────────────────────────────────────────────────────
-function AgentsTab() {
+// ── Sales Persons Tab ─────────────────────────────────────────────────────────
+function SalesPersonsTab() {
   const canManage = usePermission("settings.manage");
-  const { data: agents = [], isLoading } = useInventoryAgents();
-  const create = useCreateInventoryAgent();
-  const remove = useDeleteInventoryAgent();
-  const update = useUpdateInventoryAgent();
+  const { data: persons = [], isLoading } = useSalesPersons();
+  const create = useCreateSalesPerson();
+  const remove = useDeleteSalesPerson();
+  const update = useUpdateSalesPerson();
 
-  const [newName, setNewName] = useState("");
-  const [newCurrency, setNewCurrency] = useState<string>("USD");
-  const [newMarkup, setNewMarkup] = useState<string>("");
-  const [pending, setPending] = useState(false);
+  const [newName,  setNewName]  = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [pending,  setPending]  = useState(false);
 
-  const [editId, setEditId] = useState<string | null>(null);
-  const [editData, setEditData] = useState<{ name: string; currency: string; markup: string }>({
-    name: "", currency: "USD", markup: "",
-  });
+  const [editId,   setEditId]   = useState<string | null>(null);
+  const [editData, setEditData] = useState({ name: "", email: "", phone: "" });
 
   const handleAdd = async () => {
     if (!canManage || !newName.trim()) return;
     setPending(true);
     try {
-      await create.mutateAsync({
-        name: newName.trim(),
-        currency: newCurrency,
-        markupPct: parseFloat(newMarkup) || 0,
-      });
-      setNewName("");
-      setNewCurrency("USD");
-      setNewMarkup("");
-      toast.success("Agent added");
-    } catch (e: any) {
-      toast.error(e instanceof Error ? e.message : "Failed to add");
-    } finally {
-      setPending(false);
-    }
+      await create.mutateAsync({ name: newName.trim(), email: newEmail || undefined, phone: newPhone || undefined });
+      setNewName(""); setNewEmail(""); setNewPhone("");
+      toast.success("Sales person added");
+    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
+    finally { setPending(false); }
   };
 
-  const startEdit = (agent: InventoryAgent) => {
-    setEditId(agent.id);
-    setEditData({ name: agent.name, currency: agent.currency, markup: String(agent.markupPct) });
+  const startEdit = (sp: SalesPerson) => {
+    setEditId(sp.id);
+    setEditData({ name: sp.name, email: sp.email ?? "", phone: sp.phone ?? "" });
   };
 
   const commitEdit = async () => {
     if (!editId) return;
     try {
-      await update.mutateAsync({
-        id: editId,
-        name: editData.name.trim() || undefined,
-        currency: editData.currency,
-        markupPct: parseFloat(editData.markup) || 0,
-      });
+      await update.mutateAsync({ id: editId, name: editData.name, email: editData.email || undefined, phone: editData.phone || undefined });
       toast.success("Updated");
-    } catch (e: any) {
-      toast.error(e instanceof Error ? e.message : "Failed to update");
-    } finally {
-      setEditId(null);
-    }
+    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
+    finally { setEditId(null); }
   };
 
   return (
     <div className="flex flex-col">
       <p className="text-sm text-slate-500 mb-6">
-        Define travel agents with their billing currency and markup percentage. Agents defined here are available during vendor onboarding.
+        Define your internal sales team members. They can be assigned to agents during onboarding.
       </p>
 
       <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
-        {/* Header */}
         <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">
-            🧑‍💼 Agents
-          </span>
-          <span className="text-[10px] text-slate-400 font-medium">
-            {agents.length} {agents.length === 1 ? "agent" : "agents"}
-          </span>
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">👤 Sales Persons</span>
+          <span className="text-[10px] text-slate-400 font-medium">{persons.length} {persons.length === 1 ? "person" : "people"}</span>
         </div>
 
         {/* Add row */}
-        <div className="grid grid-cols-[1fr_110px_130px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
-          <Input
-            placeholder="Agent name…"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-            className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white"
-          />
-          <select
-            value={newCurrency}
-            onChange={(e) => setNewCurrency(e.target.value)}
-            disabled={!canManage}
-            className="h-9 text-sm border border-slate-200 rounded-md bg-slate-50 px-2 focus:outline-none focus:ring-1 focus:ring-slate-300 disabled:opacity-50"
-          >
-            {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
-          </select>
-          <div className="relative">
-            <Input
-              type="number"
-              min={0}
-              value={newMarkup}
-              onChange={(e) => setNewMarkup(e.target.value)}
-              placeholder="Markup %"
-              className="h-9 text-sm border-slate-200 bg-slate-50 pr-7 focus:bg-white"
-              disabled={!canManage}
-            />
-            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
-          </div>
+        <div className="grid grid-cols-[1fr_160px_140px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
+          <Input placeholder="Full name…" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
+          <Input type="email" placeholder="Email…" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
+          <Input placeholder="Phone…" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
           <Can permissions={["settings.manage"]}>
-            <Button
-              size="sm"
-              onClick={handleAdd}
-              disabled={pending || !newName.trim()}
-              className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0"
-            >
+            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()} className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">
               {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
             </Button>
           </Can>
         </div>
 
-        {/* Column labels */}
-        {agents.length > 0 && (
-          <div className="grid grid-cols-[1fr_110px_130px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Agent Name</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 text-center">Currency</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 text-center">Markup</span>
+        {/* Column headers */}
+        {persons.length > 0 && (
+          <div className="grid grid-cols-[1fr_160px_140px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Name</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Email</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Phone</span>
             <span />
           </div>
         )}
 
-        {/* List */}
         {isLoading ? (
-          <div className="flex justify-center py-10 bg-white">
-            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
-          </div>
-        ) : agents.length === 0 ? (
+          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+        ) : persons.length === 0 ? (
           <div className="flex flex-col items-center py-10 bg-white gap-2">
-            <span className="text-2xl">🧑‍💼</span>
-            <p className="text-sm text-slate-400">No agents defined yet.</p>
-            <p className="text-xs text-slate-300">Agents will be available in the Vendor onboarding form.</p>
+            <span className="text-2xl">👤</span>
+            <p className="text-sm text-slate-400">No sales persons defined yet.</p>
           </div>
         ) : (
-          agents.map((agent, i) => (
+          persons.map((sp, i) => (
             <div
-              key={agent.id}
+              key={sp.id}
               className={cn(
-                "grid gap-2 items-center px-4 py-3 bg-white transition-colors group",
-                i < agents.length - 1 && "border-b border-slate-100",
-                editId === agent.id
-                  ? "grid-cols-[1fr_110px_130px_60px]"
-                  : "grid-cols-[1fr_110px_130px_80px]",
-                "hover:bg-slate-50/60",
+                "grid gap-2 items-center px-4 py-3 bg-white transition-colors group hover:bg-slate-50/60",
+                i < persons.length - 1 && "border-b border-slate-100",
+                editId === sp.id ? "grid-cols-[1fr_160px_140px_60px]" : "grid-cols-[1fr_160px_140px_80px]",
               )}
             >
-              {editId === agent.id ? (
+              {editId === sp.id ? (
                 <>
-                  {/* Edit mode */}
-                  <Input
-                    value={editData.name}
-                    onChange={(e) => setEditData((d) => ({ ...d, name: e.target.value }))}
-                    onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); if (e.key === "Escape") setEditId(null); }}
-                    className="h-8 text-sm border-slate-300 bg-white"
-                    autoFocus
-                  />
-                  <select
-                    value={editData.currency}
-                    onChange={(e) => setEditData((d) => ({ ...d, currency: e.target.value }))}
-                    className="h-8 text-sm border border-slate-300 rounded-md bg-white px-2 focus:outline-none focus:ring-1 focus:ring-slate-300"
-                  >
-                    {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
-                  </select>
-                  <div className="relative">
-                    <Input
-                      type="number"
-                      value={editData.markup}
-                      onChange={(e) => setEditData((d) => ({ ...d, markup: e.target.value }))}
-                      className="h-8 text-sm border-slate-300 bg-white pr-6"
-                    />
-                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
-                  </div>
+                  <Input value={editData.name} onChange={(e) => setEditData((d) => ({ ...d, name: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); if (e.key === "Escape") setEditId(null); }} className="h-8 text-sm border-slate-300 bg-white" autoFocus />
+                  <Input type="email" value={editData.email} onChange={(e) => setEditData((d) => ({ ...d, email: e.target.value }))} className="h-8 text-sm border-slate-300 bg-white" />
+                  <Input value={editData.phone} onChange={(e) => setEditData((d) => ({ ...d, phone: e.target.value }))} className="h-8 text-sm border-slate-300 bg-white" />
                   <div className="flex items-center gap-1">
-                    <button
-                      onClick={commitEdit}
-                      className="w-7 h-7 flex items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 transition-colors"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => setEditId(null)}
-                      className="w-7 h-7 flex items-center justify-center rounded text-slate-400 hover:bg-slate-100 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <button onClick={commitEdit} className="w-7 h-7 flex items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 transition-colors"><Check className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => setEditId(null)} className="w-7 h-7 flex items-center justify-center rounded text-slate-400 hover:bg-slate-100 transition-colors"><X className="w-3.5 h-3.5" /></button>
                   </div>
                 </>
               ) : (
                 <>
-                  {/* View mode */}
-                  <span className="text-sm text-slate-700 font-medium truncate">{agent.name}</span>
-                  <span className="text-center">
-                    <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
-                      {agent.currency}
-                    </span>
-                  </span>
-                  <span className="text-center">
-                    <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
-                      {agent.markupPct}%
-                    </span>
-                  </span>
+                  <span className="text-sm text-slate-700 font-medium truncate">{sp.name}</span>
+                  <span className="text-sm text-slate-500 truncate">{sp.email ?? "—"}</span>
+                  <span className="text-sm text-slate-500 truncate">{sp.phone ?? "—"}</span>
                   <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                     <Can permissions={["settings.manage"]}>
-                      <button
-                        onClick={() => startEdit(agent)}
-                        className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors"
-                        title="Edit"
-                      >
-                        {/* pencil icon inline to avoid extra import */}
-                        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                        </svg>
+                      <button onClick={() => startEdit(sp)} className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors" title="Edit">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
                       </button>
-                      <button
-                        onClick={() =>
-                          remove.mutateAsync(agent.id)
-                            .then(() => toast.success("Deleted"))
-                            .catch(() => toast.error("Failed to delete"))
-                        }
-                        className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
-                        title="Delete"
-                      >
+                      <button onClick={() => remove.mutateAsync(sp.id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))} className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors" title="Delete">
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </Can>
@@ -855,11 +997,140 @@ function AgentsTab() {
   );
 }
 
+// ── Agents Tab ────────────────────────────────────────────────────────────────
+// NOTE: Drawer state is intentionally NOT owned here — it lives in the parent
+// InventorySetupPage so the drawer is never unmounted on tab re-renders.
+interface AgentsTabProps {
+  onAdd: () => void;
+  onEdit: (agent: InventoryAgent) => void;
+}
+
+function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
+  const { data: agents = [], isLoading } = useInventoryAgents();
+  const remove = useDeleteInventoryAgent();
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-start justify-between mb-4">
+        <p className="text-sm text-slate-500 max-w-lg">
+          Define travel agents with their billing details, credit facilities, and assigned sales person. Agents are available during vendor onboarding.
+        </p>
+        <Can permissions={["settings.manage"]}>
+          <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium shrink-0 ml-4">
+            + Add Agent
+          </Button>
+        </Can>
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+      ) : agents.length === 0 ? (
+        <div className="flex flex-col items-center py-16 gap-3 border border-dashed border-slate-300 rounded-xl bg-slate-50">
+          <span className="text-3xl">🧑‍💼</span>
+          <p className="text-sm text-slate-500 font-medium">No agents defined yet</p>
+          <p className="text-xs text-slate-400">Click "Add Agent" to create your first agent profile.</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {agents.map((agent) => {
+            const sp = agent.salesPerson;
+            return (
+              <div
+                key={agent.id}
+                className="bg-white border border-slate-200 rounded-xl p-4 flex items-center gap-4 group hover:border-slate-300 transition-colors"
+              >
+                {/* Avatar */}
+                <div className="w-10 h-10 rounded-lg bg-[#eef3fb] flex items-center justify-center text-base shrink-0">
+                  🧑‍💼
+                </div>
+
+                {/* Main info */}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-semibold text-slate-800 truncate">{agent.name}</p>
+                    {agent.invoicingCompany && (
+                      <span className="text-xs text-slate-400 truncate">· {agent.invoicingCompany}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 mt-1 flex-wrap">
+                    {agent.contactPerson && (
+                      <span className="text-xs text-slate-500 flex items-center gap-1">
+                        <User className="w-3 h-3" /> {agent.contactPerson}
+                      </span>
+                    )}
+                    {agent.emailId && (
+                      <span className="text-xs text-slate-400 truncate">{agent.emailId}</span>
+                    )}
+                    {sp && (
+                      <span className="text-xs text-[#2d5fa0] bg-[#eef3fb] px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <Users className="w-3 h-3" /> {sp.name}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Badges */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md">
+                    {agent.invoicingCurrency}
+                  </span>
+                  <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-md">
+                    {agent.markupPct}%
+                  </span>
+                  {agent.creditFacility && (
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md flex items-center gap-1">
+                      <CreditCard className="w-3 h-3" /> Credit
+                    </span>
+                  )}
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                  <Can permissions={["settings.manage"]}>
+                    <button
+                      onClick={() => onEdit(agent)}
+                      className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button
+                      onClick={() => remove.mutateAsync(agent.id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))}
+                      className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </Can>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function InventorySetupPage() {
   const canManage = usePermission("settings.manage");
   const [activeTab, setActiveTab] = useState<TabId>("vendor-categories");
 
+  // ── Agent drawer state lives HERE (not in AgentsTab) so the drawer is never
+  const { data: salesPersons = [] } = useSalesPersons();
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editAgent,  setEditAgent]  = useState<InventoryAgent | null>(null);
+
+  const openCreate  = useCallback(() => { setEditAgent(null); setDrawerOpen(true); }, []);
+  const openEdit    = useCallback((a: InventoryAgent) => { setEditAgent(a); setDrawerOpen(true); }, []);
+  const closeDrawer = useCallback(() => { setDrawerOpen(false); setEditAgent(null); }, []);
+
+  const drawerProps = {
+    open: drawerOpen,
+    onClose: closeDrawer,
+    initial: editAgent,
+    salesPersons,
+  };
   // Room Types
   const roomTypes    = useRoomTypes();
   const createRT     = useCreateRoomType();
@@ -891,27 +1162,22 @@ export default function InventorySetupPage() {
   const updateUnit = useUpdateUnit();
 
   const makeReorderFn = (
-    items: NamedItem[],
+    _items: NamedItem[],
     updateFn: ReturnType<typeof useUpdateRoomType>,
   ) =>
     async (ids: string[]) => {
-      await Promise.all(
-        ids.map((id, idx) => updateFn.mutateAsync({ id, sortOrder: idx })),
-      );
+      await Promise.all(ids.map((id, idx) => updateFn.mutateAsync({ id, sortOrder: idx })));
     };
 
   const renderTab = () => {
     switch (activeTab) {
-      case "vendor-categories":
-        return <VendorCategoriesTab />;
+      case "vendor-categories": return <VendorCategoriesTab />;
 
       case "room-types":
         return (
           <DraggableSimpleList
-            title="Room Types"
-            description="Define room configurations used across accommodation services."
-            items={roomTypes.data ?? []}
-            isLoading={roomTypes.isLoading}
+            title="Room Types" description="Define room configurations used across accommodation services."
+            items={roomTypes.data ?? []} isLoading={roomTypes.isLoading}
             onCreate={async (n) => { if (!canManage) return; await createRT.mutateAsync(n); toast.success("Added"); }}
             onDelete={async (id) => { if (!canManage) return; await deleteRT.mutateAsync(id); toast.success("Deleted"); }}
             onReorder={makeReorderFn(roomTypes.data ?? [], updateRT)}
@@ -921,10 +1187,8 @@ export default function InventorySetupPage() {
       case "vehicle-types":
         return (
           <DraggableSimpleList
-            title="Vehicle Types"
-            description="Set vehicle options available for ground transport services."
-            items={vehicleTypes.data ?? []}
-            isLoading={vehicleTypes.isLoading}
+            title="Vehicle Types" description="Set vehicle options available for ground transport services."
+            items={vehicleTypes.data ?? []} isLoading={vehicleTypes.isLoading}
             onCreate={async (n) => { if (!canManage) return; await createVT.mutateAsync(n); toast.success("Added"); }}
             onDelete={async (id) => { if (!canManage) return; await deleteVT.mutateAsync(id); toast.success("Deleted"); }}
             onReorder={makeReorderFn(vehicleTypes.data ?? [], updateVT)}
@@ -934,10 +1198,8 @@ export default function InventorySetupPage() {
       case "permit-types":
         return (
           <DraggableSimpleList
-            title="Permit Types"
-            description="Manage permit categories required for trek and expedition products."
-            items={permitTypes.data ?? []}
-            isLoading={permitTypes.isLoading}
+            title="Permit Types" description="Manage permit categories required for trek and expedition products."
+            items={permitTypes.data ?? []} isLoading={permitTypes.isLoading}
             onCreate={async (n) => { if (!canManage) return; await createPT.mutateAsync(n); toast.success("Added"); }}
             onDelete={async (id) => { if (!canManage) return; await deletePT.mutateAsync(id); toast.success("Deleted"); }}
             onReorder={makeReorderFn(permitTypes.data ?? [], updatePT)}
@@ -947,45 +1209,52 @@ export default function InventorySetupPage() {
       case "product-types":
         return (
           <DraggableSimpleList
-            title="Product Types"
-            description="Define the high-level product categories used in itinerary building."
-            items={productTypes.data ?? []}
-            isLoading={productTypes.isLoading}
+            title="Product Types" description="Define the high-level product categories used in itinerary building."
+            items={productTypes.data ?? []} isLoading={productTypes.isLoading}
             onCreate={async (n) => { if (!canManage) return; await createProd.mutateAsync(n); toast.success("Added"); }}
             onDelete={async (id) => { if (!canManage) return; await deleteProd.mutateAsync(id); toast.success("Deleted"); }}
             onReorder={makeReorderFn(productTypes.data ?? [], updateProd)}
           />
         );
 
-      case "meal-plan-codes":
-        return <MealPlanTab />;
+      case "meal-plan-codes": return <MealPlanTab />;
 
       case "units":
         return (
           <DraggableSimpleList
-            title="Units"
-            description="Define pricing units used in meals and extra services (e.g. Per Person, Per Room, Per Night, Per Pax)."
-            items={units.data ?? []}
-            isLoading={units.isLoading}
+            title="Units" description="Define pricing units used in meals and extra services (e.g. Per Person, Per Room, Per Night)."
+            items={units.data ?? []} isLoading={units.isLoading}
             onCreate={async (n) => { if (!canManage) return; await createUnit.mutateAsync(n); toast.success("Added"); }}
             onDelete={async (id) => { if (!canManage) return; await deleteUnit.mutateAsync(id); toast.success("Deleted"); }}
             onReorder={makeReorderFn(units.data ?? [], updateUnit)}
           />
         );
 
-      case "passenger-types":
-        return <PassengerTypesTab />;
+      case "passenger-types": return <PassengerTypesTab />;
+      case "package-bases":   return <PackageBasesTab />;
+      case "sales-persons":   return <SalesPersonsTab />;
 
-      // ── NEW ──────────────────────────────────────────────────────────────
-      case "package-bases":
-        return <PackageBasesTab />;
-
+      // AgentsTab no longer owns drawer state — it receives callbacks from here
       case "agents":
-        return <AgentsTab />;
+        return <AgentsTab onAdd={openCreate} onEdit={openEdit} />;
     }
   };
 
   const activeTabLabel = TABS.find((t) => t.id === activeTab)?.label ?? "";
+
+  const tabEmoji: Record<TabId, string> = {
+    "vendor-categories": "🏷️",
+    "room-types":        "🏷️",
+    "vehicle-types":     "🏷️",
+    "meal-plan-codes":   "🍽️",
+    "units":             "📐",
+    "permit-types":      "🏷️",
+    "product-types":     "🏷️",
+    "passenger-types":   "👥",
+    "package-bases":     "📦",
+    "sales-persons":     "👤",
+    "agents":            "🧑‍💼",
+  };
 
   return (
     <Can
@@ -1001,12 +1270,8 @@ export default function InventorySetupPage() {
 
           <div className="flex items-start justify-between mb-5">
             <div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-                Inventory & Vendor Setup
-              </h1>
-              <p className="text-sm text-slate-400 mt-0.5">
-                Section 2.6 · Master lists for all modules
-              </p>
+              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Inventory & Vendor Setup</h1>
+              <p className="text-sm text-slate-400 mt-0.5">Section 2.6 · Master lists for all modules</p>
             </div>
           </div>
 
@@ -1021,11 +1286,7 @@ export default function InventorySetupPage() {
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-
-            <div
-              className="flex overflow-x-auto border-b border-slate-200"
-              style={{ scrollbarWidth: "none" }}
-            >
+            <div className="flex overflow-x-auto border-b border-slate-200" style={{ scrollbarWidth: "none" }}>
               {TABS.map((tab) => (
                 <button
                   key={tab.id}
@@ -1044,18 +1305,8 @@ export default function InventorySetupPage() {
 
             <div className="p-6">
               <div className="flex items-center gap-2 mb-4">
-                <span className="text-base">
-                  {activeTab === "meal-plan-codes" ? "🍽️"
-                    : activeTab === "passenger-types" ? "👥"
-                    : activeTab === "vendor-categories" ? "🏷️"
-                    : activeTab === "units" ? "📐"
-                    : activeTab === "package-bases" ? "📦"
-                    : activeTab === "agents" ? "🧑‍💼"
-                    : "🏷️"}
-                </span>
-                <h2 className="text-base font-semibold text-slate-900">
-                  {activeTabLabel}
-                </h2>
+                <span className="text-base">{tabEmoji[activeTab]}</span>
+                <h2 className="text-base font-semibold text-slate-900">{activeTabLabel}</h2>
               </div>
               {renderTab()}
             </div>
@@ -1063,6 +1314,7 @@ export default function InventorySetupPage() {
 
         </div>
       </div>
+      <AgentFormDrawer {...drawerProps} />
     </Can>
   );
 }

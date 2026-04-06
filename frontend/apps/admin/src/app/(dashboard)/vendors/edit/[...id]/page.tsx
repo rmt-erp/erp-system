@@ -25,6 +25,7 @@ import {
   StepBar, Step1, Step2, Step3, Step5,
   // Payload builder
   buildVendorPayload,
+  type PaymentCondition,
 } from '../../components/vendorShared';
 
 import { Step4Hotel } from '../../components/HotelStep4';
@@ -178,6 +179,18 @@ function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
   }));
 }
 
+function hydratePaymentConditions(raw: any[]): PaymentCondition[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(p => ({
+    id: uid(),
+    event: p.event ?? 'invoice_date',
+    daysAfterInvoice:   p.daysAfterInvoice   ?? 0,
+    daysBeforeCheckIn:  p.daysBeforeCheckIn  ?? 0,
+    daysBeforeCheckOut: p.daysBeforeCheckOut ?? 0,
+    note: p.note ?? '',
+  }));
+}
+
 function hydrateAgentPricing(raw: any[]): { id: string; agent: string; currency: string; markup: number }[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(a => ({ id: uid(), agent: a.agent || '', currency: a.currency || 'USD', markup: a.markup || 0 }));
@@ -305,6 +318,7 @@ export default function EditVendorPage() {
       // Step 5
       setS5({
         childPolicies: hydrateChildPolicies((vendor as any).childPricing ?? []),
+        paymentConditions: hydratePaymentConditions((vendor as any).paymentConditions ?? []),
         cancellationPolicies: hydrateCancellationPolicies((vendor.cancellationPolicy as any[]) ?? []),
         docs: {
           docPanVat: vendor.docPanVat || undefined,

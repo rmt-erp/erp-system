@@ -50,6 +50,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString() checkOutTime?: string;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) customRoomTypes?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) rateSeasons?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) paymentConditions?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) cancellationPolicy?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) inclusionTags?: any[];
   @ApiPropertyOptional() @IsOptional() @IsNumber() singleSupplementPct?: number;
