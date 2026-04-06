@@ -18,6 +18,7 @@ import {
     Unit,
     PackageBasis,
     Agent,
+    SalesPerson,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 
@@ -36,7 +37,8 @@ import { InventoryController } from './controllers/inventory.controller';
             PassengerTypeThreshold,
             Unit,
             PackageBasis,
-            Agent
+            Agent,
+            SalesPerson
         ]),
     ],
     controllers: [InventoryController],

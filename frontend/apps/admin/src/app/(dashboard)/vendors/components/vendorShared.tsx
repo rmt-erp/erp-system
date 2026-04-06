@@ -5,7 +5,7 @@ import {
   Check, ChevronRight, Plus, X,
   Building2, FileText, Package, ShieldCheck,
   Info, BedDouble, CalendarRange,
-  BadgePercent, Users, Ban, Truck, Hotel,
+  BadgePercent, Users, Ban, Truck, Hotel, CreditCard,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
@@ -40,6 +40,16 @@ export interface ChildBracket {
   id: string; label: string; ageFrom: number; ageTo: number;
   chargeType: 'percent' | 'fixed'; fitValue: number; gitValue: number; withExtraBed: boolean;
 }
+
+export interface PaymentCondition {
+  id: string;
+  event: 'invoice_date' | 'travel_date';
+  daysAfterInvoice: number;
+  daysBeforeCheckIn: number;
+  daysBeforeCheckOut: number;
+  note: string;
+}
+
 export interface CancellationTier {
   id: string; daysBeforeArrival: number; chargeType: 'percent' | 'fixed'; chargeValue: number; note: string;
 }
@@ -79,7 +89,7 @@ export interface S4Hotel {
   agentPricing: { id: string; agent: string; currency: string; markup: number }[];
 }
 export interface S4Transport { vehicleRates: VehicleRateGrid; additionalProducts: TransportAdditionalProduct[]; }
-export interface S5 { childPolicies: ChildBracket[]; cancellationPolicies: CancellationTier[]; docs: Partial<Record<DocKey, string>>; }
+export interface S5 { childPolicies: ChildBracket[]; paymentConditions: PaymentCondition[]; cancellationPolicies: CancellationTier[]; docs: Partial<Record<DocKey, string>>; }
 export interface DetectedInclusion { label: string; code: string; meals: string[]; color: string; }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -195,7 +205,7 @@ export const EMPTY_S4_HOTEL: S4Hotel = {
   roomTypes: [], mealServices: [], packages: [], agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
-export const EMPTY_S5: S5 = { childPolicies: [], cancellationPolicies: [], docs: {} };
+export const EMPTY_S5: S5 = { childPolicies: [], paymentConditions: [], cancellationPolicies: [], docs: {} };
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
 export function calcFIT(nett: number, fitMargin: number): number {
@@ -909,6 +919,9 @@ export function Step5({
   const addChild    = () => onChange('childPolicies', [...data.childPolicies, { id: uid(), label: '', ageFrom: 0, ageTo: 12, chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false }]);
   const updateChild = (id: string, patch: Partial<ChildBracket>) => onChange('childPolicies', data.childPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
   const removeChild = (id: string) => onChange('childPolicies', data.childPolicies.filter(c => c.id !== id));
+  const addPayment    = () => onChange('paymentConditions', [...(data.paymentConditions ?? []), { id: uid(), event: 'invoice_date' as const, daysAfterInvoice: 0, daysBeforeCheckIn: 0, daysBeforeCheckOut: 0, note: '' }]);
+  const updatePayment = (id: string, patch: Partial<PaymentCondition>) => onChange('paymentConditions', (data.paymentConditions ?? []).map(p => p.id === id ? { ...p, ...patch } : p));
+  const removePayment = (id: string) => onChange('paymentConditions', (data.paymentConditions ?? []).filter(p => p.id !== id));
   const addCancel    = () => onChange('cancellationPolicies', [...data.cancellationPolicies, { id: uid(), daysBeforeArrival: 7, chargeType: 'percent', chargeValue: 50, note: '' }]);
   const updateCancel = (id: string, patch: Partial<CancellationTier>) => onChange('cancellationPolicies', data.cancellationPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
   const removeCancel = (id: string) => onChange('cancellationPolicies', data.cancellationPolicies.filter(c => c.id !== id));
@@ -1025,6 +1038,66 @@ export function Step5({
         <button type="button" onClick={addChild}
           className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
           <Plus className="w-4 h-4" /> Add Child Bracket
+        </button>
+      </Sec>
+
+      <Sec title="Payment Conditions" subtitle="Define when payments are due relative to key trip events" icon={<CreditCard className="w-4 h-4" />}>
+        {(data.paymentConditions ?? []).length === 0 && (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
+            <CreditCard className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No payment conditions defined yet.</p>
+          </div>
+        )}
+        <div className="space-y-2 mb-3">
+          {(data.paymentConditions ?? []).map(p => (
+            <div key={p.id} className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+              <div className="flex items-center gap-2 mb-2.5">
+                <select
+                  value={p.event}
+                  onChange={e => updatePayment(p.id, { event: e.target.value as PaymentCondition['event'] })}
+                  className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300"
+                >
+                  <option value="invoice_date">Sending Invoice</option>
+                  <option value="travel_date">Travel Date</option>
+                </select>
+                <input
+                  value={p.note}
+                  onChange={e => updatePayment(p.id, { note: e.target.value })}
+                  placeholder="Note (optional)"
+                  className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
+                />
+                <button type="button" onClick={() => removePayment(p.id)}
+                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { label: 'After Invoice Date',  field: 'daysAfterInvoice'   },
+                  { label: 'Before Check In',     field: 'daysBeforeCheckIn'  },
+                  { label: 'Before Check Out',    field: 'daysBeforeCheckOut' },
+                ] as { label: string; field: keyof PaymentCondition }[]).map(({ label, field }) => (
+                  <div key={field} className="bg-white border border-stone-200 rounded-lg px-2.5 py-2">
+                    <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
+                    <div className="flex items-baseline gap-0.5">
+                      <input
+                        type="number" min={0}
+                        value={(p[field] as number) || ''}
+                        placeholder="0"
+                        onChange={e => updatePayment(p.id, { [field]: parseInt(e.target.value) || 0 })}
+                        className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center"
+                      />
+                      <span className="text-xs font-semibold text-stone-500">days</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <button type="button" onClick={addPayment}
+          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+          <Plus className="w-4 h-4" /> Add Payment Condition
         </button>
       </Sec>
 
@@ -1205,6 +1278,9 @@ export function buildVendorPayload({
     checkOutTime: isTransport || isAirline ? undefined : strOrUndef(s2.checkOutTime),
     cancellationPolicy: cancellationPolicy.length ? cancellationPolicy : undefined,
     childPricing: childPricing.length ? childPricing : undefined,
+    paymentConditions: (s5.paymentConditions ?? []).length
+      ? s5.paymentConditions.map(({ id: _, ...r }) => r)
+      : undefined,
     ...s5.docs,
   };
 }

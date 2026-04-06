@@ -83,6 +83,7 @@ const FIELD_LABELS: Record<string, string> = {
   partnerGroupId: 'Partner Group', partnerGroupName: 'Partner Group Name',
   checkInTime:  'Check-in Time',
   checkOutTime: 'Check-out Time',
+  paymentConditions: 'Payment Conditions',
   roomTypeRates: 'Room Type Rates', mealExtraServices: 'Meals & Services',
   childPricing: 'Child Pricing', agentPricing: 'Agent Pricing',
   cancellationPolicy: 'Cancellation Policy', inclusionTags: 'Inclusion Tags',
@@ -1385,11 +1386,17 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
-  const children   = (vendor.childPricing      ?? []) as any[];
-  const cancelPols = (vendor.cancellationPolicy ?? []) as any[];
-  const agentP     = (vendor.agentPricing       ?? []) as any[];
-  if (children.length === 0 && cancelPols.length === 0 && agentP.length === 0)
+  const children       = (vendor.childPricing      ?? []) as any[];
+  const paymentConds   = ((vendor as any).paymentConditions ?? []) as any[];
+  const cancelPols     = (vendor.cancellationPolicy ?? []) as any[];
+  const agentP         = (vendor.agentPricing       ?? []) as any[];
+  if (children.length === 0 && paymentConds.length === 0 && cancelPols.length === 0 && agentP.length === 0)
     return <Empty icon={<ShieldCheck className="w-8 h-8" />} text="No policies configured." />;
+
+  const EVENT_LABELS: Record<string, string> = {
+    invoice_date: 'Sending Invoice',
+    travel_date:  'Travel Date',
+  };
 
   return (
     <div className="space-y-4">
@@ -1427,6 +1434,44 @@ function PoliciesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+      {paymentConds.length > 0 && (
+        <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+            <CreditCard className="w-3.5 h-3.5 text-stone-400" />
+            <span className="text-xs font-bold text-stone-600 uppercase tracking-wider flex-1">Payment Conditions</span>
+            <span className="text-[10px] bg-white border border-stone-200 px-2 py-0.5 rounded-full text-stone-500">{paymentConds.length}</span>
+          </div>
+          <div className="divide-y divide-stone-100">
+            {paymentConds.map((p: any, idx: number) => (
+              <div key={idx} className="px-4 py-4">
+                <div className="flex items-center gap-2 mb-3">
+                  <span className="text-xs font-semibold text-stone-700">
+                    {EVENT_LABELS[p.event] ?? p.event}
+                  </span>
+                  {p.note && (
+                    <span className="text-[11px] text-stone-400 italic">· {p.note}</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { label: 'After Invoice Date',  value: p.daysAfterInvoice,   color: 'bg-violet-50 border-violet-200 text-violet-700' },
+                    { label: 'Before Check In',     value: p.daysBeforeCheckIn,  color: 'bg-amber-50 border-amber-200 text-amber-700'   },
+                    { label: 'Before Check Out',    value: p.daysBeforeCheckOut, color: 'bg-sky-50 border-sky-200 text-sky-700'         },
+                  ].map(({ label, value, color }) => (
+                    <div key={label} className={cn('rounded-xl border px-3 py-2.5', color)}>
+                      <p className="text-[9px] font-bold uppercase tracking-widest opacity-60 mb-1">{label}</p>
+                      <p className="text-lg font-bold tabular-nums leading-none">
+                        {value > 0 ? value : <span className="text-sm opacity-40">—</span>}
+                        {value > 0 && <span className="text-xs font-semibold ml-1 opacity-60">days</span>}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -2544,7 +2589,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     meals:           mealRows.length + extra.filter((p: any) => p.unit !== '__package__').length,
     packages:        extra.filter((p: any) => p.unit === '__package__').length,
     financial:       0,
-    policies:        ((vendor.childPricing ?? []) as any[]).length + ((vendor.cancellationPolicy ?? []) as any[]).length + ((vendor.agentPricing ?? []) as any[]).length,
+    policies:        ((vendor.childPricing ?? []) as any[]).length + ((vendor as any).paymentConditions?.length ?? 0) + ((vendor.cancellationPolicy ?? []) as any[]).length + ((vendor.agentPricing ?? []) as any[]).length,
     docs:            [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean).length,
     transport_rates: meals.filter(m => m.routeType || m.vehicleType).length,
     airline_rates:   0,

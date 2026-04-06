@@ -119,13 +119,14 @@ export class SeasonDefinition {
 @Entity({ schema: 'inventory_schema', name: 'passenger_type_thresholds' })
 export class PassengerTypeThreshold {
     @PrimaryGeneratedColumn('uuid') id: string;
-    @Column({ type: 'varchar', length: 50, unique: true }) category: string; // FIT | GIT — unique, only one row per category
+    @Column({ type: 'varchar', length: 50, unique: true }) category: string;
     @Column({ name: 'min_pax', type: 'int' }) minPax: number;
     @Column({ name: 'max_pax', type: 'int', nullable: true }) maxPax: number | null;
     @Column({ type: 'varchar', length: 255, nullable: true }) description: string | null;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
 }
+
 @Entity({ schema: 'inventory_schema', name: 'units' })
 export class Unit {
     @PrimaryGeneratedColumn('uuid') id: string;
@@ -147,13 +148,53 @@ export class PackageBasis {
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
- 
+
+// ── Sales Persons ─────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'sales_persons' })
+export class SalesPerson {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ type: 'varchar', length: 255, nullable: true }) email: string | null;
+    @Column({ type: 'varchar', length: 50, nullable: true }) phone: string | null;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
+// ── Agents (expanded) ─────────────────────────────────────────────────────────
 @Entity({ schema: 'inventory_schema', name: 'agents' })
 export class Agent {
     @PrimaryGeneratedColumn('uuid') id: string;
+
+    // Core identity
     @Column({ type: 'varchar', length: 255 }) name: string;
-    @Column({ type: 'varchar', length: 10, default: 'USD' }) currency: string;
+    @Column({ name: 'agency_address', type: 'text', nullable: true }) agencyAddress: string | null;
+
+    // Contact
+    @Column({ name: 'contact_person', type: 'varchar', length: 255, nullable: true }) contactPerson: string | null;
+    @Column({ name: 'contact_number', type: 'varchar', length: 50, nullable: true }) contactNumber: string | null;
+    @Column({ name: 'email_id', type: 'varchar', length: 255, nullable: true }) emailId: string | null;
+    @Column({ name: 'invoicing_email_id', type: 'varchar', length: 255, nullable: true }) invoicingEmailId: string | null;
+
+    // Financial
+    @Column({ name: 'invoicing_currency', type: 'varchar', length: 10, default: 'USD' }) invoicingCurrency: string;
     @Column({ name: 'markup_pct', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPct: number;
+    @Column({ name: 'credit_facility', type: 'boolean', default: false }) creditFacility: boolean;
+    @Column({ name: 'credit_terms', type: 'varchar', length: 500, nullable: true }) creditTerms: string | null;
+
+    // Terms
+    @Column({ name: 'invoicing_terms', type: 'text', nullable: true }) invoicingTerms: string | null;
+    @Column({ name: 'payment_terms', type: 'text', nullable: true }) paymentTerms: string | null;
+
+    // Company & Sales
+    @Column({ name: 'invoicing_company', type: 'varchar', length: 255, nullable: true }) invoicingCompany: string | null;
+    @Column({ name: 'sales_person_id', type: 'uuid', nullable: true }) salesPersonId: string | null;
+
+    // Legacy / ordering
+    /** @deprecated use invoicingCurrency */
+    @Column({ type: 'varchar', length: 10, default: 'USD' }) currency: string;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;

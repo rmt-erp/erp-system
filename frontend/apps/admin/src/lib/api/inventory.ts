@@ -5,32 +5,60 @@ import { apiClient } from './client';
 const BASE = '/inventory';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-export interface NamedItem        { id: string; name: string; sortOrder: number; isActive: boolean; }
-export interface MealPlanCode     { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
-export interface DestinationCode  { id: string; code: string; name: string; type: string | null; sortOrder: number; isActive: boolean; }
-export interface WorldAreaCode    { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
-export interface SeasonDefinition { id: string; name: string; months: string | null; rateMultiplier: number; sortOrder: number; isActive: boolean; }
+export interface NamedItem          { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface MealPlanCode       { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
+export interface DestinationCode    { id: string; code: string; name: string; type: string | null; sortOrder: number; isActive: boolean; }
+export interface WorldAreaCode      { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
+export interface SeasonDefinition   { id: string; name: string; months: string | null; rateMultiplier: number; sortOrder: number; isActive: boolean; }
 export interface PassengerThreshold { id: string; category: string; minPax: number; maxPax: number | null; description: string | null; }
-export interface Unit { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface Unit               { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface PackageBasis       { id: string; name: string; sortOrder: number; isActive: boolean; }
 
-/** Inventory-managed package pricing basis (e.g. "Per Person Twin Sharing") */
-export interface PackageBasis { id: string; name: string; sortOrder: number; isActive: boolean; }
-
-/** Inventory-managed travel agent */
-export interface InventoryAgent {
+/** Internal sales person — can be assigned to an agent */
+export interface SalesPerson {
     id: string;
     name: string;
+    email: string | null;
+    phone: string | null;
+    sortOrder: number;
+    isActive: boolean;
+}
+
+/** Inventory-managed travel agent with full profile */
+export interface InventoryAgent {
+    id: string;
+    // Core
+    name: string;
+    agencyAddress: string | null;
+    // Contact
+    contactPerson: string | null;
+    contactNumber: string | null;
+    emailId: string | null;
+    invoicingEmailId: string | null;
+    // Financial
+    invoicingCurrency: string;
+    /** @deprecated — use invoicingCurrency */
     currency: string;
     markupPct: number;
+    creditFacility: boolean;
+    creditTerms: string | null;
+    // Terms
+    invoicingTerms: string | null;
+    paymentTerms: string | null;
+    // Company & Sales
+    invoicingCompany: string | null;
+    salesPersonId: string | null;
+    salesPerson: SalesPerson | null;
+    // Meta
     sortOrder: number;
     isActive: boolean;
 }
 
 // ── Generic fetchers ──────────────────────────────────────────────────────────
-const get   = async <T>(url: string)              => { const { data } = await apiClient.get<T>(url);          return data; };
-const post  = async <T>(url: string, body: any)   => { const { data } = await apiClient.post<T>(url, body);   return data; };
-const patch = async <T>(url: string, body: any)   => { const { data } = await apiClient.patch<T>(url, body);  return data; };
-const del   = async     (url: string)             => { await apiClient.delete(url); };
+const get   = async <T>(url: string)            => { const { data } = await apiClient.get<T>(url);         return data; };
+const post  = async <T>(url: string, body: any) => { const { data } = await apiClient.post<T>(url, body);  return data; };
+const patch = async <T>(url: string, body: any) => { const { data } = await apiClient.patch<T>(url, body); return data; };
+const del   = async     (url: string)           => { await apiClient.delete(url); };
 
 // ── Vendor Categories ─────────────────────────────────────────────────────────
 export const useVendorCategories     = () => useQuery<NamedItem[]>({ queryKey: ['vendor-categories'], queryFn: () => get(`${BASE}/vendor-categories`) });
@@ -39,71 +67,97 @@ export const useUpdateVendorCategory = () => { const qc = useQueryClient(); retu
 export const useDeleteVendorCategory = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vendor-categories/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vendor-categories'] }) }); };
 
 // ── Room Types ────────────────────────────────────────────────────────────────
-export const useRoomTypes     = () => useQuery<NamedItem[]>({ queryKey: ['room-types'], queryFn: () => get(`${BASE}/room-types`) });
+export const useRoomTypes      = () => useQuery<NamedItem[]>({ queryKey: ['room-types'],     queryFn: () => get(`${BASE}/room-types`) });
 export const useCreateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/room-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 export const useUpdateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/room-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 export const useDeleteRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/room-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 
 // ── Vehicle Types ─────────────────────────────────────────────────────────────
-export const useVehicleTypes     = () => useQuery<NamedItem[]>({ queryKey: ['vehicle-types'], queryFn: () => get(`${BASE}/vehicle-types`) });
+export const useVehicleTypes      = () => useQuery<NamedItem[]>({ queryKey: ['vehicle-types'],  queryFn: () => get(`${BASE}/vehicle-types`) });
 export const useCreateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/vehicle-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 export const useUpdateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/vehicle-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 export const useDeleteVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vehicle-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 
 // ── Permit Types ──────────────────────────────────────────────────────────────
-export const usePermitTypes     = () => useQuery<NamedItem[]>({ queryKey: ['permit-types'], queryFn: () => get(`${BASE}/permit-types`) });
+export const usePermitTypes      = () => useQuery<NamedItem[]>({ queryKey: ['permit-types'],   queryFn: () => get(`${BASE}/permit-types`) });
 export const useCreatePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/permit-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
 export const useUpdatePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/permit-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
 export const useDeletePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/permit-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
 
 // ── Product Types ─────────────────────────────────────────────────────────────
-export const useProductTypes     = () => useQuery<NamedItem[]>({ queryKey: ['product-types'], queryFn: () => get(`${BASE}/product-types`) });
+export const useProductTypes      = () => useQuery<NamedItem[]>({ queryKey: ['product-types'],  queryFn: () => get(`${BASE}/product-types`) });
 export const useCreateProductType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/product-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['product-types'] }) }); };
 export const useUpdateProductType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/product-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['product-types'] }) }); };
 export const useDeleteProductType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/product-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['product-types'] }) }); };
 
 // ── Meal Plans ────────────────────────────────────────────────────────────────
-export const useMealPlans     = () => useQuery<MealPlanCode[]>({ queryKey: ['meal-plans'], queryFn: () => get(`${BASE}/meal-plans`) });
+export const useMealPlans      = () => useQuery<MealPlanCode[]>({ queryKey: ['meal-plans'],     queryFn: () => get(`${BASE}/meal-plans`) });
 export const useCreateMealPlan = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { code: string; name: string }) => post<MealPlanCode>(`${BASE}/meal-plans`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['meal-plans'] }) }); };
 export const useUpdateMealPlan = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<MealPlanCode>) => patch<MealPlanCode>(`${BASE}/meal-plans/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['meal-plans'] }) }); };
 export const useDeleteMealPlan = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/meal-plans/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['meal-plans'] }) }); };
 
 // ── Destination Codes ─────────────────────────────────────────────────────────
-export const useDestinationCodes     = () => useQuery<DestinationCode[]>({ queryKey: ['destination-codes'], queryFn: () => get(`${BASE}/destination-codes`) });
+export const useDestinationCodes      = () => useQuery<DestinationCode[]>({ queryKey: ['destination-codes'], queryFn: () => get(`${BASE}/destination-codes`) });
 export const useCreateDestinationCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { code: string; name: string; type?: string }) => post<DestinationCode>(`${BASE}/destination-codes`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['destination-codes'] }) }); };
 export const useUpdateDestinationCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<DestinationCode>) => patch<DestinationCode>(`${BASE}/destination-codes/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['destination-codes'] }) }); };
 export const useDeleteDestinationCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/destination-codes/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['destination-codes'] }) }); };
 
 // ── World Area Codes ──────────────────────────────────────────────────────────
-export const useWorldAreaCodes     = () => useQuery<WorldAreaCode[]>({ queryKey: ['world-area-codes'], queryFn: () => get(`${BASE}/world-area-codes`) });
+export const useWorldAreaCodes      = () => useQuery<WorldAreaCode[]>({ queryKey: ['world-area-codes'], queryFn: () => get(`${BASE}/world-area-codes`) });
 export const useCreateWorldAreaCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { code: string; name: string }) => post<WorldAreaCode>(`${BASE}/world-area-codes`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['world-area-codes'] }) }); };
 export const useUpdateWorldAreaCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<WorldAreaCode>) => patch<WorldAreaCode>(`${BASE}/world-area-codes/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['world-area-codes'] }) }); };
 export const useDeleteWorldAreaCode = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/world-area-codes/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['world-area-codes'] }) }); };
 
 // ── Seasons ───────────────────────────────────────────────────────────────────
-export const useSeasons     = () => useQuery<SeasonDefinition[]>({ queryKey: ['seasons'], queryFn: () => get(`${BASE}/seasons`) });
+export const useSeasons      = () => useQuery<SeasonDefinition[]>({ queryKey: ['seasons'], queryFn: () => get(`${BASE}/seasons`) });
 export const useCreateSeason = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; months?: string | null; rateMultiplier: number }) => post<SeasonDefinition>(`${BASE}/seasons`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['seasons'] }) }); };
 export const useUpdateSeason = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<SeasonDefinition>) => patch<SeasonDefinition>(`${BASE}/seasons/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['seasons'] }) }); };
 export const useDeleteSeason = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/seasons/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['seasons'] }) }); };
 
 // ── Units ─────────────────────────────────────────────────────────────────────
-export const useUnits     = () => useQuery<Unit[]>({ queryKey: ['units'], queryFn: () => get(`${BASE}/units`) });
+export const useUnits      = () => useQuery<Unit[]>({ queryKey: ['units'], queryFn: () => get(`${BASE}/units`) });
 export const useCreateUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<Unit>(`${BASE}/units`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
 export const useUpdateUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<Unit>) => patch<Unit>(`${BASE}/units/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
 export const useDeleteUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/units/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
-export const usePackageBases     = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
+export const usePackageBases      = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
 export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<PackageBasis>(`${BASE}/package-bases`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useUpdatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<PackageBasis>) => patch<PackageBasis>(`${BASE}/package-bases/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useDeletePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/package-bases/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 
+// ── Sales Persons ─────────────────────────────────────────────────────────────
+export const useSalesPersons      = () => useQuery<SalesPerson[]>({ queryKey: ['sales-persons'], queryFn: () => get(`${BASE}/sales-persons`) });
+export const useCreateSalesPerson = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (dto: { name: string; email?: string; phone?: string }) =>
+            post<SalesPerson>(`${BASE}/sales-persons`, dto),
+        onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }),
+    });
+};
+export const useUpdateSalesPerson = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, ...dto }: { id: string } & Partial<SalesPerson>) =>
+            patch<SalesPerson>(`${BASE}/sales-persons/${id}`, dto),
+        onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }),
+    });
+};
+export const useDeleteSalesPerson = () => {
+    const qc = useQueryClient();
+    return useMutation({
+        mutationFn: (id: string) => del(`${BASE}/sales-persons/${id}`),
+        onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }),
+    });
+};
+
 // ── Inventory Agents ──────────────────────────────────────────────────────────
-export const useInventoryAgents     = () => useQuery<InventoryAgent[]>({ queryKey: ['inventory-agents'], queryFn: () => get(`${BASE}/agents`) });
+export const useInventoryAgents      = () => useQuery<InventoryAgent[]>({ queryKey: ['inventory-agents'], queryFn: () => get(`${BASE}/agents`) });
 export const useCreateInventoryAgent = () => {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (dto: { name: string; currency?: string; markupPct?: number }) =>
+        mutationFn: (dto: Omit<InventoryAgent, 'id' | 'sortOrder' | 'isActive' | 'salesPerson'>) =>
             post<InventoryAgent>(`${BASE}/agents`, dto),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['inventory-agents'] }),
     });

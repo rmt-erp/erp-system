@@ -1,12 +1,13 @@
 // dto/inventory.dto.ts
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
-    IsIn, Length, Min, Max, Matches,
+    IsEmail, IsIn, Length, Min, Max, Matches,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const toNum = ({ value }: { value: any }) => Number(value);
+const nullify = ({ value }: { value: any }) => (value === null || value === '' ? undefined : value);
 
 // ── Simple name item ──────────────────────────────────────────────────────────
 export class CreateNamedItemDto {
@@ -87,51 +88,139 @@ export class UpdateSeasonDto {
 export class UpsertPassengerThresholdDto {
     @ApiProperty({ example: 'FIT' }) @IsIn(['FIT', 'GIT']) category: string;
     @ApiProperty({ example: 1 }) @Transform(toNum) @IsInt() @Min(1) minPax: number;
-    // null sent from frontend must become undefined so @IsOptional skips @IsInt
     @ApiPropertyOptional({ example: 5 })
     @Transform(({ value }: { value: any }) => (value === null || value === '' ? undefined : Number(value)))
     @IsOptional() @IsInt() @Min(1)
     maxPax?: number;
-    // allow empty string
     @ApiPropertyOptional()
     @Transform(({ value }: { value: any }) => (value === null ? undefined : value))
     @IsOptional() @IsString() @Length(0, 255)
     description?: string;
 }
 
+// ── Package Basis ─────────────────────────────────────────────────────────────
 export class CreatePackageBasisDto {
     @ApiProperty({ example: 'Per Person Twin Sharing' })
     @IsString() @Length(1, 255)
     name: string;
 }
- 
+
 export class UpdatePackageBasisDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
- 
-// ── Agent ─────────────────────────────────────────────────────────────────────
+
+// ── Sales Person ──────────────────────────────────────────────────────────────
+export class CreateSalesPersonDto {
+    @ApiProperty({ example: 'Ramesh Shrestha' })
+    @IsString() @Length(1, 255)
+    name: string;
+
+    @ApiPropertyOptional({ example: 'ramesh@agency.com' })
+    @IsOptional() @IsEmail()
+    email?: string;
+
+    @ApiPropertyOptional({ example: '+977-9800000000' })
+    @IsOptional() @IsString() @Length(0, 50)
+    phone?: string;
+}
+
+export class UpdateSalesPersonDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @IsEmail() email?: string;
+    @IsOptional() @IsString() @Length(0, 50) phone?: string;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+// ── Agent (expanded) ──────────────────────────────────────────────────────────
+const CURRENCIES = ['USD', 'NPR', 'INR', 'EUR', 'GBP'] as const;
+
 export class CreateAgentDto {
+    // Core identity
     @ApiProperty({ example: 'TravelCo Asia' })
     @IsString() @Length(1, 255)
     name: string;
- 
-    @ApiPropertyOptional({ example: 'USD', enum: ['USD', 'NPR', 'INR', 'EUR', 'GBP'] })
-    @IsOptional()
-    @IsIn(['USD', 'NPR', 'INR', 'EUR', 'GBP'])
+
+    @ApiPropertyOptional({ example: 'Thamel, Kathmandu, Nepal' })
+    @IsOptional() @IsString() @Length(0, 1000)
+    agencyAddress?: string;
+
+    // Contact
+    @ApiPropertyOptional({ example: 'Sita Gurung' })
+    @IsOptional() @IsString() @Length(0, 255)
+    contactPerson?: string;
+
+    @ApiPropertyOptional({ example: '+977-9800000000' })
+    @IsOptional() @IsString() @Length(0, 50)
+    contactNumber?: string;
+
+    @ApiPropertyOptional({ example: 'info@travelco.com' })
+    @IsOptional() @IsEmail()
+    emailId?: string;
+
+    @ApiPropertyOptional({ example: 'invoicing@travelco.com' })
+    @IsOptional() @IsEmail()
+    invoicingEmailId?: string;
+
+    // Financial
+    @ApiPropertyOptional({ example: 'USD', enum: CURRENCIES })
+    @IsOptional() @IsIn(CURRENCIES)
+    invoicingCurrency?: string;
+
+    /** @deprecated use invoicingCurrency — kept for backward compat */
+    @ApiPropertyOptional({ example: 'USD', enum: CURRENCIES })
+    @IsOptional() @IsIn(CURRENCIES)
     currency?: string;
- 
+
     @ApiPropertyOptional({ example: 10 })
-    @IsOptional()
-    @Transform(toNum) @IsNumber() @Min(0)
+    @IsOptional() @Transform(toNum) @IsNumber() @Min(0)
     markupPct?: number;
+
+    @ApiPropertyOptional({ example: false })
+    @IsOptional() @IsBoolean()
+    creditFacility?: boolean;
+
+    @ApiPropertyOptional({ example: 'Net 30 days' })
+    @IsOptional() @IsString() @Length(0, 500)
+    creditTerms?: string;
+
+    // Terms
+    @ApiPropertyOptional({ example: 'Invoice on booking confirmation' })
+    @IsOptional() @IsString() @Length(0, 2000)
+    invoicingTerms?: string;
+
+    @ApiPropertyOptional({ example: '50% advance, 50% on departure' })
+    @IsOptional() @IsString() @Length(0, 2000)
+    paymentTerms?: string;
+
+    // Company & Sales
+    @ApiPropertyOptional({ example: 'Trek Nepal Pvt. Ltd.' })
+    @IsOptional() @IsString() @Length(0, 255)
+    invoicingCompany?: string;
+
+    @ApiPropertyOptional({ example: 'uuid-of-sales-person' })
+    @IsOptional() @IsString()
+    salesPersonId?: string;
 }
- 
+
 export class UpdateAgentDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
-    @IsOptional() @IsIn(['USD', 'NPR', 'INR', 'EUR', 'GBP']) currency?: string;
+    @IsOptional() @IsString() @Length(0, 1000) agencyAddress?: string;
+    @IsOptional() @IsString() @Length(0, 255) contactPerson?: string;
+    @IsOptional() @IsString() @Length(0, 50) contactNumber?: string;
+    @IsOptional() @IsEmail() emailId?: string;
+    @IsOptional() @IsEmail() invoicingEmailId?: string;
+    @IsOptional() @IsIn(CURRENCIES) invoicingCurrency?: string;
+    @IsOptional() @IsIn(CURRENCIES) currency?: string;
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) markupPct?: number;
+    @IsOptional() @IsBoolean() creditFacility?: boolean;
+    @IsOptional() @IsString() @Length(0, 500) creditTerms?: string;
+    @IsOptional() @IsString() @Length(0, 2000) invoicingTerms?: string;
+    @IsOptional() @IsString() @Length(0, 2000) paymentTerms?: string;
+    @IsOptional() @IsString() @Length(0, 255) invoicingCompany?: string;
+    @IsOptional() @IsString() salesPersonId?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }

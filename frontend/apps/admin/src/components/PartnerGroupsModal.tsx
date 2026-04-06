@@ -306,17 +306,20 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                           onChange={v => updateGroup(g.id, 'baseCommPct', v)}
                         /> */}
 
-                        <MarginField
-                          label="FIT Margin"
-                          value={g.fitMargin}
-                          onChange={v => updateGroup(g.id, 'fitMargin', v)}
-                        />
-                        <MarginField
-                          label="GIT Margin"
-                          value={g.gitMargin}
-                          onChange={v => updateGroup(g.id, 'gitMargin', v)}
-                        />
-
+                        {activeCat?.name !== 'Transport' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <MarginField
+                              label="FIT Margin"
+                              value={g.fitMargin}
+                              onChange={v => updateGroup(g.id, 'fitMargin', v)}
+                            />
+                            <MarginField
+                              label="GIT Margin"
+                              value={g.gitMargin}
+                              onChange={v => updateGroup(g.id, 'gitMargin', v)}
+                            />
+                          </div>
+                        )}
                         {/* Commission Margin — COMMENTED OUT */}
                         {/* <MarginField
                           label="Comm. Margin"

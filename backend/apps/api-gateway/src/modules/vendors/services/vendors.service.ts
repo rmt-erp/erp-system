@@ -130,6 +130,18 @@ function normalizeChildPricing(arr: any[]): any[] {
   }));
 }
 
+function normalizePaymentConditions(arr: any[]): any[] {
+  if (!Array.isArray(arr)) return [];
+  arr = unwrapArray(arr);
+  return arr.map(p => ({
+    event:              p.event              ?? 'invoice_date',
+    daysAfterInvoice:   p.daysAfterInvoice   ?? p.days_after_invoice   ?? 0,
+    daysBeforeCheckIn:  p.daysBeforeCheckIn  ?? p.days_before_check_in  ?? 0,
+    daysBeforeCheckOut: p.daysBeforeCheckOut ?? p.days_before_check_out ?? 0,
+    note:               p.note               ?? '',
+  }));
+}
+
 function normalizeCancellationPolicy(arr: any[]): any[] {
   if (!Array.isArray(arr)) return [];
   arr = unwrapArray(arr);
@@ -148,6 +160,7 @@ function normalizeVendor(vendor: Vendor): Vendor {
   if (vendor.additionalProducts) vendor.additionalProducts = normalizeAdditionalProducts(vendor.additionalProducts);
   if (vendor.roomTypeRates)      vendor.roomTypeRates      = normalizeRoomTypeRates(vendor.roomTypeRates);
   if (vendor.childPricing)       (vendor as any).childPricing = normalizeChildPricing((vendor as any).childPricing);
+  if ((vendor as any).paymentConditions) (vendor as any).paymentConditions = normalizePaymentConditions((vendor as any).paymentConditions);
   if (vendor.cancellationPolicy) vendor.cancellationPolicy = normalizeCancellationPolicy(vendor.cancellationPolicy as any) as any;
 
   if ((vendor as any).hotelRooms) {

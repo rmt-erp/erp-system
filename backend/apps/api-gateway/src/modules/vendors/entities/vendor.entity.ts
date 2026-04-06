@@ -227,6 +227,9 @@ export class Vendor {
   @Column({ name: 'check_out_time', type: 'varchar', length: 10, nullable: true })
   checkOutTime: string | null;  // e.g. "12:00"
 
+  @Column({ name: 'payment_conditions', type: 'jsonb', nullable: true })
+  paymentConditions: { event: string; daysAfterInvoice: number; daysBeforeCheckIn: number; daysBeforeCheckOut: number; note?: string }[] | null;
+
   // Cancellation policy tiers
   @Column({ name: 'cancellation_policy', type: 'jsonb', nullable: true })
   cancellationPolicy: CancellationPolicy[] | null;
