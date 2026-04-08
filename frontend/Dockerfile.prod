@@ -13,7 +13,7 @@ WORKDIR /turbo-apps
 # Stage 2 — Prepare & Prune
 # =========================
 FROM base AS prepare
-RUN pnpm add -g turbo@^1.11.2
+RUN pnpm add -g turbo@^2.0.0
 COPY . .
 RUN turbo prune @travel-erp/admin --docker
 
@@ -25,7 +25,7 @@ COPY --from=prepare /turbo-apps/out/json/ ./
 RUN pnpm install --frozen-lockfile
 COPY --from=prepare /turbo-apps/out/full/ ./
 RUN pnpm run build --filter=@travel-erp/admin
-RUN pnpm deploy --filter=@travel-erp/admin --prod /deploy
+RUN pnpm deploy --filter=@travel-erp/admin --prod --legacy /deploy
 
 # =========================
 # Stage 4 — Final Runtime Image
