@@ -20,7 +20,7 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
 
 const PUBLIC_ROUTES = ["/login", "/forgot-password", "/register"];
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   const isPublic = PUBLIC_ROUTES.some((r) => pathname.startsWith(r));
