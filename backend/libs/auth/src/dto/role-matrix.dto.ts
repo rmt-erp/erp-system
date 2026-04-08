@@ -1,61 +1,44 @@
-import { IsArray, IsString, IsEnum, ValidateNested, IsObject } from 'class-validator';
-import { Type } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsArray, IsString, ValidateNested } from "class-validator";
+import { Type } from "class-transformer";
+import { ApiProperty } from "@nestjs/swagger";
 
-export enum AccessLevel {
-    NONE  = 'none',
-    READ  = 'read',
-    OWN   = 'own',
-    ENTER = 'enter',
-    FULL  = 'full',
+export class RolePermissionDeltaDto {
+  @ApiProperty({ type: [String], required: false, default: [] })
+  @IsArray()
+  @IsString({ each: true })
+  permissionIdsToAdd: string[] = [];
+
+  @ApiProperty({ type: [String], required: false, default: [] })
+  @IsArray()
+  @IsString({ each: true })
+  permissionIdsToRemove: string[] = [];
 }
 
-export class ModuleAccessDto {
-    @ApiProperty({ example: 'M1' })
-    @IsString()
-    module: string;
-
-    @ApiProperty({ enum: AccessLevel })
-    @IsEnum(AccessLevel)
-    level: AccessLevel;
+export class BulkRolePermissionDeltaDto {
+  @ApiProperty({
+    type: [Object],
+    description: "Array of role permission deltas",
+    example: [
+      {
+        roleId: "uuid-role-1",
+        permissionIdsToAdd: ["uuid-permission-1"],
+        permissionIdsToRemove: ["uuid-permission-2"],
+      },
+    ],
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => RolePermissionDeltaEntryDto)
+  roles: RolePermissionDeltaEntryDto[];
 }
 
-export class UpdateRoleMatrixDto {
-    @ApiProperty({ type: [ModuleAccessDto] })
-    @IsArray()
-    @ValidateNested({ each: true })
-    @Type(() => ModuleAccessDto)
-    moduleAccess: ModuleAccessDto[];
-}
+export class RolePermissionDeltaEntryDto {
+  @ApiProperty()
+  @IsString()
+  roleId: string;
 
-export class RoleMatrixEntryDto {
-    @ApiProperty()
-    @IsString()
-    roleId: string;
-
-    @ApiProperty({ type: [ModuleAccessDto] })
-    @IsArray()
-    @ValidateNested({ each: true })
-    @Type(() => ModuleAccessDto)
-    moduleAccess: ModuleAccessDto[];
-}
-
-export class BulkMatrixUpdateDto {
-    @ApiProperty({
-        type: [RoleMatrixEntryDto],
-        description: 'Array of role + module access pairs',
-        example: [
-            {
-                roleId: 'uuid-role-1',
-                moduleAccess: [
-                    { module: 'M1', level: 'full' },
-                    { module: 'M2', level: 'read' },
-                ],
-            },
-        ],
-    })
-    @IsArray()
-    @ValidateNested({ each: true })
-    @Type(() => RoleMatrixEntryDto)
-    roles: RoleMatrixEntryDto[];
+  @ApiProperty({ type: RolePermissionDeltaDto })
+  @ValidateNested()
+  @Type(() => RolePermissionDeltaDto)
+  delta: RolePermissionDeltaDto;
 }
