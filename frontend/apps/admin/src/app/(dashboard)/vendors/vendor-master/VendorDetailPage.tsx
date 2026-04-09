@@ -273,14 +273,14 @@ const HOTEL_TABS = [
   { id: 'change-logs', label: 'Change Logs',      icon: History         },
 ] as const;
 const TRANSPORT_TABS = [
-  { id: 'dashboard',       label: 'Dashboard',           icon: LayoutDashboard },
-  { id: 'transport_rates', label: 'Vehicle & Routes',    icon: Truck           },
-  { id: 'extras',          label: 'Additional Products', icon: Package         },
-  { id: 'financial',       label: 'Financial',           icon: CreditCard      },
-  { id: 'policies',        label: 'Policies',            icon: ShieldCheck     },
-  { id: 'docs',            label: 'Documents',           icon: FileText        },
-  { id: 'agent',       label: 'Agent',            icon: Users           },
-  { id: 'change-logs',     label: 'Change Logs',         icon: History         },
+  // { id: 'dashboard',          label: 'Dashboard',           icon: LayoutDashboard },
+  { id: 'transport_pricing',  label: 'Transport Pricing',   icon: Truck           },
+  // { id: 'extras',             label: 'Additional Products', icon: Package         },
+  // { id: 'financial',          label: 'Financial',           icon: CreditCard      },
+  // { id: 'policies',           label: 'Policies',            icon: ShieldCheck     },
+  // { id: 'docs',               label: 'Documents',           icon: FileText        },
+  // { id: 'agent',              label: 'Agent',               icon: Users           },
+  { id: 'change-logs',        label: 'Change Logs',         icon: History         },
 ] as const;
 const AIRLINE_TABS = [
   { id: 'dashboard',     label: 'Dashboard',           icon: LayoutDashboard },
@@ -304,7 +304,7 @@ const DEFAULT_TABS = [
 
 type AnyTabId =
   | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
-  | 'financial'  | 'policies' | 'docs' | 'transport_rates' | 'extras'
+  | 'financial'  | 'policies' | 'docs' | 'transport_pricing' | 'extras'
   | 'airline_rates' | 'change-logs' | 'agent';
 
 function getTabsForCategory(name: string) {
@@ -1012,6 +1012,127 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
           </table>
         </div>
       </div>
+    </div>
+  );
+}
+
+
+// ── TAB: Transport Pricing (new isolated rate table) ──────────────────────────
+const PT_LABELS: Record<string, string> = {
+  FLAT_RATE: 'Flat Rate', RATE_WITH_KM: 'Rate with KM', LOCAL_VEHICLE: 'Local Vehicle',
+};
+const PT_BADGE: Record<string, string> = {
+  FLAT_RATE:     'bg-violet-50 text-violet-700 border-violet-200',
+  RATE_WITH_KM:  'bg-amber-50 text-amber-700 border-amber-200',
+  LOCAL_VEHICLE: 'bg-sky-50 text-sky-700 border-sky-200',
+};
+
+function TransportPricingTab({ rates }: { rates: any[] }) {
+  if (!rates || rates.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-16 gap-3">
+        <Truck className="w-10 h-10 text-stone-200" />
+        <p className="text-sm font-semibold text-stone-400">No transport pricing configured</p>
+        <p className="text-xs text-stone-300 text-center max-w-xs">
+          Add pricing entries via the vendor edit page using the Products &amp; Rates section.
+        </p>
+      </div>
+    );
+  }
+
+  // Group rates by partnerType for organised display
+  const byType: Record<string, any[]> = {};
+  for (const r of rates) {
+    const t = r.partnerType ?? 'FLAT_RATE';
+    if (!byType[t]) byType[t] = [];
+    byType[t].push(r);
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-2">
+        <Truck className="w-4 h-4 text-stone-400" />
+        <h3 className="text-sm font-bold text-stone-700">Transport Pricing Breakdown</h3>
+        <span className="ml-auto text-xs text-stone-400">{rates.length} entr{rates.length === 1 ? 'y' : 'ies'}</span>
+      </div>
+
+      {Object.entries(byType).map(([partnerType, rows]) => (
+        <div key={partnerType} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          {/* Section header */}
+          <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+            <span className={cn('text-[10px] font-bold px-2 py-1 rounded-full border', PT_BADGE[partnerType] ?? 'bg-stone-50 text-stone-600 border-stone-200')}>
+              {PT_LABELS[partnerType] ?? partnerType}
+            </span>
+            <span className="text-xs text-stone-400">{rows.length} rate{rows.length !== 1 ? 's' : ''}</span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-stone-50/60 border-b border-stone-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Service</th>
+                  <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle</th>
+                  {partnerType === 'LOCAL_VEHICLE' && (
+                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
+                  )}
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Rate</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Margin</th>
+                  {partnerType === 'RATE_WITH_KM' && (
+                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">KM</th>
+                  )}
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle %</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">Total USD</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row: any, idx: number) => (
+                  <tr key={row.id ?? idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold text-stone-700">{row.serviceName ?? '—'}</span>
+                    </td>
+                    <td className="px-3 py-3 text-stone-500">{row.vehicleTypeName ?? '—'}</td>
+                    {partnerType === 'LOCAL_VEHICLE' && (
+                      <td className="px-3 py-3 text-center">
+                        <span className="inline-block bg-sky-50 text-sky-700 border border-sky-200 rounded-md px-2 py-0.5 text-[10px] font-bold">Per Person</span>
+                      </td>
+                    )}
+                    <td className="px-3 py-3 text-center">
+                      <span className="text-stone-600 font-medium">NPR. {Number(row.baseRate ?? 0).toFixed(2)}</span>
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <span className="inline-block bg-stone-50 text-stone-600 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                        {Number(row.partnerMargin ?? 0).toFixed(1)}%
+                      </span>
+                    </td>
+                    {partnerType === 'RATE_WITH_KM' && (
+                      <td className="px-3 py-3 text-center">
+                        <span className="text-stone-600 font-medium">{row.km ?? '—'} km</span>
+                      </td>
+                    )}
+                    <td className="px-3 py-3 text-center">
+                      <span className="inline-block bg-stone-50 text-stone-500 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                        {Number(row.vehicleMarkup ?? 0).toFixed(1)}%
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg px-3 py-1.5 text-sm font-bold">
+                        ${Number(row.totalUsd ?? 0).toFixed(2)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Formula footnote */}
+          <div className="px-4 py-2 bg-stone-50/60 border-t border-stone-100 text-[10px] text-stone-400">
+            {partnerType === 'FLAT_RATE'    && 'Formula: Rate × (1 + Margin%) × (1 + Vehicle%)'}
+            {partnerType === 'RATE_WITH_KM' && 'Formula: Rate × (1 + Margin%) × KM × (1 + Vehicle%)'}
+            {partnerType === 'LOCAL_VEHICLE' && 'Formula: Rate × (1 + Margin%) × (1 + Vehicle%)  — billed per person'}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -2499,17 +2620,17 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const params = useParams<{ id: string }>();
   const id     = propId ?? params?.id;
 
-  const [vendor,        setVendor]        = useState<Vendor | null>(null);
-  const [group,         setGroup]         = useState<PartnerGroupDetail | null>(null);
-  const [inventoryRTs,  setInventoryRTs]  = useState<{ name: string; sortOrder: number }[]>([]);
-  const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
-  const [usdRate,       setUsdRate]       = useState<number | null>(null);
-  const [loading,       setLoading]       = useState(true);
-  const [error,         setError]         = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState(false);
-  const [deleting,      setDeleting]      = useState(false);
-  const [activeTab,     setActiveTab]     = useState<AnyTabId>('dashboard');
-  const [recentLogs,    setRecentLogs]    = useState<VendorChangeLog[]>([]);
+  const [vendor,          setVendor]          = useState<Vendor | null>(null);
+  const [group,           setGroup]           = useState<PartnerGroupDetail | null>(null);
+  const [inventoryRTs,    setInventoryRTs]    = useState<{ name: string; sortOrder: number }[]>([]);
+  const [mealPlanCodes,   setMealPlanCodes]   = useState<{ code: string; name: string; items?: string[] }[]>([]);
+  const [usdRate,         setUsdRate]         = useState<number | null>(null);
+  const [loading,         setLoading]         = useState(true);
+  const [error,           setError]           = useState<string | null>(null);
+  const [deleteConfirm,   setDeleteConfirm]   = useState(false);
+  const [deleting,        setDeleting]        = useState(false);
+  const [activeTab,       setActiveTab]       = useState<AnyTabId>('dashboard');
+  const [recentLogs,      setRecentLogs]      = useState<VendorChangeLog[]>([]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -2525,6 +2646,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       setVendor(v); setGroup(g); setInventoryRTs(rt); setUsdRate(usd);
       setMealPlanCodes(mp ?? []);
       setRecentLogs(logs);
+
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
@@ -2591,7 +2713,8 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     financial:       0,
     policies:        ((vendor.childPricing ?? []) as any[]).length + ((vendor as any).paymentConditions?.length ?? 0) + ((vendor.cancellationPolicy ?? []) as any[]).length + ((vendor.agentPricing ?? []) as any[]).length,
     docs:            [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean).length,
-    transport_rates: meals.filter(m => m.routeType || m.vehicleType).length,
+    transport_pricing: ((vendor as any).transportVendorRates ?? []).length,
+    transport_rates: 0,
     airline_rates:   0,
     extras:          extra.length,
     'agent': ((vendor.agentPricing ?? []) as any[]).length,
@@ -2701,7 +2824,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'rates'           && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} inventoryRoomTypes={inventoryRTs} toUsd={toUsd} currency={currency} mealPlanCodes={mealPlanCodes} />}
           {activeTab === 'meals'           && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'packages'        && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
-          {activeTab === 'transport_rates' && <TransportRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
+          {activeTab === 'transport_pricing' && <TransportPricingTab rates={(vendor as any).transportVendorRates ?? []} />}
           {activeTab === 'airline_rates'   && <AirlineRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'extras'          && <TransportExtrasTab vendor={vendor} toUsd={toUsd} currency={currency} />}
           {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}

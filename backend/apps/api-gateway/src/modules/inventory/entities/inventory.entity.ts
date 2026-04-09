@@ -32,6 +32,7 @@ export class RoomType {
 export class VehicleType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ name: 'markup_percentage', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPercentage: number;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
@@ -195,9 +196,29 @@ export class Agent {
     // Legacy / ordering
     /** @deprecated use invoicingCurrency */
     @Column({ type: 'varchar', length: 10, default: 'USD' }) currency: string;
+
+    // Branding
+    @Column({ name: 'logo_url', type: 'varchar', length: 1000, nullable: true }) logoUrl: string | null;
+
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
+
+// ── Transport Services ────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'transport_services' })
+export class TransportService {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ name: 'service_name', type: 'varchar', length: 255 }) serviceName: string;
+    @Column({ type: 'decimal', precision: 10, scale: 2, default: 0 }) rate: number;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
+// ── Transport Partner Types ────────────────────────────────────────────────────
+export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';

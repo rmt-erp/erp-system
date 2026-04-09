@@ -17,6 +17,8 @@ interface PartnerGroup {
   gitMargin: number;
   commissionMargin: number;
   code: string;
+  partnerType?: string | null;       // ← add
+  markupPercentage?: number | null;  // ← add
 }
 
 const CATEGORY_META: Record<string, { emoji: string; accent: string; pill: string }> = {
@@ -95,6 +97,8 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
       gitMargin:        0,
       commissionMargin: 0,
       code:             `${PREFIXES[activeCat?.name ?? ''] ?? 'GRP'}-G${catGroups.length + 1}`,
+      partnerType:      null,   // ← add
+      markupPercentage: 0,      // ← add
     };
     setGroups(prev => ({ ...prev, [activeCatId]: [newGroup, ...(prev[activeCatId] ?? [])] }));
   };
@@ -306,7 +310,28 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                           onChange={v => updateGroup(g.id, 'baseCommPct', v)}
                         /> */}
 
-                        {activeCat?.name !== 'Transport' && (
+                        {activeCat?.name === 'Transport' ? (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-stone-50 rounded-lg px-2.5 py-2">
+                              <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">Partner Type</p>
+                              <select
+                                value={g.partnerType ?? ''}
+                                onChange={e => updateGroup(g.id, 'partnerType', e.target.value)}
+                                className="w-full text-xs font-semibold text-stone-800 bg-white border border-stone-200 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-stone-300"
+                              >
+                                <option value="">— Select —</option>
+                                <option value="FLAT_RATE">Flat Rate</option>
+                                <option value="RATE_WITH_KM">Rate with KM</option>
+                                <option value="LOCAL_VEHICLE">Local Vehicle</option>
+                              </select>
+                            </div>
+                            <MarginField
+                              label="Markup %"
+                              value={g.markupPercentage ?? 0}
+                              onChange={v => updateGroup(g.id, 'markupPercentage', v)}
+                            />
+                          </div>
+                        ) : (
                           <div className="grid grid-cols-2 gap-2">
                             <MarginField
                               label="FIT Margin"

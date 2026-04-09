@@ -16,6 +16,8 @@ export interface HotelRoomInventory { id: string; name: string; quantity: number
 export interface PartnerGroup {
   id: string; name: string; color: string; description: string;
   baseCommPct: number; fitMargin: number; gitMargin: number; commissionMargin: number; code: string;
+  partnerType?: string | null;      // FLAT_RATE | RATE_WITH_KM | LOCAL_VEHICLE (Transport only)
+  markupPercentage?: number | null; // Transport partner markup %
 }
 export interface SeasonBlock {
   id: string; name: string; dateFrom: string; dateTo: string;
@@ -461,14 +463,14 @@ function TierComboInput({
     <div ref={containerRef} className="relative">
       <div className="flex items-center gap-1">
         <div className="relative flex items-center">
-          <Plus className="absolute left-2.5 w-3 h-3 text-stone-400 pointer-events-none" />
+          <Plus className="absolute left-3 w-4 h-4 text-stone-400 pointer-events-none" />
           <input
             ref={inputRef} value={value}
             onChange={e => { setValue(e.target.value); setOpen(true); positionDropdown(); }}
             onFocus={() => { setOpen(true); positionDropdown(); }}
             onKeyDown={handleKeyDown}
             placeholder="Add tier…"
-            className="pl-7 pr-2.5 py-1.5 text-[11px] font-semibold border border-dashed border-stone-300 hover:border-slate-400 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-200 focus:border-slate-400 bg-white text-stone-700 placeholder-stone-400 transition-all w-32"
+            className="pl-9 pr-3 py-2.5 text-sm font-semibold border border-dashed border-stone-300 hover:border-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-200 focus:border-slate-400 bg-white text-stone-700 placeholder-stone-400 transition-all w-72"
           />
         </div>
         {value.trim() && (
@@ -592,10 +594,11 @@ export function PricingTable({
 
 // ── STEP 1 ────────────────────────────────────────────────────────────────────
 export function Step1({
-  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect,
+  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport,
 }: {
   categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
   partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
+  isTransport?: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -628,7 +631,11 @@ export function Step1({
       </Sec>
 
       {partnerGroups.length > 0 && (
-        <Sec title="Assign Partner Group" subtitle="Groups define FIT & GIT margin structures for this vendor" icon={<Users className="w-4 h-4" />}>
+        <Sec
+          title="Assign Partner Group"
+          subtitle={isTransport ? "Groups define partner type and markup % for this transport vendor" : "Groups define FIT & GIT margin structures for this vendor"}
+          icon={<Users className="w-4 h-4" />}
+        >
           <div className="space-y-2.5">
             {partnerGroups.map(g => {
               const selected = g.id === partnerGrpId;
@@ -655,13 +662,26 @@ export function Step1({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-4">
-                    {[{ label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
-                      { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' }]
-                      .map(({ label, value, color }) => (
-                        <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
-                          {label} {value}%
+                    {isTransport ? (
+                      <>
+                        {g.partnerType && (
+                          <span className="text-[10px] font-bold px-2 py-1 rounded-lg border bg-violet-50 text-violet-700 border-violet-200">
+                            {g.partnerType === 'FLAT_RATE' ? 'Flat Rate' : g.partnerType === 'RATE_WITH_KM' ? 'Rate+KM' : 'Local Vehicle'}
+                          </span>
+                        )}
+                        <span className="text-[10px] font-bold px-2 py-1 rounded-lg border bg-emerald-50 text-emerald-700 border-emerald-200">
+                          {g.markupPercentage ?? 0}% markup
                         </span>
-                      ))}
+                      </>
+                    ) : (
+                      [{ label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
+                        { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' }]
+                        .map(({ label, value, color }) => (
+                          <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
+                            {label} {value}%
+                          </span>
+                        ))
+                    )}
                   </div>
                 </button>
               );
@@ -1188,19 +1208,12 @@ export function buildVendorPayload({
   let productsPayload: Record<string, any> = {};
 
   if (isTransport) {
-    const transportRates: any[] = [];
-    for (const route of ROUTE_TYPES) {
-      for (const vehicle of VEHICLE_TYPES) {
-        const rate = s4Transport.vehicleRates[route.key]?.[vehicle.key];
-        if (rate?.nett && rate.nett > 0) {
-          transportRates.push({ name: `${route.label} / ${vehicle.label} (${vehicle.sub})`, unit: 'Per Trip', routeType: route.key, vehicleType: vehicle.key, currency: s3.currency || 'NPR', nettRate: rate.nett, fitRate: rate.fit, gitRate: rate.git });
-        }
-      }
-    }
-    productsPayload = {
-      mealExtraServices: transportRates.length ? transportRates : undefined,
-      additionalProducts: s4Transport.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r).length
-        ? s4Transport.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r) : undefined,
+    return {
+      status:          'active' as const,
+      categoryId:      catId,
+      partnerGroupId:  strOrUndef(partnerGrpId),
+      partnerGroupName: grp?.name || undefined,
+      name:            grp?.name ? `${grp.name} Transport` : 'Transport Vendor',
     };
   } else if (isAirline) {
     const airlineRows: any[] = [];

@@ -11,6 +11,9 @@ export class CreatePartnerGroupDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) fitMargin?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) gitMargin?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) commissionMargin?: number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) markupPercentage?: number;
+  @ApiPropertyOptional({ enum: ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] })
+  @IsOptional() @IsString() partnerType?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() code?: string;
 }
 

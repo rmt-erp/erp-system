@@ -203,6 +203,10 @@ export class CreateAgentDto {
     @ApiPropertyOptional({ example: 'uuid-of-sales-person' })
     @IsOptional() @IsString()
     salesPersonId?: string;
+
+    @ApiPropertyOptional({ example: 'https://...' })
+    @IsOptional() @IsString() @Length(0, 1000)
+    logoUrl?: string;
 }
 
 export class UpdateAgentDto {
@@ -221,6 +225,36 @@ export class UpdateAgentDto {
     @IsOptional() @IsString() @Length(0, 2000) paymentTerms?: string;
     @IsOptional() @IsString() @Length(0, 255) invoicingCompany?: string;
     @IsOptional() @IsString() salesPersonId?: string;
+    @IsOptional() @IsString() @Length(0, 1000) logoUrl?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
+
+// ── Vehicle Type (extended with markup) ──────────────────────────────────────
+export class UpdateVehicleTypeWithMarkupDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+export class CreateVehicleTypeWithMarkupDto {
+    @ApiProperty() @IsString() @Length(1, 255) name: string;
+    @ApiPropertyOptional({ example: 10 }) @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
+}
+
+// ── Transport Services ────────────────────────────────────────────────────────
+export class CreateTransportServiceDto {
+    @ApiProperty({ example: 'Airport Transfer' }) @IsString() @Length(1, 255) serviceName: string;
+    @ApiProperty({ example: 50 }) @Transform(toNum) @IsNumber() @Min(0) rate: number;
+}
+
+export class UpdateTransportServiceDto {
+    @IsOptional() @IsString() @Length(1, 255) serviceName?: string;
+    @IsOptional() @Transform(toNum) @IsNumber() @Min(0) rate?: number;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+// ── Transport Partners ────────────────────────────────────────────────────────
+const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

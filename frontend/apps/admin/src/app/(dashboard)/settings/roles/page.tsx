@@ -1,5 +1,5 @@
 import React from "react";
-import RolesMatrix from "./components/RolesMatrix";
+import RolesMatrix from "./components/RoleMatrix";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
