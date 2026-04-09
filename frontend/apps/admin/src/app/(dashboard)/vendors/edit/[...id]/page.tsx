@@ -220,6 +220,9 @@ export default function EditVendorPage() {
   const [s4Hotel, setS4Hotel] = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  const [transportRates, setTransportRates] = useState<import('../../components/TransportStep4').TransportRateRow[]>([]);
+  const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
+  const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
   const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -236,9 +239,12 @@ export default function EditVendorPage() {
       inventoryApi.getUSDRate().catch(() => null),
       inventoryApi.getUnits().catch(() => []),
       inventoryApi.getMealPlans().catch(() => []),
-      inventoryApi.getPackageBases().catch(() => []),   // ── NEW ──
-      inventoryApi.getAgents().catch(() => []),          // ── NEW ──
-    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents]) => {
+      inventoryApi.getPackageBases().catch(() => []),
+      inventoryApi.getAgents().catch(() => []),
+      inventoryApi.getVehicleTypes().catch(() => []),
+      inventoryApi.getTransportServices().catch(() => []),
+      inventoryApi.getTransportVendorRates(vendorId).catch(() => []),
+    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates]) => {
       const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -246,8 +252,14 @@ export default function EditVendorPage() {
       const unitNames = (units as any[]).filter(u => u.isActive !== false).map((u: any) => u.name);
       setInvUnits(unitNames.length > 0 ? unitNames : ['Per Person', 'Per Room', 'Per Transfer', 'Flat']);
       setMealPlanCodes((mealPlans as any[]).map((m: any) => ({ code: m.code, name: m.name, items: m.items ?? [] })));
-      setInventoryPackageBases((packageBases as any[]).filter((b: any) => b.isActive !== false)); // ── NEW ──
-      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));     // ── NEW ──
+      setInventoryPackageBases((packageBases as any[]).filter((b: any) => b.isActive !== false));
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
+      setInventoryVehicleTypes((vts as any[]).filter(v => v.isActive !== false));
+      setInventoryTransportServices((tsvcs as any[]).filter(s => s.isActive !== false));
+      // Load existing transport rates for edit
+      if (Array.isArray(tRates) && tRates.length > 0) {
+        setTransportRates(tRates.map((r: any) => ({ ...r, id: r.id ?? `trow_${Math.random()}` })));
+      }
       setVendorCode(vendor.code ?? '');
 
       const resolvedCatId = vendor.categoryId ?? vendor.category?.id ?? '';
@@ -336,6 +348,7 @@ export default function EditVendorPage() {
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
   const codePreview = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
   const isTransport = selectedCat?.name === 'Transport';
+  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as import('../../components/TransportStep4').TransportPartnerType;
   const isAirline = selectedCat?.name === 'Airline';
   const isHotel = selectedCat?.name === 'Hotel / Lodge';
   const fitMargin = selectedGroup?.fitMargin ?? 0;
@@ -363,8 +376,24 @@ export default function EditVendorPage() {
 
   const canNext = () => {
     if (step === 1) return !!catId;
-    if (step === 2) return !!s2.name.trim();
+    if (step === 2) return isTransport || !!s2.name.trim();
     return true;
+  };
+
+  const goNext = () => {
+    if (!canNext()) { setError('Please complete all required fields.'); return; }
+    setError(null);
+    if (isTransport && step === 1) { setStep(4); scrollToTop(); return; }
+    if (isTransport && step === 4) { handleSubmit(); return; }
+    setStep(s => s + 1);
+    scrollToTop();
+  };
+
+  const goBack = () => {
+    setError(null);
+    if (isTransport && step === 4) { setStep(1); scrollToTop(); return; }
+    setStep(s => s - 1);
+    scrollToTop();
   };
 
   const handleSubmit = async () => {
@@ -375,6 +404,10 @@ export default function EditVendorPage() {
         isTransport, isAirline,
       });
       await vendorApi.update(vendorId, payload);
+      // Save transport rates to isolated table
+      if (isTransport) {
+        await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
+      }
       router.push('/vendors/vendor-master');
     } catch (e: any) {
       setError(e instanceof Error ? e.message : 'Failed to save vendor.');
@@ -454,6 +487,7 @@ export default function EditVendorPage() {
         {step === 1 && (
           <Step1
             categories={categories} catId={catId}
+            isTransport={isTransport}
             onCatSelect={id => { setCatId(id); setPartnerGrpId(''); }}
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
@@ -468,9 +502,15 @@ export default function EditVendorPage() {
         )}
         {step === 4 && (
           isTransport ? (
-            <Step4Transport data={s4Transport}
-              onChange={(k, v) => setS4Transport(d => ({ ...d, [k]: v }))}
-              fitMargin={fitMargin} gitMargin={gitMargin} />
+            <Step4Transport
+              data={{ rates: transportRates }}
+              onChange={next => setTransportRates(next.rates)}
+              partnerType={transportPartnerType}
+              vehicleTypes={inventoryVehicleTypes}
+              transportServices={inventoryTransportServices}
+              defaultPartnerMargin={selectedGroup?.markupPercentage ?? 0}
+              usdRate={usdRate}
+            />
           ) : isAirline ? (
             <Step4Airline data={s4Airline}
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
@@ -503,7 +543,7 @@ export default function EditVendorPage() {
         {/* Navigation */}
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
           {step > 1 ? (
-            <button type="button" onClick={() => { setError(null); setStep(s => s - 1); scrollToTop(); }}
+            <button type="button" onClick={() => goBack()}
               className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors group">
               <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
             </button>
@@ -511,13 +551,14 @@ export default function EditVendorPage() {
 
           {step < STEPS.length ? (
             <button type="button"
-              onClick={() => {
-                if (!canNext()) { setError('Please complete all required fields.'); return; }
-                setError(null); setStep(s => s + 1); scrollToTop();
-              }}
+              onClick={() => goNext()}
               disabled={!canNext()}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
-              Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              {isTransport && step === 4 ? (
+                <><Check className="w-4 h-4" /> Save Transport Vendor</>
+              ) : (
+                <>Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" /></>
+              )}
             </button>
           ) : (
             <button type="button" onClick={handleSubmit} disabled={saving}

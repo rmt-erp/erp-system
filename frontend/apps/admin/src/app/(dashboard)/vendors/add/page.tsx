@@ -44,6 +44,10 @@ export default function AddVendorPage() {
   const [s4Hotel, setS4Hotel] = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  // Transport pricing rows (new isolated table)
+  const [transportRates, setTransportRates] = useState<import('../components/TransportStep4').TransportRateRow[]>([]);
+  const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../components/TransportStep4').VehicleTypeOption[]>([]);
+  const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../components/TransportStep4').TransportServiceOption[]>([]);
   const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +61,8 @@ export default function AddVendorPage() {
   const isHotel = selectedCat?.name === 'Hotel / Lodge';
   const fitMargin = selectedGroup?.fitMargin ?? 0;
   const gitMargin = selectedGroup?.gitMargin ?? 0;
+  // Transport-specific: partner type comes from the selected partner group
+  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as import('../components/TransportStep4').TransportPartnerType;
 
   useEffect(() => {
     Promise.all([
@@ -66,9 +72,11 @@ export default function AddVendorPage() {
       inventoryApi.getUSDRate().catch(() => null),
       inventoryApi.getUnits().catch(() => []),
       inventoryApi.getMealPlans().catch(() => []),
-      inventoryApi.getPackageBases().catch(() => []),   // ── NEW ──
-      inventoryApi.getAgents().catch(() => []),          // ── NEW ──
-    ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents]) => {
+      inventoryApi.getPackageBases().catch(() => []),
+      inventoryApi.getAgents().catch(() => []),
+      inventoryApi.getVehicleTypes().catch(() => []),
+      inventoryApi.getTransportServices().catch(() => []),
+    ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs]) => {
       setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
@@ -76,8 +84,10 @@ export default function AddVendorPage() {
       const unitNames = (units as any[]).filter(u => u.isActive !== false).map((u: any) => u.name);
       setInvUnits(unitNames.length > 0 ? unitNames : ['Per Person', 'Per Room', 'Per Transfer', 'Flat']);
       setMealPlanCodes((mealPlans as any[]).map((m: any) => ({ code: m.code, name: m.name, items: m.items ?? [] })));
-      setInventoryPackageBases((packageBases as any[]).filter((b: any) => b.isActive !== false)); // ── NEW ──
-      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));     // ── NEW ──
+      setInventoryPackageBases((packageBases as any[]).filter((b: any) => b.isActive !== false));
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
+      setInventoryVehicleTypes((vts as any[]).filter(v => v.isActive !== false));
+      setInventoryTransportServices((tsvcs as any[]).filter(s => s.isActive !== false));
     });
   }, []);
 
@@ -103,8 +113,25 @@ export default function AddVendorPage() {
 
   const canNext = () => {
     if (step === 1) return !!catId;
-    if (step === 2) return !!s2.name.trim();
+    if (step === 2) return isTransport || !!s2.name.trim();
     return true;
+  };
+
+  const goNext = () => {
+    if (!canNext()) { setError('Please complete all required fields.'); return; }
+    setError(null);
+    // Transport skips steps 2, 3, 5 — only needs 1 and 4
+    if (isTransport && step === 1) { setStep(4); scrollToTop(); return; }
+    if (isTransport && step === 4) { handleSubmit(); return; } // submit directly from step 4
+    setStep(s => s + 1);
+    scrollToTop();
+  };
+
+  const goBack = () => {
+    setError(null);
+    if (isTransport && step === 4) { setStep(1); scrollToTop(); return; }
+    setStep(s => s - 1);
+    scrollToTop();
   };
 
   const handleSubmit = async () => {
@@ -114,7 +141,13 @@ export default function AddVendorPage() {
         catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5,
         isTransport, isAirline,
       });
-      await vendorApi.create(payload);
+      const created = await vendorApi.create(payload);
+
+      if (isTransport && created?.id) {
+        // Always replace — even if empty, clears stale rates
+        await inventoryApi.replaceTransportVendorRates(created.id, transportRates);
+      }
+
       router.push('/vendors/vendor-master');
     } catch (e: any) {
       setError(e instanceof Error ? e.message : 'Failed to create vendor.');
@@ -164,20 +197,41 @@ export default function AddVendorPage() {
             onCatSelect={id => { setCatId(id); setPartnerGrpId(''); }}
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
+            isTransport={isTransport}
           />
         )}
-        {step === 2 && (
+        {step === 2 && !isTransport && (
           <Step2 data={s2} autoCode={codePreview}
             onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))} isHotel={isHotel} />
         )}
-        {step === 3 && (
+        {step === 2 && isTransport && (
+          <div className="p-6 bg-stone-50 border border-stone-200 rounded-2xl text-center space-y-2">
+            <div className="text-2xl">🚐</div>
+            <p className="text-sm font-semibold text-stone-700">Transport Vendor — Classification Only</p>
+            <p className="text-xs text-stone-400">Basic details and financial sections are skipped for transport vendors. Proceed to configure pricing.</p>
+          </div>
+        )}
+        {step === 3 && !isTransport && (
           <Step3 data={s3} onChange={(k, v) => setS3(d => ({ ...d, [k]: v }))} />
+        )}
+        {step === 3 && isTransport && (
+          <div className="p-6 bg-stone-50 border border-stone-200 rounded-2xl text-center space-y-2">
+            <div className="text-2xl">⚙️</div>
+            <p className="text-sm font-semibold text-stone-700">Financial section not applicable</p>
+            <p className="text-xs text-stone-400">Transport vendors use the Products & Rates section for all pricing configuration.</p>
+          </div>
         )}
         {step === 4 && (
           isTransport ? (
-            <Step4Transport data={s4Transport}
-              onChange={(k, v) => setS4Transport(d => ({ ...d, [k]: v }))}
-              fitMargin={fitMargin} gitMargin={gitMargin} />
+            <Step4Transport
+              data={{ rates: transportRates }}
+              onChange={next => setTransportRates(next.rates)}
+              partnerType={transportPartnerType}
+              vehicleTypes={inventoryVehicleTypes}
+              transportServices={inventoryTransportServices}
+              defaultPartnerMargin={selectedGroup?.markupPercentage ?? 0}  
+              usdRate={usdRate}
+            />
           ) : isAirline ? (
             <Step4Airline data={s4Airline}
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
@@ -210,7 +264,7 @@ export default function AddVendorPage() {
         {/* Navigation */}
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
           {step > 1 ? (
-            <button type="button" onClick={() => { setError(null); setStep(s => s - 1); scrollToTop(); }}
+            <button type="button" onClick={() => goBack()}
               className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors group">
               <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
             </button>
@@ -218,13 +272,14 @@ export default function AddVendorPage() {
 
           {step < STEPS.length ? (
             <button type="button"
-              onClick={() => {
-                if (!canNext()) { setError('Please complete all required fields.'); return; }
-                setError(null); setStep(s => s + 1); scrollToTop();
-              }}
+              onClick={() => goNext()}
               disabled={!canNext()}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
-              Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              {isTransport && step === 4 ? (
+                <><Check className="w-4 h-4" /> Save Transport Vendor</>
+              ) : (
+                <>Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" /></>
+              )}
             </button>
           ) : (
             <button type="button" onClick={handleSubmit} disabled={saving}

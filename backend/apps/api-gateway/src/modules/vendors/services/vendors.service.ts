@@ -267,6 +267,7 @@ export class VendorService {
       ...dto,
       agentPricing,
       code,
+      name: dto.name?.trim() || `TRN-${code}`,
       status: (dto.status ?? 'pending') as VendorStatus,
       tier:   (dto.tier   ?? 'Primary') as VendorTier,
     });

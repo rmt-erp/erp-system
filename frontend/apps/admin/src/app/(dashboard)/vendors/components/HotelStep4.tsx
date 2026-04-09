@@ -458,7 +458,14 @@ export function PackagesSection({
   };
 
   const openDuration  = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: true }));
-  const closeDuration = (pkgId: string) => setTimeout(() => setDurationOpen(prev => ({ ...prev, [pkgId]: false })), 150);
+
+  const toggleDuration = (pkgId: string) => {
+    setDurationOpen(prev => ({ ...prev, [pkgId]: !prev[pkgId] }));
+  };
+
+  const closeDuration = (pkgId: string) => {
+    setDurationOpen(prev => ({ ...prev, [pkgId]: false }));
+  };
 
   return (
     <Sec title="Packages & Itineraries" subtitle="Define packages with per-person pricing tiers and day-by-day itineraries." icon={<Package className="w-4 h-4" />}>
@@ -522,27 +529,50 @@ export function PackagesSection({
                       {/* Duration */}
                       <div className="w-44 shrink-0 space-y-1.5">
                         <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 block">Duration</label>
+                        <div className="w-48 shrink-0 space-y-1.5">
                         <div className="relative">
-                          <input value={pkg.duration}
-                            onChange={e => updatePackage(pkg.id, { duration: e.target.value })}
-                            onFocus={() => openDuration(pkg.id)}
-                            onBlur={() => closeDuration(pkg.id)}
-                            placeholder="Select or type…"
-                            className="w-full border border-stone-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white placeholder-stone-300 pr-8" />
-                          <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+                          <button
+                            type="button"
+                            onClick={() => toggleDuration(pkg.id)}
+                            className={cn(
+                              "w-full flex items-center justify-between border border-stone-200 rounded-xl px-3 py-2 text-sm bg-white transition-all",
+                              isDurationOpen ? "ring-2 ring-slate-300 border-slate-300" : "hover:border-stone-300"
+                            )}
+                          >
+                            <span className={cn(pkg.duration ? "text-stone-800 font-medium" : "text-stone-400")}>
+                              {pkg.duration || "Choose duration..."}
+                            </span>
+                            <ChevronDown className={cn("w-4 h-4 text-stone-400 transition-transform", isDurationOpen && "rotate-180")} />
+                          </button>
+
                           {isDurationOpen && (
-                            <div className="absolute z-50 top-full left-0 mt-1 w-full bg-white border border-stone-200 rounded-xl shadow-lg overflow-hidden">
-                              {DURATION_PRESETS.map(d => (
-                                <button key={d} type="button"
-                                  onMouseDown={() => { updatePackage(pkg.id, { duration: d, days: generateDays(d) }); setDurationOpen(prev => ({ ...prev, [pkg.id]: false })); }}
-                                  className={cn('w-full text-left px-3.5 py-2 text-sm transition-colors',
-                                    pkg.duration === d ? 'bg-slate-900 text-white font-medium' : 'text-stone-700 hover:bg-stone-50')}>
-                                  {d}
-                                </button>
-                              ))}
-                            </div>
+                            <>
+                              {/* Overlay to close when clicking outside */}
+                              <div className="fixed inset-0 z-40" onClick={() => closeDuration(pkg.id)} />
+                              
+                              <div className="absolute z-50 top-full left-0 mt-1.5 w-full bg-white border border-stone-200 rounded-xl shadow-xl overflow-hidden py-1">
+                                {DURATION_PRESETS.map(d => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => {
+                                      updatePackage(pkg.id, { duration: d, days: generateDays(d) });
+                                      closeDuration(pkg.id);
+                                    }}
+                                    className={cn(
+                                      'w-full text-left px-4 py-2 text-sm transition-colors flex items-center justify-between',
+                                      pkg.duration === d ? 'bg-slate-50 text-slate-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
+                                    )}
+                                  >
+                                    {d}
+                                    {pkg.duration === d && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                                  </button>
+                                ))}
+                              </div>
+                            </>
                           )}
                         </div>
+                      </div>
                       </div>
                       <div className="self-stretch w-px bg-stone-100 mt-5 shrink-0" />
                       {/* Description */}

@@ -6,6 +6,8 @@ import {
     VendorCategory, RoomType, VehicleType, PermitType, ProductType,
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
     Unit, PackageBasis, SalesPerson, Agent,
+    TransportService,
+    TransportPartnerType,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -16,6 +18,8 @@ import {
     UpsertPassengerThresholdDto,
     CreateSalesPersonDto, UpdateSalesPersonDto,
     CreateAgentDto, UpdateAgentDto,
+    UpdateVehicleTypeWithMarkupDto, CreateVehicleTypeWithMarkupDto,
+    CreateTransportServiceDto, UpdateTransportServiceDto,
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
@@ -64,6 +68,7 @@ export class InventoryService {
         @InjectRepository(PackageBasis)           private packageBasisRepo: Repository<PackageBasis>,
         @InjectRepository(SalesPerson)            private salesPersonRepo: Repository<SalesPerson>,
         @InjectRepository(Agent)                  private agentRepo: Repository<Agent>,
+        @InjectRepository(TransportService)       private transportServiceRepo: Repository<TransportService>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
@@ -74,6 +79,30 @@ export class InventoryService {
     readonly productTypes     = makeSimpleService(this.productTypeRepo,     'Product type');
     readonly units            = makeSimpleService(this.unitRepo,            'Unit');
     readonly packageBases     = makeSimpleService(this.packageBasisRepo,    'Package basis');
+
+    // ── Vehicle Types (extended with markup) ───────────────────────────────────
+    getVehicleTypes() {
+        return this.vehicleTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createVehicleType(dto: CreateVehicleTypeWithMarkupDto) {
+        const count = await this.vehicleTypeRepo.count();
+        const item = this.vehicleTypeRepo.create({ name: dto.name, markupPercentage: dto.markupPercentage ?? 0, sortOrder: count });
+        return this.vehicleTypeRepo.save(item);
+    }
+
+    async updateVehicleType(id: string, dto: UpdateVehicleTypeWithMarkupDto) {
+        const item = await this.vehicleTypeRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Vehicle type not found');
+        Object.assign(item, dto);
+        return this.vehicleTypeRepo.save(item);
+    }
+
+    async deleteVehicleType(id: string) {
+        const item = await this.vehicleTypeRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Vehicle type not found');
+        await this.vehicleTypeRepo.softDelete(id);
+    }
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
     getMealPlans() { return this.mealPlanRepo.find({ order: { sortOrder: 'ASC' } }); }
@@ -260,5 +289,29 @@ export class InventoryService {
         const agent = await this.agentRepo.findOne({ where: { id } });
         if (!agent) throw new NotFoundException('Agent not found');
         await this.agentRepo.softDelete(id);
+    }
+
+    // ── Transport Services ────────────────────────────────────────────────────
+    getTransportServices() {
+        return this.transportServiceRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createTransportService(dto: CreateTransportServiceDto) {
+        const count = await this.transportServiceRepo.count();
+        const item = this.transportServiceRepo.create({ ...dto, sortOrder: count });
+        return this.transportServiceRepo.save(item);
+    }
+
+    async updateTransportService(id: string, dto: UpdateTransportServiceDto) {
+        const item = await this.transportServiceRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Transport service not found');
+        Object.assign(item, dto);
+        return this.transportServiceRepo.save(item);
+    }
+
+    async deleteTransportService(id: string) {
+        const item = await this.transportServiceRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Transport service not found');
+        await this.transportServiceRepo.softDelete(id);
     }
 }

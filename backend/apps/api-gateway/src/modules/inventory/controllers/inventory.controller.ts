@@ -1,7 +1,7 @@
 // controllers/inventory.controller.ts
 import {
     Controller, Get, Post, Patch, Delete,
-    Body, Param, ParseUUIDPipe, HttpCode, HttpStatus,
+    Body, Param, ParseUUIDPipe, HttpCode, HttpStatus, Query,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { InventoryService } from '../services/inventory.service';
@@ -15,6 +15,8 @@ import {
     CreatePackageBasisDto, UpdatePackageBasisDto,
     CreateSalesPersonDto, UpdateSalesPersonDto,
     CreateAgentDto, UpdateAgentDto,
+    UpdateVehicleTypeWithMarkupDto, CreateVehicleTypeWithMarkupDto,
+    CreateTransportServiceDto, UpdateTransportServiceDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -55,16 +57,29 @@ export class InventoryController {
 
     // ── Vehicle Types ─────────────────────────────────────────────────────────
     @Get('vehicle-types')    @RequirePermission('settings.view')
-    getVehicleTypes() { return this.svc.vehicleTypes.findAll(); }
+    getVehicleTypes() { return this.svc.getVehicleTypes(); }
 
     @Post('vehicle-types')   @RequirePermission('settings.manage')
-    createVehicleType(@Body() dto: CreateNamedItemDto) { return this.svc.vehicleTypes.create(dto); }
+    createVehicleType(@Body() dto: CreateVehicleTypeWithMarkupDto) { return this.svc.createVehicleType(dto); }
 
     @Patch('vehicle-types/:id') @RequirePermission('settings.manage')
-    updateVehicleType(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.vehicleTypes.update(id, dto); }
+    updateVehicleType(@Param('id', UUID) id: string, @Body() dto: UpdateVehicleTypeWithMarkupDto) { return this.svc.updateVehicleType(id, dto); }
 
     @Delete('vehicle-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
-    deleteVehicleType(@Param('id', UUID) id: string) { return this.svc.vehicleTypes.remove(id); }
+    deleteVehicleType(@Param('id', UUID) id: string) { return this.svc.deleteVehicleType(id); }
+
+    // ── Transport Services ────────────────────────────────────────────────────
+    @Get('transport-services')    @RequirePermission('settings.view')
+    getTransportServices() { return this.svc.getTransportServices(); }
+
+    @Post('transport-services')   @RequirePermission('settings.manage')
+    createTransportService(@Body() dto: CreateTransportServiceDto) { return this.svc.createTransportService(dto); }
+
+    @Patch('transport-services/:id') @RequirePermission('settings.manage')
+    updateTransportService(@Param('id', UUID) id: string, @Body() dto: UpdateTransportServiceDto) { return this.svc.updateTransportService(id, dto); }
+
+    @Delete('transport-services/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteTransportService(@Param('id', UUID) id: string) { return this.svc.deleteTransportService(id); }
 
     // ── Permit Types ──────────────────────────────────────────────────────────
     @Get('permit-types')    @RequirePermission('settings.view')

@@ -19,8 +19,10 @@ import {
     PackageBasis,
     Agent,
     SalesPerson,
+    TransportService,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
+import { UploadController } from './controllers/upload.controller';
 
 @Module({
     imports: [
@@ -38,10 +40,11 @@ import { InventoryController } from './controllers/inventory.controller';
             Unit,
             PackageBasis,
             Agent,
-            SalesPerson
+            SalesPerson,
+            TransportService,
         ]),
     ],
-    controllers: [InventoryController],
+    controllers: [InventoryController, UploadController],
     providers: [
         InventoryService,
     ],

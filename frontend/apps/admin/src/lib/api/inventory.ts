@@ -6,6 +6,7 @@ const BASE = '/inventory';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 export interface NamedItem          { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface VehicleType        { id: string; name: string; markupPercentage: number; sortOrder: number; isActive: boolean; }
 export interface MealPlanCode       { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
 export interface DestinationCode    { id: string; code: string; name: string; type: string | null; sortOrder: number; isActive: boolean; }
 export interface WorldAreaCode      { id: string; code: string; name: string; sortOrder: number; isActive: boolean; }
@@ -13,6 +14,43 @@ export interface SeasonDefinition   { id: string; name: string; months: string |
 export interface PassengerThreshold { id: string; category: string; minPax: number; maxPax: number | null; description: string | null; }
 export interface Unit               { id: string; name: string; sortOrder: number; isActive: boolean; }
 export interface PackageBasis       { id: string; name: string; sortOrder: number; isActive: boolean; }
+
+export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
+
+export interface TransportService {
+    id: string;
+    serviceName: string;
+    rate: number;
+    sortOrder: number;
+    isActive: boolean;
+}
+
+export interface TransportPartner {
+    id: string;
+    name: string;
+    description: string | null;
+    markupPercentage: number;
+    partnerType: TransportPartnerType;
+    sortOrder: number;
+    isActive: boolean;
+}
+
+export interface TransportVendorRate {
+    id: string;
+    vendorId: string;
+    vehicleTypeId: string;
+    serviceId: string;
+    partnerType: TransportPartnerType;
+    baseRate: number;
+    partnerMargin: number;
+    vehicleMarkup: number;
+    km: number | null;
+    totalUsd: number;
+    pricingType: string | null;
+    vehicleTypeName: string | null;
+    serviceName: string | null;
+    createdAt: string;
+}
 
 /** Internal sales person — can be assigned to an agent */
 export interface SalesPerson {
@@ -49,6 +87,8 @@ export interface InventoryAgent {
     invoicingCompany: string | null;
     salesPersonId: string | null;
     salesPerson: SalesPerson | null;
+    // Branding
+    logoUrl: string | null;
     // Meta
     sortOrder: number;
     isActive: boolean;
@@ -72,11 +112,18 @@ export const useCreateRoomType = () => { const qc = useQueryClient(); return use
 export const useUpdateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/room-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 export const useDeleteRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/room-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 
-// ── Vehicle Types ─────────────────────────────────────────────────────────────
-export const useVehicleTypes      = () => useQuery<NamedItem[]>({ queryKey: ['vehicle-types'],  queryFn: () => get(`${BASE}/vehicle-types`) });
-export const useCreateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/vehicle-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
-export const useUpdateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/vehicle-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
+// ── Vehicle Types (with markup) ────────────────────────────────────────────────
+export const useVehicleTypes      = () => useQuery<VehicleType[]>({ queryKey: ['vehicle-types'],  queryFn: () => get(`${BASE}/vehicle-types`) });
+export const useCreateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; markupPercentage?: number }) => post<VehicleType>(`${BASE}/vehicle-types`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
+export const useUpdateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<VehicleType>) => patch<VehicleType>(`${BASE}/vehicle-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 export const useDeleteVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vehicle-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
+
+// ── Transport Services ────────────────────────────────────────────────────────
+export const useTransportServices      = () => useQuery<TransportService[]>({ queryKey: ['transport-services'], queryFn: () => get(`${BASE}/transport-services`) });
+export const useCreateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { serviceName: string; rate: number }) => post<TransportService>(`${BASE}/transport-services`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
+export const useUpdateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<TransportService>) => patch<TransportService>(`${BASE}/transport-services/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
+export const useDeleteTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/transport-services/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
+
 
 // ── Permit Types ──────────────────────────────────────────────────────────────
 export const usePermitTypes      = () => useQuery<NamedItem[]>({ queryKey: ['permit-types'],   queryFn: () => get(`${BASE}/permit-types`) });
@@ -122,7 +169,7 @@ export const useDeleteUnit = () => { const qc = useQueryClient(); return useMuta
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
 export const usePackageBases      = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
-export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<PackageBasis>(`${BASE}/package-bases`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
+export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto : {name: string}) => post<PackageBasis>(`${BASE}/package-bases`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useUpdatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<PackageBasis>) => patch<PackageBasis>(`${BASE}/package-bases/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useDeletePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/package-bases/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 

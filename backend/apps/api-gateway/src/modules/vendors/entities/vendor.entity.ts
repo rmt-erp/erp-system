@@ -84,6 +84,20 @@ export interface AdditionalProduct {
   gitRate:  number;
 }
 
+export interface TransportVendorRate {
+  vehicleTypeId:   string;
+  vehicleTypeName: string;
+  serviceId:       string;
+  serviceName:     string;
+  partnerType:     'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
+  baseRate:        number;
+  partnerMargin:   number;
+  vehicleMarkup:   number;
+  km?:             number | null;
+  totalUsd:        number;
+  pricingType?:    string | null;
+}
+
 export interface PartnerGroup {
   id:            string;
   name:          string;
@@ -254,6 +268,9 @@ export class Vendor {
   @Column({ name: 'hotel_rooms', type: 'jsonb', nullable: true })
   hotelRooms: HotelRoomInventory[] | null;
 
+  @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
+  transportVendorRates: TransportVendorRate[] | null;
+
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;
   @Column({ name: 'doc_company_reg',      type: 'varchar', length: 500, nullable: true }) docCompanyReg: string | null;
@@ -304,6 +321,12 @@ export class VendorPartnerGroup {
 
   @Column({ name: 'commission_margin', type: 'decimal', precision: 5, scale: 2, default: 0 })
   commissionMargin: number;
+
+  @Column({ name: 'partner_type', type: 'varchar', length: 50, nullable: true })
+  partnerType: string | null;   // FLAT_RATE | RATE_WITH_KM | LOCAL_VEHICLE (for Transport category)
+
+  @Column({ name: 'markup_percentage', type: 'decimal', precision: 6, scale: 2, default: 0 })
+  markupPercentage: number;
 
   @Column({ type: 'varchar', length: 20, nullable: true })
   code: string | null;   // e.g. HTL-G1

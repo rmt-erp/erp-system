@@ -1,247 +1,295 @@
 'use client';
 
-/**
- * step4-transport.tsx
- * ─────────────────────────────────────────────────────────────────────────────
- * Step 4 component for Transport vendors.
- * Handles: Vehicle & Route Pricing grid, Additional Products & Services.
- *
- * Imports everything it needs from shared.tsx.
- */
-
-import { useState } from 'react';
-import { Plus, Trash2, Info, Package, Truck } from 'lucide-react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { Plus, Trash2, Truck, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { Sec, Field, inputCls } from './vendorShared';
 
-import {
-  // types
-  S4Transport, TransportAdditionalProduct,
-  // constants
-  VEHICLE_TYPES, ROUTE_TYPES,
-  // helpers
-  uid, calcFIT, calcGIT,
-  // ui
-  inputCls, Sec, Field,
-} from './vendorShared';
+// ── Types ─────────────────────────────────────────────────────────────────────
+export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
 
-// ── Step4Transport ────────────────────────────────────────────────────────────
+export interface VehicleTypeOption  { id: string; name: string; markupPercentage: number; }
+export interface TransportServiceOption { id: string; serviceName: string; rate: number; }
+
+export interface TransportRateRow {
+  id: string;
+  vehicleTypeId: string; vehicleTypeName: string; vehicleMarkup: number;
+  serviceId: string; serviceName: string;
+  partnerType: TransportPartnerType;
+  baseRate: number; partnerMargin: number; km: number | null; totalUsd: number;
+}
+
+export interface TransportStep4Data { rates: TransportRateRow[]; }
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+let _uid = 0;
+const uid = () => `trow_${++_uid}_${Date.now()}`;
+
+function calcTotal(
+  baseRate: number,
+  partnerMargin: number,
+  vehicleMarkup: number,
+  km: number | null,
+  partnerType: TransportPartnerType,
+  usdRate: number | null,
+): number {
+  const mf = 1 + partnerMargin / 100;
+  const vf = 1 + vehicleMarkup / 100;
+
+  let totalNpr: number;
+  if (partnerType === 'RATE_WITH_KM') {
+    totalNpr = baseRate * mf * (km ?? 1) * vf;
+  } else {
+    totalNpr = baseRate * mf * vf;
+  }
+
+  const roundedNpr = Math.ceil(totalNpr);
+
+  if (!usdRate || usdRate <= 0) return roundedNpr;
+
+  return Math.ceil(roundedNpr / usdRate); // ← whole dollar, ceiling
+}
+
+const PT_LABELS: Record<TransportPartnerType, string> = {
+  FLAT_RATE: 'Flat Rate', RATE_WITH_KM: 'Rate with KM', LOCAL_VEHICLE: 'Local Vehicle',
+};
+const PT_COLORS: Record<TransportPartnerType, string> = {
+  FLAT_RATE:     'bg-violet-50 text-violet-700 border-violet-200',
+  RATE_WITH_KM:  'bg-amber-50 text-amber-700 border-amber-200',
+  LOCAL_VEHICLE: 'bg-sky-50 text-sky-700 border-sky-200',
+};
+
+// ── Main Component ─────────────────────────────────────────────────────────────
 export function Step4Transport({
-  data, onChange, fitMargin, gitMargin,
+  data, onChange, partnerType, vehicleTypes, transportServices, defaultPartnerMargin,usdRate
 }: {
-  data: S4Transport; onChange: (k: keyof S4Transport, v: any) => void;
-  fitMargin: number; gitMargin: number;
+  data: TransportStep4Data;
+  onChange: (next: TransportStep4Data) => void;
+  partnerType: TransportPartnerType;
+  vehicleTypes: VehicleTypeOption[];
+  transportServices: TransportServiceOption[];
+  defaultPartnerMargin?: number; 
+  usdRate: number | null;
 }) {
-  const [newProduct, setNewProduct] = useState({
-    name: '', unit: 'Per Trip', currency: 'NPR', fitRate: 0, gitRate: 0,
-  });
+  const [draft, setDraft] = useState({ vehicleTypeId: '', serviceId: '', partnerMargin: String(defaultPartnerMargin ?? 0), km: '' });
 
-  // ── Rate grid helpers ─────────────────────────────────────────────────────
-  const setNett = (routeKey: string, vehicleKey: string, nett: number) => {
-    const updated = {
-      ...data.vehicleRates,
-      [routeKey]: {
-        ...(data.vehicleRates[routeKey] ?? {}),
-        [vehicleKey]: { nett, fit: calcFIT(nett, fitMargin), git: calcGIT(nett, gitMargin) },
-      },
-    };
-    onChange('vehicleRates', updated);
+  const isFirstMount = useRef(true);
+  const lastGroupMargin = useRef<number>(defaultPartnerMargin ?? 0);
+
+  // On mount: set initial margin
+  useEffect(() => {
+    setDraft(d => ({ ...d, partnerMargin: String(defaultPartnerMargin ?? 0) }));
+    lastGroupMargin.current = defaultPartnerMargin ?? 0;
+  }, []); // empty — only on mount
+
+  // When partner type changes: reset vehicle/service/km but KEEP margin
+  useEffect(() => {
+    if (isFirstMount.current) { isFirstMount.current = false; return; }
+    setDraft(d => ({
+      vehicleTypeId: '',
+      serviceId: '',
+      partnerMargin: d.partnerMargin, // preserve
+      km: '',
+    }));
+  }, [partnerType]);
+
+  // Only when group margin actually changes to a NEW value
+  useEffect(() => {
+    if (defaultPartnerMargin === lastGroupMargin.current) return;
+    lastGroupMargin.current = defaultPartnerMargin ?? 0;
+    setDraft(d => ({ ...d, partnerMargin: String(defaultPartnerMargin ?? 0) }));
+  }, [defaultPartnerMargin]);
+
+  const selV = vehicleTypes.find(v => v.id === draft.vehicleTypeId);
+  const selS = transportServices.find(s => s.id === draft.serviceId);
+
+  const previewTotal = useMemo(() => {
+    if (!selV || !selS) return null;
+    return calcTotal(selS.rate, parseFloat(draft.partnerMargin)||0, selV.markupPercentage,
+      partnerType === 'RATE_WITH_KM' ? (parseFloat(draft.km)||1) : null, partnerType, usdRate);
+  }, [selV, selS, draft.partnerMargin, draft.km, partnerType]);
+
+  const handleAdd = () => {
+    if (!selV || !selS) return;
+    const km    = partnerType === 'RATE_WITH_KM' ? (parseFloat(draft.km)||1) : null;
+    const total = calcTotal(selS.rate, parseFloat(draft.partnerMargin)||0, selV.markupPercentage, km, partnerType, usdRate);
+    onChange({ rates: [...data.rates, { id: uid(), vehicleTypeId: selV.id, vehicleTypeName: selV.name,
+      vehicleMarkup: selV.markupPercentage, serviceId: selS.id, serviceName: selS.serviceName,
+      partnerType, baseRate: selS.rate, partnerMargin: parseFloat(draft.partnerMargin)||0, km, totalUsd: total }] });
+    const currentMargin = draft.partnerMargin;
+    setDraft({ vehicleTypeId: '', serviceId: '', partnerMargin: currentMargin, km: '' });
   };
-  const getNett = (r: string, v: string) => data.vehicleRates[r]?.[v]?.nett ?? 0;
-  const getFIT  = (r: string, v: string) => { const n = getNett(r, v); return n ? calcFIT(n, fitMargin) : 0; };
-  const getGIT  = (r: string, v: string) => { const n = getNett(r, v); return n ? calcGIT(n, gitMargin) : 0; };
 
-  // ── Additional product helpers ────────────────────────────────────────────
-  const addProduct = () => {
-    if (!newProduct.name.trim()) return;
-    onChange('additionalProducts', [
-      ...data.additionalProducts,
-      { id: uid(), ...newProduct, name: newProduct.name.trim() },
-    ]);
-    setNewProduct({ name: '', unit: 'Per Trip', currency: 'NPR', fitRate: 0, gitRate: 0 });
+  const removeRow = (id: string) => onChange({ rates: data.rates.filter(r => r.id !== id) });
+
+  const updateRow = (id: string, patch: Partial<TransportRateRow>) => {
+    onChange({ rates: data.rates.map(r => {
+      if (r.id !== id) return r;
+      const u = { ...r, ...patch };
+      u.totalUsd = calcTotal(u.baseRate, u.partnerMargin, u.vehicleMarkup, u.km, u.partnerType, usdRate);
+      return u;
+    }) });
   };
-
-  const removeProduct = (id: string) =>
-    onChange('additionalProducts', data.additionalProducts.filter(p => p.id !== id));
-
-  const updateProduct = (id: string, patch: Partial<TransportAdditionalProduct>) =>
-    onChange('additionalProducts', data.additionalProducts.map(p => p.id === id ? { ...p, ...patch } : p));
 
   return (
     <div className="space-y-5">
-      {/* Vehicle & Route grid */}
-      <Sec title="Vehicle & Route Pricing" subtitle="Set rates per vehicle type and route category." icon={<Truck className="w-4 h-4" />}>
-        {(fitMargin > 0 || gitMargin > 0) && (
-          <div className="mb-4 flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-100 rounded-xl">
+      <div className="flex items-center gap-2">
+        <span className={cn('text-xs font-bold px-3 py-1 rounded-full border', PT_COLORS[partnerType])}>
+          {PT_LABELS[partnerType]}
+        </span>
+        <span className="text-xs text-stone-400">Pricing model active</span>
+      </div>
+
+      {/* ── Add Row Form ─────────────────────────────────────────────────────── */}
+      <Sec title="Add Pricing Entry" subtitle="Select a vehicle and service to configure a rate." icon={<Plus className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4 mb-4">
+          <Field label="Step 1 — Vehicle Type" required>
+            <select className={inputCls} value={draft.vehicleTypeId}
+              onChange={e => setDraft(d => ({ ...d, vehicleTypeId: e.target.value }))}>
+              <option value="">— Select vehicle —</option>
+              {vehicleTypes.map(v => (
+                <option key={v.id} value={v.id}>{v.name} ({v.markupPercentage}% markup)</option>
+              ))}
+            </select>
+          </Field>
+
+          <Field label="Step 2 — Transport Service" required>
+            <select className={inputCls} value={draft.serviceId}
+              disabled={!draft.vehicleTypeId}
+              onChange={e => setDraft(d => ({ ...d, serviceId: e.target.value }))}>
+              <option value="">— Select service —</option>
+              {transportServices.map(s => (
+                <option key={s.id} value={s.id}>{s.serviceName} (NPR. {Number(s.rate).toFixed(2)})</option>
+              ))}
+            </select>
+          </Field>
+
+          <Field label="Partner Margin %">
+            <input type="number" min={0} max={100} className={inputCls} value={draft.partnerMargin}
+              placeholder="0" onChange={e => setDraft(d => ({ ...d, partnerMargin: e.target.value }))} />
+          </Field>
+
+          {partnerType === 'RATE_WITH_KM' && (
+            <Field label="Distance (KM)" required>
+              <input type="number" min={1} className={inputCls} value={draft.km}
+                placeholder="e.g. 25" onChange={e => setDraft(d => ({ ...d, km: e.target.value }))} />
+            </Field>
+          )}
+        </div>
+
+        {selV && selS && previewTotal !== null && (
+          <div className="mb-4 flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-100 rounded-xl text-xs">
             <Info className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span className="text-xs text-emerald-700 font-medium">FIT & GIT auto-calculated from partner group margins:</span>
-            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-lg">FIT {fitMargin}%</span>
-            <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg">GIT {gitMargin}%</span>
+            <span className="text-emerald-700 font-medium">Preview total:</span>
+            <span className="font-bold text-emerald-800 text-sm">${Math.ceil(previewTotal)} USD</span>
+            <span className="text-emerald-500">{selS.serviceName} × {selV.name}{partnerType === 'RATE_WITH_KM' && draft.km ? ` × ${draft.km} km` : ''}</span>
           </div>
         )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm border-separate border-spacing-0">
-            <thead>
-              <tr>
-                <th className="text-left px-4 py-3 bg-stone-50 border border-stone-200 rounded-tl-xl text-[10px] font-bold tracking-widest text-stone-500 uppercase w-36">
-                  Route Type
-                </th>
-                {VEHICLE_TYPES.map((v, i) => (
-                  <th key={v.key} className={cn(
-                    'text-center px-3 py-3 bg-stone-50 border-t border-b border-r border-stone-200 text-[10px] font-bold tracking-widest text-stone-600 uppercase',
-                    i === VEHICLE_TYPES.length - 1 && 'rounded-tr-xl',
-                  )}>
-                    <div>{v.label}</div>
-                    <div className="font-normal text-stone-400 normal-case tracking-normal">{v.sub}</div>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {ROUTE_TYPES.map((route, rIdx) => {
-                const isLast = rIdx === ROUTE_TYPES.length - 1;
-                return (
-                  <tr key={route.key}>
-                    <td className={cn(
-                      'px-4 py-3 bg-white border-b border-l border-r border-stone-200 font-semibold text-xs text-stone-700',
-                      isLast && 'rounded-bl-xl',
-                    )}>
-                      {route.label}
-                    </td>
-                    {VEHICLE_TYPES.map((vehicle, vIdx) => {
-                      const nett = getNett(route.key, vehicle.key);
-                      const fit  = getFIT(route.key, vehicle.key);
-                      const git  = getGIT(route.key, vehicle.key);
-                      return (
-                        <td key={vehicle.key} className={cn(
-                          'px-2 py-2 bg-white border-b border-r border-stone-200',
-                          isLast && vIdx === VEHICLE_TYPES.length - 1 && 'rounded-br-xl',
-                        )}>
-                          <div className="space-y-1">
-                            <input
-                              type="number" min={0} value={nett || ''} placeholder="0"
-                              onChange={e => setNett(route.key, vehicle.key, parseFloat(e.target.value) || 0)}
-                              className="w-full border border-stone-200 rounded-lg px-2 py-1.5 text-xs text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-                            />
-                            {nett > 0 && (
-                              <div className="flex gap-1">
-                                <div className="flex-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
-                                  {fit.toLocaleString()}
-                                </div>
-                                <div className="flex-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-md px-1 py-0.5 text-[10px] text-center font-semibold">
-                                  {git.toLocaleString()}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <button type="button" onClick={handleAdd} disabled={!selV || !selS}
+          className="w-full bg-slate-900 text-white text-sm font-semibold py-2.5 rounded-xl hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2">
+          <Plus className="w-4 h-4" /> Add Pricing Row
+        </button>
       </Sec>
 
-      {/* Additional Products */}
-      <Sec title="Additional Products & Services" subtitle="Add any extra offerings not covered above." icon={<Package className="w-4 h-4" />}>
-        <div className="p-4 bg-stone-50 rounded-xl border border-stone-200 mb-4">
-          <p className="text-[10px] font-bold text-stone-500 uppercase tracking-widest mb-3">Add New Product</p>
-          <div className="grid grid-cols-2 gap-3 mb-3">
-            <Field label="Product Name" required>
-              <input className={inputCls} value={newProduct.name} placeholder="e.g. Airport VIP Lounge"
-                onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addProduct(); } }} />
-            </Field>
-            <Field label="Unit">
-              <select className={inputCls} value={newProduct.unit} onChange={e => setNewProduct(p => ({ ...p, unit: e.target.value }))}>
-                {['Per Trip', 'Per Person', 'Per Day', 'Flat'].map(u => <option key={u}>{u}</option>)}
-              </select>
-            </Field>
-            <Field label="Currency">
-              <select className={inputCls} value={newProduct.currency} onChange={e => setNewProduct(p => ({ ...p, currency: e.target.value }))}>
-                {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
-              </select>
-            </Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="FIT Rate">
-                <input type="number" min={0} className={inputCls} value={newProduct.fitRate || ''} placeholder="0"
-                  onChange={e => setNewProduct(p => ({ ...p, fitRate: parseFloat(e.target.value) || 0 }))} />
-              </Field>
-              <Field label="GIT Rate">
-                <input type="number" min={0} className={inputCls} value={newProduct.gitRate || ''} placeholder="0"
-                  onChange={e => setNewProduct(p => ({ ...p, gitRate: parseFloat(e.target.value) || 0 }))} />
-              </Field>
-            </div>
-          </div>
-          <button type="button" onClick={addProduct}
-            className="w-full bg-slate-900 text-white text-sm font-semibold py-2.5 rounded-xl hover:bg-slate-700 transition-colors flex items-center justify-center gap-2">
-            <Plus className="w-4 h-4" /> Add Product
-          </button>
-        </div>
-
-        {data.additionalProducts.length > 0 ? (
-          <div className="border border-stone-200 rounded-xl overflow-hidden">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="bg-stone-50 border-b border-stone-200">
-                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Product</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Unit</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Currency</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
-                  <th className="px-2" />
-                </tr>
-              </thead>
-              <tbody>
-                {data.additionalProducts.map((p, idx) => (
-                  <tr key={p.id} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                    <td className="pl-4 py-2.5">
-                      <input value={p.name} onChange={e => updateProduct(p.id, { name: e.target.value })}
-                        className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white w-48" />
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <select value={p.unit} onChange={e => updateProduct(p.id, { unit: e.target.value })}
-                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none">
-                        {['Per Trip', 'Per Person', 'Per Day', 'Flat'].map(u => <option key={u}>{u}</option>)}
-                      </select>
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <select value={p.currency} onChange={e => updateProduct(p.id, { currency: e.target.value })}
-                        className="text-xs border border-stone-200 rounded-lg px-2 py-1.5 bg-white focus:outline-none w-16">
-                        {['NPR', 'USD', 'EUR', 'GBP', 'INR'].map(c => <option key={c}>{c}</option>)}
-                      </select>
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <input type="number" min={0} value={p.fitRate || ''} placeholder="0"
-                        onChange={e => updateProduct(p.id, { fitRate: parseFloat(e.target.value) || 0 })}
-                        className="w-20 border border-amber-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-amber-50" />
-                    </td>
-                    <td className="px-2 py-2.5 text-center">
-                      <input type="number" min={0} value={p.gitRate || ''} placeholder="0"
-                        onChange={e => updateProduct(p.id, { gitRate: parseFloat(e.target.value) || 0 })}
-                        className="w-20 border border-blue-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-blue-50" />
-                    </td>
-                    <td className="pr-3 py-2.5 text-center">
-                      <button type="button" onClick={() => removeProduct(p.id)}
-                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {/* ── Rates Table ──────────────────────────────────────────────────────── */}
+      <Sec title="Products & Rates" subtitle="All configured transport pricing entries for this vendor." icon={<Truck className="w-4 h-4" />}>
+        {data.rates.length === 0 ? (
+          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl">
+            <Truck className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <p className="text-xs text-stone-400">No pricing entries yet. Add one above.</p>
           </div>
         ) : (
-          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl">
-            <Package className="w-6 h-6 text-stone-300 mx-auto mb-2" />
-            <p className="text-xs text-stone-400">No additional products added yet.</p>
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs min-w-[560px]">
+                <thead>
+                  <tr className="bg-stone-50 border-b border-stone-200">
+                    <th className="text-left px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">Service</th>
+                    {partnerType === 'LOCAL_VEHICLE' && (
+                      <th className="text-center px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">Basis</th>
+                    )}
+                    <th className="text-center px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">Rate</th>
+                    <th className="text-center px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">Margin</th>
+                    {partnerType === 'RATE_WITH_KM' && (
+                      <th className="text-center px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">KM</th>
+                    )}
+                    <th className="text-center px-3 py-2.5 font-bold tracking-widest text-stone-500 uppercase text-[10px]">Vehicle %</th>
+                    <th className="text-center px-3 py-2.5 font-bold tracking-widest text-emerald-600 uppercase text-[10px]">Total (USD)</th>
+                    <th className="w-8" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.rates.map((row, idx) => (
+                    <RateRow key={row.id} row={row} idx={idx} partnerType={partnerType}
+                      onUpdate={updateRow} onRemove={removeRow} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </Sec>
     </div>
+  );
+}
+
+// ── Rate Row ───────────────────────────────────────────────────────────────────
+function RateRow({ row, idx, partnerType, onUpdate, onRemove }: {
+  row: TransportRateRow; idx: number; partnerType: TransportPartnerType;
+  onUpdate: (id: string, patch: Partial<TransportRateRow>) => void;
+  onRemove: (id: string) => void;
+}) {
+  return (
+    <tr className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}>
+      <td className="px-3 py-2.5">
+        <p className="font-semibold text-stone-700">{row.serviceName}</p>
+        <p className="text-[10px] text-stone-400">{row.vehicleTypeName}</p>
+      </td>
+
+      {partnerType === 'LOCAL_VEHICLE' && (
+        <td className="px-3 py-2.5 text-center">
+          <span className="inline-block bg-sky-50 text-sky-700 border border-sky-200 rounded-md px-2 py-0.5 text-[10px] font-bold">Per Person</span>
+        </td>
+      )}
+
+      <td className="px-3 py-2.5 text-center">
+        <input type="number" min={0} value={row.baseRate || ''}
+          onChange={e => onUpdate(row.id, { baseRate: parseFloat(e.target.value)||0 })}
+          className="w-20 border border-stone-200 rounded-lg px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+      </td>
+
+      <td className="px-3 py-2.5 text-center">
+        <div className="inline-flex items-center gap-0.5">
+          <input type="number" min={0} max={100} value={row.partnerMargin || ''}
+            onChange={e => onUpdate(row.id, { partnerMargin: parseFloat(e.target.value)||0 })}
+            className="w-16 border border-stone-200 rounded-lg px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+          <span className="text-[10px] text-stone-400">%</span>
+        </div>
+      </td>
+
+      {partnerType === 'RATE_WITH_KM' && (
+        <td className="px-3 py-2.5 text-center">
+          <input type="number" min={1} value={row.km ?? ''}
+            onChange={e => onUpdate(row.id, { km: parseFloat(e.target.value)||1 })}
+            className="w-16 border border-stone-200 rounded-lg px-2 py-1 text-xs text-center focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+        </td>
+      )}
+
+      <td className="px-3 py-2.5 text-center">
+        <span className="inline-block bg-stone-50 text-stone-600 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-bold">{row.vehicleMarkup}%</span>
+      </td>
+
+      <td className="px-3 py-2.5 text-center">
+        <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg px-3 py-1 text-xs font-bold">${Math.ceil(row.totalUsd)}</span>
+      </td>
+
+      <td className="pr-2 py-2.5 text-center">
+        <button type="button" onClick={() => onRemove(row.id)}
+          className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </td>
+    </tr>
   );
 }

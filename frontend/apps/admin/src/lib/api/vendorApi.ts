@@ -103,6 +103,18 @@ export const inventoryApi = {
   getAgents: (): Promise<InventoryAgentItem[]> =>
     apiClient.get('/inventory/agents').then(r => r.data).catch(() => []),
 
+  getVehicleTypes: () =>
+    apiClient.get('/inventory/vehicle-types').then(r => r.data).catch(() => []),
+
+  getTransportServices: () =>
+    apiClient.get('/inventory/transport-services').then(r => r.data).catch(() => []),
+
+  getTransportVendorRates: (vendorId: string) =>
+  apiClient.get<any>(`/vendors/${vendorId}`).then(r => r.data?.transportVendorRates ?? []).catch(() => []),
+
+  replaceTransportVendorRates: (vendorId: string, rates: any[]) =>
+    apiClient.patch(`/vendors/${vendorId}`, { transportVendorRates: rates }).then(r => r.data),
+
   getUSDRate: async (): Promise<number | null> => {
     try {
       const fyRes       = await apiClient.get<any[]>('/settings/fiscal-years');
@@ -141,6 +153,7 @@ export interface InventoryAgentItem {
 const ALLOWED_GROUP_FIELDS = new Set([
   'categoryId', 'name', 'color', 'description',
   'baseCommPct', 'fitMargin', 'gitMargin', 'commissionMargin', 'code',
+  'partnerType', 'markupPercentage',
 ]);
 
 function sanitizeGroupPayload(g: any): Record<string, any> {

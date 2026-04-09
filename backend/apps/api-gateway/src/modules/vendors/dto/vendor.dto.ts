@@ -15,7 +15,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString() partnerGroupName?: string;
 
   // ── Basic Details ───────────────────────────────────────────────────────────
-  @ApiProperty()  @IsString()  @MinLength(2)  name: string;
+  @ApiProperty() @IsOptional()  @IsString()  @MinLength(2)  name: string;
   @ApiPropertyOptional() @IsOptional() @IsString() businessName?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() contactPerson?: string;
@@ -58,6 +58,8 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() focEveryNRooms?: number;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  additionalProducts?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  hotelRooms?: any[];
+
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
 
   // ── Compliance doc paths ─────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() docPanVat?: string;

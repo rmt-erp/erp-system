@@ -22,6 +22,8 @@ import {
   useSalesPersons, useCreateSalesPerson, useDeleteSalesPerson, useUpdateSalesPerson,
   useInventoryAgents, useCreateInventoryAgent, useDeleteInventoryAgent, useUpdateInventoryAgent,
   NamedItem, MealPlanCode, InventoryAgent, SalesPerson,
+  useTransportServices, useCreateTransportService, useDeleteTransportService, useUpdateTransportService,
+
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -32,6 +34,7 @@ const TABS = [
   { id: "vendor-categories", label: "Vendor Categories" },
   { id: "room-types",        label: "Room Types" },
   { id: "vehicle-types",     label: "Vehicle Types" },
+  { id: "transport-services", label: "Transport Services" },
   { id: "meal-plan-codes",   label: "Meal Plan Codes" },
   { id: "units",             label: "Unit" },
   { id: "permit-types",      label: "Permit Types" },
@@ -861,7 +864,7 @@ function PackageBasesTab() {
       description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Person Single, Per Group."
       items={bases as NamedItem[]}
       isLoading={isLoading}
-      onCreate={async (name) => { if (!canManage) return; await create.mutateAsync(name); toast.success("Added"); }}
+      onCreate={async (name) => { if (!canManage) return; await create.mutateAsync({name}); toast.success("Added"); }}
       onDelete={async (id) => { if (!canManage) return; await remove.mutateAsync(id); toast.success("Deleted"); }}
       onReorder={async (ids) => { await Promise.all(ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx }))); }}
       addPlaceholder="e.g. Per Person Twin Sharing…"
@@ -1110,6 +1113,168 @@ function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
   );
 }
 
+// ── Vehicle Types Tab ─────────────────────────────────────────────────────────
+function VehicleTypesTab() {
+  const canManage = usePermission("settings.manage");
+  const { data: items = [], isLoading } = useVehicleTypes();
+  const create = useCreateVehicleType();
+  const remove = useDeleteVehicleType();
+  const update = useUpdateVehicleType();
+  const [newName, setNewName] = useState("");
+  const [newMarkup, setNewMarkup] = useState("0");
+  const [pending, setPending] = useState(false);
+
+  const handleAdd = async () => {
+    if (!canManage || !newName.trim()) return;
+    setPending(true);
+    try {
+      await create.mutateAsync({ name: newName.trim(), markupPercentage: parseFloat(newMarkup) || 0 });
+      setNewName(""); setNewMarkup("0");
+      toast.success("Added");
+    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
+    finally { setPending(false); }
+  };
+
+  return (
+    <div className="flex flex-col">
+      <p className="text-sm text-slate-500 mb-6">Set vehicle options available for ground transport services.</p>
+      <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">🚌 Vehicle Types</span>
+        </div>
+        {/* Add row */}
+        <div className="grid grid-cols-[1fr_120px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
+          <Input placeholder="e.g. Toyota Hiace" value={newName} onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
+          <div className="relative">
+            <Input type="number" min={0} placeholder="Markup %" value={newMarkup}
+              onChange={(e) => setNewMarkup(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 pr-6" />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
+          </div>
+          <Can permissions={["settings.manage"]}>
+            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()}
+              className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">
+              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
+            </Button>
+          </Can>
+        </div>
+        {/* Column headers */}
+        {items.length > 0 && (
+          <div className="grid grid-cols-[1fr_120px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Name</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Markup %</span>
+            <span />
+          </div>
+        )}
+        {isLoading ? (
+          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center py-10 bg-white gap-2">
+            <span className="text-2xl">🚌</span>
+            <p className="text-sm text-slate-400">No vehicle types defined yet.</p>
+          </div>
+        ) : (
+          items.map((item, i) => (
+            <div key={item.id} className={cn("grid grid-cols-[1fr_120px_80px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50/60",
+              i < items.length - 1 && "border-b border-slate-100")}>
+              <span className="text-sm text-slate-700 font-medium">{item.name}</span>
+              <span className="text-sm text-slate-500">{item.markupPercentage}%</span>
+              <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <Can permissions={["settings.manage"]}>
+                  <button onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed"))}
+                    className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── Transport Services Tab ────────────────────────────────────────────────────
+function TransportServicesTab() {
+  const canManage = usePermission("settings.manage");
+  const { data: items = [], isLoading } = useTransportServices();
+  const create = useCreateTransportService();
+  const remove = useDeleteTransportService();
+  const update = useUpdateTransportService();
+  const [newName, setNewName] = useState("");
+  const [newRate, setNewRate] = useState("0");
+  const [pending, setPending] = useState(false);
+
+  const handleAdd = async () => {
+    if (!canManage || !newName.trim()) return;
+    setPending(true);
+    try {
+      await create.mutateAsync({ serviceName: newName.trim(), rate: parseFloat(newRate) || 0 });
+      setNewName(""); setNewRate("0");
+      toast.success("Added");
+    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
+    finally { setPending(false); }
+  };
+
+  return (
+    <div className="flex flex-col">
+      <p className="text-sm text-slate-500 mb-6">Define transport service types and their base rates (e.g. Airport Transfer, City Tour).</p>
+      <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
+        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
+          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">🚐 Transport Services</span>
+        </div>
+        <div className="grid grid-cols-[1fr_120px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
+          <Input placeholder="e.g. Airport Transfer" value={newName} onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
+          <div className="relative">
+            <Input type="number" min={0} placeholder="Base rate" value={newRate}
+              onChange={(e) => setNewRate(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 pr-10" />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">NPR</span>
+          </div>
+          <Can permissions={["settings.manage"]}>
+            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()}
+              className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">
+              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
+            </Button>
+          </Can>
+        </div>
+        {items.length > 0 && (
+          <div className="grid grid-cols-[1fr_120px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Service Name</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Base Rate</span>
+            <span />
+          </div>
+        )}
+        {isLoading ? (
+          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center py-10 bg-white gap-2">
+            <span className="text-2xl">🚐</span>
+            <p className="text-sm text-slate-400">No transport services defined yet.</p>
+          </div>
+        ) : (
+          items.map((item, i) => (
+            <div key={item.id} className={cn("grid grid-cols-[1fr_120px_80px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50/60",
+              i < items.length - 1 && "border-b border-slate-100")}>
+              <span className="text-sm text-slate-700 font-medium">{item.serviceName}</span>
+              <span className="text-sm text-slate-500">NPR. {item.rate}</span>
+              <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <Can permissions={["settings.manage"]}>
+                  <button onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed"))}
+                    className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function InventorySetupPage() {
   const canManage = usePermission("settings.manage");
@@ -1186,14 +1351,11 @@ export default function InventorySetupPage() {
 
       case "vehicle-types":
         return (
-          <DraggableSimpleList
-            title="Vehicle Types" description="Set vehicle options available for ground transport services."
-            items={vehicleTypes.data ?? []} isLoading={vehicleTypes.isLoading}
-            onCreate={async (n) => { if (!canManage) return; await createVT.mutateAsync(n); toast.success("Added"); }}
-            onDelete={async (id) => { if (!canManage) return; await deleteVT.mutateAsync(id); toast.success("Deleted"); }}
-            onReorder={makeReorderFn(vehicleTypes.data ?? [], updateVT)}
-          />
+          <VehicleTypesTab />
         );
+
+      case "transport-services":
+        return <TransportServicesTab />;
 
       case "permit-types":
         return (
@@ -1246,6 +1408,7 @@ export default function InventorySetupPage() {
     "vendor-categories": "🏷️",
     "room-types":        "🏷️",
     "vehicle-types":     "🏷️",
+    "transport-services": "🚌",
     "meal-plan-codes":   "🍽️",
     "units":             "📐",
     "permit-types":      "🏷️",
