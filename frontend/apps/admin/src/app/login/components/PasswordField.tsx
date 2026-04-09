@@ -59,7 +59,7 @@ export function PasswordField({ value, onChange }: PasswordFieldProps) {
           tabIndex={-1}
           aria-label={showPassword ? "Hide password" : "Show password"}
           className="
-            absolute right-1 top-1/2 -translate-y-1/2
+            absolute right-1 top-1
             h-8 w-8
             text-muted-foreground
             hover:text-foreground
