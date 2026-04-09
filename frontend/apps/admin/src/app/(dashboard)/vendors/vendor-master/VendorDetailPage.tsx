@@ -1097,7 +1097,7 @@ function TransportPricingTab({ rates }: { rates: any[] }) {
                       </td>
                     )}
                     <td className="px-3 py-3 text-center">
-                      <span className="text-stone-600 font-medium">${Number(row.baseRate ?? 0).toFixed(2)}</span>
+                      <span className="text-stone-600 font-medium">NPR. {Number(row.baseRate ?? 0).toFixed(2)}</span>
                     </td>
                     <td className="px-3 py-3 text-center">
                       <span className="inline-block bg-stone-50 text-stone-600 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">

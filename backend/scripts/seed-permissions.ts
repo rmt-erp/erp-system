@@ -22,6 +22,8 @@ async function bootstrap() {
 
     await seeder.seedInventoryCategories();
 
+    await seeder.seedFiscalYearAndCurrency();
+
     // Step 2 — Create the one-and-only superadmin user (idempotent / unique)
     await seeder.seedSuperAdmin();
 

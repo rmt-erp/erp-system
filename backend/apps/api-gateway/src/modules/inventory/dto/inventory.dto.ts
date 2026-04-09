@@ -203,6 +203,10 @@ export class CreateAgentDto {
     @ApiPropertyOptional({ example: 'uuid-of-sales-person' })
     @IsOptional() @IsString()
     salesPersonId?: string;
+
+    @ApiPropertyOptional({ example: 'https://...' })
+    @IsOptional() @IsString() @Length(0, 1000)
+    logoUrl?: string;
 }
 
 export class UpdateAgentDto {

@@ -225,6 +225,18 @@ export const useDeleteInventoryAgent = () => {
     });
 };
 
+// ── Agent Logo Upload ─────────────────────────────────────────────────────────
+export async function uploadAgentLogo(file: File): Promise<{ url: string }> {
+  const form = new FormData();
+  form.append('file', file);
+  const { data } = await apiClient.post<{ url: string }>(
+    '/inventory/upload/agent-logo',
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  );
+  return data;
+}
+
 // ── Passenger Thresholds ──────────────────────────────────────────────────────
 export const usePassengerThresholds      = () => useQuery<PassengerThreshold[]>({ queryKey: ['passenger-thresholds'], queryFn: () => get(`${BASE}/passenger-thresholds`) });
 export const useUpsertPassengerThreshold = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: Partial<PassengerThreshold>) => post<PassengerThreshold>(`${BASE}/passenger-thresholds`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['passenger-thresholds'] }) }); };

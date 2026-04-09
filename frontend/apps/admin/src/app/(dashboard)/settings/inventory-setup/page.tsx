@@ -23,7 +23,7 @@ import {
   useInventoryAgents, useCreateInventoryAgent, useDeleteInventoryAgent, useUpdateInventoryAgent,
   NamedItem, MealPlanCode, InventoryAgent, SalesPerson,
   useTransportServices, useCreateTransportService, useDeleteTransportService, useUpdateTransportService,
-
+  uploadAgentLogo,
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -119,6 +119,7 @@ const EMPTY_AGENT = {
   paymentTerms: "",
   invoicingCompany: "",
   salesPersonId: "",
+  logoUrl: "",
 };
 
 function Field ({
@@ -146,6 +147,32 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
   const create = useCreateInventoryAgent();
   const update = useUpdateInventoryAgent();
   const [pending, setPending] = useState(false);
+  const logoUrlRef = useRef<string>(initial?.logoUrl ?? "");
+  const [logoPreview, setLogoPreview]   = useState<string>(initial?.logoUrl ?? "");
+  const [logoUploading, setLogoUploading] = useState(false);
+
+  const handleLogoChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      // Instant local preview
+      setLogoPreview(URL.createObjectURL(file));
+      setLogoUploading(true);
+      try {
+        const { url } = await uploadAgentLogo(file);
+        setLogoPreview(url);
+        logoUrlRef.current = url; 
+        setForm((f) => ({ ...f, logoUrl: url }));
+        toast.success("Logo uploaded");
+      } catch {
+        toast.error("Logo upload failed");
+        setLogoPreview(initial?.logoUrl ?? "");
+      } finally {
+        setLogoUploading(false);
+      }
+    },
+    [initial?.logoUrl],
+  );
 
   const [form, setForm] = useState<AgentFormState>(() =>
     initial
@@ -164,6 +191,7 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
           paymentTerms:      initial.paymentTerms ?? "",
           invoicingCompany:  initial.invoicingCompany ?? "",
           salesPersonId:     initial.salesPersonId ?? "",
+          logoUrl: initial.logoUrl ?? "",
         }
       : { ...EMPTY_AGENT }
   );
@@ -192,9 +220,14 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
         paymentTerms: initial.paymentTerms ?? "",
         invoicingCompany: initial.invoicingCompany ?? "",
         salesPersonId: initial.salesPersonId ?? "",
+        logoUrl: initial.logoUrl ?? "",
       });
+      setLogoPreview(initial.logoUrl ?? "");
+      logoUrlRef.current = initial.logoUrl ?? ""; 
     } else {
       setForm({ ...EMPTY_AGENT });
+      setLogoPreview("");
+      logoUrlRef.current = ""; 
     }
   }, [initial]);
 
@@ -225,6 +258,7 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
         paymentTerms:      form.paymentTerms   || undefined,
         invoicingCompany:  form.invoicingCompany || undefined,
         salesPersonId:     form.salesPersonId  || undefined,
+        logoUrl:           logoUrlRef.current || undefined,
       };
       if (initial) {
         await update.mutateAsync({ id: initial.id, ...payload });
@@ -280,6 +314,58 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+          {/* ── Logo Upload ── */}
+          <div className="flex items-center gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
+            {/* Preview / placeholder */}
+            <div className="w-16 h-16 rounded-xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
+              {logoPreview ? (
+                <img
+                  src={logoPreview}
+                  alt="Agent logo"
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <span className="text-2xl">🧑‍💼</span>
+              )}
+            </div>
+
+            {/* Upload button + hint */}
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-slate-700 mb-0.5">Agency Logo</p>
+              <p className="text-xs text-slate-400 mb-2">PNG, JPG or WebP · max 2 MB</p>
+              <label className={cn(
+                "inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium cursor-pointer transition-colors",
+                canManage
+                  ? "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                  : "opacity-50 pointer-events-none bg-white border border-slate-200 text-slate-400"
+              )}>
+                {logoUploading
+                  ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading…</>
+                  : <><span>📎</span> {logoPreview ? "Change logo" : "Upload logo"}</>
+                }
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  disabled={!canManage || logoUploading}
+                  onChange={handleLogoChange}
+                />
+              </label>
+            </div>
+
+            {/* Clear button */}
+            {logoPreview && canManage && (
+              <button
+                type="button"
+                onClick={() => { setLogoPreview(""); logoUrlRef.current = ""; setForm((f) => ({ ...f, logoUrl: "" })); }}
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors shrink-0"
+                title="Remove logo"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
 
           {/* ── Section: Identity ── */}
           <div>
@@ -1043,8 +1129,12 @@ function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
                 className="bg-white border border-slate-200 rounded-xl p-4 flex items-center gap-4 group hover:border-slate-300 transition-colors"
               >
                 {/* Avatar */}
-                <div className="w-10 h-10 rounded-lg bg-[#eef3fb] flex items-center justify-center text-base shrink-0">
-                  🧑‍💼
+                <div className="w-10 h-10 rounded-lg bg-[#eef3fb] flex items-center justify-center text-base shrink-0 overflow-hidden">
+                  {agent.logoUrl ? (
+                    <img src={agent.logoUrl} alt={agent.name} className="w-full h-full object-contain" />
+                  ) : (
+                    <span>🧑‍💼</span>
+                  )}
                 </div>
 
                 {/* Main info */}

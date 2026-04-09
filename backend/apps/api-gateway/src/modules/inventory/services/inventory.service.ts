@@ -270,6 +270,7 @@ export class InventoryService {
             paymentTerms:      dto.paymentTerms      ?? null,
             invoicingCompany:  dto.invoicingCompany  ?? null,
             salesPersonId:     dto.salesPersonId     ?? null,
+            logoUrl:           dto.logoUrl ?? null,
             sortOrder:         count,
         });
         return this.agentRepo.save(agent);
