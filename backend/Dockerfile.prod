@@ -23,10 +23,11 @@ RUN npm ci --omit=dev
 # Stage 3 — Final Runtime Image
 FROM base AS runner
 ENV NODE_ENV=production
+USER node
 WORKDIR /usr/src/app
 COPY --from=builder --chown=node:node /turbo-apps/dist/ ./
 COPY --from=builder --chown=node:node /turbo-apps/config/ ./config/
+COPY --from=builder --chown=node:node /turbo-apps/uploads/ ./uploads/
 COPY --from=depsOnly --chown=node:node /turbo-apps/node_modules ./node_modules
 COPY --from=depsOnly --chown=node:node /turbo-apps/package.json ./package.json
-USER node
 CMD ["node", "apps/api-gateway/src/main.js"]
