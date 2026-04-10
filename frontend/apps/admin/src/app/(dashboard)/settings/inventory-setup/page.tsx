@@ -1213,13 +1213,16 @@ function VehicleTypesTab() {
   const [newName, setNewName] = useState("");
   const [newMarkup, setNewMarkup] = useState("0");
   const [pending, setPending] = useState(false);
+  const [newMinCap, setNewMinCap] = useState("");
+  const [newMaxCap, setNewMaxCap] = useState("");
 
   const handleAdd = async () => {
     if (!canManage || !newName.trim()) return;
     setPending(true);
     try {
-      await create.mutateAsync({ name: newName.trim(), markupPercentage: parseFloat(newMarkup) || 0 });
-      setNewName(""); setNewMarkup("0");
+      await create.mutateAsync({ name: newName.trim(), markupPercentage: parseFloat(newMarkup) || 0, minCapacity: newMinCap ? parseInt(newMinCap) : undefined,
+      maxCapacity: newMaxCap ? parseInt(newMaxCap) : undefined, });
+      setNewName(""); setNewMarkup("0"); setNewMinCap(""); setNewMaxCap("");
       toast.success("Added");
     } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
     finally { setPending(false); }
@@ -1233,7 +1236,7 @@ function VehicleTypesTab() {
           <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">🚌 Vehicle Types</span>
         </div>
         {/* Add row */}
-        <div className="grid grid-cols-[1fr_120px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
+        <div className="grid grid-cols-[1fr_100px_80px_80px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
           <Input placeholder="e.g. Toyota Hiace" value={newName} onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
           <div className="relative">
@@ -1241,6 +1244,10 @@ function VehicleTypesTab() {
               onChange={(e) => setNewMarkup(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 pr-6" />
             <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
           </div>
+          <Input type="number" min={1} placeholder="Min cap." value={newMinCap}   // ← add (new state var)
+            onChange={(e) => setNewMinCap(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50" />
+          <Input type="number" min={1} placeholder="Max cap." value={newMaxCap}   // ← add (new state var)
+            onChange={(e) => setNewMaxCap(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50" />
           <Can permissions={["settings.manage"]}>
             <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()}
               className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">
@@ -1250,9 +1257,11 @@ function VehicleTypesTab() {
         </div>
         {/* Column headers */}
         {items.length > 0 && (
-          <div className="grid grid-cols-[1fr_120px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
+          <div className="grid grid-cols-[1fr_100px_80px_80px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
             <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Name</span>
             <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Markup %</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Min cap.</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Max cap.</span>
             <span />
           </div>
         )}
@@ -1265,10 +1274,14 @@ function VehicleTypesTab() {
           </div>
         ) : (
           items.map((item, i) => (
-            <div key={item.id} className={cn("grid grid-cols-[1fr_120px_80px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50/60",
-              i < items.length - 1 && "border-b border-slate-100")}>
+            <div key={item.id} className={cn(
+              "grid grid-cols-[1fr_100px_80px_80px_80px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50/60",
+              i < items.length - 1 && "border-b border-slate-100"
+            )}>
               <span className="text-sm text-slate-700 font-medium">{item.name}</span>
               <span className="text-sm text-slate-500">{item.markupPercentage}%</span>
+              <span className="text-sm text-slate-500">{item.minCapacity ?? '—'}</span>
+              <span className="text-sm text-slate-500">{item.maxCapacity ?? '—'}</span>
               <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                 <Can permissions={["settings.manage"]}>
                   <button onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed"))}

@@ -87,7 +87,8 @@ export class InventoryService {
 
     async createVehicleType(dto: CreateVehicleTypeWithMarkupDto) {
         const count = await this.vehicleTypeRepo.count();
-        const item = this.vehicleTypeRepo.create({ name: dto.name, markupPercentage: dto.markupPercentage ?? 0, sortOrder: count });
+        const item = this.vehicleTypeRepo.create({ name: dto.name, markupPercentage: dto.markupPercentage ?? 0, minCapacity: dto.minCapacity ?? null,  // ← add
+        maxCapacity: dto.maxCapacity ?? null, sortOrder: count });
         return this.vehicleTypeRepo.save(item);
     }
 
