@@ -50,9 +50,6 @@ temp/
 *.pem
 *.key
 secrets/
-<<<<<<< Updated upstream
 
 
-=======
->>>>>>> Stashed changes
 Server/
