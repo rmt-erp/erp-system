@@ -34,6 +34,8 @@ export class VehicleType {
     @Column({ type: 'varchar', length: 255 }) name: string;
     @Column({ name: 'markup_percentage', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPercentage: number;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'min_capacity', type: 'int', nullable: true }) minCapacity: number | null;
+    @Column({ name: 'max_capacity', type: 'int', nullable: true }) maxCapacity: number | null;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;

@@ -236,11 +236,15 @@ export class UpdateVehicleTypeWithMarkupDto {
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;  // ← add
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) maxCapacity?: number;
 }
 
 export class CreateVehicleTypeWithMarkupDto {
     @ApiProperty() @IsString() @Length(1, 255) name: string;
     @ApiPropertyOptional({ example: 10 }) @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;  // ← add
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) maxCapacity?: number;
 }
 
 // ── Transport Services ────────────────────────────────────────────────────────

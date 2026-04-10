@@ -9,6 +9,21 @@ import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { CreatePartnerGroupDto, UpdatePartnerGroupDto } from '../dto/partner-group.dto';
 import { RequirePermission } from '@app/auth';
 
+// All fields that a PATCH is allowed to mutate.
+// Add new columns here — they'll be picked up automatically.
+const PATCHABLE_FIELDS: (keyof VendorPartnerGroup)[] = [
+  'name',
+  'color',
+  'description',
+  'baseCommPct',
+  'fitMargin',
+  'gitMargin',
+  'commissionMargin',
+  'code',
+  'partnerType',        // ← was missing
+  'markupPercentage',   // ← was missing
+];
+
 @ApiTags('Vendor Partner Groups')
 @ApiBearerAuth()
 @Controller('/vendor-partner-groups')
@@ -45,21 +60,15 @@ export class PartnerGroupController {
     const item = await this.repo.findOne({ where: { id } });
     if (!item) throw new NotFoundException('Partner group not found');
 
-    const {
-      categoryId: _ignored, // never let a PATCH move a group to a different category
-      ...updateFields
-    } = dto as any;
-
-    // Build only the fields that were actually sent (skip undefined)
+    // Build only the fields that were explicitly sent (skip undefined).
+    // categoryId is intentionally excluded — a PATCH must never move a
+    // group to a different category.
     const fieldsToSet: Partial<VendorPartnerGroup> = {};
-    if (updateFields.name             !== undefined) fieldsToSet.name             = updateFields.name;
-    if (updateFields.color            !== undefined) fieldsToSet.color            = updateFields.color;
-    if (updateFields.description      !== undefined) fieldsToSet.description      = updateFields.description;
-    if (updateFields.baseCommPct      !== undefined) fieldsToSet.baseCommPct      = updateFields.baseCommPct;
-    if (updateFields.fitMargin        !== undefined) fieldsToSet.fitMargin        = updateFields.fitMargin;
-    if (updateFields.gitMargin        !== undefined) fieldsToSet.gitMargin        = updateFields.gitMargin;
-    if (updateFields.commissionMargin !== undefined) fieldsToSet.commissionMargin = updateFields.commissionMargin;
-    if (updateFields.code             !== undefined) fieldsToSet.code             = updateFields.code;
+    for (const field of PATCHABLE_FIELDS) {
+      if ((dto as any)[field] !== undefined) {
+        (fieldsToSet as any)[field] = (dto as any)[field];
+      }
+    }
 
     if (Object.keys(fieldsToSet).length === 0) {
       // Nothing to update — return the existing record as-is
