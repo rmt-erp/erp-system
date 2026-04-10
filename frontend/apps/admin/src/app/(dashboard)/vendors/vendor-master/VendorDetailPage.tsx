@@ -1116,7 +1116,7 @@ function TransportPricingTab({ rates }: { rates: any[] }) {
                     </td>
                     <td className="px-3 py-3 text-center">
                       <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg px-3 py-1.5 text-sm font-bold">
-                        ${Number(row.totalUsd ?? 0).toFixed(2)}
+                        ${Math.ceil(Number(row.totalUsd ?? 0)).toLocaleString()}
                       </span>
                     </td>
                   </tr>
