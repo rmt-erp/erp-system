@@ -1,0 +1,155 @@
+name: UAT CI/CD
+on:
+  push:
+    branches:
+      - 'uat'
+  pull_request:
+    branches:
+      - 'uat'
+  workflow_dispatch:
+
+env:
+  CI: false
+
+jobs:
+  # ----------------------------------------
+  # Detect Changes
+  # ----------------------------------------
+  changes:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+            
+      - name: Get short SHA
+        id: vars
+        run: echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            backend:
+              - 'backend/**'
+            workflow:
+            - '.github/workflows/**'
+    outputs:
+      sha_short: ${{ steps.vars.outputs.sha_short }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      workflow: ${{ steps.filter.outputs.workflow }}
+
+  # ----------------------------------------
+  # Frontend BUILD
+  # ----------------------------------------
+  fe-admin:
+    permissions:
+      # Needed to request OIDC token
+      id-token: write
+      contents: read
+
+    name: fe-admin
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.workflow == 'true' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import Secrets
+        uses: hashicorp/vault-action@v2.4.0
+        with:
+          url: ${{ secrets.VAULT_URL }}
+          method: jwt
+          role: github-actions
+          secrets: |
+            github-secret/data/general/docker/quarkinfotech username | DOCKERHUB_USERNAME ;
+            github-secret/data/general/docker/quarkinfotech pat | DOCKERHUB_TOKEN ;
+            github-secret/data/rmt-erp/erp-system/frontend/admin env_uat | ENV ;
+
+      - name: create environment file
+        run: |
+          tee ./apps/admin/.env <<<"$ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: docker login
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+
+      # fe-admin Image
+      - name: build && push fe-admin
+        id: build-push-fe-admin
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile.prod
+          push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+          cache-from: type=gha,scope=fe-admin-uat
+          cache-to: type=gha,mode=max,scope=fe-admin-uat
+          tags: |
+            quarkinfotech/ultima-all:erp-system-fe-admin-uat
+            quarkinfotech/ultima-all:erp-system-fe-admin-uat-${{ needs.changes.outputs.sha_short }}
+
+  # ----------------------------------------
+  # Backend BUILD
+  # ----------------------------------------
+  be-api:
+    permissions:
+      # Needed to request OIDC token
+      id-token: write
+      contents: read
+
+    name: be-api
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
+
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.workflow == 'true' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import Secrets
+        uses: hashicorp/vault-action@v2.4.0
+        with:
+          url: ${{ secrets.VAULT_URL }}
+          method: jwt
+          role: github-actions
+          secrets: |
+            github-secret/data/general/docker/quarkinfotech username | DOCKERHUB_USERNAME ;
+            github-secret/data/general/docker/quarkinfotech pat | DOCKERHUB_TOKEN ;
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: docker login
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+
+      # be-api Image
+      - name: build && push be-api
+        id: build-push-be-api
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile.prod
+          push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+          cache-from: type=gha,scope=be-api-uat
+          cache-to: type=gha,mode=max,scope=be-api-uat
+          tags: |
+            quarkinfotech/ultima-all:erp-system-be-api-uat
+            quarkinfotech/ultima-all:erp-system-be-api-uat-${{ needs.changes.outputs.sha_short }}
