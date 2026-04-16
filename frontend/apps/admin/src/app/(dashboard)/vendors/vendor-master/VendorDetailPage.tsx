@@ -1017,7 +1017,7 @@ function TransportRatesTab({ vendor, fitMargin, gitMargin, toUsd, currency }: {
 }
 
 
-// ── TAB: Transport Pricing (new isolated rate table) ──────────────────────────
+// ── TAB: Transport Pricing (grouped by service → vehicle type rows) ───────────
 const PT_LABELS: Record<string, string> = {
   FLAT_RATE: 'Flat Rate', RATE_WITH_KM: 'Rate with KM', LOCAL_VEHICLE: 'Local Vehicle',
 };
@@ -1040,12 +1040,12 @@ function TransportPricingTab({ rates }: { rates: any[] }) {
     );
   }
 
-  // Group rates by partnerType for organised display
-  const byType: Record<string, any[]> = {};
+  // Group by serviceName
+  const serviceGroups = new Map<string, any[]>();
   for (const r of rates) {
-    const t = r.partnerType ?? 'FLAT_RATE';
-    if (!byType[t]) byType[t] = [];
-    byType[t].push(r);
+    const key = r.serviceName ?? 'Unnamed Service';
+    if (!serviceGroups.has(key)) serviceGroups.set(key, []);
+    serviceGroups.get(key)!.push(r);
   }
 
   return (
@@ -1053,86 +1053,111 @@ function TransportPricingTab({ rates }: { rates: any[] }) {
       <div className="flex items-center gap-2">
         <Truck className="w-4 h-4 text-stone-400" />
         <h3 className="text-sm font-bold text-stone-700">Transport Pricing Breakdown</h3>
-        <span className="ml-auto text-xs text-stone-400">{rates.length} entr{rates.length === 1 ? 'y' : 'ies'}</span>
+        <span className="ml-auto text-xs text-stone-400">
+          {rates.length} entr{rates.length === 1 ? 'y' : 'ies'}
+        </span>
       </div>
 
-      {Object.entries(byType).map(([partnerType, rows]) => (
-        <div key={partnerType} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
-          {/* Section header */}
-          <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
-            <span className={cn('text-[10px] font-bold px-2 py-1 rounded-full border', PT_BADGE[partnerType] ?? 'bg-stone-50 text-stone-600 border-stone-200')}>
-              {PT_LABELS[partnerType] ?? partnerType}
-            </span>
-            <span className="text-xs text-stone-400">{rows.length} rate{rows.length !== 1 ? 's' : ''}</span>
-          </div>
+      {Array.from(serviceGroups.entries()).map(([serviceName, rows]) => {
+        // All rows in this group share the same partnerType
+        const partnerType: string = rows[0]?.partnerType ?? 'FLAT_RATE';
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="bg-stone-50/60 border-b border-stone-200">
-                  <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Service</th>
-                  <th className="text-left px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle</th>
-                  {partnerType === 'LOCAL_VEHICLE' && (
-                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
-                  )}
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Rate</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Margin</th>
-                  {partnerType === 'RATE_WITH_KM' && (
-                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">KM</th>
-                  )}
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle %</th>
-                  <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">Total USD</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row: any, idx: number) => (
-                  <tr key={row.id ?? idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}>
-                    <td className="px-4 py-3">
-                      <span className="font-semibold text-stone-700">{row.serviceName ?? '—'}</span>
-                    </td>
-                    <td className="px-3 py-3 text-stone-500">{row.vehicleTypeName ?? '—'}</td>
+        return (
+          <div key={serviceName} className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+            {/* Service header */}
+            <div className="flex items-center gap-3 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-200">
+              <span className="text-sm font-bold text-stone-800">{serviceName}</span>
+              <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border', PT_BADGE[partnerType] ?? 'bg-stone-50 text-stone-600 border-stone-200')}>
+                {PT_LABELS[partnerType] ?? partnerType}
+              </span>
+              <span className="ml-auto text-xs text-stone-400">
+                {rows.length} vehicle type{rows.length !== 1 ? 's' : ''}
+              </span>
+            </div>
+
+            {/* Vehicle-type rows table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-stone-50/60 border-b border-stone-200">
+                    <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle Type</th>
                     {partnerType === 'LOCAL_VEHICLE' && (
-                      <td className="px-3 py-3 text-center">
-                        <span className="inline-block bg-sky-50 text-sky-700 border border-sky-200 rounded-md px-2 py-0.5 text-[10px] font-bold">Per Person</span>
-                      </td>
+                      <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Basis</th>
                     )}
-                    <td className="px-3 py-3 text-center">
-                      <span className="text-stone-600 font-medium">NPR. {Number(row.baseRate ?? 0).toFixed(2)}</span>
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      <span className="inline-block bg-stone-50 text-stone-600 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
-                        {Number(row.partnerMargin ?? 0).toFixed(1)}%
-                      </span>
-                    </td>
+                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Rate (NPR)</th>
+                    {/* <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Svc Margin %</th>
                     {partnerType === 'RATE_WITH_KM' && (
-                      <td className="px-3 py-3 text-center">
-                        <span className="text-stone-600 font-medium">{row.km ?? '—'} km</span>
-                      </td>
+                      <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">KM</th>
                     )}
-                    <td className="px-3 py-3 text-center">
-                      <span className="inline-block bg-stone-50 text-stone-500 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
-                        {Number(row.vehicleMarkup ?? 0).toFixed(1)}%
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg px-3 py-1.5 text-sm font-bold">
-                        ${Math.ceil(Number(row.totalUsd ?? 0)).toLocaleString()}
-                      </span>
-                    </td>
+                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase">Vehicle %</th> */}
+                    <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-emerald-600 uppercase">Total USD</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((row: any, idx: number) => (
+                    <tr key={row.id ?? idx} className={cn(
+                      'border-b border-stone-50 last:border-0',
+                      idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30',
+                    )}>
+                      {/* Vehicle Type */}
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-stone-700">{row.vehicleTypeName ?? '—'}</p>
+                        <p className="text-[10px] text-stone-400">{Number(row.vehicleMarkup ?? 0).toFixed(1)}% vehicle markup</p>
+                      </td>
 
-          {/* Formula footnote */}
-          <div className="px-4 py-2 bg-stone-50/60 border-t border-stone-100 text-[10px] text-stone-400">
-            {partnerType === 'FLAT_RATE'    && 'Formula: Rate × (1 + Margin%) × (1 + Vehicle%)'}
-            {partnerType === 'RATE_WITH_KM' && 'Formula: Rate × (1 + Margin%) × KM × (1 + Vehicle%)'}
-            {partnerType === 'LOCAL_VEHICLE' && 'Formula: Rate × (1 + Margin%) × (1 + Vehicle%)  — billed per person'}
+                      {/* Basis (LOCAL_VEHICLE) */}
+                      {partnerType === 'LOCAL_VEHICLE' && (
+                        <td className="px-3 py-3 text-center">
+                          <span className="inline-block bg-sky-50 text-sky-700 border border-sky-200 rounded-md px-2 py-0.5 text-[10px] font-bold">Per Person</span>
+                        </td>
+                      )}
+
+                      {/* Rate */}
+                      <td className="px-3 py-3 text-center">
+                        <span className="text-stone-600 font-medium">
+                          NPR {Number(row.baseRate ?? 0).toLocaleString()}
+                        </span>
+                      </td>
+
+                      {/* <td className="px-3 py-3 text-center">
+                        <span className="inline-block bg-stone-50 text-stone-600 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                          {Number(row.partnerMargin ?? 0).toFixed(1)}%
+                        </span>
+                      </td>
+
+                      {partnerType === 'RATE_WITH_KM' && (
+                        <td className="px-3 py-3 text-center">
+                          <span className="text-stone-600 font-medium">{row.km ?? '—'} km</span>
+                        </td>
+                      )}
+
+                      <td className="px-3 py-3 text-center">
+                        <span className="inline-block bg-stone-50 text-stone-500 border border-stone-200 rounded-md px-2 py-0.5 text-[10px] font-semibold">
+                          {Number(row.vehicleMarkup ?? 0).toFixed(1)}%
+                        </span>
+                      </td> */}
+
+                      {/* Total USD */}
+                      <td className="px-3 py-3 text-center">
+                        <span className="inline-block bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg px-3 py-1.5 text-sm font-bold">
+                          ${Math.ceil(Number(row.totalUsd ?? 0)).toLocaleString()}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Formula footnote */}
+            <div className="px-4 py-2 bg-stone-50/60 border-t border-stone-100 text-[10px] text-stone-400">
+              {partnerType === 'FLAT_RATE'    && 'Formula: Rate × (1 + Svc Margin%) × (1 + Vehicle%)'}
+              {partnerType === 'RATE_WITH_KM' && 'Formula: Rate × (1 + Svc Margin%) × KM × (1 + Vehicle%)'}
+              {partnerType === 'LOCAL_VEHICLE' && 'Formula: Rate × (1 + Svc Margin%) × (1 + Vehicle%) — billed per person'}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

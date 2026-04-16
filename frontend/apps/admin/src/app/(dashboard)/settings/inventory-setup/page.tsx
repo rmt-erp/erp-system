@@ -34,7 +34,7 @@ const TABS = [
   { id: "vendor-categories", label: "Vendor Categories" },
   { id: "room-types",        label: "Room Types" },
   { id: "vehicle-types",     label: "Vehicle Types" },
-  { id: "transport-services", label: "Transport Services" },
+  // { id: "transport-services", label: "Transport Services" },
   { id: "meal-plan-codes",   label: "Meal Plan Codes" },
   { id: "units",             label: "Unit" },
   { id: "permit-types",      label: "Permit Types" },
@@ -1457,8 +1457,8 @@ export default function InventorySetupPage() {
           <VehicleTypesTab />
         );
 
-      case "transport-services":
-        return <TransportServicesTab />;
+      // case "transport-services":
+      //   return <TransportServicesTab />;
 
       case "permit-types":
         return (
@@ -1511,7 +1511,7 @@ export default function InventorySetupPage() {
     "vendor-categories": "🏷️",
     "room-types":        "🏷️",
     "vehicle-types":     "🏷️",
-    "transport-services": "🚌",
+    // "transport-services": "🚌",
     "meal-plan-codes":   "🍽️",
     "units":             "📐",
     "permit-types":      "🏷️",

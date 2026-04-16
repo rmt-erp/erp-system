@@ -632,7 +632,7 @@ export function Step1({
 
       {partnerGroups.length > 0 && (
         <Sec
-          title="Assign Partner Group"
+          title={isTransport ? "Assign Transport Service" : "Assign Partner Group"}
           subtitle={isTransport ? "Groups define partner type and markup % for this transport vendor" : "Groups define FIT & GIT margin structures for this vendor"}
           icon={<Users className="w-4 h-4" />}
         >
