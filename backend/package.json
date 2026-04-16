@@ -30,7 +30,7 @@
         "typeorm:prod": "typeorm-ts-node-commonjs",
         "migration:run:prod": "npm run typeorm:prod -- migration:run -d libs/database/src/data-source.js",
         "migration:revert:prod": "npm run typeorm:prod -- migration:revert -d libs/database/src/data-source.js",
-        "seed:permissions:prod": "node dist/scripts/seed-permissions.js"
+        "seed:permissions:prod": "node scripts/seed-permissions.js"
     },
     "dependencies": {
         "@nestjs/cache-manager": "^2.1.0",
