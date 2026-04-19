@@ -24,6 +24,7 @@ import { SettingsModule } from '@app/settings';
 // Health Check
 import { HealthController } from './health.controller';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ServicesModule } from './modules/services/service.module';
 
 @Module({
   imports: [
@@ -47,6 +48,7 @@ import { ScheduleModule } from '@nestjs/schedule';
     BookingsModule,
     InventoryModule,
     VendorsModule,
+    ServicesModule,
     DocumentsModule,
     SettingsModule,
   ],

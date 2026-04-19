@@ -49,6 +49,13 @@ export const navLinks: NavLink[] = [
     ],
   },
 
+  {
+    id: "services",
+    name: "Services",
+    href: "/services",
+    // requiredPermission: "vendors.view",
+  },
+
   // 🔹 SALES / CRM
   {
     id: "sales",

@@ -116,3 +116,63 @@ export interface PaginatedChangeLogs {
   limit: number;
   totalPages: number;
 }
+
+export type ServiceType = 'Transport' | 'Airline';
+export type ServiceStatus = 'active' | 'inactive' | 'pending';
+ 
+export interface Service {
+  id: string;
+  code: string;
+  name: string;
+  serviceType: ServiceType;
+  description?: string;
+  status: ServiceStatus;
+  currency: string;
+  // Transport fields
+  transportRates?: TransportServiceRate[];
+  // Airline fields
+  airlineRates?: AirlineServiceRate[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+ 
+export interface TransportServiceRate {
+  id: string;
+  vehicleTypeId: string;
+  vehicleTypeName: string;
+  vehicleMarkup: number;
+  serviceId: string;
+  serviceName: string;
+  partnerType: 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
+  baseRate: number;
+  partnerMargin: number;
+  km: number | null;
+  totalUsd: number;
+}
+ 
+export interface AirlineServiceRate {
+  id: string;
+  from: string;
+  to: string;
+  classType: 'Economy' | 'Business';
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+}
+ 
+export interface CreateServicePayload {
+  name: string;
+  serviceType: ServiceType;
+  description?: string;
+  status?: ServiceStatus;
+  currency?: string;
+  transportRates?: Omit<TransportServiceRate, 'id'>[];
+  airlineRates?: Omit<AirlineServiceRate, 'id'>[];
+}
+ 
+export type UpdateServicePayload = Partial<CreateServicePayload>;
+ 
+export interface ServiceStat {
+  serviceType: ServiceType;
+  count: number;
+}
