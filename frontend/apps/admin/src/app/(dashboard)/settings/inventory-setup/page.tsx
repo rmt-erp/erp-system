@@ -1240,9 +1240,8 @@ function VehicleTypesTab() {
           <Input placeholder="e.g. Toyota Hiace" value={newName} onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
           <div className="relative">
-            <Input type="number" min={0} placeholder="Markup %" value={newMarkup}
+            <Input type="number" min={0} placeholder="Multiplier" value={newMarkup}
               onChange={(e) => setNewMarkup(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 pr-6" />
-            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
           </div>
           <Input type="number" min={1} placeholder="Min cap." value={newMinCap}   // ← add (new state var)
             onChange={(e) => setNewMinCap(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50" />
@@ -1259,7 +1258,7 @@ function VehicleTypesTab() {
         {items.length > 0 && (
           <div className="grid grid-cols-[1fr_100px_80px_80px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
             <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Name</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Markup %</span>
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Multiplier</span>
             <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Min cap.</span>
             <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Max cap.</span>
             <span />
@@ -1279,7 +1278,7 @@ function VehicleTypesTab() {
               i < items.length - 1 && "border-b border-slate-100"
             )}>
               <span className="text-sm text-slate-700 font-medium">{item.name}</span>
-              <span className="text-sm text-slate-500">{item.markupPercentage}%</span>
+              <span className="text-sm text-slate-500">{item.markupPercentage}</span>
               <span className="text-sm text-slate-500">{item.minCapacity ?? '—'}</span>
               <span className="text-sm text-slate-500">{item.maxCapacity ?? '—'}</span>
               <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">

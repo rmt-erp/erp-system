@@ -145,6 +145,10 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
 
   if (!open) return null;
 
+  categories = categories.filter(
+    c => c.name !== 'Transport' && c.name !== 'Airline'
+  );
+
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       {/* Backdrop */}

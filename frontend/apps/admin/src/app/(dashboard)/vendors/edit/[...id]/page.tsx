@@ -32,6 +32,10 @@ import { Step4Hotel } from '../../components/HotelStep4';
 import { Step4Airline } from '../../components/AirlineStep4';
 import  { Step4Transport } from '../../components/TransportStep4';
 
+import { serviceApi } from '@/lib/api/serviceApi';
+import type { InventoryServiceItem } from '../../components/vendorShared';
+import { ServiceSelectorStep } from '../../components/ServiceSelector';
+
 // ── Hydration helpers — raw API data → typed form state ───────────────────────
 function hydrateHotelRooms(raw: any[]): HotelRoomInventory[] {
   if (!Array.isArray(raw)) return [];
@@ -213,6 +217,8 @@ export default function EditVendorPage() {
   const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
   const [inventoryPackageBases, setInventoryPackageBases] = useState<{ id: string; name: string }[]>([]); // ── NEW ──
   const [inventoryAgents, setInventoryAgents] = useState<InventoryAgentItem[]>([]);                       // ── NEW ──
+  const [inventoryServices, setInventoryServices] = useState<InventoryServiceItem[]>([]);
+  const [selectedInventoryVendorIds, setSelectedInventoryVendorIds] = useState<string[]>([]);
   const [catId, setCatId] = useState('');
   const [partnerGrpId, setPartnerGrpId] = useState('');
   const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
@@ -261,6 +267,17 @@ export default function EditVendorPage() {
         setTransportRates(tRates.map((r: any) => ({ ...r, id: r.id ?? `trow_${Math.random()}` })));
       }
       setVendorCode(vendor.code ?? '');
+
+      const rawSelectedId = (vendor as any).selectedInventoryVendorId;
+      if (rawSelectedId) {
+        try {
+          // Try JSON array parse first (transport = multi), fallback to single string (airline)
+          const parsed = JSON.parse(rawSelectedId);
+          setSelectedInventoryVendorIds(Array.isArray(parsed) ? parsed : [rawSelectedId]);
+        } catch {
+          setSelectedInventoryVendorIds([rawSelectedId]);
+        }
+      }
 
       const resolvedCatId = vendor.categoryId ?? vendor.category?.id ?? '';
       setCatId(resolvedCatId);
@@ -359,6 +376,21 @@ export default function EditVendorPage() {
     partnerGroupApi.listByCat(catId).then(setPartnerGroups).catch(() => setPartnerGroups([]));
   }, [catId]);
 
+  useEffect(() => {
+    if (!catId) return;
+    const cat = categories.find(c => c.id === catId);
+    if (cat?.name === 'Transport' || cat?.name === 'Airline') {
+      serviceApi.list({ categoryId: catId }).then(svcs => {
+        setInventoryServices(svcs.map(s => ({
+          id: s.id, name: s.name, code: s.code,
+          partnerGroupName: s.partnerGroupName ?? undefined,
+          transportVendorRates: s.transportVendorRates ?? [],
+          mealExtraServices: (s as any).airlineServices ?? [],
+        })));
+      }).catch(() => setInventoryServices([]));
+    }
+  }, [catId, categories]);
+
   // Re-compute transport FIT/GIT when partner group changes
   useEffect(() => {
     if (!isTransport) return;
@@ -381,17 +413,40 @@ export default function EditVendorPage() {
   };
 
   const goNext = () => {
-    if (!canNext()) { setError('Please complete all required fields.'); return; }
+    if (!canNext()) {
+      setError('Please complete all required fields.');
+      return;
+    }
+
     setError(null);
-    if (isTransport && step === 1) { setStep(4); scrollToTop(); return; }
-    if (isTransport && step === 4) { handleSubmit(); return; }
+
+    // Skip ONLY step 4
+    if ((isTransport || isAirline) && step === 3) {
+      setStep(5);
+      scrollToTop();
+      return;
+    }
+
+    // Final submit
+    if (step === 5) {
+      handleSubmit();
+      return;
+    }
+
     setStep(s => s + 1);
     scrollToTop();
   };
 
   const goBack = () => {
     setError(null);
-    if (isTransport && step === 4) { setStep(1); scrollToTop(); return; }
+
+    // Skip back over step 4
+    if ((isTransport || isAirline) && step === 5) {
+      setStep(3);
+      scrollToTop();
+      return;
+    }
+
     setStep(s => s - 1);
     scrollToTop();
   };
@@ -401,7 +456,7 @@ export default function EditVendorPage() {
     try {
       const payload = buildVendorPayload({
         catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5,
-        isTransport, isAirline,
+        isTransport, isAirline, selectedInventoryVendorIds,
       });
       await vendorApi.update(vendorId, payload);
       // Save transport rates to isolated table
@@ -493,7 +548,19 @@ export default function EditVendorPage() {
             onGroupSelect={setPartnerGrpId}
           />
         )}
-        {step === 2 && (
+        {step === 2 && (isTransport || isAirline) && (
+          <div className="space-y-5">
+            <ServiceSelectorStep
+              mode={isTransport ? 'transport' : 'airline'}
+              services={inventoryServices}
+              selectedIds={selectedInventoryVendorIds}
+              onSelect={setSelectedInventoryVendorIds}
+            />
+            <Step2 data={s2} autoCode={codePreview} vendorCode={vendorCode}
+              onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))} isHotel={false} />
+          </div>
+        )}
+        {step === 2 && !isTransport && !isAirline && (
           <Step2 data={s2} autoCode={codePreview} vendorCode={vendorCode}
             onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))} isHotel={isHotel} />
         )}
@@ -501,36 +568,21 @@ export default function EditVendorPage() {
           <Step3 data={s3} onChange={(k, v) => setS3(d => ({ ...d, [k]: v }))} />
         )}
         {step === 4 && (
-          isTransport ? (
-            <Step4Transport
-              data={{ rates: transportRates }}
-              onChange={next => setTransportRates(next.rates)}
-              partnerType={transportPartnerType}
-              vehicleTypes={inventoryVehicleTypes}
-              transportServices={inventoryTransportServices}
-              defaultPartnerMargin={selectedGroup?.markupPercentage ?? 0}
-              usdRate={usdRate}
-            />
-          ) : isAirline ? (
+          isAirline ? (
             <Step4Airline data={s4Airline}
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
               fitMargin={fitMargin} gitMargin={gitMargin} />
           ) : (
             <Step4Hotel data={s4Hotel}
               onChange={(k, v) => setS4Hotel(d => ({ ...d, [k]: v }))}
-              inventoryRoomTypes={inventoryRoomTypes}
-              hotelRooms={s2.hotelRooms}
+              inventoryRoomTypes={inventoryRoomTypes} hotelRooms={s2.hotelRooms}
               fitMargin={fitMargin} gitMargin={gitMargin}
               usdRate={usdRate} currency={s3.currency}
-              inventoryUnits={inventoryUnits}
-              mealPlanCodes={mealPlanCodes}
-              inventoryPackageBases={inventoryPackageBases}  // ── NEW ──
-              inventoryAgents={inventoryAgents}              // ── NEW ──
-              checkInTime={s2.checkInTime}
-              checkOutTime={s2.checkOutTime}
+              inventoryUnits={inventoryUnits} mealPlanCodes={mealPlanCodes}
+              inventoryPackageBases={inventoryPackageBases} inventoryAgents={inventoryAgents}
+              checkInTime={s2.checkInTime} checkOutTime={s2.checkOutTime}
               onCheckInChange={v => setS2(d => ({ ...d, checkInTime: v }))}
-              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))}
-            />
+              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))} />
           )
         )}
         {step === 5 && (
@@ -550,15 +602,9 @@ export default function EditVendorPage() {
           ) : <div />}
 
           {step < STEPS.length ? (
-            <button type="button"
-              onClick={() => goNext()}
-              disabled={!canNext()}
+            <button type="button" onClick={() => goNext()} disabled={!canNext()}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
-              {isTransport && step === 4 ? (
-                <><Check className="w-4 h-4" /> Save Transport Vendor</>
-              ) : (
-                <>Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" /></>
-              )}
+              Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
             </button>
           ) : (
             <button type="button" onClick={handleSubmit} disabled={saving}
