@@ -271,6 +271,12 @@ export class Vendor {
   @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
   transportVendorRates: TransportVendorRate[] | null;
 
+  // ── Inventory Service Link ───────────────────────────────────────────────────
+  // For Transport/Airline vendors: references the "service" vendor (created in service page)
+  // whose pricing is displayed on this vendor's detail page.
+  @Column({ type: 'text', nullable: true })
+  selectedInventoryVendorId: string | null;
+
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;
   @Column({ name: 'doc_company_reg',      type: 'varchar', length: 500, nullable: true }) docCompanyReg: string | null;

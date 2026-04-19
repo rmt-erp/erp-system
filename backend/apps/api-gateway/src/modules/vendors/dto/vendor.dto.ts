@@ -60,6 +60,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  hotelRooms?: any[];
 
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsString() selectedInventoryVendorId?: string | null;
 
   // ── Compliance doc paths ─────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() docPanVat?: string;

@@ -5,7 +5,7 @@ import {
   Check, ChevronRight, Plus, X,
   Building2, FileText, Package, ShieldCheck,
   Info, BedDouble, CalendarRange,
-  BadgePercent, Users, Ban, Truck, Hotel, CreditCard,
+  BadgePercent, Users, Ban, Truck, Hotel, CreditCard, Plane, Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
@@ -594,11 +594,11 @@ export function PricingTable({
 
 // ── STEP 1 ────────────────────────────────────────────────────────────────────
 export function Step1({
-  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport,
+  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline,
 }: {
   categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
   partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
-  isTransport?: boolean;
+  isTransport?: boolean; isAirline?: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -630,10 +630,10 @@ export function Step1({
         </div>
       </Sec>
 
-      {partnerGroups.length > 0 && (
+      {partnerGroups.length > 0 && !isTransport && !isAirline && (
         <Sec
-          title={isTransport ? "Assign Transport Service" : "Assign Partner Group"}
-          subtitle={isTransport ? "Groups define partner type and markup % for this transport vendor" : "Groups define FIT & GIT margin structures for this vendor"}
+          title="Assign Partner Group"
+          subtitle="Groups define FIT & GIT margin structures for this vendor"
           icon={<Users className="w-4 h-4" />}
         >
           <div className="space-y-2.5">
@@ -662,26 +662,14 @@ export function Step1({
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-4">
-                    {isTransport ? (
-                      <>
-                        {g.partnerType && (
-                          <span className="text-[10px] font-bold px-2 py-1 rounded-lg border bg-violet-50 text-violet-700 border-violet-200">
-                            {g.partnerType === 'FLAT_RATE' ? 'Flat Rate' : g.partnerType === 'RATE_WITH_KM' ? 'Rate+KM' : 'Local Vehicle'}
-                          </span>
-                        )}
-                        <span className="text-[10px] font-bold px-2 py-1 rounded-lg border bg-emerald-50 text-emerald-700 border-emerald-200">
-                          {g.markupPercentage ?? 0}% markup
+                    {[{ label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
+                      { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' }]
+                      .map(({ label, value, color }) => (
+                        <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
+                          {label} {value}%
                         </span>
-                      </>
-                    ) : (
-                      [{ label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
-                        { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' }]
-                        .map(({ label, value, color }) => (
-                          <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
-                            {label} {value}%
-                          </span>
-                        ))
-                    )}
+                      ))
+                    }
                   </div>
                 </button>
               );
@@ -694,6 +682,17 @@ export function Step1({
 }
 
 // ── STEP 2 ────────────────────────────────────────────────────────────────────
+// ── SERVICE SELECTOR (Transport / Airline "Select Service" step) ───────────────
+export interface InventoryServiceItem {
+  id: string;
+  name: string;
+  code: string;
+  city?: string;
+  partnerGroupName?: string;
+  transportVendorRates?: any[];
+  mealExtraServices?: any[];
+}
+
 export function Step2({
   data, autoCode, vendorCode, onChange, isHotel,
 }: {
@@ -1195,12 +1194,12 @@ export function Step5({
 
 // ── Shared payload builder ────────────────────────────────────────────────────
 export function buildVendorPayload({
-  catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5,
-  isTransport, isAirline,
+  catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel= EMPTY_S4_HOTEL, s4Transport, s4Airline, s5,
+  isTransport, isAirline, selectedInventoryVendorIds,
 }: {
   catId: string; partnerGroups: PartnerGroup[]; partnerGrpId: string;
-  s2: S2; s3: S3; s4Hotel: S4Hotel; s4Transport: S4Transport; s4Airline: S4Airline; s5: S5;
-  isTransport: boolean; isAirline: boolean;
+  s2: S2; s3: S3; s4Hotel?: S4Hotel; s4Transport: S4Transport; s4Airline: S4Airline; s5: S5;
+  isTransport: boolean; isAirline: boolean; selectedInventoryVendorIds?: string[];
 }) {
   const grp = partnerGroups.find(g => g.id === partnerGrpId);
   const effectiveTds = s3.tdsRateOverride > 0 ? s3.tdsRateOverride : (s3.tdsFromPolicy || undefined);
@@ -1208,13 +1207,8 @@ export function buildVendorPayload({
   let productsPayload: Record<string, any> = {};
 
   if (isTransport) {
-    return {
-      status:          'active' as const,
-      categoryId:      catId,
-      partnerGroupId:  strOrUndef(partnerGrpId),
-      partnerGroupName: grp?.name || undefined,
-      name:            grp?.name ? `${grp.name} Transport` : 'Transport Vendor',
-    };
+    // Transport now includes full basic + financial details (no early return)
+    productsPayload = {};
   } else if (isAirline) {
     const airlineRows: any[] = [];
     for (const s of s4Airline.sectors) {
@@ -1294,6 +1288,10 @@ export function buildVendorPayload({
     paymentConditions: (s5.paymentConditions ?? []).length
       ? s5.paymentConditions.map(({ id: _, ...r }) => r)
       : undefined,
+    // For transport (multi): store JSON array in the single column. For airline (single): store the id directly.
+    selectedInventoryVendorId: isTransport
+      ? (selectedInventoryVendorIds && selectedInventoryVendorIds.length > 0 ? JSON.stringify(selectedInventoryVendorIds) : null)
+      : (selectedInventoryVendorIds?.[0] ?? null),
     ...s5.docs,
   };
 }
