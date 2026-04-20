@@ -495,10 +495,10 @@ function DashboardTab({
   const docs          = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean);
 
   const transportVendorRates = (
-    linkedServiceVendor?.transportVendorRates ?? 
-    (vendor as any).transportVendorRates ?? 
-    []
-  ) as any[];
+    (vendor as any).transportVendorRates?.length > 0
+      ? (vendor as any).transportVendorRates          // ← vendor's own rates FIRST
+      : linkedServiceVendor?.transportVendorRates     // ← linked service fallback
+  ) ?? [] as any[];
   const transportGrid = isTransport
     ? (transportVendorRates.length > 0
         ? (() => {
@@ -2668,13 +2668,10 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       setVendor(v); setGroup(g); setInventoryRTs(rt); setUsdRate(usd);
       setMealPlanCodes(mp ?? []);
       setRecentLogs(logs);
-
-      // If this vendor has a linked service vendor, fetch its full data for the pricing tab
-      // After loading vendor v:
+  
       const rawLinkedId = (v as any).selectedInventoryVendorId;
       if (rawLinkedId) {
         try {
-          // Try to parse as JSON array (transport = multiple services)
           let ids: string[];
           try {
             const parsed = JSON.parse(rawLinkedId);
@@ -2682,29 +2679,35 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           } catch {
             ids = [rawLinkedId];
           }
-          
-          // Load all linked services and merge their rates
-          const linkedServices = await Promise.all(
-            ids.map(id => serviceApi.get(id).catch(() => null))
-          )
-          
-          if (linkedServices.length === 1) {
-            setLinkedServiceVendor(linkedServices[0]);
-          } else if (linkedServices.length > 1) {
-            // Merge: combine all transportVendorRates arrays
+  
+          // Use allSettled so a 404 on one service never rejects the whole batch
+          const results = await Promise.allSettled(
+            ids.map((sid: string) => serviceApi.get(sid))
+          );
+  
+          const valid = results
+            .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+            .map(r => r.value)
+            .filter(Boolean);
+  
+          if (valid.length === 1) {
+            setLinkedServiceVendor(valid[0]);
+          } else if (valid.length > 1) {
             setLinkedServiceVendor({
-              ...linkedServices[0],
-              name: linkedServices.map(s => s!.name).join(', '),
-              transportVendorRates: linkedServices.flatMap(s => (s as any).transportVendorRates ?? []),
+              ...valid[0],
+              name: valid.map((s: any) => s.name).join(', '),
+              transportVendorRates: valid.flatMap((s: any) => s.transportVendorRates ?? []),
             });
           } else {
             setLinkedServiceVendor(null);
           }
-        } catch { setLinkedServiceVendor(null); }
+        } catch {
+          setLinkedServiceVendor(null);
+        }
       } else {
         setLinkedServiceVendor(null);
       }
-
+  
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
     finally { setLoading(false); }
   }, [id]);
@@ -2722,7 +2725,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         vendorApi.getRecentChangeLogs(id as string).catch(() => []),
       ]);
       setVendor(v); setGroup(g); setRecentLogs(logs);
-
+  
       const rawLinkedId = (v as any).selectedInventoryVendorId;
       if (rawLinkedId) {
         try {
@@ -2733,29 +2736,37 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           } catch {
             ids = [rawLinkedId];
           }
-          const linkedServices = await Promise.all(
-            ids.map(sid => serviceApi.get(sid).catch(() => null))
+  
+          const results = await Promise.allSettled(
+            ids.map((sid: string) => serviceApi.get(sid))
           );
-          const valid = linkedServices.filter(Boolean) as any[];
+  
+          const valid = results
+            .filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled')
+            .map(r => r.value)
+            .filter(Boolean);
+  
           if (valid.length === 1) {
             setLinkedServiceVendor(valid[0]);
           } else if (valid.length > 1) {
             setLinkedServiceVendor({
               ...valid[0],
-              name: valid.map(s => s.name).join(', '),
-              transportVendorRates: valid.flatMap(s => s.transportVendorRates ?? []),
+              name: valid.map((s: any) => s.name).join(', '),
+              transportVendorRates: valid.flatMap((s: any) => s.transportVendorRates ?? []),
             });
           } else {
             setLinkedServiceVendor(null);
           }
-        } catch { setLinkedServiceVendor(null); }
+        } catch {
+          setLinkedServiceVendor(null);
+        }
       } else {
         setLinkedServiceVendor(null);
       }
     } catch {
-      // Non-fatal
+      // Non-fatal — revert already succeeded, this is just a refresh
     }
-  }, [id]);
+  }, [id])
 
   const handleDelete = async () => {
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
@@ -2915,7 +2926,17 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'rates'           && <RoomRatesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} inventoryRoomTypes={inventoryRTs} toUsd={toUsd} currency={currency} mealPlanCodes={mealPlanCodes} />}
           {activeTab === 'meals'           && <MealsTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'packages'        && <PackagesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
-          {activeTab === 'transport_pricing' && <TransportPricingTab rates={(vendor as any).transportVendorRates ?? []} linkedServiceVendor={linkedServiceVendor} />}
+          {activeTab === 'transport_pricing' && (
+            <TransportPricingTab
+              rates={
+                // Vendor's own rates take priority; linked service only used as fallback
+                ((vendor as any).transportVendorRates ?? []).length > 0
+                  ? (vendor as any).transportVendorRates
+                  : (linkedServiceVendor?.transportVendorRates ?? [])
+              }
+              linkedServiceVendor={linkedServiceVendor}
+            />
+          )}
           {activeTab === 'airline_rates'   && <AirlinePricingTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} linkedServiceVendor={linkedServiceVendor} />}
           {activeTab === 'extras'          && <TransportExtrasTab vendor={vendor} toUsd={toUsd} currency={currency} />}
           {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}

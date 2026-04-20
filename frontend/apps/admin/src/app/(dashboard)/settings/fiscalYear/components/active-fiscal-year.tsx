@@ -1,9 +1,9 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { CalendarRange, Loader2, Plus, Sparkles } from "lucide-react";
-import { useMemo } from "react";
+import { CalendarRange, Loader2, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,23 @@ export function ActiveFiscalYear({
   const router = useRouter();
   const { toast } = useToast();
   const qc = useQueryClient();
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // ── Mutations ──────────────────────────────────────────────────
+  const deleteFy = useMutation({
+    mutationFn: (id: string) => fiscalYearApi.delete(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["fiscal-years"] });
+      toast({ title: "Fiscal year deleted" });
+      setConfirmDeleteId(null);
+    },
+    onError: (e: Error) =>
+      toast({
+        title: "Failed to delete fiscal year",
+        description: e.message,
+        variant: "destructive",
+      }),
+  });
 
   // ── Data ───────────────────────────────────────────────────────
   const { data: years = [], isLoading } = useQuery({
@@ -320,7 +337,7 @@ export function ActiveFiscalYear({
                     <td className="px-5 py-4">{lifecycleBadge(fy)}</td>
                     <td className="px-5 py-4">
                       <div className="flex items-center justify-end gap-1.5">
-                        {/* Switch view — everyone with settings.view */}
+                        {/* Switch view */}
                         <Button
                           type="button"
                           size="sm"
@@ -334,10 +351,83 @@ export function ActiveFiscalYear({
                           {isViewing ? "Viewing" : "Switch view"}
                         </Button>
 
-                        {(fy.isActive || fy.isClosed) && !isViewing && (
-                          <span className="text-[11px] text-muted-foreground">
-                            No actions
-                          </span>
+                        {/* Edit + Delete — only for planned (not active, not closed) */}
+                        {!fy.isActive && !fy.isClosed && (
+                          <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 w-8 p-0"
+                              title="Edit fiscal year"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const params = new URLSearchParams();
+                                params.set("name", fy.name);
+                                params.set("startDate", fy.startDateAd as unknown as string);
+                                params.set("endDate", fy.endDateAd as unknown as string);
+                                router.push(
+                                  `/settings/fiscalYear/plan/${fy.id}?${params.toString()}`
+                                );
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+
+                            {confirmDeleteId === fy.id ? (
+                              <div
+                                className="flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                                  Sure?
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="destructive"
+                                  className="h-8 px-2 text-xs"
+                                  disabled={deleteFy.isPending}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    deleteFy.mutate(fy.id);
+                                  }}
+                                >
+                                  {deleteFy.isPending ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    "Yes, delete"
+                                  )}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 px-2 text-xs"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteId(null);
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 w-8 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
+                                title="Delete fiscal year"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteId(fy.id);
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </Can>
                         )}
                       </div>
                     </td>

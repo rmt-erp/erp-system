@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { currencyApi } from "@/lib/api/clientApi";
 import { ExchangeRate } from "@travel-erp/types";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export function useExchangeRates(id: string, store: any) {
   const { rates, setRates } = store((s: any) => ({
@@ -9,6 +9,10 @@ export function useExchangeRates(id: string, store: any) {
     setRates: s.setRates,
   }));
   const [lastFetched, setLastFetched] = useState<Date | null>(null);
+  // Tracks whether we have initialised rates from the server for this session.
+  // Replaces the old `rates.length > 0` guard which allowed stale persisted
+  // rates from localStorage to survive into the submission payload (409 bug).
+  const hasInitialized = useRef(false);
 
   const isNew = id === "new";
 
@@ -76,26 +80,16 @@ export function useExchangeRates(id: string, store: any) {
   }, [activeFyQuery.data, isNew, planningFyQuery.data, setRates]);
 
   useEffect(() => {
-    if (rates.length > 0) {
-      return;
-    }
-
-    if (!activeFyQuery.data) {
-      return;
-    }
-
-    if (!isNew && !planningFyQuery.data) {
-      return;
-    }
+    // Always re-initialise from server data when queries first settle.
+    // The previous guard (`rates.length > 0`) allowed stale rates persisted
+    // in localStorage to be used as-is, bypassing this server fetch entirely.
+    if (!activeFyQuery.data) return;
+    if (!isNew && !planningFyQuery.data) return;
+    if (hasInitialized.current) return;
 
     buildRates();
-  }, [
-    activeFyQuery.data,
-    buildRates,
-    isNew,
-    planningFyQuery.data,
-    rates.length,
-  ]);
+    hasInitialized.current = true;
+  }, [activeFyQuery.data, buildRates, isNew, planningFyQuery.data]);
 
   const syncFromActiveFy = () => {
     activeFyQuery.refetch().then((result) => {

@@ -35,6 +35,11 @@ export const fiscalYearApi = {
       .post<FiscalYear>("/settings/fiscal-years/plan", payload)
       .then((r) => r.data),
 
+  delete: (id: string) =>
+    apiClient
+      .delete(`/settings/fiscal-years/${id}`)
+      .then(() => undefined),
+
   // FIX: pass {} — NestJS PATCH routes reject requests with no body when ValidationPipe is active
   activate: (id: string) =>
     apiClient

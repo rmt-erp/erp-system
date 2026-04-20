@@ -184,6 +184,12 @@ export class Agent {
     // Financial
     @Column({ name: 'invoicing_currency', type: 'varchar', length: 10, default: 'USD' }) invoicingCurrency: string;
     @Column({ name: 'markup_pct', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPct: number;
+
+    // ── NEW: pricing mode ──────────────────────────────────────────────────────
+    /** 'default' = use standard system rates; 'agent' = apply markupPct */
+    @Column({ name: 'pricing_type', type: 'varchar', length: 20, default: 'default' })
+    pricingType: 'default' | 'agent';
+
     @Column({ name: 'credit_facility', type: 'boolean', default: false }) creditFacility: boolean;
     @Column({ name: 'credit_terms', type: 'varchar', length: 500, nullable: true }) creditTerms: string | null;
 
@@ -193,7 +199,14 @@ export class Agent {
 
     // Company & Sales
     @Column({ name: 'invoicing_company', type: 'varchar', length: 255, nullable: true }) invoicingCompany: string | null;
+
+    /** Legacy single sales person — kept for backward compatibility */
     @Column({ name: 'sales_person_id', type: 'uuid', nullable: true }) salesPersonId: string | null;
+
+    // ── NEW: multiple sales persons ────────────────────────────────────────────
+    /** All assigned sales persons (UUIDs). First element is treated as primary. */
+    @Column({ name: 'sales_person_ids', type: 'text', array: true, default: [] })
+    salesPersonIds: string[];
 
     // Legacy / ordering
     /** @deprecated use invoicingCurrency */

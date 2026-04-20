@@ -1,4 +1,4 @@
-import { IsDate, IsEnum, IsString, IsUUID } from "class-validator";
+import { IsDateString, IsEnum, IsOptional, IsString, IsUUID } from "class-validator";
 import { PeriodStatus } from "../entities/accounting-period.entity";
 
 export class CreateAccountingPeriodDto {
@@ -8,14 +8,15 @@ export class CreateAccountingPeriodDto {
   @IsString()
   name: string;
 
-  @IsDate()
+  @IsDateString()
   startDate: string;
 
-  @IsDate()
+  @IsDateString()
   endDate: string;
 
+  @IsOptional()
   @IsEnum(PeriodStatus)
-  status: PeriodStatus;
+  status?: PeriodStatus;
 }
 
 export class UpdateAccountingPeriodDto {

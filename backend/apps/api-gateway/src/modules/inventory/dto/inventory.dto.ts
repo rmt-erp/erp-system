@@ -1,13 +1,12 @@
 // dto/inventory.dto.ts
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
-    IsEmail, IsIn, Length, Min, Max, Matches,
+    IsEmail, IsIn, IsArray, Length, Min, Max, Matches,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-const toNum = ({ value }: { value: any }) => Number(value);
-const nullify = ({ value }: { value: any }) => (value === null || value === '' ? undefined : value);
+const toNum    = ({ value }: { value: any }) => Number(value);
 
 // ── Simple name item ──────────────────────────────────────────────────────────
 export class CreateNamedItemDto {
@@ -104,7 +103,6 @@ export class CreatePackageBasisDto {
     @IsString() @Length(1, 255)
     name: string;
 }
-
 export class UpdatePackageBasisDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
@@ -125,7 +123,6 @@ export class CreateSalesPersonDto {
     @IsOptional() @IsString() @Length(0, 50)
     phone?: string;
 }
-
 export class UpdateSalesPersonDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsEmail() email?: string;
@@ -135,7 +132,8 @@ export class UpdateSalesPersonDto {
 }
 
 // ── Agent (expanded) ──────────────────────────────────────────────────────────
-const CURRENCIES = ['USD', 'NPR', 'INR', 'EUR', 'GBP'] as const;
+const CURRENCIES     = ['USD', 'NPR', 'INR', 'EUR', 'GBP'] as const;
+const PRICING_TYPES  = ['default', 'agent'] as const;
 
 export class CreateAgentDto {
     // Core identity
@@ -169,7 +167,7 @@ export class CreateAgentDto {
     @IsOptional() @IsIn(CURRENCIES)
     invoicingCurrency?: string;
 
-    /** @deprecated use invoicingCurrency — kept for backward compat */
+    /** @deprecated use invoicingCurrency */
     @ApiPropertyOptional({ example: 'USD', enum: CURRENCIES })
     @IsOptional() @IsIn(CURRENCIES)
     currency?: string;
@@ -177,6 +175,11 @@ export class CreateAgentDto {
     @ApiPropertyOptional({ example: 10 })
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0)
     markupPct?: number;
+
+    // ── NEW: pricing mode ──────────────────────────────────────────────────────
+    @ApiPropertyOptional({ example: 'default', enum: PRICING_TYPES })
+    @IsOptional() @IsIn(PRICING_TYPES)
+    pricingType?: 'default' | 'agent';
 
     @ApiPropertyOptional({ example: false })
     @IsOptional() @IsBoolean()
@@ -200,9 +203,15 @@ export class CreateAgentDto {
     @IsOptional() @IsString() @Length(0, 255)
     invoicingCompany?: string;
 
+    /** Legacy single sales person id */
     @ApiPropertyOptional({ example: 'uuid-of-sales-person' })
     @IsOptional() @IsString()
     salesPersonId?: string;
+
+    // ── NEW: multiple sales persons ────────────────────────────────────────────
+    @ApiPropertyOptional({ example: ['uuid-1', 'uuid-2'] })
+    @IsOptional() @IsArray() @IsString({ each: true })
+    salesPersonIds?: string[];
 
     @ApiPropertyOptional({ example: 'https://...' })
     @IsOptional() @IsString() @Length(0, 1000)
@@ -219,12 +228,18 @@ export class UpdateAgentDto {
     @IsOptional() @IsIn(CURRENCIES) invoicingCurrency?: string;
     @IsOptional() @IsIn(CURRENCIES) currency?: string;
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) markupPct?: number;
+    // ── NEW ──────────────────────────────────────────────────────────────────
+    @IsOptional() @IsIn(PRICING_TYPES) pricingType?: 'default' | 'agent';
+    // ─────────────────────────────────────────────────────────────────────────
     @IsOptional() @IsBoolean() creditFacility?: boolean;
     @IsOptional() @IsString() @Length(0, 500) creditTerms?: string;
     @IsOptional() @IsString() @Length(0, 2000) invoicingTerms?: string;
     @IsOptional() @IsString() @Length(0, 2000) paymentTerms?: string;
     @IsOptional() @IsString() @Length(0, 255) invoicingCompany?: string;
     @IsOptional() @IsString() salesPersonId?: string;
+    // ── NEW ──────────────────────────────────────────────────────────────────
+    @IsOptional() @IsArray() @IsString({ each: true }) salesPersonIds?: string[];
+    // ─────────────────────────────────────────────────────────────────────────
     @IsOptional() @IsString() @Length(0, 1000) logoUrl?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
@@ -236,14 +251,14 @@ export class UpdateVehicleTypeWithMarkupDto {
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
-    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;  // ← add
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;
     @IsOptional() @Transform(toNum) @IsInt() @Min(1) maxCapacity?: number;
 }
 
 export class CreateVehicleTypeWithMarkupDto {
     @ApiProperty() @IsString() @Length(1, 255) name: string;
     @ApiPropertyOptional({ example: 10 }) @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100) markupPercentage?: number;
-    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;  // ← add
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;
     @IsOptional() @Transform(toNum) @IsInt() @Min(1) maxCapacity?: number;
 }
 
