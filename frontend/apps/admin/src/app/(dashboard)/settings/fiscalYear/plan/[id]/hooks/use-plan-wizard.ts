@@ -4,7 +4,7 @@ import { createPlanWizardStore } from "../store/plan-wizard.store";
 import { useToast } from "@/hooks/use-toast";
 import { fiscalYearApi } from "@/lib/api/clientApi";
 import { PlanFiscalYearPayload } from "@travel-erp/types";
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useExchangeRates } from "./use-exchange-rates";
 import { useFinancePolicy } from "./use-finance-policy";
 
@@ -37,7 +37,11 @@ export function usePlanWizard(id: string) {
   const financePolicy = useFinancePolicy(id, useStore);
 
   const isNew = id === "new";
-  const hasInitializedYearData = useRef(false);
+
+  // Tracks whether authoritative data (URL params for new, server for edit)
+  // has been written into the store — used to gate setHydrated(true) so the
+  // page never unblocks with stale localStorage values.
+  const [sourceDataApplied, setSourceDataApplied] = useState(false);
 
   // 3. Fetch existing FY if editing
   const { isLoading: isLoadingFy, data: existingFy } = useQuery({
@@ -46,31 +50,64 @@ export function usePlanWizard(id: string) {
     enabled: !isNew && !!id,
   });
 
+  // 4. Seed yearData from the authoritative source.
+  //
+  //    NEW  → URL search params (name / startDate / endDate).
+  //           Always overwrite localStorage — the URL is the source of truth
+  //           for suggested dates coming from the list page.
+  //
+  //    EDIT → server response (existingFy).
+  //           Always overwrite localStorage — prevents stale persisted dates
+  //           from a prior session causing a false 409 overlap.
   useEffect(() => {
-    if (!existingFy || hasInitializedYearData.current) {
+    if (sourceDataApplied) return;
+
+    if (isNew) {
+      const name      = searchParams.get("name")      ?? "";
+      const startDate = searchParams.get("startDate") ?? "";
+      const endDate   = searchParams.get("endDate")   ?? "";
+
+      // Wipe any stale persisted data for "new" before writing fresh values.
+      localStorage.removeItem("plan-wizard-new");
+
+      setYearData({
+        fiscalYear: name,
+        startDate,
+        endDate,
+        dateDisplayFormat: "DD-MM-YYYY",
+      });
+      setSourceDataApplied(true);
       return;
     }
 
-    if (!yearData.fiscalYear) {
-      setYearData({
-        fiscalYear: existingFy.name,
-        startDate: existingFy.startDateAd,
-        endDate: existingFy.endDateAd,
-        dateDisplayFormat: "DD-MM-YYYY",
-      });
-    }
+    // Edit path — wait for the server fetch to complete.
+    if (!existingFy) return;
 
-    hasInitializedYearData.current = true;
-  }, [existingFy, setYearData, yearData.fiscalYear]);
+    setYearData({
+      fiscalYear: existingFy.name,
+      startDate:  existingFy.startDateAd as unknown as string,
+      endDate:    existingFy.endDateAd   as unknown as string,
+      dateDisplayFormat: "DD-MM-YYYY",
+    });
+    setSourceDataApplied(true);
+  }, [isNew, existingFy, searchParams, setYearData, sourceDataApplied]);
 
-  // 4. On mount: sync step and hydrated
+  // 5. Sync ?step param on mount (runs once, before hydration gate opens).
   useEffect(() => {
-    const stepParam = Number.parseInt(searchParams.get("step") || "1", 10);
+    const stepParam = Number.parseInt(searchParams.get("step") ?? "1", 10);
     if (stepParam >= 1 && stepParam <= 4 && stepParam !== step) {
       setStep(stepParam);
     }
-    setHydrated(true);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 6. Unblock the UI only after authoritative data is in the store.
+  //    This prevents the wizard from rendering (and the user from submitting)
+  //    before yearData contains the correct values.
+  useEffect(() => {
+    if (sourceDataApplied) {
+      setHydrated(true);
+    }
+  }, [sourceDataApplied]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const updateStepInQuery = (nextStep: number) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -79,15 +116,11 @@ export function usePlanWizard(id: string) {
   };
 
   const isFirstStep = step === 1;
-  const isLastStep = step === 4;
+  const isLastStep  = step === 4;
 
   // ── Validation ──────────────────────────────────────────────────────────
   const yearDatesValid = useMemo(() => {
-    if (
-      !yearData.fiscalYear?.trim() ||
-      !yearData.startDate ||
-      !yearData.endDate
-    )
+    if (!yearData.fiscalYear?.trim() || !yearData.startDate || !yearData.endDate)
       return false;
     return (
       new Date(yearData.endDate).getTime() >
@@ -123,18 +156,18 @@ export function usePlanWizard(id: string) {
     mutationFn: async () => {
       const payload: PlanFiscalYearPayload = {
         fiscalYearId: isNew ? undefined : id,
-        name: yearData.fiscalYear.trim(),
-        startDateAd: yearData.startDate,
-        endDateAd: yearData.endDate,
+        name:         yearData.fiscalYear.trim(),
+        startDateAd:  yearData.startDate,
+        endDateAd:    yearData.endDate,
         currencies: rates.map((r) => ({
           currencyId: r.currencyId!,
-          isActive: r.isActive,
-          rateToNpr: r.rate,
+          isActive:   r.isActive,
+          rateToNpr:  r.rate,
         })),
         policy: {
-          tdsRate: parseFloat(policy.tdsRate) || 0,
-          vatRate: parseFloat(policy.vatRate) || 0,
-          paymentTermsDays: parseInt(policy.paymentTermsDays, 10) || 30,
+          tdsRate:              parseFloat(policy.tdsRate)              || 0,
+          vatRate:              parseFloat(policy.vatRate)              || 0,
+          paymentTermsDays:     parseInt(policy.paymentTermsDays, 10)  || 30,
           defaultCommissionPct: parseFloat(policy.defaultCommissionPct) || 0,
         },
       };
@@ -197,14 +230,14 @@ export function usePlanWizard(id: string) {
     canGoNext,
     handleNext,
     handleBack,
-    editingPlannedFy: !!editingPlannedFy,
-    isPending: planMutation.isPending || isLoadingFy,
-    isLoadingInitial: !isNew && isLoadingFy,
-    isFetchingRates: exchangeRates.isFetching,
-    isFetchingPolicy: financePolicy.isFetching,
-    syncFromActiveFy: exchangeRates.syncFromActiveFy,
-    resetToSaved: exchangeRates.resetToSaved,
-    lastFetched: exchangeRates.lastFetched,
+    editingPlannedFy:  !!editingPlannedFy,
+    isPending:         planMutation.isPending || isLoadingFy,
+    isLoadingInitial:  !isNew && isLoadingFy,
+    isFetchingRates:   exchangeRates.isFetching,
+    isFetchingPolicy:  financePolicy.isFetching,
+    syncFromActiveFy:  exchangeRates.syncFromActiveFy,
+    resetToSaved:      exchangeRates.resetToSaved,
+    lastFetched:       exchangeRates.lastFetched,
     hydrated,
   };
 }

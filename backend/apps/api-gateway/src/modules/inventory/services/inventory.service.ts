@@ -7,7 +7,6 @@ import {
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
     Unit, PackageBasis, SalesPerson, Agent,
     TransportService,
-    TransportPartnerType,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -72,23 +71,27 @@ export class InventoryService {
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
-    readonly vendorCategories = makeSimpleService(this.vendorCatRepo,      'Vendor category');
-    readonly roomTypes        = makeSimpleService(this.roomTypeRepo,        'Room type');
-    readonly vehicleTypes     = makeSimpleService(this.vehicleTypeRepo,     'Vehicle type');
-    readonly permitTypes      = makeSimpleService(this.permitTypeRepo,      'Permit type');
-    readonly productTypes     = makeSimpleService(this.productTypeRepo,     'Product type');
-    readonly units            = makeSimpleService(this.unitRepo,            'Unit');
-    readonly packageBases     = makeSimpleService(this.packageBasisRepo,    'Package basis');
+    readonly vendorCategories = makeSimpleService(this.vendorCatRepo,   'Vendor category');
+    readonly roomTypes        = makeSimpleService(this.roomTypeRepo,     'Room type');
+    readonly permitTypes      = makeSimpleService(this.permitTypeRepo,   'Permit type');
+    readonly productTypes     = makeSimpleService(this.productTypeRepo,  'Product type');
+    readonly units            = makeSimpleService(this.unitRepo,         'Unit');
+    readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
 
-    // ── Vehicle Types (extended with markup) ───────────────────────────────────
+    // ── Vehicle Types (extended with markup) ──────────────────────────────────
     getVehicleTypes() {
         return this.vehicleTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
     }
 
     async createVehicleType(dto: CreateVehicleTypeWithMarkupDto) {
         const count = await this.vehicleTypeRepo.count();
-        const item = this.vehicleTypeRepo.create({ name: dto.name, markupPercentage: dto.markupPercentage ?? 0, minCapacity: dto.minCapacity ?? null,  // ← add
-        maxCapacity: dto.maxCapacity ?? null, sortOrder: count });
+        const item = this.vehicleTypeRepo.create({
+            name:              dto.name,
+            markupPercentage:  dto.markupPercentage ?? 0,
+            minCapacity:       dto.minCapacity ?? null,
+            maxCapacity:       dto.maxCapacity ?? null,
+            sortOrder:         count,
+        });
         return this.vehicleTypeRepo.save(item);
     }
 
@@ -199,13 +202,12 @@ export class InventoryService {
             existing.description = dto.description ?? null;
             return this.paxThresholdRepo.save(existing);
         }
-        const created = this.paxThresholdRepo.create({
+        return this.paxThresholdRepo.save(this.paxThresholdRepo.create({
             category:    dto.category,
             minPax:      dto.minPax,
             maxPax:      dto.maxPax ?? null,
             description: dto.description ?? null,
-        });
-        return this.paxThresholdRepo.save(created);
+        }));
     }
 
     // ── Sales Persons ─────────────────────────────────────────────────────────
@@ -217,8 +219,8 @@ export class InventoryService {
         const count = await this.salesPersonRepo.count();
         const sp = this.salesPersonRepo.create({
             name:      dto.name,
-            email:     dto.email  ?? null,
-            phone:     dto.phone  ?? null,
+            email:     dto.email ?? null,
+            phone:     dto.phone ?? null,
             sortOrder: count,
         });
         return this.salesPersonRepo.save(sp);
@@ -240,21 +242,43 @@ export class InventoryService {
     // ── Agents ────────────────────────────────────────────────────────────────
     async getAgents() {
         const agents = await this.agentRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
-        // Hydrate salesPerson name for convenience
-        const spIds = [...new Set(agents.map(a => a.salesPersonId).filter(Boolean))] as string[];
-        if (spIds.length === 0) return agents;
 
-        const sps = await this.salesPersonRepo.findByIds(spIds);
-        const spMap = new Map(sps.map(s => [s.id, s]));
+        // Collect all unique SP UUIDs across both the legacy field and the new array
+        const allSpIds = new Set<string>();
+        for (const a of agents) {
+            if (a.salesPersonId) allSpIds.add(a.salesPersonId);
+            for (const id of (a.salesPersonIds ?? [])) allSpIds.add(id);
+        }
 
-        return agents.map(a => ({
-            ...a,
-            salesPerson: a.salesPersonId ? spMap.get(a.salesPersonId) ?? null : null,
-        }));
+        if (allSpIds.size === 0) {
+            return agents.map(a => ({ ...a, salesPerson: null, salesPersons: [] }));
+        }
+
+        const sps    = await this.salesPersonRepo.findByIds([...allSpIds]);
+        const spMap  = new Map(sps.map(s => [s.id, s]));
+
+        return agents.map(a => {
+            // Prefer the new array; fall back to legacy single id
+            const ids = (a.salesPersonIds ?? []).length > 0
+                ? a.salesPersonIds
+                : a.salesPersonId ? [a.salesPersonId] : [];
+
+            return {
+                ...a,
+                salesPerson:  ids[0] ? (spMap.get(ids[0]) ?? null) : null,  // legacy — primary
+                salesPersons: ids.map(id => spMap.get(id)).filter(Boolean),  // all hydrated
+            };
+        });
     }
 
     async createAgent(dto: CreateAgentDto) {
         const count = await this.agentRepo.count();
+
+        // Reconcile salesPersonId / salesPersonIds: keep both in sync
+        const salesPersonIds = dto.salesPersonIds
+            ?? (dto.salesPersonId ? [dto.salesPersonId] : []);
+        const salesPersonId  = salesPersonIds[0] ?? dto.salesPersonId ?? null;
+
         const agent = this.agentRepo.create({
             name:              dto.name,
             agencyAddress:     dto.agencyAddress     ?? null,
@@ -265,13 +289,15 @@ export class InventoryService {
             invoicingCurrency: dto.invoicingCurrency ?? dto.currency ?? 'USD',
             currency:          dto.currency          ?? dto.invoicingCurrency ?? 'USD',
             markupPct:         dto.markupPct         ?? 0,
+            pricingType:       dto.pricingType       ?? 'default',   // ← NEW
             creditFacility:    dto.creditFacility    ?? false,
             creditTerms:       dto.creditTerms       ?? null,
             invoicingTerms:    dto.invoicingTerms    ?? null,
             paymentTerms:      dto.paymentTerms      ?? null,
             invoicingCompany:  dto.invoicingCompany  ?? null,
-            salesPersonId:     dto.salesPersonId     ?? null,
-            logoUrl:           dto.logoUrl ?? null,
+            salesPersonId,                                            // legacy
+            salesPersonIds,                                           // ← NEW
+            logoUrl:           dto.logoUrl           ?? null,
             sortOrder:         count,
         });
         return this.agentRepo.save(agent);
@@ -280,9 +306,18 @@ export class InventoryService {
     async updateAgent(id: string, dto: UpdateAgentDto) {
         const agent = await this.agentRepo.findOne({ where: { id } });
         if (!agent) throw new NotFoundException('Agent not found');
-        // Keep currency in sync with invoicingCurrency if only one is provided
+
+        // Keep invoicingCurrency ↔ currency in sync
         if (dto.invoicingCurrency && !dto.currency) dto.currency = dto.invoicingCurrency;
         if (dto.currency && !dto.invoicingCurrency) dto.invoicingCurrency = dto.currency;
+
+        // Keep salesPersonId ↔ salesPersonIds in sync
+        if (dto.salesPersonIds !== undefined) {
+            dto.salesPersonId = dto.salesPersonIds[0] ?? null;
+        } else if (dto.salesPersonId !== undefined) {
+            dto.salesPersonIds = dto.salesPersonId ? [dto.salesPersonId] : [];
+        }
+
         Object.assign(agent, dto);
         return this.agentRepo.save(agent);
     }

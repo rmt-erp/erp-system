@@ -6,7 +6,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { In, Repository } from "typeorm";
+import { In, Repository, IsNull } from "typeorm";
 import { FiscalYear } from "../entities/fiscal-year.entity";
 import { CreateFiscalYearDto } from "../dto/fiscal-year.dto";
 import { PlanFiscalYearDto } from "../dto/plan-fiscal-year.dto";
@@ -24,7 +24,7 @@ export class FiscalYearService {
     private readonly fiscalYearRepo: Repository<FiscalYear>,
   ) {}
 
-  // CREATE
+  // ── CREATE ──────────────────────────────────────────────────────────────
   async create(dto: CreateFiscalYearDto): Promise<FiscalYear> {
     const { startDateAd, endDateAd } = dto;
 
@@ -46,23 +46,27 @@ export class FiscalYearService {
     }
 
     const today = new Date();
+    const isActive =
+      new Date(startDateAd) <= today && new Date(endDateAd) >= today;
 
-    const fiscalYear = this.fiscalYearRepo.create({
-      ...dto,
-      isActive: new Date(startDateAd) <= today && new Date(endDateAd) >= today,
+    // BUG FIX #6: Run deactivation + creation atomically so we never have two
+    // active fiscal years, and avoid the redundant second activate() call.
+    return this.fiscalYearRepo.manager.transaction(async (manager) => {
+      if (isActive) {
+        // Deactivate any currently active fiscal year before creating the new one
+        await manager.update(FiscalYear, { isActive: true }, { isActive: false });
+      }
+
+      const fiscalYear = manager.create(FiscalYear, {
+        ...dto,
+        isActive,
+      });
+
+      return manager.save(fiscalYear);
     });
-
-    const saved = await this.fiscalYearRepo.save(fiscalYear);
-
-    // If active deactivate others
-    if (saved.isActive) {
-      await this.activate(saved.id);
-    }
-
-    return saved;
   }
 
-  // FIND ALL
+  // ── FIND ALL ────────────────────────────────────────────────────────────
   async getFiscalYearList(): Promise<FiscalYear[]> {
     return this.fiscalYearRepo.find({
       order: { startDateAd: "DESC" },
@@ -70,7 +74,7 @@ export class FiscalYearService {
     });
   }
 
-  // INTERNAL: used by year-end rollover workflow
+  // ── INTERNAL: used by year-end rollover workflow ─────────────────────────
   async getActive(): Promise<FiscalYear> {
     const fiscalYear = await this.fiscalYearRepo.findOne({
       where: { isActive: true },
@@ -83,7 +87,7 @@ export class FiscalYearService {
     return fiscalYear;
   }
 
-  // FIND ONE
+  // ── FIND ONE ────────────────────────────────────────────────────────────
   async findOne(id: string): Promise<FiscalYear> {
     const fiscalYear = await this.fiscalYearRepo.findOne({
       where: { id },
@@ -97,7 +101,7 @@ export class FiscalYearService {
     return fiscalYear;
   }
 
-  // UPDATE
+  // ── UPDATE ──────────────────────────────────────────────────────────────
   async update(
     id: string,
     dto: Partial<CreateFiscalYearDto>,
@@ -110,31 +114,34 @@ export class FiscalYearService {
       );
     }
 
-    if (dto.startDateAd && dto.endDateAd) {
-      if (new Date(dto.startDateAd) >= new Date(dto.endDateAd)) {
-        throw new BadRequestException("Start date must be before end date");
-      }
+    // BUG FIX #3: Run overlap check even when only one date is provided by
+    // merging the incoming dates with the existing record first.
+    const effectiveStart = dto.startDateAd ?? fiscalYear.startDateAd;
+    const effectiveEnd = dto.endDateAd ?? fiscalYear.endDateAd;
 
-      // Overlap check excluding self
-      const query = this.fiscalYearRepo
-        .createQueryBuilder("fy")
-        .where("(fy.startDateAd <= :end AND fy.endDateAd >= :start)", {
-          start: dto.startDateAd,
-          end: dto.endDateAd,
-        })
-        .andWhere("fy.id != :id", { id });
+    if (new Date(effectiveStart) >= new Date(effectiveEnd)) {
+      throw new BadRequestException("Start date must be before end date");
+    }
 
-      const overlapping = await query.getOne();
-      if (overlapping) {
-        throw new ConflictException("Fiscal year overlaps with existing one");
-      }
+    // Always run overlap check (was previously skipped when only one date arrived)
+    const overlapping = await this.fiscalYearRepo
+      .createQueryBuilder("fy")
+      .where("(fy.startDateAd <= :end AND fy.endDateAd >= :start)", {
+        start: effectiveStart,
+        end: effectiveEnd,
+      })
+      .andWhere("fy.id != :id", { id })
+      .getOne();
+
+    if (overlapping) {
+      throw new ConflictException("Fiscal year overlaps with existing one");
     }
 
     Object.assign(fiscalYear, dto);
     return this.fiscalYearRepo.save(fiscalYear);
   }
 
-  // ACTIVATE
+  // ── ACTIVATE ────────────────────────────────────────────────────────────
   async activate(id: string): Promise<void> {
     const fiscalYear = await this.fiscalYearRepo.findOne({ where: { id } });
 
@@ -149,7 +156,7 @@ export class FiscalYearService {
     });
   }
 
-  // CLOSE
+  // ── CLOSE ────────────────────────────────────────────────────────────────
   async close(id: string): Promise<void> {
     const fiscalYear = await this.fiscalYearRepo.findOne({ where: { id } });
 
@@ -167,7 +174,34 @@ export class FiscalYearService {
     await this.fiscalYearRepo.save(fiscalYear);
   }
 
-  // ── PLAN (Atomic — auto-detects create vs update by FY name) ───────────
+
+  // u2500u2500 DELETE u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500
+  async delete(id: string): Promise<void> {
+    const fiscalYear = await this.fiscalYearRepo.findOne({ where: { id } });
+
+    if (!fiscalYear) {
+      throw new NotFoundException("Fiscal year not found");
+    }
+
+    if (fiscalYear.isActive) {
+      throw new BadRequestException("Cannot delete an active fiscal year");
+    }
+
+    if (fiscalYear.isClosed) {
+      throw new BadRequestException("Cannot delete a closed fiscal year");
+    }
+
+    await this.fiscalYearRepo.manager.transaction(async (manager) => {
+      await manager.delete(CurrencyExchangeRate, { fiscalYearId: id });
+      await manager.delete(CurrencyFiscalYear, { fiscalYearId: id });
+      await manager.delete(FinancialPolicy, { fiscalYearId: id });
+      await manager.delete(FiscalYear, { id });
+    });
+
+    this.logger.log(`Deleted planned fiscal year: ${fiscalYear.name} (${id})`);
+  }
+
+  // ── PLAN (Atomic — auto-detects create vs update by fiscalYearId) ────────
   async planFiscalYear(
     dto: PlanFiscalYearDto,
     userId: string,
@@ -197,7 +231,8 @@ export class FiscalYearService {
       const fiscalYearRepository = manager.getRepository(FiscalYear);
       const currencyRepository = manager.getRepository(Currency);
 
-      // 2. Resolve existing FY by id > name > exact date window
+      // 2. Resolve existing FY — only by explicit fiscalYearId (avoid
+      //    accidental name/date collisions from BUG FIX #4)
       let existingFy: FiscalYear | null = null;
 
       if (fiscalYearId) {
@@ -210,17 +245,9 @@ export class FiscalYearService {
         }
       }
 
-      if (!existingFy) {
-        existingFy = await fiscalYearRepository.findOne({ where: { name } });
-      }
-
-      if (!existingFy) {
-        existingFy = await fiscalYearRepository
-          .createQueryBuilder("fy")
-          .where("fy.startDateAd = :startDateAd", { startDateAd })
-          .andWhere("fy.endDateAd = :endDateAd", { endDateAd })
-          .getOne();
-      }
+      // BUG FIX #4: Removed the fallback name/date matching that could
+      // accidentally update a different fiscal year. When fiscalYearId is
+      // absent it is always a new creation.
 
       if (existingFy) {
         if (existingFy.isActive) {
@@ -305,7 +332,32 @@ export class FiscalYearService {
         await manager.delete(CurrencyFiscalYear, {
           fiscalYearId: existingFyId,
         });
-        await manager.delete(FinancialPolicy, { fiscalYearId: existingFyId });
+
+        // BUG FIX #1 (ROOT CAUSE OF 409): Instead of DELETE + INSERT for
+        // FinancialPolicy (which triggers a unique-constraint violation on
+        // fiscalYearId inside the transaction), we upsert: update the existing
+        // row if it exists, or create a new one if it doesn't.
+        const existingPolicy = await manager.findOne(FinancialPolicy, {
+          where: { fiscalYearId: existingFyId },
+        });
+
+        if (existingPolicy) {
+          await manager.update(FinancialPolicy, existingPolicy.id, {
+            tdsRate: policy.tdsRate,
+            vatRate: policy.vatRate,
+            paymentTermsDays: policy.paymentTermsDays,
+            defaultCommissionPct: policy.defaultCommissionPct,
+          });
+        } else {
+          const policyEntity = manager.create(FinancialPolicy, {
+            fiscalYearId: existingFyId,
+            tdsRate: policy.tdsRate,
+            vatRate: policy.vatRate,
+            paymentTermsDays: policy.paymentTermsDays,
+            defaultCommissionPct: policy.defaultCommissionPct,
+          });
+          await manager.save(policyEntity);
+        }
 
         this.logger.log(
           `Updated planned FY base record: ${fiscalYear.name} (${fiscalYear.id})`,
@@ -320,6 +372,16 @@ export class FiscalYearService {
           isClosed: false,
         });
         fiscalYear = await manager.save(fiscalYear);
+
+        // INSERT FinancialPolicy for new FY
+        const policyEntity = manager.create(FinancialPolicy, {
+          fiscalYearId: fiscalYear.id,
+          tdsRate: policy.tdsRate,
+          vatRate: policy.vatRate,
+          paymentTermsDays: policy.paymentTermsDays,
+          defaultCommissionPct: policy.defaultCommissionPct,
+        });
+        await manager.save(policyEntity);
 
         this.logger.log(
           `Created new planned FY: ${fiscalYear.name} (${fiscalYear.id})`,
@@ -354,16 +416,6 @@ export class FiscalYearService {
           await manager.save(rateEntities);
         }
       }
-
-      // Insert FinancialPolicy
-      const policyEntity = manager.create(FinancialPolicy, {
-        fiscalYearId: fyId,
-        tdsRate: policy.tdsRate,
-        vatRate: policy.vatRate,
-        paymentTermsDays: policy.paymentTermsDays,
-        defaultCommissionPct: policy.defaultCommissionPct,
-      });
-      await manager.save(policyEntity);
 
       this.logger.log(
         `Plan FY transaction committed: fyId=${fyId}, currencies=${nonBaseCurrencies.length}`,

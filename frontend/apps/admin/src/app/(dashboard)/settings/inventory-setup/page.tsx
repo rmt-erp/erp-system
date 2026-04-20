@@ -104,24 +104,6 @@ interface AgentFormDrawerProps {
   salesPersons: SalesPerson[];
 }
 
-const EMPTY_AGENT = {
-  name: "",
-  agencyAddress: "",
-  contactPerson: "",
-  contactNumber: "",
-  emailId: "",
-  invoicingEmailId: "",
-  invoicingCurrency: "USD",
-  markupPct: "",
-  creditFacility: false,
-  creditTerms: "",
-  invoicingTerms: "",
-  paymentTerms: "",
-  invoicingCompany: "",
-  salesPersonId: "",
-  logoUrl: "",
-};
-
 function Field ({
     label, children, required,
   }: { label: string; children: React.ReactNode; required?: boolean }) {
@@ -137,6 +119,26 @@ function Field ({
 
 type AgentFormState = typeof EMPTY_AGENT;
 
+const EMPTY_AGENT = {
+  name: "",
+  agencyAddress: "",
+  contactPerson: "",
+  contactNumber: "",
+  emailId: "",
+  invoicingEmailId: "",
+  invoicingCurrency: "USD",
+  markupPct: "",
+  creditFacility: false,
+  creditTerms: "",
+  invoicingTerms: "",
+  paymentTerms: "",
+  invoicingCompany: "",
+  salesPersonIds: [] as string[],   // ← was salesPersonId: ""
+  pricingType: "default" as "default" | "agent",  // ← new
+  logoUrl: "",
+};
+ 
+// Replace the full AgentFormDrawer component:
 const AgentFormDrawer = React.memo(function AgentFormDrawer({
   open,
   onClose,
@@ -148,20 +150,19 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
   const update = useUpdateInventoryAgent();
   const [pending, setPending] = useState(false);
   const logoUrlRef = useRef<string>(initial?.logoUrl ?? "");
-  const [logoPreview, setLogoPreview]   = useState<string>(initial?.logoUrl ?? "");
+  const [logoPreview, setLogoPreview] = useState<string>(initial?.logoUrl ?? "");
   const [logoUploading, setLogoUploading] = useState(false);
-
+ 
   const handleLogoChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      // Instant local preview
       setLogoPreview(URL.createObjectURL(file));
       setLogoUploading(true);
       try {
         const { url } = await uploadAgentLogo(file);
         setLogoPreview(url);
-        logoUrlRef.current = url; 
+        logoUrlRef.current = url;
         setForm((f) => ({ ...f, logoUrl: url }));
         toast.success("Logo uploaded");
       } catch {
@@ -173,8 +174,8 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
     },
     [initial?.logoUrl],
   );
-
-  const [form, setForm] = useState<AgentFormState>(() =>
+ 
+  const [form, setForm] = useState<typeof EMPTY_AGENT>(() =>
     initial
       ? {
           name:              initial.name ?? "",
@@ -190,54 +191,64 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
           invoicingTerms:    initial.invoicingTerms ?? "",
           paymentTerms:      initial.paymentTerms ?? "",
           invoicingCompany:  initial.invoicingCompany ?? "",
-          salesPersonId:     initial.salesPersonId ?? "",
-          logoUrl: initial.logoUrl ?? "",
+          salesPersonIds:    initial.salesPersonIds ?? (initial.salesPersonId ? [initial.salesPersonId] : []),
+          pricingType:       (initial as any).pricingType ?? "default",
+          logoUrl:           initial.logoUrl ?? "",
         }
       : { ...EMPTY_AGENT }
   );
-
-  // ── Sync form when editing a different agent ──────────────────────────────
+ 
   const prevIdRef = useRef<string | null>(null);
-
+ 
   useEffect(() => {
     if (initial?.id === prevIdRef.current) return;
-
     prevIdRef.current = initial?.id ?? null;
-
+ 
     if (initial) {
       setForm({
-        name: initial.name ?? "",
-        agencyAddress: initial.agencyAddress ?? "",
-        contactPerson: initial.contactPerson ?? "",
-        contactNumber: initial.contactNumber ?? "",
-        emailId: initial.emailId ?? "",
-        invoicingEmailId: initial.invoicingEmailId ?? "",
+        name:              initial.name ?? "",
+        agencyAddress:     initial.agencyAddress ?? "",
+        contactPerson:     initial.contactPerson ?? "",
+        contactNumber:     initial.contactNumber ?? "",
+        emailId:           initial.emailId ?? "",
+        invoicingEmailId:  initial.invoicingEmailId ?? "",
         invoicingCurrency: initial.invoicingCurrency ?? "USD",
-        markupPct: String(initial.markupPct ?? 0),
-        creditFacility: initial.creditFacility ?? false,
-        creditTerms: initial.creditTerms ?? "",
-        invoicingTerms: initial.invoicingTerms ?? "",
-        paymentTerms: initial.paymentTerms ?? "",
-        invoicingCompany: initial.invoicingCompany ?? "",
-        salesPersonId: initial.salesPersonId ?? "",
-        logoUrl: initial.logoUrl ?? "",
+        markupPct:         String(initial.markupPct ?? 0),
+        creditFacility:    initial.creditFacility ?? false,
+        creditTerms:       initial.creditTerms ?? "",
+        invoicingTerms:    initial.invoicingTerms ?? "",
+        paymentTerms:      initial.paymentTerms ?? "",
+        invoicingCompany:  initial.invoicingCompany ?? "",
+        salesPersonIds:    initial.salesPersonIds ?? (initial.salesPersonId ? [initial.salesPersonId] : []),
+        pricingType:       (initial as any).pricingType ?? "default",
+        logoUrl:           initial.logoUrl ?? "",
       });
       setLogoPreview(initial.logoUrl ?? "");
-      logoUrlRef.current = initial.logoUrl ?? ""; 
+      logoUrlRef.current = initial.logoUrl ?? "";
     } else {
       setForm({ ...EMPTY_AGENT });
       setLogoPreview("");
-      logoUrlRef.current = ""; 
+      logoUrlRef.current = "";
     }
   }, [initial]);
-
+ 
   const set = useCallback(
-    (key: keyof AgentFormState) =>
+    (key: keyof typeof EMPTY_AGENT) =>
       (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
         setForm((f) => ({ ...f, [key]: e.target.value })),
     []
   );
-
+ 
+  /** Toggle a sales person in/out of the selected array */
+  const toggleSalesPerson = useCallback((id: string) => {
+    setForm((f) => ({
+      ...f,
+      salesPersonIds: f.salesPersonIds.includes(id)
+        ? f.salesPersonIds.filter((x) => x !== id)
+        : [...f.salesPersonIds, id],
+    }));
+  }, []);
+ 
   const handleSubmit = async () => {
     if (!canManage || !form.name.trim()) return;
     setPending(true);
@@ -251,14 +262,17 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
         invoicingEmailId:  form.invoicingEmailId || undefined,
         invoicingCurrency: form.invoicingCurrency,
         currency:          form.invoicingCurrency,
-        markupPct:         parseFloat(form.markupPct) || 0,
+        markupPct:         form.pricingType === "agent" ? (parseFloat(form.markupPct) || 0) : 0,
+        pricingType:       form.pricingType,
         creditFacility:    form.creditFacility,
         creditTerms:       form.creditTerms    || undefined,
         invoicingTerms:    form.invoicingTerms || undefined,
         paymentTerms:      form.paymentTerms   || undefined,
         invoicingCompany:  form.invoicingCompany || undefined,
-        salesPersonId:     form.salesPersonId  || undefined,
-        logoUrl:           logoUrlRef.current || undefined,
+        // Send both for backward compat (first selected = primary)
+        salesPersonId:     form.salesPersonIds[0] || undefined,
+        salesPersonIds:    form.salesPersonIds,
+        logoUrl:           logoUrlRef.current  || undefined,
       };
       if (initial) {
         await update.mutateAsync({ id: initial.id, ...payload });
@@ -274,13 +288,13 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
       setPending(false);
     }
   };
-
+ 
   if (!open) return null;
-
+ 
   const inputCls = "h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white disabled:opacity-50";
   const textareaCls = "text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-md px-3 py-2 resize-none disabled:opacity-50 focus:outline-none focus:ring-1 focus:ring-slate-300";
   const selectCls = "h-9 text-sm border border-slate-200 rounded-md bg-slate-50 px-2 focus:outline-none focus:ring-1 focus:ring-slate-300 disabled:opacity-50 w-full";
-
+ 
   return (
     <>
       {/* Backdrop */}
@@ -288,7 +302,7 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
         className="fixed inset-0 bg-black/20 backdrop-blur-[1px] z-40"
         onClick={onClose}
       />
-
+ 
       {/* Drawer */}
       <div className="fixed inset-y-0 right-0 w-full max-w-lg bg-white shadow-2xl z-50 flex flex-col overflow-hidden border-l border-slate-200">
         {/* Header */}
@@ -311,26 +325,19 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
             <X className="w-4 h-4" />
           </button>
         </div>
-
+ 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-
+ 
           {/* ── Logo Upload ── */}
           <div className="flex items-center gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
-            {/* Preview / placeholder */}
             <div className="w-16 h-16 rounded-xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
               {logoPreview ? (
-                <img
-                  src={logoPreview}
-                  alt="Agent logo"
-                  className="w-full h-full object-contain"
-                />
+                <img src={logoPreview} alt="Agent logo" className="w-full h-full object-contain" />
               ) : (
                 <span className="text-2xl">🧑‍💼</span>
               )}
             </div>
-
-            {/* Upload button + hint */}
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-slate-700 mb-0.5">Agency Logo</p>
               <p className="text-xs text-slate-400 mb-2">PNG, JPG or WebP · max 2 MB</p>
@@ -353,8 +360,6 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
                 />
               </label>
             </div>
-
-            {/* Clear button */}
             {logoPreview && canManage && (
               <button
                 type="button"
@@ -366,8 +371,8 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
               </button>
             )}
           </div>
-
-          {/* ── Section: Identity ── */}
+ 
+          {/* ── Agency Details ── */}
           <div>
             <div className="flex items-center gap-2 mb-3">
               <Building2 className="w-3.5 h-3.5 text-slate-400" />
@@ -375,37 +380,18 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
             </div>
             <div className="grid grid-cols-1 gap-4">
               <Field label="Agent / Agency Name" required>
-                <Input
-                  value={form.name}
-                  onChange={set("name")}
-                  placeholder="e.g. TravelCo Asia"
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input value={form.name} onChange={set("name")} placeholder="e.g. TravelCo Asia" className={inputCls} disabled={!canManage} />
               </Field>
               <Field label="Agency Address">
-                <textarea
-                  value={form.agencyAddress}
-                  onChange={set("agencyAddress")}
-                  placeholder="Full address…"
-                  rows={2}
-                  className={textareaCls}
-                  disabled={!canManage}
-                />
+                <textarea value={form.agencyAddress} onChange={set("agencyAddress")} placeholder="Full address…" rows={2} className={textareaCls} disabled={!canManage} />
               </Field>
               <Field label="Invoicing Company">
-                <Input
-                  value={form.invoicingCompany}
-                  onChange={set("invoicingCompany")}
-                  placeholder="e.g. Trek Nepal Pvt. Ltd."
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input value={form.invoicingCompany} onChange={set("invoicingCompany")} placeholder="e.g. Trek Nepal Pvt. Ltd." className={inputCls} disabled={!canManage} />
               </Field>
             </div>
           </div>
-
-          {/* ── Section: Contact ── */}
+ 
+          {/* ── Contact Information ── */}
           <div>
             <div className="flex items-center gap-2 mb-3">
               <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -413,103 +399,151 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
             </div>
             <div className="grid grid-cols-2 gap-4">
               <Field label="Contact Person">
-                <Input
-                  value={form.contactPerson}
-                  onChange={set("contactPerson")}
-                  placeholder="Full name"
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input value={form.contactPerson} onChange={set("contactPerson")} placeholder="Full name" className={inputCls} disabled={!canManage} />
               </Field>
               <Field label="Contact Number">
-                <Input
-                  value={form.contactNumber}
-                  onChange={set("contactNumber")}
-                  placeholder="+977-9800000000"
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input value={form.contactNumber} onChange={set("contactNumber")} placeholder="+977-9800000000" className={inputCls} disabled={!canManage} />
               </Field>
               <Field label="Email ID">
-                <Input
-                  type="email"
-                  value={form.emailId}
-                  onChange={set("emailId")}
-                  placeholder="info@agency.com"
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input type="email" value={form.emailId} onChange={set("emailId")} placeholder="info@agency.com" className={inputCls} disabled={!canManage} />
               </Field>
               <Field label="Invoicing Email ID">
-                <Input
-                  type="email"
-                  value={form.invoicingEmailId}
-                  onChange={set("invoicingEmailId")}
-                  placeholder="billing@agency.com"
-                  className={inputCls}
-                  disabled={!canManage}
-                />
+                <Input type="email" value={form.invoicingEmailId} onChange={set("invoicingEmailId")} placeholder="billing@agency.com" className={inputCls} disabled={!canManage} />
               </Field>
             </div>
           </div>
-
-          {/* ── Section: Financial ── */}
+ 
+          {/* ── Financial Settings ── */}
           <div>
             <div className="flex items-center gap-2 mb-3">
               <CreditCard className="w-3.5 h-3.5 text-slate-400" />
               <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Financial Settings</span>
             </div>
-            <div className="grid grid-cols-2 gap-4">
+ 
+            {/* Invoicing Currency row */}
+            <div className="mb-4">
               <Field label="Invoicing Currency">
-                <select
-                  value={form.invoicingCurrency}
-                  onChange={set("invoicingCurrency")}
-                  disabled={!canManage}
-                  className={selectCls}
-                >
+                <select value={form.invoicingCurrency} onChange={set("invoicingCurrency")} disabled={!canManage} className={selectCls}>
                   {CURRENCY_OPTIONS.map((c) => <option key={c}>{c}</option>)}
                 </select>
               </Field>
-              <Field label="Markup %">
-                <div className="relative">
-                  <Input
-                    type="number"
-                    min={0}
-                    value={form.markupPct}
-                    onChange={set("markupPct")}
-                    placeholder="0"
-                    className={cn(inputCls, "pr-7")}
-                    disabled={!canManage}
-                  />
-                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
-                </div>
-              </Field>
             </div>
-
-            {/* Credit facility toggle */}
-            <div className="mt-4 flex items-center justify-between p-3.5 rounded-lg border border-slate-200 bg-slate-50">
-              <div>
-                <p className="text-sm font-medium text-slate-700">Credit Facility</p>
-                <p className="text-xs text-slate-400 mt-0.5">Allow deferred payment for this agent</p>
+ 
+            {/* ── Pricing Type ── */}
+            <div className="mb-4">
+              <label className="text-xs font-medium text-slate-500 uppercase tracking-wider block mb-2">
+                Mark Up / Pricing Mode
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["default", "agent"] as const).map((type) => {
+                  const isSelected = form.pricingType === type;
+                  const label      = type === "default" ? "Default Pricing" : "Agent-wise Pricing";
+                  const desc       = type === "default"
+                    ? "Use standard system rates"
+                    : "Apply a custom markup % for this agent";
+                  const emoji      = type === "default" ? "📋" : "🎯";
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      disabled={!canManage}
+                      onClick={() => setForm((f) => ({ ...f, pricingType: type }))}
+                      className={cn(
+                        "flex flex-col items-start gap-1 px-4 py-3 rounded-lg border-2 text-left transition-all disabled:opacity-50",
+                        isSelected
+                          ? "border-[#1e3a5f] bg-[#eef3fb]"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      )}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-base">{emoji}</span>
+                        <span className={cn("text-sm font-semibold", isSelected ? "text-[#1e3a5f]" : "text-slate-700")}>
+                          {label}
+                        </span>
+                        {isSelected && (
+                          <span className="ml-auto w-4 h-4 rounded-full bg-[#1e3a5f] flex items-center justify-center shrink-0">
+                            <Check className="w-2.5 h-2.5 text-white" />
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-xs text-slate-400 pl-[22px]">{desc}</span>
+                    </button>
+                  );
+                })}
               </div>
-              <button
-                type="button"
-                disabled={!canManage}
-                onClick={() => setForm((f) => ({ ...f, creditFacility: !f.creditFacility }))}
-                className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none disabled:opacity-50",
-                  form.creditFacility ? "bg-[#1e3a5f]" : "bg-slate-200"
-                )}
-              >
-                <span
-                  className={cn(
-                    "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200",
-                    form.creditFacility ? "translate-x-4" : "translate-x-0"
-                  )}
-                />
-              </button>
             </div>
-
+ 
+            {/* Markup % — only shown when agent-wise */}
+            {form.pricingType === "agent" && (
+              <div className="mb-4 pl-0.5">
+                <Field label="Markup %">
+                  <div className="relative">
+                    <Input
+                      type="number"
+                      min={0}
+                      value={form.markupPct}
+                      onChange={set("markupPct")}
+                      placeholder="0"
+                      className={cn(inputCls, "pr-7")}
+                      disabled={!canManage}
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs pointer-events-none">%</span>
+                  </div>
+                </Field>
+              </div>
+            )}
+ 
+            {/* ── Credit Facility — YES / NO ── */}
+            <div>
+              <label className="text-xs font-medium text-slate-500 uppercase tracking-wider block mb-2">
+                Credit Facility
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {([true, false] as const).map((val) => {
+                  const isSelected = form.creditFacility === val;
+                  const label      = val ? "Yes" : "No";
+                  const emoji      = val ? "✅" : "❌";
+                  const desc       = val ? "Deferred payment allowed" : "Payment upfront required";
+                  return (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      disabled={!canManage}
+                      onClick={() => setForm((f) => ({ ...f, creditFacility: val }))}
+                      className={cn(
+                        "flex flex-col items-start gap-1 px-4 py-3 rounded-lg border-2 text-left transition-all disabled:opacity-50",
+                        isSelected
+                          ? val
+                            ? "border-emerald-500 bg-emerald-50"
+                            : "border-red-400 bg-red-50"
+                          : "border-slate-200 bg-white hover:border-slate-300"
+                      )}
+                    >
+                      <span className="flex items-center gap-1.5 w-full">
+                        <span className="text-base">{emoji}</span>
+                        <span className={cn(
+                          "text-sm font-semibold",
+                          isSelected ? (val ? "text-emerald-700" : "text-red-600") : "text-slate-700"
+                        )}>
+                          {label}
+                        </span>
+                        {isSelected && (
+                          <span className={cn(
+                            "ml-auto w-4 h-4 rounded-full flex items-center justify-center shrink-0",
+                            val ? "bg-emerald-500" : "bg-red-400"
+                          )}>
+                            <Check className="w-2.5 h-2.5 text-white" />
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-xs text-slate-400 pl-[22px]">{desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+ 
+            {/* Credit Terms — only when YES */}
             {form.creditFacility && (
               <div className="mt-3">
                 <Field label="Credit Terms">
@@ -524,8 +558,8 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
               </div>
             )}
           </div>
-
-          {/* ── Section: Terms ── */}
+ 
+          {/* ── Terms & Conditions ── */}
           <div>
             <div className="flex items-center gap-2 mb-3">
               <FileText className="w-3.5 h-3.5 text-slate-400" />
@@ -533,66 +567,93 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
             </div>
             <div className="grid grid-cols-1 gap-4">
               <Field label="Invoicing Terms">
-                <textarea
-                  value={form.invoicingTerms}
-                  onChange={set("invoicingTerms")}
-                  placeholder="e.g. Invoice on booking confirmation…"
-                  rows={2}
-                  className={textareaCls}
-                  disabled={!canManage}
-                />
+                <textarea value={form.invoicingTerms} onChange={set("invoicingTerms")} placeholder="e.g. Invoice on booking confirmation…" rows={2} className={textareaCls} disabled={!canManage} />
               </Field>
               <Field label="Payment Terms">
-                <textarea
-                  value={form.paymentTerms}
-                  onChange={set("paymentTerms")}
-                  placeholder="e.g. 50% advance, balance 30 days before departure…"
-                  rows={2}
-                  className={textareaCls}
-                  disabled={!canManage}
-                />
+                <textarea value={form.paymentTerms} onChange={set("paymentTerms")} placeholder="e.g. 50% advance, balance 30 days before departure…" rows={2} className={textareaCls} disabled={!canManage} />
               </Field>
             </div>
           </div>
-
-          {/* ── Section: Sales Person ── */}
+ 
+          {/* ── Sales Persons (multi-select) ── */}
           <div>
             <div className="flex items-center gap-2 mb-3">
-              <User className="w-3.5 h-3.5 text-slate-400" />
-              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Assigned Sales Person</span>
+              <Users className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Assigned Sales Team</span>
             </div>
-            <Field label="Sales Person">
-              <select
-                value={form.salesPersonId}
-                onChange={set("salesPersonId")}
-                disabled={!canManage}
-                className={selectCls}
-              >
-                <option value="">— None —</option>
-                {salesPersons.map((sp) => (
-                  <option key={sp.id} value={sp.id}>
-                    {sp.name}{sp.email ? ` (${sp.email})` : ""}
-                  </option>
-                ))}
-              </select>
-              {salesPersons.length === 0 && (
-                <p className="text-xs text-slate-400 mt-1">
-                  No sales persons defined yet. Add them in the "Sales Persons" tab.
-                </p>
-              )}
-            </Field>
+ 
+            {salesPersons.length === 0 ? (
+              <p className="text-xs text-slate-400 bg-slate-50 border border-slate-200 rounded-lg px-4 py-3">
+                No sales persons defined yet. Add them in the "Sales Persons" tab first.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {salesPersons.map((sp) => {
+                  const checked = form.salesPersonIds.includes(sp.id);
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      disabled={!canManage}
+                      onClick={() => toggleSalesPerson(sp.id)}
+                      className={cn(
+                        "w-full flex items-center gap-3 px-4 py-2.5 rounded-lg border text-left transition-all disabled:opacity-50",
+                        checked
+                          ? "border-[#1e3a5f] bg-[#eef3fb]"
+                          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                      )}
+                    >
+                      {/* Checkbox indicator */}
+                      <span className={cn(
+                        "w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors",
+                        checked
+                          ? "bg-[#1e3a5f] border-[#1e3a5f]"
+                          : "border-slate-300 bg-white"
+                      )}>
+                        {checked && <Check className="w-2.5 h-2.5 text-white" />}
+                      </span>
+ 
+                      {/* Avatar */}
+                      <span className="w-7 h-7 rounded-full bg-[#dde8f7] text-[#1e3a5f] flex items-center justify-center text-xs font-bold shrink-0">
+                        {sp.name.charAt(0).toUpperCase()}
+                      </span>
+ 
+                      {/* Info */}
+                      <span className="flex-1 min-w-0">
+                        <span className={cn("block text-sm font-medium", checked ? "text-[#1e3a5f]" : "text-slate-700")}>
+                          {sp.name}
+                        </span>
+                        {sp.email && (
+                          <span className="block text-xs text-slate-400 truncate">{sp.email}</span>
+                        )}
+                      </span>
+ 
+                      {/* Primary badge for first selected */}
+                      {checked && form.salesPersonIds[0] === sp.id && form.salesPersonIds.length > 1 && (
+                        <span className="text-[10px] font-semibold text-[#2d5fa0] bg-[#dde8f7] px-2 py-0.5 rounded-full shrink-0">
+                          Primary
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+ 
+            {form.salesPersonIds.length > 0 && (
+              <p className="text-xs text-slate-400 mt-2 pl-1">
+                {form.salesPersonIds.length === 1
+                  ? "1 sales person assigned"
+                  : `${form.salesPersonIds.length} sales persons assigned · first selected is primary`}
+              </p>
+            )}
           </div>
-
+ 
         </div>
-
+ 
         {/* Footer */}
         <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0 bg-slate-50">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className="h-9 px-4 text-slate-600"
-          >
+          <Button variant="ghost" size="sm" onClick={onClose} className="h-9 px-4 text-slate-600">
             Cancel
           </Button>
           <Can permissions={["settings.manage"]}>

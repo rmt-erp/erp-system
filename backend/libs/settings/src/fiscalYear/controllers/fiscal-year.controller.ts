@@ -3,13 +3,16 @@ import {
   Get,
   Post,
   Patch,
+  Delete,
   Body,
   Param,
+  HttpCode,
+  HttpStatus,
   Logger,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { FiscalYearService } from "../services/fiscal-year.service";
-import { CreateFiscalYearDto } from "../dto/fiscal-year.dto";
+import { CreateFiscalYearDto, UpdateFiscalYearDto } from "../dto/fiscal-year.dto";
 import { PlanFiscalYearDto } from "../dto/plan-fiscal-year.dto";
 import { RequirePermission, CurrentUser } from "@app/auth";
 import { PERMISSIONS } from "@app/common";
@@ -53,10 +56,13 @@ export class FiscalYearController {
     return this.service.findOne(id);
   }
 
+  // FIX: Use UpdateFiscalYearDto (typed with @IsDateString) instead of
+  // Partial<CreateFiscalYearDto> (typed with @IsDate) so PATCH bodies pass
+  // the ValidationPipe when only a subset of fields is sent.
   @Patch(":id")
   @ApiOperation({ summary: "Update fiscal year" })
   @RequirePermission(PERMISSIONS.SETTINGS.FISCAL_YEAR.MANAGE)
-  update(@Param("id") id: string, @Body() dto: Partial<CreateFiscalYearDto>) {
+  update(@Param("id") id: string, @Body() dto: UpdateFiscalYearDto) {
     return this.service.update(id, dto);
   }
 
@@ -72,5 +78,13 @@ export class FiscalYearController {
   @RequirePermission(PERMISSIONS.SETTINGS.FISCAL_YEAR.MANAGE)
   close(@Param("id") id: string) {
     return this.service.close(id);
+  }
+
+  @Delete(":id")
+  @ApiOperation({ summary: "Delete a planned fiscal year" })
+  @RequirePermission(PERMISSIONS.SETTINGS.FISCAL_YEAR.MANAGE)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param("id") id: string) {
+    return this.service.delete(id);
   }
 }

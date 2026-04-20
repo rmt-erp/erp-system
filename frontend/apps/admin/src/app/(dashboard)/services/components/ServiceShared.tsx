@@ -1,14 +1,5 @@
 'use client';
 
-/**
- * serviceShared.tsx
- *
- * Minimal shared types, constants, and helpers for the Services module
- * (Transport and Airline only — no hotel/policy/document cruft).
- */
-
-// ── Types ──────────────────────────────────────────────────────────────────────
-
 export interface ServicePartnerGroup {
   id:               string;
   name:             string;

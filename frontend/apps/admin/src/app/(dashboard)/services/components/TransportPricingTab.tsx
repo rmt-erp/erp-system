@@ -1,14 +1,5 @@
 'use client';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// TransportPricingTab — drop-in replacement for the detail view
-// Renders rates produced by Step4Transport in a responsive service × vehicle matrix.
-//
-// Calculation (for display/verification only — totals are pre-computed on the row):
-//   FLAT_RATE / LOCAL_VEHICLE : Math.ceil(base × vehicleMult × (1 + margin%) / usdRate)
-//   RATE_WITH_KM              : Math.ceil(base × vehicleMult × km × (1 + margin%) / usdRate)
-// ─────────────────────────────────────────────────────────────────────────────
-
 import { Truck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -29,12 +20,37 @@ interface RateRow {
   serviceName?: string;
   vehicleTypeId?: string;
   vehicleTypeName?: string;
-  vehicleMarkup?: number;
+  vehicleMarkup?: number;   // vehicle type multiplier (already in USD, multiply directly)
   partnerType?: string;
-  baseRate?: number;
-  partnerMargin?: number;
-  km?: number | null;
-  totalUsd?: number;
+  baseRate?: number;        // base rate in NPR
+  partnerMargin?: number;   // group markup % (e.g. 20 means 20%)
+  km?: number | null;       // only for RATE_WITH_KM
+  totalUsd?: number;        // pre-calculated final USD price
+}
+
+export function calcTransportTotalUsd(opts: {
+  partnerType:    string;
+  baseRate:       number;   // NPR
+  groupMarkupPct: number;   // e.g. 20
+  km:             number;   // only used for RATE_WITH_KM
+  vehicleMult:    number;   // vehicle type multiplier (USD, multiply directly)
+  usdRate:        number;   // NPR per 1 USD
+}): number {
+  const { partnerType, baseRate, groupMarkupPct, km, vehicleMult, usdRate } = opts;
+  if (!usdRate || usdRate <= 0) return 0;
+
+  const groupMarkupAmount = baseRate * (groupMarkupPct / 100);
+
+  let nprTotal: number;
+  if (partnerType === 'RATE_WITH_KM') {
+    nprTotal = baseRate * km + groupMarkupAmount;
+  } else {
+    // FLAT_RATE or LOCAL_VEHICLE
+    nprTotal = baseRate + groupMarkupAmount;
+  }
+
+  const usdBeforeVehicle = nprTotal / usdRate;
+  return Math.ceil(usdBeforeVehicle * vehicleMult);
 }
 
 export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
@@ -95,7 +111,7 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
       {/* ── Matrix table ────────────────────────────────────────────────────── */}
       <div className="border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
 
-        {/* Partner-type legend strip (shows if all rows share one type) */}
+        {/* Partner-type legend strip */}
         {(() => {
           const types = Array.from(new Set(rates.map(r => r.partnerType ?? 'FLAT_RATE')));
           return (
@@ -201,7 +217,7 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
                               </span>
                             )}
                             {margin > 0 && (
-                              <span className="text-[9px] text-stone-400">+{margin}% margin</span>
+                              <span className="text-[9px] text-stone-400">+{margin}% markup</span>
                             )}
                           </div>
                         </div>
@@ -230,17 +246,6 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
             </tbody>
           </table>
         </div>
-
-        {/* Footer formula note */}
-        <div className="px-4 py-2.5 bg-stone-50/70 border-t border-stone-100">
-          <p className="text-[10px] text-stone-400 leading-relaxed">
-            <span className="font-semibold text-stone-500">Flat / Per-Person:</span>{' '}
-            <span className="font-mono">⌈ base × vehicleMult × (1 + margin%) ÷ usdRate ⌉</span>
-            {'   ·   '}
-            <span className="font-semibold text-stone-500">Rate with KM:</span>{' '}
-            <span className="font-mono">⌈ base × vehicleMult × km × (1 + margin%) ÷ usdRate ⌉</span>
-          </p>
-        </div>
       </div>
     </div>
   );
@@ -248,11 +253,13 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
 
 // ── Pricing Cell ──────────────────────────────────────────────────────────────
 function PricingCell({ row }: { row: RateRow }) {
-  const base  = Number(row.baseRate  ?? 0);
-  const total = Math.ceil(Number(row.totalUsd ?? 0));
+  const base      = Number(row.baseRate   ?? 0);
+  const total     = Math.ceil(Number(row.totalUsd ?? 0));
+  const margin    = Number(row.partnerMargin ?? 0);
+  const markupAmt = base > 0 && margin > 0 ? Math.round(base * margin / 100) : 0;
 
   return (
-    <div className="flex flex-col gap-1 min-w-[110px]">
+    <div className="flex flex-col gap-1 min-w-[120px]">
       {/* Base NPR */}
       {base > 0 ? (
         <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5">

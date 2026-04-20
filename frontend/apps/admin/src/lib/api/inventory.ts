@@ -78,6 +78,7 @@ export interface InventoryAgent {
     /** @deprecated — use invoicingCurrency */
     currency: string;
     markupPct: number;
+    pricingType: 'default' | 'agent';       // ← NEW
     creditFacility: boolean;
     creditTerms: string | null;
     // Terms
@@ -85,8 +86,10 @@ export interface InventoryAgent {
     paymentTerms: string | null;
     // Company & Sales
     invoicingCompany: string | null;
-    salesPersonId: string | null;
-    salesPerson: SalesPerson | null;
+    salesPersonId: string | null;           // legacy — first/primary SP
+    salesPersonIds: string[];               // ← NEW — all assigned SPs
+    salesPerson: SalesPerson | null;        // legacy hydrated
+    salesPersons: SalesPerson[];            // ← NEW — all hydrated SPs
     // Branding
     logoUrl: string | null;
     // Meta
@@ -123,7 +126,6 @@ export const useTransportServices      = () => useQuery<TransportService[]>({ qu
 export const useCreateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { serviceName: string; rate: number }) => post<TransportService>(`${BASE}/transport-services`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
 export const useUpdateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<TransportService>) => patch<TransportService>(`${BASE}/transport-services/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
 export const useDeleteTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/transport-services/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
-
 
 // ── Permit Types ──────────────────────────────────────────────────────────────
 export const usePermitTypes      = () => useQuery<NamedItem[]>({ queryKey: ['permit-types'],   queryFn: () => get(`${BASE}/permit-types`) });
@@ -168,8 +170,8 @@ export const useUpdateUnit = () => { const qc = useQueryClient(); return useMuta
 export const useDeleteUnit = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/units/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['units'] }) }); };
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
-export const usePackageBases      = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
-export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto : {name: string}) => post<PackageBasis>(`${BASE}/package-bases`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
+export const usePackageBases       = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
+export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string }) => post<PackageBasis>(`${BASE}/package-bases`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useUpdatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<PackageBasis>) => patch<PackageBasis>(`${BASE}/package-bases/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useDeletePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/package-bases/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 
@@ -204,7 +206,7 @@ export const useInventoryAgents      = () => useQuery<InventoryAgent[]>({ queryK
 export const useCreateInventoryAgent = () => {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: (dto: Omit<InventoryAgent, 'id' | 'sortOrder' | 'isActive' | 'salesPerson'>) =>
+        mutationFn: (dto: Omit<InventoryAgent, 'id' | 'sortOrder' | 'isActive' | 'salesPerson' | 'salesPersons'>) =>
             post<InventoryAgent>(`${BASE}/agents`, dto),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['inventory-agents'] }),
     });
