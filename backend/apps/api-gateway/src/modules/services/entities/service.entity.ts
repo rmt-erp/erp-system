@@ -14,7 +14,6 @@ export interface AirlineService {
   fitRate:          number;
   gitRate:          number;
   mandatory:        boolean;
-  // airline-specific extras
   sectorType?:      string;
   sectorFrom?:      string;
   sectorTo?:        string;
@@ -28,13 +27,28 @@ export interface TransportVendorRate {
   vehicleTypeName: string;
   serviceId:       string;
   serviceName:     string;
-  partnerType:     'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
+  partnerType:     'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE' | '4WD_VEHICLE';
   baseRate:        number;
   partnerMargin:   number;
   vehicleMarkup:   number;
   km?:             number | null;
   totalUsd:        number;
   pricingType?:    string | null;
+
+  // ── LOCAL_VEHICLE only ──────────────────────────────────────────────────────
+  /** Base rate in NPR for the per-person pricing option */
+  perPersonBaseRate?:        number | null;
+  /** Human-readable vehicle type shown for the per-person option (e.g. "Shared Minibus") */
+  perPersonVehicleDetail?:   string | null;
+  /** Pre-calculated USD total for the per-person rate */
+  perPersonTotalUsd?:        number | null;
+
+  /** Base rate in NPR for a full-vehicle reservation */
+  reservationBaseRate?:      number | null;
+  /** Human-readable vehicle description for the reservation option (e.g. "Private Hiace") */
+  reservationVehicleDetail?: string | null;
+  /** Pre-calculated USD total for the full-vehicle reservation rate */
+  reservationTotalUsd?:      number | null;
 }
 
 export interface AdditionalProduct {
@@ -81,7 +95,16 @@ export class Service {
 
   // ── Rates / Products (JSONB) ─────────────────────────────────────────────────
 
-  /** Transport: isolated rate rows (vehicle × service matrix) */
+  /**
+   * Transport: isolated rate rows (vehicle × service matrix).
+   *
+   * For LOCAL_VEHICLE rows the matrix columns are not used — instead the row
+   * carries two independent rate pairs:
+   *   • perPersonBaseRate / perPersonVehicleDetail / perPersonTotalUsd
+   *   • reservationBaseRate / reservationVehicleDetail / reservationTotalUsd
+   *
+   * vehicleTypeId is set to the sentinel value "LOCAL" for these rows.
+   */
   @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
   transportVendorRates: TransportVendorRate[] | null;
 
