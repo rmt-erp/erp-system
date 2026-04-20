@@ -52,8 +52,10 @@ export const createPlanWizardStore = (id: string) =>
             policy: { ...initialPolicy },
             hydrated: false,
           });
-          // Note: clearing localStorage for this specific key
+          // Clear both the current key and "new" key so an abandoned creation
+          // wizard never bleeds stale dates into a subsequent edit session.
           localStorage.removeItem(`plan-wizard-${id}`);
+          localStorage.removeItem(`plan-wizard-new`);
         },
       }),
       {

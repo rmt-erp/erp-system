@@ -45,9 +45,9 @@ interface Props {
 
 export function TransportPricingTab({ rates, linkedServiceVendor }: Props) {
   // Prefer linked-service rates; fall back to own
-  const displayRates: RateRow[] = (linkedServiceVendor?.transportVendorRates?.length ?? 0) > 0
-    ? linkedServiceVendor.transportVendorRates
-    : rates;
+  const displayRates: RateRow[] = rates.length > 0
+    ? rates
+    : (linkedServiceVendor?.transportVendorRates ?? []);
 
   // ── Linked service banner ─────────────────────────────────────────────────
   const LinkedBanner = linkedServiceVendor ? (
