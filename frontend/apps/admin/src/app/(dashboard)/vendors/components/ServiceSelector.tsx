@@ -17,18 +17,22 @@ import { Sec } from './vendorShared';
 import type { InventoryServiceItem } from './vendorShared';
 
 // ── partner-type display helpers (shared with TransportPricingTab) ────────────
+// ── partner-type display helpers ──────────────────────────────────────────────
 const PT_LABELS: Record<string, string> = {
   FLAT_RATE:     'Flat Rate',
   RATE_WITH_KM:  'Rate with KM',
   LOCAL_VEHICLE: 'Local Vehicle (Per Person)',
+  '4WD_VEHICLE': '4WD Vehicle',
 };
 const PT_BADGE: Record<string, string> = {
   FLAT_RATE:     'bg-violet-50 text-violet-700 border-violet-200',
   RATE_WITH_KM:  'bg-amber-50  text-amber-700  border-amber-200',
   LOCAL_VEHICLE: 'bg-sky-50    text-sky-700    border-sky-200',
+  '4WD_VEHICLE': 'bg-orange-50 text-orange-700 border-orange-200',
 };
 
 // ── Matrix preview (mirrors TransportPricingTab layout) ───────────────────────
+// ── Matrix preview ────────────────────────────────────────────────────────────
 function TransportRateMatrix({ rates }: { rates: any[] }) {
   if (!rates || rates.length === 0) {
     return (
@@ -38,21 +42,168 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
     );
   }
 
-  // Collect unique vehicle columns (insertion order)
+  const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
+  const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
+
+  return (
+    <div className="border-t border-stone-100">
+      {localRates.length > 0    && <LocalVehicleMatrix rates={localRates} />}
+      {standardRates.length > 0 && <StandardMatrix rates={standardRates} />}
+    </div>
+  );
+}
+
+// ── Local Vehicle Matrix ──────────────────────────────────────────────────────
+function LocalVehicleMatrix({ rates }: { rates: any[] }) {
+  const serviceGroups = new Map<string, any>();
+  for (const r of rates) {
+    const key = r.serviceName ?? 'Unnamed Service';
+    if (!serviceGroups.has(key)) serviceGroups.set(key, r);
+  }
+  const serviceList = Array.from(serviceGroups.entries());
+
+  return (
+    <div>
+      {/* Legend strip */}
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-sky-50/60 border-b border-stone-100">
+        <span className={cn('text-[9px] font-bold px-2 py-0.5 rounded-full border tracking-wide', PT_BADGE['LOCAL_VEHICLE'])}>
+          {PT_LABELS['LOCAL_VEHICLE']}
+        </span>
+        <span className="ml-auto text-[10px] text-stone-400">
+          {serviceList.length} service{serviceList.length !== 1 ? 's' : ''} · per person + reservation
+        </span>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs min-w-max border-collapse">
+          <thead>
+            <tr className="bg-white border-b border-stone-100">
+              <th rowSpan={2} className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-white min-w-[150px] border-r border-stone-100 z-10">
+                Service
+              </th>
+              <th className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-sky-600 uppercase min-w-[130px] border-r border-stone-100">
+                <div className="flex items-center justify-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />Per Person
+                </div>
+                <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">individual rate</div>
+              </th>
+              <th className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-violet-600 uppercase min-w-[130px]">
+                <div className="flex items-center justify-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />Reservation
+                </div>
+                <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">full vehicle</div>
+              </th>
+            </tr>
+            <tr className="bg-white border-b border-stone-100">
+              <th className="px-4 py-1 text-center border-r border-stone-100">
+                <span className="text-[9px] font-semibold text-stone-400 uppercase tracking-wider">Base NPR</span>
+                <span className="mx-1 text-stone-300 text-[9px]">→</span>
+                <span className="text-[9px] font-semibold text-sky-600 uppercase tracking-wider">USD</span>
+              </th>
+              <th className="px-4 py-1 text-center">
+                <span className="text-[9px] font-semibold text-stone-400 uppercase tracking-wider">Base NPR</span>
+                <span className="mx-1 text-stone-300 text-[9px]">→</span>
+                <span className="text-[9px] font-semibold text-violet-600 uppercase tracking-wider">USD</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {serviceList.map(([serviceName, row], sIdx) => (
+              <tr
+                key={serviceName}
+                className={cn(
+                  'border-b border-stone-100 last:border-0',
+                  sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20',
+                )}
+              >
+                <td className="px-4 py-2.5 sticky left-0 bg-inherit border-r border-stone-100 z-10">
+                  <div className="flex items-start gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 mt-1" />
+                    <div>
+                      <p className="text-xs font-semibold text-stone-800 leading-tight">{serviceName}</p>
+                      {Number(row.partnerMargin ?? 0) > 0 && (
+                        <span className="text-[9px] text-stone-400">+{row.partnerMargin}%</span>
+                      )}
+                    </div>
+                  </div>
+                </td>
+                <td className="px-2.5 py-2 border-r border-stone-100">
+                  <LocalMatrixCell
+                    baseRate={Number(row.perPersonBaseRate ?? row.baseRate ?? 0)}
+                    totalUsd={Math.ceil(Number(row.perPersonTotalUsd ?? row.totalUsd ?? 0))}
+                    vehicleDetail={row.perPersonVehicleDetail ?? ''}
+                    accentColor="sky"
+                  />
+                </td>
+                <td className="px-2.5 py-2">
+                  <LocalMatrixCell
+                    baseRate={Number(row.reservationBaseRate ?? 0)}
+                    totalUsd={Math.ceil(Number(row.reservationTotalUsd ?? 0))}
+                    vehicleDetail={row.reservationVehicleDetail ?? ''}
+                    accentColor="violet"
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function LocalMatrixCell({ baseRate, totalUsd, vehicleDetail, accentColor }: {
+  baseRate: number; totalUsd: number; vehicleDetail: string; accentColor: 'sky' | 'violet';
+}) {
+  const usdCls = accentColor === 'sky'
+    ? 'bg-sky-50 border-sky-200 text-sky-700'
+    : 'bg-violet-50 border-violet-200 text-violet-700';
+  const labelCls = accentColor === 'sky'
+    ? 'bg-sky-50 border-sky-200 text-sky-600'
+    : 'bg-violet-50 border-violet-200 text-violet-600';
+
+  return (
+    <div className="flex flex-col gap-1 min-w-[110px]">
+      {vehicleDetail && (
+        <div className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border w-fit max-w-full truncate', labelCls)}>
+          {vehicleDetail}
+        </div>
+      )}
+      {baseRate > 0 ? (
+        <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2 py-1">
+          <span className="text-[9px] font-bold text-stone-400">NPR</span>
+          <span className="text-xs font-semibold text-stone-600 tabular-nums">{baseRate.toLocaleString()}</span>
+        </div>
+      ) : (
+        <div className="flex items-center justify-center bg-stone-50 border border-stone-100 rounded-lg px-2 py-1">
+          <span className="text-[9px] text-stone-300">no base</span>
+        </div>
+      )}
+      {totalUsd > 0 ? (
+        <div className={cn('flex items-center justify-between border rounded-lg px-2 py-1', usdCls)}>
+          <span className="text-[9px] font-bold opacity-60">USD</span>
+          <span className="text-sm font-bold tabular-nums">${totalUsd.toLocaleString()}</span>
+        </div>
+      ) : (
+        <div className="flex items-center justify-center bg-stone-50 border border-stone-100 rounded-lg px-2 py-1">
+          <span className="text-[9px] text-stone-300">—</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Standard Matrix ───────────────────────────────────────────────────────────
+function StandardMatrix({ rates }: { rates: any[] }) {
   const vehicleColMap = new Map<string, { id: string; name: string; markup: number }>();
   for (const r of rates) {
     const id = r.vehicleTypeId ?? r.vehicleTypeName ?? '';
     if (id && !vehicleColMap.has(id)) {
-      vehicleColMap.set(id, {
-        id,
-        name:   r.vehicleTypeName ?? id,
-        markup: r.vehicleMarkup ?? 0,
-      });
+      vehicleColMap.set(id, { id, name: r.vehicleTypeName ?? id, markup: r.vehicleMarkup ?? 0 });
     }
   }
   const vehicleCols = Array.from(vehicleColMap.values());
 
-  // Group rows by serviceName
   const serviceGroups = new Map<string, any[]>();
   for (const r of rates) {
     const key = r.serviceName ?? 'Unnamed Service';
@@ -67,21 +218,14 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
       (r.vehicleTypeId === vehicleId || r.vehicleTypeName === vehicleId),
     );
 
-  // Collect unique partner types for the legend strip
   const ptTypes = Array.from(new Set(rates.map(r => r.partnerType ?? 'FLAT_RATE')));
 
   return (
-    <div className="border-t border-stone-100">
+    <div>
       {/* Legend strip */}
       <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-stone-50/70 border-b border-stone-100">
         {ptTypes.map(t => (
-          <span
-            key={t}
-            className={cn(
-              'text-[9px] font-bold px-2 py-0.5 rounded-full border tracking-wide',
-              PT_BADGE[t] ?? 'bg-stone-50 text-stone-600 border-stone-200',
-            )}
-          >
+          <span key={t} className={cn('text-[9px] font-bold px-2 py-0.5 rounded-full border tracking-wide', PT_BADGE[t] ?? 'bg-stone-50 text-stone-600 border-stone-200')}>
             {PT_LABELS[t] ?? t}
           </span>
         ))}
@@ -92,25 +236,15 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
         </span>
       </div>
 
-      {/* Matrix */}
       <div className="overflow-x-auto">
         <table className="w-full text-xs min-w-max border-collapse">
           <thead>
-            {/* Vehicle name + multiplier */}
             <tr className="bg-white border-b border-stone-100">
-              <th
-                rowSpan={2}
-                className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase
-                           sticky left-0 bg-white min-w-[150px] border-r border-stone-100 z-10"
-              >
+              <th rowSpan={2} className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-white min-w-[150px] border-r border-stone-100 z-10">
                 Service
               </th>
               {vehicleCols.map(vc => (
-                <th
-                  key={vc.id}
-                  className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-stone-600 uppercase
-                             min-w-[130px] border-r border-stone-100 last:border-r-0"
-                >
+                <th key={vc.id} className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-stone-600 uppercase min-w-[130px] border-r border-stone-100 last:border-r-0">
                   <div className="font-bold text-stone-700">{vc.name}</div>
                   <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">
                     ×{Number(vc.markup).toFixed(2)} mult.
@@ -118,13 +252,9 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
                 </th>
               ))}
             </tr>
-            {/* Sub-label row */}
             <tr className="bg-white border-b border-stone-100">
               {vehicleCols.map(vc => (
-                <th
-                  key={vc.id}
-                  className="px-4 py-1 text-center border-r border-stone-100 last:border-r-0"
-                >
+                <th key={vc.id} className="px-4 py-1 text-center border-r border-stone-100 last:border-r-0">
                   <span className="text-[9px] font-semibold text-stone-400 uppercase tracking-wider">Base NPR</span>
                   <span className="mx-1 text-stone-300 text-[9px]">→</span>
                   <span className="text-[9px] font-semibold text-emerald-600 uppercase tracking-wider">USD</span>
@@ -140,24 +270,14 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
               const margin   = firstRow?.partnerMargin ?? 0;
 
               return (
-                <tr
-                  key={serviceName}
-                  className={cn(
-                    'border-b border-stone-100 last:border-0',
-                    sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20',
-                  )}
-                >
-                  {/* Sticky service name */}
+                <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20')}>
                   <td className="px-4 py-2.5 sticky left-0 bg-inherit border-r border-stone-100 z-10">
                     <div className="flex items-start gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1" />
                       <div>
                         <p className="text-xs font-semibold text-stone-800 leading-tight">{serviceName}</p>
                         <div className="flex flex-wrap items-center gap-1 mt-0.5">
-                          <span className={cn(
-                            'text-[9px] font-bold px-1.5 py-0.5 rounded border',
-                            PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200',
-                          )}>
+                          <span className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded border', PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200')}>
                             {PT_LABELS[pType] ?? pType}
                           </span>
                           {pType === 'RATE_WITH_KM' && km != null && (
@@ -165,25 +285,16 @@ function TransportRateMatrix({ rates }: { rates: any[] }) {
                               {km} km
                             </span>
                           )}
-                          {margin > 0 && (
-                            <span className="text-[9px] text-stone-400">+{margin}%</span>
-                          )}
+                          {margin > 0 && <span className="text-[9px] text-stone-400">+{margin}%</span>}
                         </div>
                       </div>
                     </div>
                   </td>
-
-                  {/* One cell per vehicle */}
                   {vehicleCols.map(vc => {
                     const row = getCell(serviceName, vc.id);
                     return (
-                      <td
-                        key={vc.id}
-                        className="px-2.5 py-2 border-r border-stone-100 last:border-r-0"
-                      >
-                        {row ? (
-                          <MatrixCell row={row} />
-                        ) : (
+                      <td key={vc.id} className="px-2.5 py-2 border-r border-stone-100 last:border-r-0">
+                        {row ? <MatrixCell row={row} /> : (
                           <div className="text-center text-stone-300 text-[10px] py-2">—</div>
                         )}
                       </td>

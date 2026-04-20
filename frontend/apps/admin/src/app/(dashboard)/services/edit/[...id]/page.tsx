@@ -125,10 +125,19 @@ function ClassificationReview({
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {grp.partnerType && (
-                      <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-violet-50 border border-violet-200 text-violet-700">
-                        {grp.partnerType === 'FLAT_RATE' ? 'Flat Rate'
-                          : grp.partnerType === 'RATE_WITH_KM' ? 'Rate + KM'
-                          : 'Local Vehicle'}
+                      <span className={cn(
+                        'text-[10px] font-bold px-2 py-1 rounded-lg border',
+                        grp.partnerType === 'FLAT_RATE'     ? 'bg-violet-50 border-violet-200 text-violet-700' :
+                        grp.partnerType === 'RATE_WITH_KM'  ? 'bg-amber-50  border-amber-200  text-amber-700'  :
+                        grp.partnerType === 'LOCAL_VEHICLE' ? 'bg-sky-50    border-sky-200    text-sky-700'    :
+                        grp.partnerType === '4WD_VEHICLE'   ? 'bg-orange-50 border-orange-200 text-orange-700' :
+                                                              'bg-stone-50  border-stone-200  text-stone-600',
+                      )}>
+                        {grp.partnerType === 'FLAT_RATE'     ? 'Flat Rate'     :
+                        grp.partnerType === 'RATE_WITH_KM'  ? 'Rate + KM'     :
+                        grp.partnerType === 'LOCAL_VEHICLE' ? 'Local Vehicle' :
+                        grp.partnerType === '4WD_VEHICLE'   ? '4WD Vehicle'   :
+                        grp.partnerType}
                       </span>
                     )}
                     <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">

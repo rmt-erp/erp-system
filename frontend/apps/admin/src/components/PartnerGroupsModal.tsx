@@ -327,6 +327,7 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                                 <option value="FLAT_RATE">Flat Rate</option>
                                 <option value="RATE_WITH_KM">Rate with KM</option>
                                 <option value="LOCAL_VEHICLE">Local Vehicle</option>
+                                <option value="4WD_VEHICLE">4WD Vehicle</option>
                               </select>
                             </div>
                             <MarginField
