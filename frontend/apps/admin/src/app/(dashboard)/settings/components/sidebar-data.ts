@@ -74,8 +74,8 @@ export const sidebarGroups: SidebarGroup[] = [
     title: "COMPANY",
     items: [
       {
-        label: "Brands",
-        sublabel: "3 brands",
+        label: "Companies",
+        sublabel: "Manage companies",
         href: "/settings/brands",
         icon: Building2,
         status: "Active",

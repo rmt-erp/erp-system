@@ -60,6 +60,18 @@ function mapCompany(dto: CompanyDto): Company {
     phone: dto.phone,
     email: dto.email,
     website: dto.website,
+    logoUrl: dto.logoUrl,
+    bankAccounts: (dto.banks ?? []).map((bank) => ({
+      id: bank.id,
+      accountName: bank.accountName,
+      bankName: bank.bankName,
+      accountNumber: bank.accountNumber,
+      swiftCode: bank.swiftCode ?? "",
+      branch: bank.branchName ?? bank.branchAddress ?? "",
+      currency: bank.currency,
+      isDefault: bank.isDefault,
+      isActive: bank.isActive,
+    })),
   };
 }
 
@@ -130,7 +142,7 @@ export default function CompanyBrandsPage() {
     error: companyErr,
   } = useQuery({
     queryKey: ["company"],
-    queryFn: companyApi.getCompany,
+    queryFn: () => companyApi.getCompanies().then((arr) => arr[0] ?? null),
     retry: false,
   });
   const company = useMemo(
@@ -432,11 +444,10 @@ export default function CompanyBrandsPage() {
         ) : (
           <>
             {/* Company card */}
-            <CompanyCard
+            {/* <CompanyCard
               company={company}
-              canEdit
               onEdit={() => setCompanyDialogOpen(true)}
-            />
+            /> */}
 
             {/* Brands section */}
             <section>

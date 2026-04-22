@@ -91,7 +91,7 @@ export interface S4Hotel {
   agentPricing: { id: string; agent: string; currency: string; markup: number }[];
 }
 export interface S4Transport { vehicleRates: VehicleRateGrid; additionalProducts: TransportAdditionalProduct[]; }
-export interface S5 { childPolicies: ChildBracket[]; paymentConditions: PaymentCondition[]; cancellationPolicies: CancellationTier[]; docs: Partial<Record<DocKey, string>>; }
+export interface S5 { childPolicies: ChildBracket[]; paymentConditions: PaymentCondition[]; cancellationPolicies: CancellationTier[]; docs: Partial<Record<DocKey, string>>; agentPricingEnabled?: boolean; agentPricing?: { id: string; agent: string; currency: string; markup: number }[]; }
 export interface DetectedInclusion { label: string; code: string; meals: string[]; color: string; }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -207,7 +207,7 @@ export const EMPTY_S4_HOTEL: S4Hotel = {
   roomTypes: [], mealServices: [], packages: [], agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
-export const EMPTY_S5: S5 = { childPolicies: [], paymentConditions: [], cancellationPolicies: [], docs: {} };
+export const EMPTY_S5: S5 = { childPolicies: [], paymentConditions: [], cancellationPolicies: [], docs: {}, agentPricingEnabled: false, agentPricing: [] };
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
 export function calcFIT(nett: number, fitMargin: number): number {
@@ -929,9 +929,12 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
 // ── STEP 5 ────────────────────────────────────────────────────────────────────
 export function Step5({
   data, onChange, fitMargin, gitMargin, usdRate, currency,
+  isTransport, isAirline, inventoryAgents,
 }: {
   data: S5; onChange: (k: keyof S5, v: any) => void;
   fitMargin: number; gitMargin: number; usdRate: number | null; currency: string;
+  isTransport?: boolean; isAirline?: boolean;
+  inventoryAgents?: { id: string; name: string; currency: string; markupPct: number; isActive?: boolean }[];
 }) {
   const { toUsd } = useCurrencyConverter(currency, usdRate);
 
@@ -1207,8 +1210,10 @@ export function buildVendorPayload({
   let productsPayload: Record<string, any> = {};
 
   if (isTransport) {
-    // Transport now includes full basic + financial details (no early return)
-    productsPayload = {};
+    const agentPricing = s5.agentPricingEnabled
+      ? (s5.agentPricing ?? []).filter(a => a.agent.trim()).map(({ id: _, ...r }) => r)
+      : undefined;
+    productsPayload = { agentPricing: agentPricing?.length ? agentPricing : undefined };
   } else if (isAirline) {
     const airlineRows: any[] = [];
     for (const s of s4Airline.sectors) {
@@ -1216,10 +1221,14 @@ export function buildVendorPayload({
       airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`, unit: 'Per Person', sectorType: 'economy', sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), currency: 'USD', nettRate: s.economyNett, fitRate: s.economyFIT, gitRate: s.economyGIT, baggageAllowance: s4Airline.baggageAllowance, commissionPct: s4Airline.commissionPct });
       airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`, unit: 'Per Person', sectorType: 'business', sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), currency: 'USD', nettRate: s.businessNett, fitRate: s.businessFIT, gitRate: s.businessGIT, baggageAllowance: s4Airline.baggageAllowance, commissionPct: s4Airline.commissionPct });
     }
+    const airlineAgentPricing = s5.agentPricingEnabled
+      ? (s5.agentPricing ?? []).filter(a => a.agent.trim()).map(({ id: _, ...r }) => r)
+      : undefined;
     productsPayload = {
-      mealExtraServices: airlineRows.length ? airlineRows : undefined,
+      airlineServices: airlineRows.length ? airlineRows : undefined,
       additionalProducts: s4Airline.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r).length
         ? s4Airline.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r) : undefined,
+      agentPricing: airlineAgentPricing?.length ? airlineAgentPricing : undefined,
     };
   } else {
     const roomTypeRates = s4Hotel.roomTypes

@@ -1,5 +1,21 @@
 import { apiClient } from "./client";
 
+// ── DTOs ──────────────────────────────────────────────────────────────────────
+
+export type CompanyBankDto = {
+  id: string;
+  companyId: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  branchName?: string;
+  branchAddress?: string;
+  swiftCode?: string;
+  currency: string;
+  isDefault: boolean;
+  isActive: boolean;
+};
+
 export type CompanyDto = {
   id: string;
   legalName: string;
@@ -9,6 +25,8 @@ export type CompanyDto = {
   phone?: string;
   email?: string;
   website?: string;
+  logoUrl?: string;
+  banks?: CompanyBankDto[];
 };
 
 export type BrandDto = {
@@ -23,8 +41,6 @@ export type BrandDto = {
   email?: string;
   website?: string;
   logoUrl?: string;
-  // FIX: backend DTO field is letterHeadUrl (entity) mapped from letterheadUrl (DTO input)
-  // The response from the backend uses letterHeadUrl, but when sending to the backend use letterheadUrl
   letterHeadUrl?: string;
   isActive: boolean;
   banks?: BrandBankDto[];
@@ -44,8 +60,35 @@ export type BrandBankDto = {
   isActive: boolean;
 };
 
-export type CreateCompanyPayload = Omit<CompanyDto, "id">;
+// ── Payload types ─────────────────────────────────────────────────────────────
+
+export type CreateCompanyPayload = {
+  legalName: string;
+  vatPan: string;
+  registrationNumber?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  logoUrl?: string;
+};
+
 export type UpdateCompanyPayload = Partial<CreateCompanyPayload>;
+
+export type CreateCompanyBankPayload = {
+  companyId: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  branchName?: string;
+  branchAddress?: string;
+  swiftCode?: string;
+  currency?: string;
+  isDefault?: boolean;
+  isActive?: boolean;
+};
+
+export type UpdateCompanyBankPayload = Partial<CreateCompanyBankPayload>;
 
 export type CreateBrandPayload = {
   companyId: string;
@@ -57,7 +100,6 @@ export type CreateBrandPayload = {
   email?: string;
   website?: string;
   logoUrl?: string;
-  // FIX: backend CreateBrandDto uses `letterheadUrl` (lowercase h) — was wrongly `letterHeadUrl`
   letterheadUrl?: string;
   isActive?: boolean;
 };
@@ -79,26 +121,104 @@ export type CreateBrandBankPayload = {
 
 export type UpdateBrandBankPayload = Partial<CreateBrandBankPayload>;
 
+// ── Static URL resolver ───────────────────────────────────────────────────────
+
+/**
+ * Converts a stored logo path to a full URL.
+ *
+ * The backend now stores relative paths like /static/company-logos/abc.png.
+ * Older records may still have absolute URLs (http://...). This helper handles
+ * both cases so every <img src={resolveStaticUrl(logoUrl)}> just works.
+ */
+export function resolveStaticUrl(path: string | undefined | null): string {
+  if (!path) return "";
+  // Already an absolute URL — return as-is
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  // Relative path — prepend the API origin, stripping any /api/v1 suffix
+  const base =
+    (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(
+      /\/api\/v\d+\/?$/,
+      "",
+    );
+  return `${base}${path}`;
+}
+
+// ── Company API ───────────────────────────────────────────────────────────────
+
 export const companyApi = {
-  getCompany: async () => {
-    try {
-      const res = await apiClient.get<CompanyDto>("/company");
-      return res.data;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (message.toLowerCase().includes("not configured")) {
-        return null;
-      }
-      throw error;
-    }
-  },
+  /** Returns all companies (with their banks embedded) */
+  getCompanies: () =>
+    apiClient.get<CompanyDto[]>("/companies").then((r) => r.data),
+
+  getCompanyById: (id: string) =>
+    apiClient.get<CompanyDto>(`/companies/${id}`).then((r) => r.data),
 
   createCompany: (payload: CreateCompanyPayload) =>
-    apiClient.post<CompanyDto>("/company", payload).then((r) => r.data),
+    apiClient.post<CompanyDto>("/companies", payload).then((r) => r.data),
 
-  updateCompany: (payload: UpdateCompanyPayload) =>
-    apiClient.patch<CompanyDto>("/company", payload).then((r) => r.data),
+  updateCompany: (id: string, payload: UpdateCompanyPayload) =>
+    apiClient
+      .patch<CompanyDto>(`/companies/${id}`, payload)
+      .then((r) => r.data),
+
+  deleteCompany: (id: string) =>
+    apiClient.delete<void>(`/companies/${id}`).then(() => undefined),
 };
+
+// ── Company Bank Account API ──────────────────────────────────────────────────
+
+export const companyBankApi = {
+  getBanks: (companyId: string) =>
+    apiClient
+      .get<CompanyBankDto[]>(`/companies/${companyId}/banks`)
+      .then((r) => r.data),
+
+  createBank: (companyId: string, payload: CreateCompanyBankPayload) =>
+    apiClient
+      .post<CompanyBankDto>(`/companies/${companyId}/banks`, payload)
+      .then((r) => r.data),
+
+  updateBank: (
+    companyId: string,
+    bankId: string,
+    payload: UpdateCompanyBankPayload,
+  ) =>
+    apiClient
+      .patch<CompanyBankDto>(`/companies/${companyId}/banks/${bankId}`, payload)
+      .then((r) => r.data),
+
+  deleteBank: (companyId: string, bankId: string) =>
+    apiClient
+      .delete<void>(`/companies/${companyId}/banks/${bankId}`)
+      .then(() => undefined),
+
+  setDefaultBank: (companyId: string, bankId: string) =>
+    apiClient
+      .patch<CompanyBankDto>(
+        `/companies/${companyId}/banks/${bankId}/default`,
+        {},
+      )
+      .then((r) => r.data),
+};
+
+// ── Company Logo Upload ───────────────────────────────────────────────────────
+
+export const uploadCompanyLogo = async (
+  file: File,
+): Promise<{ url: string }> => {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiClient.post<{ url: string }>(
+    "/company/upload/logo",
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } },
+  );
+  // Resolve the returned path to a full URL so it's display-ready immediately
+  const raw = (res.data as { url: string }).url;
+  return { url: resolveStaticUrl(raw) };
+};
+
+// ── Brand API ─────────────────────────────────────────────────────────────────
 
 export const brandApi = {
   getBrands: () => apiClient.get<BrandDto[]>("/brands").then((r) => r.data),
@@ -109,31 +229,42 @@ export const brandApi = {
   updateBrand: (id: string, payload: UpdateBrandPayload) =>
     apiClient.patch<BrandDto>(`/brands/${id}`, payload).then((r) => r.data),
 
-  // FIX: DELETE returns 204 No Content — don't try to read .data
   deleteBrand: (id: string) =>
     apiClient.delete<void>(`/brands/${id}`).then(() => undefined),
 
   setBrandStatus: (id: string, isActive: boolean) =>
-    apiClient.patch<BrandDto>(`/brands/${id}/status`, { isActive }).then((r) => r.data),
+    apiClient
+      .patch<BrandDto>(`/brands/${id}/status`, { isActive })
+      .then((r) => r.data),
 };
+
+// ── Brand Bank Account API ────────────────────────────────────────────────────
 
 export const brandBankApi = {
   getBanks: (brandId: string) =>
-    apiClient.get<BrandBankDto[]>(`/brands/${brandId}/banks`).then((r) => r.data),
+    apiClient
+      .get<BrandBankDto[]>(`/brands/${brandId}/banks`)
+      .then((r) => r.data),
 
   createBank: (brandId: string, payload: CreateBrandBankPayload) =>
-    apiClient.post<BrandBankDto>(`/brands/${brandId}/banks`, payload).then((r) => r.data),
+    apiClient
+      .post<BrandBankDto>(`/brands/${brandId}/banks`, payload)
+      .then((r) => r.data),
 
-  updateBank: (brandId: string, bankId: string, payload: UpdateBrandBankPayload) =>
+  updateBank: (
+    brandId: string,
+    bankId: string,
+    payload: UpdateBrandBankPayload,
+  ) =>
     apiClient
       .patch<BrandBankDto>(`/brands/${brandId}/banks/${bankId}`, payload)
       .then((r) => r.data),
 
-  // FIX: DELETE returns 204 No Content
   deleteBank: (brandId: string, bankId: string) =>
-    apiClient.delete<void>(`/brands/${brandId}/banks/${bankId}`).then(() => undefined),
+    apiClient
+      .delete<void>(`/brands/${brandId}/banks/${bankId}`)
+      .then(() => undefined),
 
-  // FIX: pass {} — PATCH with no body fails NestJS ValidationPipe
   setDefaultBank: (brandId: string, bankId: string) =>
     apiClient
       .patch<BrandBankDto>(`/brands/${brandId}/banks/${bankId}/default`, {})

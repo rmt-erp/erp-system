@@ -7,6 +7,7 @@ import {
   OneToMany,
 } from "typeorm";
 import { Brand } from "./brand.entity";
+import { CompanyBank } from "./company-bank.entity";
 
 @Entity({ name: "company", schema: "setting_schema" })
 export class Company {
@@ -39,8 +40,14 @@ export class Company {
   @Column({ type: "varchar", length: 255, nullable: true })
   website: string;
 
-  @OneToMany(() => Brand,(brand: any) => brand.company)
+  @Column({ name: "logo_url", type: "varchar", length: 500, nullable: true })
+  logoUrl: string;
+
+  @OneToMany(() => Brand, (brand: any) => brand.company)
   brands: Brand[];
+
+  @OneToMany(() => CompanyBank, (bank: any) => bank.company)
+  banks: CompanyBank[];
 
   @CreateDateColumn({ name: "created_at", type: "timestamptz" })
   createdAt: Date;

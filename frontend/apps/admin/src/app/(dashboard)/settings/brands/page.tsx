@@ -1,6 +1,7 @@
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import CompanyBrandsPage from "./components/CompanyBrandsPage";
+import CompaniesPage from "./components/CompaniesPage";
 
 export const metadata = {
   title: "Company & Brands | Settings",
@@ -20,7 +21,7 @@ export default function BrandsSettingsPage() {
         </div>
       }
     >
-      <CompanyBrandsPage />
+      <CompaniesPage />
     </Can>
   );
 }

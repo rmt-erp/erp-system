@@ -28,6 +28,8 @@ import {
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
+import { useQuery } from "@tanstack/react-query";
+import { companyApi } from "@/lib/api/companyApi";
 
 // ── Tab config ────────────────────────────────────────────────────────────────
 const TABS = [
@@ -148,6 +150,10 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
   const canManage = usePermission("settings.manage");
   const create = useCreateInventoryAgent();
   const update = useUpdateInventoryAgent();
+  const { data: companiesData = [] } = useQuery({
+    queryKey: ["companies"],
+    queryFn: companyApi.getCompanies,
+  });
   const [pending, setPending] = useState(false);
   const logoUrlRef = useRef<string>(initial?.logoUrl ?? "");
   const [logoPreview, setLogoPreview] = useState<string>(initial?.logoUrl ?? "");
@@ -386,7 +392,19 @@ const AgentFormDrawer = React.memo(function AgentFormDrawer({
                 <textarea value={form.agencyAddress} onChange={set("agencyAddress")} placeholder="Full address…" rows={2} className={textareaCls} disabled={!canManage} />
               </Field>
               <Field label="Invoicing Company">
-                <Input value={form.invoicingCompany} onChange={set("invoicingCompany")} placeholder="e.g. Trek Nepal Pvt. Ltd." className={inputCls} disabled={!canManage} />
+                <select
+                  value={form.invoicingCompany}
+                  onChange={set("invoicingCompany")}
+                  disabled={!canManage}
+                  className={selectCls}
+                >
+                  <option value="">— Select company —</option>
+                  {companiesData.map((c) => (
+                    <option key={c.id} value={c.legalName}>
+                      {c.legalName}
+                    </option>
+                  ))}
+                </select>
               </Field>
             </div>
           </div>

@@ -15,7 +15,7 @@ import {
   StepBar, Step1, Step2, Step3, Step5, buildVendorPayload,
   type InventoryServiceItem,
 } from '../components/vendorShared';
-import { Step4Hotel } from '../components/HotelStep4';
+import { AgentPricingSection, Step4Hotel } from '../components/HotelStep4';
 import { Step4Airline } from '../components/AirlineStep4';
 import { Step4Transport } from '../components/TransportStep4';
 import { ServiceSelectorStep } from '../components/ServiceSelector';
@@ -243,10 +243,23 @@ export default function AddVendorPage() {
 
         {/* Step 5 — Policies (all categories) */}
         {step === 5 && (
-          <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
-            fitMargin={fitMargin} gitMargin={gitMargin}
-            usdRate={s3.currency === 'NPR' ? usdRate : null}
-            currency={s3.currency} />
+          <>
+            <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
+              fitMargin={fitMargin} gitMargin={gitMargin}
+              usdRate={s3.currency === 'NPR' ? usdRate : null}
+              currency={s3.currency} />
+            {(isTransport || isAirline) && (
+              <AgentPricingSection
+                data={{
+                  agentPricingEnabled: s5.agentPricingEnabled ?? false,
+                  agentPricing: s5.agentPricing ?? [],
+                  roomTypes: [], mealServices: [], packages: [],
+                }}
+                onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
+                inventoryAgents={inventoryAgents}
+              />
+            )}
+          </>
         )}
 
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">

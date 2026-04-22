@@ -1,53 +1,56 @@
-import { memo } from "react";
-import { Building2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Company } from "../types";
-import { Can } from "@/components/can";
+import { cn } from "@/lib/utils";
+import { Building2 } from "lucide-react";
+import { resolveStaticUrl } from "@/lib/api/companyApi";
 
-type CompanyCardProps = {
+interface CompanyCardProps {
   company: Company;
-  onEdit: () => void;
-  canEdit: boolean;
-};
+  isSelected: boolean;
+  onClick: () => void;
+}
 
-export const CompanyCard = memo(function CompanyCard({
-  company,
-  onEdit,
-  canEdit,
-}: CompanyCardProps) {
+export function CompanyCard({ company, isSelected, onClick }: CompanyCardProps) {
   return (
-    <div className="mb-6 rounded-xl border border-border/70 bg-card p-5 shadow-sm">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Building2 className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-foreground">
-              {company.legalName}
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              VAT/PAN: {company.vatPan}
-            </p>
-            {company.address ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {company.address}
-              </p>
-            ) : null}
-          </div>
-        </div>
-
-        <Can permissions={["settings.manage", "company.manage"]}>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onEdit}
-            disabled={!canEdit}
-          >
-            Edit Company
-          </Button>
-        </Can>
+    <button
+      onClick={onClick}
+      className={cn(
+        "w-full text-left rounded-xl border-2 p-4 transition-all duration-200",
+        isSelected
+          ? "border-primary bg-card shadow-md"
+          : "border-border bg-card hover:border-ring/40 hover:shadow-sm",
+      )}
+    >
+      {/* Logo / Icon */}
+      <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center mb-3 overflow-hidden border border-border/40">
+        {company.logoUrl ? (
+          <img
+            src={resolveStaticUrl(company.logoUrl)}
+            alt={company.legalName}
+            className="object-contain w-full h-full"
+          />
+        ) : (
+          <Building2 className="w-5 h-5 text-primary" />
+        )}
       </div>
-    </div>
+
+      <p className="font-semibold text-foreground text-sm leading-tight truncate">
+        {company.legalName}
+      </p>
+      <p className="text-xs text-muted-foreground mt-0.5">
+        VAT/PAN: {company.vatPan}
+      </p>
+      {company.address ? (
+        <p className="text-xs text-muted-foreground mt-0.5 truncate">
+          {company.address}
+        </p>
+      ) : null}
+
+      <div className="flex items-center mt-3">
+        <span className="text-xs text-muted-foreground">
+          {company.bankAccounts.length} bank account
+          {company.bankAccounts.length !== 1 ? "s" : ""}
+        </span>
+      </div>
+    </button>
   );
-});
+}

@@ -1,15 +1,5 @@
 'use client';
 
-/**
- * step4-airline.tsx
- * ─────────────────────────────────────────────────────────────────────────────
- * Step 4 component for Airline vendors.
- * Handles: Sector & Class Fare Table, Baggage Allowance,
- *          Commission %, Additional Products & Services.
- *
- * Imports everything it needs from shared.tsx.
- */
-
 import { useState } from 'react';
 import { Plus, X, Trash2, Info, Package } from 'lucide-react';
 import { cn } from '@/lib/utils';
