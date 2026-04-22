@@ -1738,9 +1738,10 @@ function calcAgentPrice(nett: number, markupPct: number): number {
 }
 
 function AgentTab({
-  vendor, toUsd, currency,
+  vendor, toUsd, currency, linkedServiceVendor,
 }: {
   vendor: Vendor; toUsd: (v: number) => number | null; currency: string;
+  linkedServiceVendor?: any | null;
 }) {
   const agentPricing  = (vendor.agentPricing ?? []) as any[];
   const catName       = vendor.category?.name ?? '';
@@ -1755,7 +1756,16 @@ function AgentTab({
   const packages      = extra.filter((p: any) => p.unit === '__package__');
   const services      = extra.filter((p: any) => p.unit !== '__package__');
 
-  const transportGrid = isTransport ? (() => {
+  // For transport, prefer the new transportVendorRates table (vendor's own or linked service)
+  const rawTransportVendorRates: any[] = isTransport
+    ? (((vendor as any).transportVendorRates ?? []).length > 0
+        ? (vendor as any).transportVendorRates
+        : (linkedServiceVendor?.transportVendorRates ?? []))
+    : [];
+
+  const transportVendorRateRows = rawTransportVendorRates; // used directly in AgentPriceTable
+
+  const transportGrid = isTransport && rawTransportVendorRates.length === 0 ? (() => {
     const grid: Record<string, Record<string, { nett: number }>> = {};
     for (const row of meals) {
       if (!row.name) continue;
@@ -1802,8 +1812,10 @@ function AgentTab({
           toUsd={toUsd} currency={currency}
           rooms={rooms} mealRows={mealRows} packages={packages}
           services={services} transportGrid={transportGrid}
+          transportVendorRates={transportVendorRateRows}
           sectors={sectors}
           isHotel={isHotel} isTransport={isTransport} isAirline={isAirline}
+          linkedServiceVendor={linkedServiceVendor}
         />
       </div>
     );
@@ -1830,25 +1842,229 @@ function AgentTab({
           currency={currency}
           rooms={rooms} mealRows={mealRows} packages={packages}
           services={services} transportGrid={transportGrid}
+          transportVendorRates={transportVendorRateRows}
           sectors={sectors}
           isHotel={isHotel} isTransport={isTransport} isAirline={isAirline}
+          linkedServiceVendor={linkedServiceVendor}
         />
       ))}
     </div>
   );
 }
 
+// ── Agent Transport Rates Table ───────────────────────────────────────────────
+function AgentTransportRatesTable({
+  rates, markupPct, linkedServiceVendor,
+}: {
+  rates: any[];
+  markupPct: number;
+  linkedServiceVendor?: any | null;
+}) {
+  const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
+  const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
+
+  const applyMarkup = (usd: number) =>
+    usd > 0 ? Math.ceil(usd * (1 + markupPct / 100)) : 0;
+
+  return (
+    <div className="space-y-4 px-1 py-2">
+      {linkedServiceVendor?.name && (
+        <p className="text-[10px] text-violet-500 font-semibold px-3">
+          Rates from: {linkedServiceVendor.name}
+        </p>
+      )}
+
+      {/* Standard rates */}
+      {standardRates.length > 0 && (() => {
+        const serviceGroups = new Map<string, any[]>();
+        for (const r of standardRates) {
+          const key = r.serviceName ?? 'Unnamed';
+          if (!serviceGroups.has(key)) serviceGroups.set(key, []);
+          serviceGroups.get(key)!.push(r);
+        }
+        const vehicleColMap = new Map<string, string>();
+        for (const r of standardRates) {
+          const id = r.vehicleTypeId ?? r.vehicleTypeName ?? '';
+          if (id) vehicleColMap.set(id, r.vehicleTypeName ?? id);
+        }
+        const vehicleCols = Array.from(vehicleColMap.entries());
+        const serviceList = Array.from(serviceGroups.keys());
+
+        return (
+          <div className="border border-stone-200 rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs min-w-max border-collapse">
+                <thead>
+                  <tr className="bg-stone-50 border-b border-stone-200">
+                    <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[150px] border-r border-stone-200 z-10">
+                      Service
+                    </th>
+                    {vehicleCols.map(([id, name], ci) => {
+                      const COLORS = ['text-violet-700','text-amber-700','text-sky-700','text-emerald-700','text-rose-700'];
+                      return (
+                        <th key={id} className={cn('px-4 py-2.5 text-center text-[10px] font-bold tracking-widest uppercase min-w-[160px] border-r border-stone-100 last:border-r-0', COLORS[ci % COLORS.length])}>
+                          {name}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                  <tr className="bg-stone-50/60 border-b border-stone-200">
+                    <th className="sticky left-0 bg-stone-50/60 border-r border-stone-200" />
+                    {vehicleCols.map(([id]) => (
+                      <th key={id} className="px-3 py-1.5 text-center border-r border-stone-100 last:border-r-0">
+                        <span className="text-[9px] font-semibold text-stone-400 uppercase">USD (nett)</span>
+                        <span className="mx-1 text-stone-300 text-[9px]">→</span>
+                        <span className="text-[9px] font-semibold text-violet-600 uppercase">
+                          {markupPct > 0 ? `+${markupPct}% selling` : 'selling'}
+                        </span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {serviceList.map((serviceName, sIdx) => (
+                    <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20')}>
+                      <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100 z-10">
+                        <p className="text-sm font-semibold text-stone-800">{serviceName}</p>
+                        {standardRates.find(r => r.serviceName === serviceName)?.partnerType && (
+                          <span className="text-[9px] font-bold text-stone-400">
+                            {standardRates.find(r => r.serviceName === serviceName)?.partnerType?.replace(/_/g,' ')}
+                            {standardRates.find(r => r.serviceName === serviceName)?.km
+                              ? ` · ${standardRates.find(r => r.serviceName === serviceName)?.km} km`
+                              : ''}
+                          </span>
+                        )}
+                      </td>
+                      {vehicleCols.map(([vehicleId], ci) => {
+                        const row = standardRates.find(r =>
+                          r.serviceName === serviceName &&
+                          (r.vehicleTypeId === vehicleId || r.vehicleTypeName === vehicleId)
+                        );
+                        const nettUsd    = Math.ceil(Number(row?.totalUsd ?? 0));
+                        const sellingUsd = applyMarkup(nettUsd);
+                        const UCOLORS = ['bg-violet-50 border-violet-200 text-violet-800','bg-amber-50 border-amber-200 text-amber-800','bg-sky-50 border-sky-200 text-sky-800','bg-emerald-50 border-emerald-200 text-emerald-800','bg-rose-50 border-rose-200 text-rose-800'];
+                        return (
+                          <td key={vehicleId} className="px-3 py-2.5 border-r border-stone-100 last:border-r-0">
+                            {nettUsd > 0 ? (
+                              <div className="flex flex-col gap-1 min-w-[130px]">
+                                <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5">
+                                  <span className="text-[9px] font-bold text-stone-400">Nett</span>
+                                  <span className="text-xs font-semibold text-stone-600 tabular-nums">${nettUsd.toLocaleString()}</span>
+                                </div>
+                                {markupPct > 0 && (
+                                  <div className={cn('flex items-center justify-between border rounded-lg px-2.5 py-1.5', UCOLORS[ci % UCOLORS.length])}>
+                                    <span className="text-[9px] font-bold opacity-60">Sell</span>
+                                    <span className="text-sm font-bold tabular-nums">${sellingUsd.toLocaleString()}</span>
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="text-center text-stone-200 text-base py-1">—</div>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Local vehicle rates */}
+      {localRates.length > 0 && (() => {
+        const serviceGroups = new Map<string, any>();
+        for (const r of localRates) {
+          const key = r.serviceName ?? 'Unnamed';
+          if (!serviceGroups.has(key)) serviceGroups.set(key, r);
+        }
+        return (
+          <div className="border border-sky-200 rounded-xl overflow-hidden">
+            <div className="px-4 py-2 bg-sky-50 border-b border-sky-200">
+              <span className="text-[10px] font-bold text-sky-700 uppercase tracking-widest">Local Vehicle Rates</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs min-w-max">
+                <thead>
+                  <tr className="bg-stone-50 border-b border-stone-200">
+                    <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase min-w-[150px]">Service</th>
+                    <th className="px-4 py-2.5 text-center text-[10px] font-bold tracking-widest text-sky-600 uppercase min-w-[160px] border-l border-stone-100">
+                      Per Person {markupPct > 0 && <span className="text-[9px] text-stone-400 normal-case font-normal">(nett → sell)</span>}
+                    </th>
+                    <th className="px-4 py-2.5 text-center text-[10px] font-bold tracking-widest text-violet-600 uppercase min-w-[160px] border-l border-stone-100">
+                      Vehicle Reservation {markupPct > 0 && <span className="text-[9px] text-stone-400 normal-case font-normal">(nett → sell)</span>}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from(serviceGroups.entries()).map(([serviceName, row], sIdx) => {
+                    const ppNett    = Math.ceil(Number(row.perPersonTotalUsd ?? row.totalUsd ?? 0));
+                    const ppSelling = applyMarkup(ppNett);
+                    const resNett    = Math.ceil(Number(row.reservationTotalUsd ?? 0));
+                    const resSelling = applyMarkup(resNett);
+                    return (
+                      <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20')}>
+                        <td className="px-4 py-3 font-semibold text-stone-800">{serviceName}</td>
+                        <td className="px-3 py-2.5 border-l border-stone-100">
+                          {ppNett > 0 ? (
+                            <div className="flex flex-col gap-1 min-w-[130px]">
+                              <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5">
+                                <span className="text-[9px] font-bold text-stone-400">Nett</span>
+                                <span className="text-xs font-semibold text-stone-600 tabular-nums">${ppNett.toLocaleString()}</span>
+                              </div>
+                              {markupPct > 0 && (
+                                <div className="flex items-center justify-between bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5">
+                                  <span className="text-[9px] font-bold text-sky-400">Sell</span>
+                                  <span className="text-sm font-bold text-sky-700 tabular-nums">${ppSelling.toLocaleString()}</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : <div className="text-center text-stone-200 text-base py-1">—</div>}
+                        </td>
+                        <td className="px-3 py-2.5 border-l border-stone-100">
+                          {resNett > 0 ? (
+                            <div className="flex flex-col gap-1 min-w-[130px]">
+                              <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5">
+                                <span className="text-[9px] font-bold text-stone-400">Nett</span>
+                                <span className="text-xs font-semibold text-stone-600 tabular-nums">${resNett.toLocaleString()}</span>
+                              </div>
+                              {markupPct > 0 && (
+                                <div className="flex items-center justify-between bg-violet-50 border border-violet-200 rounded-lg px-2.5 py-1.5">
+                                  <span className="text-[9px] font-bold text-violet-400">Sell</span>
+                                  <span className="text-sm font-bold text-violet-700 tabular-nums">${resSelling.toLocaleString()}</span>
+                                </div>
+                              )}
+                            </div>
+                          ) : <div className="text-center text-stone-200 text-base py-1">—</div>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+}
+
 function AgentPriceTable({
   vendor, markupPct, agentName, agentCurrency, toUsd, currency,
-  rooms, mealRows, packages, services, transportGrid, sectors,
-  isHotel, isTransport, isAirline,
+  rooms, mealRows, packages, services, transportGrid, transportVendorRates,
+  sectors, isHotel, isTransport, isAirline, linkedServiceVendor,
 }: {
   vendor: Vendor; markupPct: number; agentName: string; agentCurrency?: string;
   toUsd: (v: number) => number | null; currency: string;
   rooms: any[]; mealRows: any[]; packages: any[]; services: any[];
   transportGrid: Record<string, Record<string, { nett: number }>>;
+  transportVendorRates?: any[];
   sectors: any[];
   isHotel: boolean; isTransport: boolean; isAirline: boolean;
+  linkedServiceVendor?: any | null;
 }) {
   const [agentOpen, setAgentOpen] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
@@ -2055,8 +2271,27 @@ function AgentPriceTable({
             </div>
           )}
 
-          {/* ── Transport: Vehicle × Route Grid ── */}
-          {isTransport && Object.keys(transportGrid).length > 0 && (
+          {/* ── Transport: New transportVendorRates table (preferred) ── */}
+          {isTransport && transportVendorRates && transportVendorRates.length > 0 && (
+            <div>
+              <SectionHeader
+                sectionKey="transport"
+                icon={<Truck className="w-3.5 h-3.5 text-stone-400" />}
+                label="Transport Pricing"
+                count={transportVendorRates.length}
+              />
+              {expanded.transport && (
+                <AgentTransportRatesTable
+                  rates={transportVendorRates}
+                  markupPct={markupPct}
+                  linkedServiceVendor={linkedServiceVendor}
+                />
+              )}
+            </div>
+          )}
+
+          {/* ── Transport: Legacy mealExtraServices grid (fallback) ── */}
+          {isTransport && (!transportVendorRates || transportVendorRates.length === 0) && Object.keys(transportGrid).length > 0 && (
             <div>
               <SectionHeader
                 sectionKey="transport"
@@ -2942,7 +3177,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'financial'       && <FinancialTab vendor={vendor} group={group} />}
           {activeTab === 'policies'        && <PoliciesTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} />}
           {activeTab === 'docs'            && <DocsTab vendor={vendor} />}
-          {activeTab === 'agent'           && (<AgentTab vendor={vendor} toUsd={toUsd} currency={currency} />)}
+          {activeTab === 'agent'           && (<AgentTab vendor={vendor} toUsd={toUsd} currency={currency} linkedServiceVendor={linkedServiceVendor} />)}
           {activeTab === 'change-logs'     && (
             <ChangeLogsTab
               vendorId={id as string}

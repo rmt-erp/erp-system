@@ -3,6 +3,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 
 // Entities
 import { Company } from "./entities/company.entity";
+import { CompanyBank } from "./entities/company-bank.entity";
 import { Brand } from "./entities/brand.entity";
 import { BrandBank } from "./entities/brand-bank.entity";
 import { BrandTerms } from "./entities/brand-terms.entity";
@@ -22,6 +23,7 @@ import {
 
 // Controllers
 import { CompanyController } from "./controller/company.controller";
+import { CompanyUploadController } from "./controller/company-upload.controller";
 import { BrandController } from "./controller/brand.controller";
 import {
   BrandBankAccountController,
@@ -35,6 +37,7 @@ import { AuditLogModule } from "../audit-log/audit-log.module";
   imports: [
     TypeOrmModule.forFeature([
       Company,
+      CompanyBank,
       Brand,
       BrandBank,
       BrandTerms,
@@ -46,6 +49,7 @@ import { AuditLogModule } from "../audit-log/audit-log.module";
   ],
   controllers: [
     CompanyController,
+    CompanyUploadController,
     BrandController,
     BrandBankAccountController,
     BrandTermsController,
@@ -61,7 +65,7 @@ import { AuditLogModule } from "../audit-log/audit-log.module";
     BrandVoucherSettingService,
   ],
   exports: [
-    TypeOrmModule, // Export TypeOrmModule if needed by other modules
+    TypeOrmModule,
     CompanyService,
     BrandService,
     BrandBankAccountService,

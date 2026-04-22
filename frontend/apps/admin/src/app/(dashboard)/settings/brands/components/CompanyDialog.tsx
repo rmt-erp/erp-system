@@ -96,7 +96,7 @@ export function CompanyDialog({ open, company, onClose }: CompanyDialogProps) {
     };
 
     if (company) {
-      updateCompanyMutation.mutate(payload);
+      updateCompanyMutation.mutate({ id: company.id, payload });
     } else {
       createCompanyMutation.mutate(payload as CreateCompanyPayload);
     }
