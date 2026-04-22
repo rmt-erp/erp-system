@@ -5,14 +5,6 @@ import { Plus, X, ChevronLeft, ChevronRight, AlertCircle, Save } from 'lucide-re
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories } from '@/lib/api/vendorApi';
 import type { Vendor, VendorCategory } from '../../../types/vendor';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Types
-// ─────────────────────────────────────────────────────────────────────────────
-
-// RoomInventory is derived from vendor.roomTypeRates JSONB.
-// We add local fields (totalRooms, contractedRooms, bookedRooms) that are
-// stored back to the vendor via PATCH /vendors/:id { roomTypeRates }.
 interface RoomRow {
   // Stable key — either the roomTypeName (unique per vendor) used as identifier
   roomTypeName: string;
@@ -25,30 +17,17 @@ interface RoomRow {
   fit:         Record<string, number>;
   git:         Record<string, number>;
 }
-
-// Blackouts are UI-only (no backend endpoint exists). They are stored in
-// component state and reset when switching hotels. Future work: add a backend
-// endpoint at POST/DELETE /vendors/:id/blackouts.
 interface BlackoutDate {
   id: string;   // locally generated uuid
   date: string; // YYYY-MM-DD
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
 const ROOM_CODES: Record<string, string> = {
   Single: 'SGL', Double: 'DBL', Twin: 'TWN', Triple: 'TPL',
   Suite: 'SUT', Family: 'FAM', Deluxe: 'DLX', Standard: 'STD',
 };
 const codeFor = (name: string) => ROOM_CODES[name] ?? name.slice(0, 3).toUpperCase();
 
-/**
- * Convert vendor.roomTypeRates JSONB → RoomRow[].
- * roomTypeRates is an array of { roomTypeName, nettPayable, fit, git }.
- * We map it to RoomRow adding totalRooms / contractedRooms / bookedRooms
- * (defaults 0 unless the vendor object carries them via a custom field).
- */
 function vendorToRooms(vendor: Vendor): RoomRow[] {
   const rates = (vendor as any).roomTypeRates ?? [];
   return (rates as any[]).map((r: any) => ({
@@ -77,8 +56,6 @@ function roomsToRates(rows: RoomRow[]) {
   }));
 }
 
-// FIX: fetch hotel vendors via vendorApi (the correct, existing endpoint).
-// Previously the page used /hotel-inventory/rooms which does not exist.
 async function fetchHotelVendors(): Promise<Vendor[]> {
   const cats: VendorCategory[] = await fetchVendorCategories();
   const hotelCat = cats.find(c => c.name === 'Hotel / Lodge');
@@ -86,9 +63,6 @@ async function fetchHotelVendors(): Promise<Vendor[]> {
   return vendorApi.list({ categoryId: hotelCat.id });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Occupancy bar
-// ─────────────────────────────────────────────────────────────────────────────
 function OccupancyBar({ pct }: { pct: number }) {
   const color = pct >= 90 ? 'bg-red-400' : pct >= 65 ? 'bg-amber-400' : 'bg-emerald-500';
   return (
@@ -101,9 +75,6 @@ function OccupancyBar({ pct }: { pct: number }) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Add Room Modal
-// ─────────────────────────────────────────────────────────────────────────────
 function AddRoomModal({ existingNames, onSave, onClose }: {
   existingNames: Set<string>;
   onSave: (r: RoomRow) => void;
@@ -174,9 +145,6 @@ function AddRoomModal({ existingNames, onSave, onClose }: {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Booking Calendar (UI-only — blackout state lives in component memory)
-// ─────────────────────────────────────────────────────────────────────────────
 function BookingCalendar({ blackouts, onToggle }: {
   blackouts: Set<string>;
   onToggle: (date: string) => void;
@@ -235,9 +203,6 @@ function BookingCalendar({ blackouts, onToggle }: {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Info row
-// ─────────────────────────────────────────────────────────────────────────────
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between py-2 border-b border-stone-50 last:border-0">
@@ -247,9 +212,6 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Page
-// ─────────────────────────────────────────────────────────────────────────────
 export default function HotelInventoryPage() {
   const [hotels,      setHotels]      = useState<Vendor[]>([]);
   const [activeHotel, setActiveHotel] = useState<Vendor | null>(null);

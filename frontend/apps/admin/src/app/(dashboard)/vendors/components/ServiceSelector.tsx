@@ -1,13 +1,5 @@
 'use client';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ServiceSelectorStep — drop-in replacement
-//
-// Transport mode: expanded rate preview now uses the same service × vehicle
-// MATRIX layout as TransportPricingTab (doc 12), not the old flat list.
-// Airline mode: unchanged.
-// ─────────────────────────────────────────────────────────────────────────────
-
 import { useState } from 'react';
 import {
   Check, X, Search, Truck, Plane, ChevronDown, ChevronUp,
@@ -16,8 +8,6 @@ import { cn } from '@/lib/utils';
 import { Sec } from './vendorShared';
 import type { InventoryServiceItem } from './vendorShared';
 
-// ── partner-type display helpers (shared with TransportPricingTab) ────────────
-// ── partner-type display helpers ──────────────────────────────────────────────
 const PT_LABELS: Record<string, string> = {
   FLAT_RATE:     'Flat Rate',
   RATE_WITH_KM:  'Rate with KM',
@@ -31,8 +21,6 @@ const PT_BADGE: Record<string, string> = {
   '4WD_VEHICLE': 'bg-orange-50 text-orange-700 border-orange-200',
 };
 
-// ── Matrix preview (mirrors TransportPricingTab layout) ───────────────────────
-// ── Matrix preview ────────────────────────────────────────────────────────────
 function TransportRateMatrix({ rates }: { rates: any[] }) {
   if (!rates || rates.length === 0) {
     return (

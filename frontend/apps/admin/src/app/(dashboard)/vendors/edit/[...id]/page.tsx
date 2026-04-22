@@ -28,7 +28,7 @@ import {
   type PaymentCondition,
 } from '../../components/vendorShared';
 
-import { Step4Hotel } from '../../components/HotelStep4';
+import { AgentPricingSection, Step4Hotel } from '../../components/HotelStep4';
 import { Step4Airline } from '../../components/AirlineStep4';
 import  { Step4Transport } from '../../components/TransportStep4';
 
@@ -344,11 +344,14 @@ export default function EditVendorPage() {
         });
       }
 
-      // Step 5
+      // Step 5 — include agentPricing for transport/airline (hotel uses s4Hotel)
+      const rawAgentP = hydrateAgentPricing((vendor as any).agentPricing ?? []);
       setS5({
         childPolicies: hydrateChildPolicies((vendor as any).childPricing ?? []),
         paymentConditions: hydratePaymentConditions((vendor as any).paymentConditions ?? []),
         cancellationPolicies: hydrateCancellationPolicies((vendor.cancellationPolicy as any[]) ?? []),
+        agentPricingEnabled: (catName === 'Transport' || catName === 'Airline') ? rawAgentP.length > 0 : false,
+        agentPricing: (catName === 'Transport' || catName === 'Airline') ? rawAgentP : [],
         docs: {
           docPanVat: vendor.docPanVat || undefined,
           docCompanyReg: vendor.docCompanyReg || undefined,
@@ -586,10 +589,23 @@ export default function EditVendorPage() {
           )
         )}
         {step === 5 && (
-          <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
-            fitMargin={fitMargin} gitMargin={gitMargin}
-            usdRate={s3.currency === 'NPR' ? usdRate : null}
-            currency={s3.currency} />
+          <>
+            <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
+              fitMargin={fitMargin} gitMargin={gitMargin}
+              usdRate={s3.currency === 'NPR' ? usdRate : null}
+              currency={s3.currency} />
+            {(isTransport || isAirline) && (
+              <AgentPricingSection
+                data={{
+                  agentPricingEnabled: s5.agentPricingEnabled ?? false,
+                  agentPricing: s5.agentPricing ?? [],
+                  roomTypes: [], mealServices: [], packages: [],
+                }}
+                onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
+                inventoryAgents={inventoryAgents}
+              />
+            )}
+          </>
         )}
 
         {/* Navigation */}
