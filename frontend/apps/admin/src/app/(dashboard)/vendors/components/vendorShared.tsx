@@ -637,7 +637,11 @@ export function Step1({
           icon={<Users className="w-4 h-4" />}
         >
           <div className="space-y-2.5">
-            {partnerGroups.map(g => {
+            {[...partnerGroups].sort((a, b) => {
+              const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
+              const numB = parseInt(b.code.split('-G')[1] ?? '0', 10);
+              return numA - numB;
+            }).map(g => {
               const selected = g.id === partnerGrpId;
               return (
                 <button key={g.id} type="button" onClick={() => onGroupSelect(g.id === partnerGrpId ? '' : g.id)}
