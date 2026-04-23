@@ -17,8 +17,8 @@ interface PartnerGroup {
   gitMargin: number;
   commissionMargin: number;
   code: string;
-  partnerType?: string | null;       // ← add
-  markupPercentage?: number | null;  // ← add
+  partnerType?: string | null;
+  markupPercentage?: number | null;
 }
 
 const CATEGORY_META: Record<string, { emoji: string; accent: string; pill: string }> = {
@@ -43,7 +43,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   onClose: () => void;
   categories: VendorCategory[];
 }) {
-  // Start empty — will be set once categories arrive
   const [activeCatId, setActiveCatId] = useState<string>('');
   const [groups, setGroups]           = useState<Record<string, PartnerGroup[]>>({});
   const [loading, setLoading]         = useState(false);
@@ -51,7 +50,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   const [saveError, setSaveError]     = useState<string | null>(null);
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
 
-  // categories may arrive after mount (parent loads them async) — sync activeCatId
   useEffect(() => {
     if (categories.length > 0 && !activeCatId) {
       setActiveCatId(categories[0].id);
@@ -80,10 +78,15 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   const activeCatMeta = activeCat
     ? (CATEGORY_META[activeCat.name] ?? { emoji: '🏢', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' })
     : null;
-  const catGroups = groups[activeCatId] ?? [];
+
+  // Sort groups by the numeric suffix in their code (e.g. HTL-G1 < HTL-G2 < HTL-G10)
+  const catGroups = [...(groups[activeCatId] ?? [])].sort((a, b) => {
+    const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
+    const numB = parseInt(b.code.split('-G')[1] ?? '0', 10);
+    return numA - numB;
+  });
 
   const addGroup = () => {
-    // Guard: don't add if we somehow still have no active category
     if (!activeCatId) return;
 
     const newGroup: PartnerGroup = {
@@ -97,8 +100,8 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
       gitMargin:        0,
       commissionMargin: 0,
       code:             `${PREFIXES[activeCat?.name ?? ''] ?? 'GRP'}-G${catGroups.length + 1}`,
-      partnerType:      null,   // ← add
-      markupPercentage: 0,      // ← add
+      partnerType:      null,
+      markupPercentage: 0,
     };
     setGroups(prev => ({ ...prev, [activeCatId]: [newGroup, ...(prev[activeCatId] ?? [])] }));
   };
@@ -126,7 +129,7 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   const updateGroup = (id: string, key: keyof PartnerGroup, value: any) => {
     setGroups(prev => ({
       ...prev,
-      [activeCatId]: catGroups.map(g => g.id === id ? { ...g, [key]: value } : g),
+      [activeCatId]: (prev[activeCatId] ?? []).map(g => g.id === id ? { ...g, [key]: value } : g),
     }));
   };
 
@@ -307,13 +310,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                       {/* Margin fields */}
                       <div className="grid grid-cols-2 gap-2">
 
-                        {/* Base Commission — COMMENTED OUT */}
-                        {/* <MarginField
-                          label="Base Comm."
-                          value={g.baseCommPct}
-                          onChange={v => updateGroup(g.id, 'baseCommPct', v)}
-                        /> */}
-
                         {activeCat?.name === 'Transport' ? (
                           <div className="grid grid-cols-2 gap-2">
                             <div className="bg-stone-50 rounded-lg px-2.5 py-2">
@@ -350,13 +346,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                             />
                           </div>
                         )}
-                        {/* Commission Margin — COMMENTED OUT */}
-                        {/* <MarginField
-                          label="Comm. Margin"
-                          value={g.commissionMargin}
-                          onChange={v => updateGroup(g.id, 'commissionMargin', v)}
-                          wide
-                        /> */}
 
                       </div>
                     </div>
