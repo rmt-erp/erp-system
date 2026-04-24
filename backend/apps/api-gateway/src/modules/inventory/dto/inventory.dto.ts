@@ -275,5 +275,38 @@ export class UpdateTransportServiceDto {
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
 
+// ── Road Captain / Vehicle Consultant (shared shape) ──────────────────────────
+export class CreatePersonDto {
+    @ApiProperty({ example: 'Ram Bahadur Thapa' })
+    @IsString() @Length(1, 255)
+    name: string;
+
+    @ApiPropertyOptional({ example: 'ram@example.com' })
+    @IsOptional() @IsEmail()
+    email?: string;
+
+    @ApiPropertyOptional({ example: '+977-98-XXXXXXXX' })
+    @IsOptional() @IsString() @Length(0, 50)
+    phone?: string;
+
+    @ApiPropertyOptional({ example: 'https://...' })
+    @IsOptional() @IsString() @Length(0, 1000)
+    imageUrl?: string;
+
+    @ApiPropertyOptional({ example: ['https://.../cert.pdf'] })
+    @IsOptional() @IsArray() @IsString({ each: true })
+    resourceUrls?: string[];
+}
+
+export class UpdatePersonDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @IsEmail() email?: string;
+    @IsOptional() @IsString() @Length(0, 50) phone?: string;
+    @IsOptional() @IsString() @Length(0, 1000) imageUrl?: string;
+    @IsOptional() @IsArray() @IsString({ each: true }) resourceUrls?: string[];
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
 // ── Transport Partners ────────────────────────────────────────────────────────
 const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

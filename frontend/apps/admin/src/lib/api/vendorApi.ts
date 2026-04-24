@@ -115,6 +115,12 @@ export const inventoryApi = {
   replaceTransportVendorRates: (vendorId: string, rates: any[]) =>
     apiClient.patch(`/vendors/${vendorId}`, { transportVendorRates: rates }).then(r => r.data),
 
+  getRoadCaptains: (): Promise<{ id: string; name: string; phone?: string }[]> =>
+    apiClient.get('/inventory/road-captains').then(r => r.data).catch(() => []),
+
+  getVehicleConsultants: (): Promise<{ id: string; name: string; phone?: string }[]> =>
+    apiClient.get('/inventory/vehicle-consultants').then(r => r.data).catch(() => []),
+
   getUSDRate: async (): Promise<number | null> => {
     try {
       const fyRes       = await apiClient.get<any[]>('/settings/fiscal-years');

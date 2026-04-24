@@ -21,9 +21,11 @@ import {
   usePackageBases, useCreatePackageBasis, useDeletePackageBasis, useUpdatePackageBasis,
   useSalesPersons, useCreateSalesPerson, useDeleteSalesPerson, useUpdateSalesPerson,
   useInventoryAgents, useCreateInventoryAgent, useDeleteInventoryAgent, useUpdateInventoryAgent,
-  NamedItem, MealPlanCode, InventoryAgent, SalesPerson,
+  useRoadCaptains, useCreateRoadCaptain, useDeleteRoadCaptain, useUpdateRoadCaptain,
+  useVehicleConsultants, useCreateVehicleConsultant, useDeleteVehicleConsultant, useUpdateVehicleConsultant,
+  NamedItem, MealPlanCode, InventoryAgent, SalesPerson, RoadCaptain, VehicleConsultant,
   useTransportServices, useCreateTransportService, useDeleteTransportService, useUpdateTransportService,
-  uploadAgentLogo,
+  uploadAgentLogo, uploadPersonImage, uploadPersonResource,
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -45,6 +47,8 @@ const TABS = [
   { id: "package-bases",     label: "Package Basis" },
   { id: "sales-persons",     label: "Sales Persons" },
   { id: "agents",            label: "Agents" },
+  { id: "road-captains",     label: "Road Captain" },
+  { id: "vehicle-consultants", label: "Vehicle Consultant" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -1456,6 +1460,403 @@ function TransportServicesTab() {
   );
 }
 
+// ── Person Form Drawer (shared for Road Captain & Vehicle Consultant) ──────────
+interface PersonFormDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  type: "road-captain" | "vehicle-consultant";
+  initial?: RoadCaptain | VehicleConsultant | null;
+}
+
+const EMPTY_PERSON = {
+  name: "",
+  email: "",
+  phone: "",
+  imageUrl: "",
+  resourceUrls: [] as string[],
+};
+
+const PersonFormDrawer = React.memo(function PersonFormDrawer({
+  open, onClose, type, initial,
+}: PersonFormDrawerProps) {
+  const canManage = usePermission("settings.manage");
+  const createRC  = useCreateRoadCaptain();
+  const updateRC  = useUpdateRoadCaptain();
+  const createVC  = useCreateVehicleConsultant();
+  const updateVC  = useUpdateVehicleConsultant();
+
+  const [pending, setPending] = useState(false);
+  const [imagePreview, setImagePreview] = useState<string>(initial?.imageUrl ?? "");
+  const [imageUploading, setImageUploading] = useState(false);
+  const [resourceUploading, setResourceUploading] = useState(false);
+  const [form, setForm] = useState({ ...EMPTY_PERSON });
+
+  const prevIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if ((initial as any)?.id === prevIdRef.current) return;
+    prevIdRef.current = (initial as any)?.id ?? null;
+    if (initial) {
+      setForm({
+        name: initial.name ?? "",
+        email: initial.email ?? "",
+        phone: initial.phone ?? "",
+        imageUrl: initial.imageUrl ?? "",
+        resourceUrls: initial.resourceUrls ?? [],
+      });
+      setImagePreview(initial.imageUrl ?? "");
+    } else {
+      setForm({ ...EMPTY_PERSON });
+      setImagePreview("");
+    }
+  }, [initial]);
+
+  const set = useCallback(
+    (key: keyof typeof EMPTY_PERSON) =>
+      (e: React.ChangeEvent<HTMLInputElement>) =>
+        setForm((f) => ({ ...f, [key]: e.target.value })),
+    []
+  );
+
+  const handleImageChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImagePreview(URL.createObjectURL(file));
+    setImageUploading(true);
+    try {
+      const { url } = await uploadPersonImage(file, type);
+      setImagePreview(url);
+      setForm((f) => ({ ...f, imageUrl: url }));
+      toast.success("Image uploaded");
+    } catch {
+      toast.error("Image upload failed");
+      setImagePreview(initial?.imageUrl ?? "");
+    } finally {
+      setImageUploading(false);
+    }
+  }, [type, initial?.imageUrl]);
+
+  const handleResourceUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
+    setResourceUploading(true);
+    try {
+      const uploads = await Promise.all(files.map(f => uploadPersonResource(f, type)));
+      const newUrls = uploads.map(u => u.url);
+      setForm((f) => ({ ...f, resourceUrls: [...f.resourceUrls, ...newUrls] }));
+      toast.success(`${files.length} resource${files.length > 1 ? 's' : ''} uploaded`);
+    } catch {
+      toast.error("Resource upload failed");
+    } finally {
+      setResourceUploading(false);
+      e.target.value = "";
+    }
+  }, [type]);
+
+  const removeResource = (idx: number) => {
+    setForm((f) => ({ ...f, resourceUrls: f.resourceUrls.filter((_, i) => i !== idx) }));
+  };
+
+  const handleSubmit = async () => {
+    if (!canManage || !form.name.trim()) return;
+    setPending(true);
+    try {
+      const payload = {
+        name: form.name.trim(),
+        email: form.email || undefined,
+        phone: form.phone || undefined,
+        imageUrl: form.imageUrl || undefined,
+        resourceUrls: form.resourceUrls,
+      };
+      if (type === "road-captain") {
+        if (initial) await updateRC.mutateAsync({ id: (initial as any).id, ...payload });
+        else await createRC.mutateAsync(payload);
+      } else {
+        if (initial) await updateVC.mutateAsync({ id: (initial as any).id, ...payload });
+        else await createVC.mutateAsync(payload);
+      }
+      toast.success(initial ? "Updated" : "Created");
+      onClose();
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to save");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  if (!open) return null;
+
+  const isRC = type === "road-captain";
+  const emoji = isRC ? "🚗" : "🔧";
+  const label = isRC ? "Road Captain" : "Vehicle Consultant";
+
+  const inputCls = "h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white disabled:opacity-50";
+
+  return (
+    <>
+      <div className="fixed inset-0 bg-black/20 backdrop-blur-[1px] z-40" onClick={onClose} />
+      <div className="fixed inset-y-0 right-0 w-full max-w-lg bg-white shadow-2xl z-50 flex flex-col overflow-hidden border-l border-slate-200">
+        {/* Header */}
+        <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-200 shrink-0">
+          <div className="w-9 h-9 rounded-lg bg-[#eef3fb] flex items-center justify-center text-lg shrink-0">{emoji}</div>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 leading-tight">
+              {initial ? `Edit ${label}` : `Add New ${label}`}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {initial ? `Editing: ${(initial as any).name}` : `Fill in the ${label.toLowerCase()}'s details`}
+            </p>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+
+          {/* Image Upload */}
+          <div className="flex items-center gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50">
+            <div className="w-16 h-16 rounded-xl border-2 border-dashed border-slate-300 bg-white flex items-center justify-center overflow-hidden shrink-0">
+              {imagePreview ? (
+                <img src={imagePreview} alt={label} className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-2xl">{emoji}</span>
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium text-slate-700 mb-0.5">{label} Photo</p>
+              <p className="text-xs text-slate-400 mb-2">PNG, JPG or WebP · max 2 MB</p>
+              <label className={cn(
+                "inline-flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium cursor-pointer transition-colors",
+                canManage ? "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100" : "opacity-50 pointer-events-none bg-white border border-slate-200 text-slate-400"
+              )}>
+                {imageUploading
+                  ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading…</>
+                  : <><span>📎</span> {imagePreview ? "Change photo" : "Upload photo"}</>
+                }
+                <input type="file" accept="image/*" className="sr-only" disabled={!canManage || imageUploading} onChange={handleImageChange} />
+              </label>
+            </div>
+            {imagePreview && canManage && (
+              <button type="button" onClick={() => { setImagePreview(""); setForm((f) => ({ ...f, imageUrl: "" })); }}
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors shrink-0">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Basic Details */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <User className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Personal Details</span>
+            </div>
+            <div className="grid grid-cols-1 gap-4">
+              <Field label="Full Name" required>
+                <Input value={form.name} onChange={set("name")} placeholder={`e.g. Ram Bahadur Thapa`} className={inputCls} disabled={!canManage} />
+              </Field>
+              <Field label="Email Address">
+                <Input type="email" value={form.email} onChange={set("email")} placeholder="name@example.com" className={inputCls} disabled={!canManage} />
+              </Field>
+              <Field label="Phone Number">
+                <Input value={form.phone} onChange={set("phone")} placeholder="+977-98-XXXXXXXX" className={inputCls} disabled={!canManage} />
+              </Field>
+            </div>
+          </div>
+
+          {/* Resources Upload */}
+          <div>
+            <div className="flex items-center gap-2 mb-3">
+              <FileText className="w-3.5 h-3.5 text-slate-400" />
+              <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Resources</span>
+            </div>
+            <p className="text-xs text-slate-400 mb-3">Upload certificates, licenses, or any relevant documents. Multiple files allowed.</p>
+
+            {/* Existing resources */}
+            {form.resourceUrls.length > 0 && (
+              <div className="space-y-1.5 mb-3">
+                {form.resourceUrls.map((url, idx) => {
+                  const filename = url.split('/').pop() ?? `Resource ${idx + 1}`;
+                  return (
+                    <div key={idx} className="flex items-center gap-2 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg">
+                      <span className="text-sm">📎</span>
+                      <span className="flex-1 text-xs font-medium text-emerald-800 truncate">{filename}</span>
+                      <a href={url} target="_blank" rel="noopener noreferrer" className="text-xs text-emerald-600 hover:text-emerald-800 font-medium shrink-0">View</a>
+                      {canManage && (
+                        <button type="button" onClick={() => removeResource(idx)} className="w-5 h-5 flex items-center justify-center text-slate-300 hover:text-red-400 transition-colors shrink-0">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Upload button */}
+            <label className={cn(
+              "flex items-center justify-center gap-2 w-full h-10 rounded-lg border-2 border-dashed text-xs font-medium cursor-pointer transition-colors",
+              canManage
+                ? "border-slate-300 text-slate-500 hover:border-slate-400 hover:text-slate-700 bg-slate-50 hover:bg-white"
+                : "border-slate-200 text-slate-300 pointer-events-none bg-slate-50"
+            )}>
+              {resourceUploading ? (
+                <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading…</>
+              ) : (
+                <><span>📂</span> Choose files to upload (PDF, images, etc.)</>
+              )}
+              <input type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" className="sr-only" disabled={!canManage || resourceUploading} onChange={handleResourceUpload} />
+            </label>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-4 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0 bg-slate-50">
+          <Button variant="ghost" size="sm" onClick={onClose} className="h-9 px-4 text-slate-600">Cancel</Button>
+          <Can permissions={["settings.manage"]}>
+            <Button size="sm" onClick={handleSubmit} disabled={pending || !form.name.trim()}
+              className="h-9 px-6 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium">
+              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-2" /> : null}
+              {initial ? "Save Changes" : `Create ${label}`}
+            </Button>
+          </Can>
+        </div>
+      </div>
+    </>
+  );
+});
+
+// ── Road Captains Tab ─────────────────────────────────────────────────────────
+interface RoadCaptainsTabProps {
+  onAdd: () => void;
+  onEdit: (rc: RoadCaptain) => void;
+}
+
+function RoadCaptainsTab({ onAdd, onEdit }: RoadCaptainsTabProps) {
+  const { data: captains = [], isLoading } = useRoadCaptains();
+  const remove = useDeleteRoadCaptain();
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-start justify-between mb-4">
+        <p className="text-sm text-slate-500 max-w-lg">
+          Define road captains who can be assigned to transport vendors. They are available in Step 6 of the vendor form.
+        </p>
+        <Can permissions={["settings.manage"]}>
+          <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium shrink-0 ml-4">
+            + Add Road Captain
+          </Button>
+        </Can>
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+      ) : captains.length === 0 ? (
+        <div className="flex flex-col items-center py-16 gap-3 border border-dashed border-slate-300 rounded-xl bg-slate-50">
+          <span className="text-3xl">🚗</span>
+          <p className="text-sm text-slate-500 font-medium">No road captains defined yet</p>
+          <p className="text-xs text-slate-400">Click "Add Road Captain" to create your first entry.</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {captains.map((rc) => (
+            <div key={rc.id} className="bg-white border border-slate-200 rounded-xl p-4 flex items-center gap-4 group hover:border-slate-300 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-[#eef3fb] flex items-center justify-center overflow-hidden shrink-0">
+                {rc.imageUrl ? <img src={rc.imageUrl} alt={rc.name} className="w-full h-full object-cover" /> : <span>🚗</span>}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-slate-800">{rc.name}</p>
+                <div className="flex items-center gap-3 mt-0.5 flex-wrap">
+                  {rc.email && <span className="text-xs text-slate-400">{rc.email}</span>}
+                  {rc.phone && <span className="text-xs text-slate-500 flex items-center gap-1"><Phone className="w-3 h-3" />{rc.phone}</span>}
+                  {rc.resourceUrls?.length > 0 && <span className="text-xs text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">{rc.resourceUrls.length} resource{rc.resourceUrls.length > 1 ? 's' : ''}</span>}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <Can permissions={["settings.manage"]}>
+                  <button onClick={() => onEdit(rc)} className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">
+                    <ChevronRight className="w-3.5 h-3.5" /> Edit
+                  </button>
+                  <button onClick={() => remove.mutateAsync(rc.id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Vehicle Consultants Tab ───────────────────────────────────────────────────
+interface VehicleConsultantsTabProps {
+  onAdd: () => void;
+  onEdit: (vc: VehicleConsultant) => void;
+}
+
+function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabProps) {
+  const { data: consultants = [], isLoading } = useVehicleConsultants();
+  const remove = useDeleteVehicleConsultant();
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-start justify-between mb-4">
+        <p className="text-sm text-slate-500 max-w-lg">
+          Define vehicle consultants available for transport operations. They can be assigned during vendor onboarding.
+        </p>
+        <Can permissions={["settings.manage"]}>
+          <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium shrink-0 ml-4">
+            + Add Vehicle Consultant
+          </Button>
+        </Can>
+      </div>
+
+      {isLoading ? (
+        <div className="flex justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
+      ) : consultants.length === 0 ? (
+        <div className="flex flex-col items-center py-16 gap-3 border border-dashed border-slate-300 rounded-xl bg-slate-50">
+          <span className="text-3xl">🔧</span>
+          <p className="text-sm text-slate-500 font-medium">No vehicle consultants defined yet</p>
+          <p className="text-xs text-slate-400">Click "Add Vehicle Consultant" to create your first entry.</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {consultants.map((vc) => (
+            <div key={vc.id} className="bg-white border border-slate-200 rounded-xl p-4 flex items-center gap-4 group hover:border-slate-300 transition-colors">
+              <div className="w-10 h-10 rounded-lg bg-[#fff7ed] flex items-center justify-center overflow-hidden shrink-0">
+                {vc.imageUrl ? <img src={vc.imageUrl} alt={vc.name} className="w-full h-full object-cover" /> : <span>🔧</span>}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-slate-800">{vc.name}</p>
+                <div className="flex items-center gap-3 mt-0.5 flex-wrap">
+                  {vc.email && <span className="text-xs text-slate-400">{vc.email}</span>}
+                  {vc.phone && <span className="text-xs text-slate-500 flex items-center gap-1"><Phone className="w-3 h-3" />{vc.phone}</span>}
+                  {vc.resourceUrls?.length > 0 && <span className="text-xs text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">{vc.resourceUrls.length} resource{vc.resourceUrls.length > 1 ? 's' : ''}</span>}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <Can permissions={["settings.manage"]}>
+                  <button onClick={() => onEdit(vc)} className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors">
+                    <ChevronRight className="w-3.5 h-3.5" /> Edit
+                  </button>
+                  <button onClick={() => remove.mutateAsync(vc.id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main page ─────────────────────────────────────────────────────────────────
 export default function InventorySetupPage() {
   const canManage = usePermission("settings.manage");
@@ -1477,6 +1878,20 @@ export default function InventorySetupPage() {
     initial: editAgent,
     salesPersons,
   };
+
+  // ── Road Captain drawer state ─────────────────────────────────────────────
+  const [rcDrawerOpen, setRcDrawerOpen] = useState(false);
+  const [editRC, setEditRC] = useState<RoadCaptain | null>(null);
+  const openCreateRC = useCallback(() => { setEditRC(null); setRcDrawerOpen(true); }, []);
+  const openEditRC   = useCallback((rc: RoadCaptain) => { setEditRC(rc); setRcDrawerOpen(true); }, []);
+  const closeRcDrawer = useCallback(() => { setRcDrawerOpen(false); setEditRC(null); }, []);
+
+  // ── Vehicle Consultant drawer state ───────────────────────────────────────
+  const [vcDrawerOpen, setVcDrawerOpen] = useState(false);
+  const [editVC, setEditVC] = useState<VehicleConsultant | null>(null);
+  const openCreateVC = useCallback(() => { setEditVC(null); setVcDrawerOpen(true); }, []);
+  const openEditVC   = useCallback((vc: VehicleConsultant) => { setEditVC(vc); setVcDrawerOpen(true); }, []);
+  const closeVcDrawer = useCallback(() => { setVcDrawerOpen(false); setEditVC(null); }, []);
   // Room Types
   const roomTypes    = useRoomTypes();
   const createRT     = useCreateRoomType();
@@ -1580,6 +1995,15 @@ export default function InventorySetupPage() {
       // AgentsTab no longer owns drawer state — it receives callbacks from here
       case "agents":
         return <AgentsTab onAdd={openCreate} onEdit={openEdit} />;
+
+      case "road-captains":
+        return <RoadCaptainsTab onAdd={openCreateRC} onEdit={openEditRC} />;
+
+      case "vehicle-consultants":
+        return <VehicleConsultantsTab onAdd={openCreateVC} onEdit={openEditVC} />;
+
+      default:
+        return null;
     }
   };
 
@@ -1589,7 +2013,6 @@ export default function InventorySetupPage() {
     "vendor-categories": "🏷️",
     "room-types":        "🏷️",
     "vehicle-types":     "🏷️",
-    // "transport-services": "🚌",
     "meal-plan-codes":   "🍽️",
     "units":             "📐",
     "permit-types":      "🏷️",
@@ -1598,6 +2021,8 @@ export default function InventorySetupPage() {
     "package-bases":     "📦",
     "sales-persons":     "👤",
     "agents":            "🧑‍💼",
+    "road-captains":     "🚗",       // ← add
+    "vehicle-consultants": "🔧",    // ← add
   };
 
   return (
@@ -1659,6 +2084,21 @@ export default function InventorySetupPage() {
         </div>
       </div>
       <AgentFormDrawer {...drawerProps} />
+
+      <PersonFormDrawer
+        open={rcDrawerOpen}
+        onClose={closeRcDrawer}
+        type="road-captain"
+        initial={editRC}
+      />
+
+      {/* Vehicle Consultant drawer */}
+      <PersonFormDrawer
+        open={vcDrawerOpen}
+        onClose={closeVcDrawer}
+        type="vehicle-consultant"
+        initial={editVC}
+      />
     </Can>
   );
 }

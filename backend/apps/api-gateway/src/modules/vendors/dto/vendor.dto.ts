@@ -5,9 +5,6 @@ import {
 import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-// NOTE: JSONB array fields use @Type(() => Object) to prevent class-transformer
-// from wrapping array-of-objects as array-of-arrays under enableImplicitConversion.
-
 export class CreateVendorDto {
   // ── Classification ──────────────────────────────────────────────────────────
   @ApiProperty()  @IsUUID()  categoryId: string;
@@ -40,7 +37,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString()  currency?: string;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(5) internalRating?: number;
 
-  // ── Products & Rates (JSONB arrays — shapes trusted from TypeScript) ─────────
+  // ── Products & Rates (JSONB arrays) ─────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) roomTypeRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) mealExtraServices?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) childPricing?: any[];
@@ -56,11 +53,19 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsNumber() singleSupplementPct?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() extraBedRate?: number;
   @ApiPropertyOptional() @IsOptional() @IsNumber() focEveryNRooms?: number;
-  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  additionalProducts?: any[];
-  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)  hotelRooms?: any[];
-
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) additionalProducts?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) hotelRooms?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsString() selectedInventoryVendorId?: string | null;
+
+  // ── Vehicle Details (Transport only) ─────────────────────────────────────────
+  @ApiPropertyOptional() @IsOptional() @IsString() vehicleNumber?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantName?: string;
 
   // ── Compliance doc paths ─────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() docPanVat?: string;
@@ -68,6 +73,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString() docTaxClearance?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() docMasterAgreement?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() docBusinessLicense?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() docInsurance?: string;
 
   // ── Meta ─────────────────────────────────────────────────────────────────────
   @ApiPropertyOptional({ enum: ['active','inactive','pending'] })

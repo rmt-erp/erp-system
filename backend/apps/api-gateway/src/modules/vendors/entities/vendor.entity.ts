@@ -12,8 +12,8 @@ export type VendorTier   = 'Primary' | 'Secondary' | 'Tertiary';
 // ── Sub-shapes stored as JSONB ────────────────────────────────────────────────
 
 export interface RoomTypeRate {
-  roomTypeName: string;   // links to inventory RoomType name
-  nettPayable:  Record<string, number>; // { Single: 0, Double: 0, ExtraBed: 0 }
+  roomTypeName: string;
+  nettPayable:  Record<string, number>;
   fit:          Record<string, number>;
   git:          Record<string, number>;
 }
@@ -28,10 +28,10 @@ export interface MealExtraService {
 }
 
 export interface ChildPricingBracket {
-  label:    string;   // e.g. "Infant (0-2)"
+  label:    string;
   ageFrom:  number;
   ageTo:    number;
-  fitPct:   number;   // % of adult rate
+  fitPct:   number;
   gitPct:   number;
 }
 
@@ -46,8 +46,8 @@ export type MarketPricing = AgentPricing;
 
 export interface CustomRoomType {
   roomName:     string;
-  validFrom:    string;   // YYYY-MM-DD
-  validTo:      string;   // YYYY-MM-DD
+  validFrom:    string;
+  validTo:      string;
   includedRate: number;
   netPayable:   number;
   description:  string;
@@ -175,11 +175,9 @@ export class Vendor {
   @Column({ name: 'tds_applicable', type: 'boolean', default: false })
   tdsApplicable: boolean;
 
-  // TDS rate — vendor can override; if null, falls back to FinancialPolicy.tdsRate
   @Column({ name: 'tds_rate_override', type: 'decimal', precision: 5, scale: 2, nullable: true })
   tdsRateOverride: number | null;
 
-  // Soft FK to financial_policy (single-row settings table)
   @Column({ name: 'financial_policy_id', type: 'uuid', nullable: true })
   financialPolicyId: string | null;
 
@@ -209,50 +207,39 @@ export class Vendor {
   internalRating: number | null;
 
   // ── Products & Rates ────────────────────────────────────────────────────────
-
-  // Room × Tiered rate matrix (replaces old flat roomRates JSONB)
-  // Array of room types, each with NETT/FIT/GIT tiers and Single/Double/ExtraBed columns
   @Column({ name: 'room_type_rates', type: 'jsonb', nullable: true })
   roomTypeRates: RoomTypeRate[] | null;
 
-  // Meals & Extra Services (from template quick-add or custom)
   @Column({ name: 'meal_extra_services', type: 'jsonb', nullable: true })
   mealExtraServices: MealExtraService[] | null;
 
-  // Child Pricing Policy brackets
   @Column({ name: 'child_pricing', type: 'jsonb', nullable: true })
   childPricing: ChildPricingBracket[] | null;
 
-  // Agent-specific pricing (formerly market_pricing)
   @Column({ name: 'agent_pricing', type: 'jsonb', nullable: true })
   agentPricing: AgentPricing[] | null;
 
-  // Custom Room Types with seasonal pricing
   @Column({ name: 'custom_room_types', type: 'jsonb', nullable: true })
   customRoomTypes: CustomRoomType[] | null;
 
-  // Rate seasons
   @Column({ name: 'rate_seasons', type: 'jsonb', nullable: true })
   rateSeasons: RateSeason[] | null;
 
   @Column({ name: 'check_in_time', type: 'varchar', length: 10, nullable: true })
-  checkInTime: string | null;   // e.g. "14:00"
+  checkInTime: string | null;
 
   @Column({ name: 'check_out_time', type: 'varchar', length: 10, nullable: true })
-  checkOutTime: string | null;  // e.g. "12:00"
+  checkOutTime: string | null;
 
   @Column({ name: 'payment_conditions', type: 'jsonb', nullable: true })
   paymentConditions: { event: string; daysAfterInvoice: number; daysBeforeCheckIn: number; daysBeforeCheckOut: number; note?: string }[] | null;
 
-  // Cancellation policy tiers
   @Column({ name: 'cancellation_policy', type: 'jsonb', nullable: true })
   cancellationPolicy: CancellationPolicy[] | null;
 
-  // Inclusions & Exclusions tags
   @Column({ name: 'inclusion_tags', type: 'jsonb', nullable: true })
   inclusionTags: InclusionTag[] | null;
 
-  // Supplement fields (kept flat for quick access)
   @Column({ name: 'single_supplement_pct', type: 'decimal', precision: 5, scale: 2, nullable: true })
   singleSupplementPct: number | null;
 
@@ -272,10 +259,32 @@ export class Vendor {
   transportVendorRates: TransportVendorRate[] | null;
 
   // ── Inventory Service Link ───────────────────────────────────────────────────
-  // For Transport/Airline vendors: references the "service" vendor (created in service page)
-  // whose pricing is displayed on this vendor's detail page.
   @Column({ type: 'text', nullable: true })
   selectedInventoryVendorId: string | null;
+
+  // ── Vehicle Details (Transport vendors only) ─────────────────────────────────
+  @Column({ name: 'vehicle_number', type: 'varchar', length: 50, nullable: true })
+  vehicleNumber: string | null;
+
+  @Column({ name: 'vehicle_type_id', type: 'varchar', length: 100, nullable: true })
+  vehicleTypeId: string | null;
+
+  @Column({ name: 'vehicle_type_name', type: 'varchar', length: 255, nullable: true })
+  vehicleTypeName: string | null;
+
+  // Road Captain
+  @Column({ name: 'road_captain_id', type: 'varchar', length: 100, nullable: true })
+  roadCaptainId: string | null;
+
+  @Column({ name: 'road_captain_name', type: 'varchar', length: 255, nullable: true })
+  roadCaptainName: string | null;
+
+  // Vehicle Consultant
+  @Column({ name: 'vehicle_consultant_id', type: 'varchar', length: 100, nullable: true })
+  vehicleConsultantId: string | null;
+
+  @Column({ name: 'vehicle_consultant_name', type: 'varchar', length: 255, nullable: true })
+  vehicleConsultantName: string | null;
 
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;
@@ -283,6 +292,8 @@ export class Vendor {
   @Column({ name: 'doc_tax_clearance',    type: 'varchar', length: 500, nullable: true }) docTaxClearance: string | null;
   @Column({ name: 'doc_master_agreement', type: 'varchar', length: 500, nullable: true }) docMasterAgreement: string | null;
   @Column({ name: 'doc_business_license', type: 'varchar', length: 500, nullable: true }) docBusinessLicense: string | null;
+  /** NEW — insurance certificate / policy document */
+  @Column({ name: 'doc_insurance',        type: 'varchar', length: 500, nullable: true }) docInsurance: string | null;
 
   // ── Meta ────────────────────────────────────────────────────────────────────
   @Column({ type: 'varchar', length: 20, default: 'pending' }) status: VendorStatus;
@@ -294,7 +305,7 @@ export class Vendor {
   @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-// ── Partner Group entity (stored per-category in settings) ────────────────────
+// ── Partner Group entity ──────────────────────────────────────────────────────
 @Entity({ schema: 'auth_schema', name: 'vendor_partner_groups' })
 export class VendorPartnerGroup {
   @PrimaryGeneratedColumn('uuid')
@@ -311,7 +322,7 @@ export class VendorPartnerGroup {
   name: string;
 
   @Column({ type: 'varchar', length: 20, nullable: true })
-  color: string | null;   // hex or tailwind color name
+  color: string | null;
 
   @Column({ type: 'varchar', length: 500, nullable: true })
   description: string | null;
@@ -329,13 +340,13 @@ export class VendorPartnerGroup {
   commissionMargin: number;
 
   @Column({ name: 'partner_type', type: 'varchar', length: 50, nullable: true })
-  partnerType: string | null;   // FLAT_RATE | RATE_WITH_KM | LOCAL_VEHICLE (for Transport category)
+  partnerType: string | null;
 
   @Column({ name: 'markup_percentage', type: 'decimal', precision: 6, scale: 2, default: 0 })
   markupPercentage: number;
 
   @Column({ type: 'varchar', length: 20, nullable: true })
-  code: string | null;   // e.g. HTL-G1
+  code: string | null;
 
   @Column({ name: 'sort_order', type: 'int', default: 0 })
   sortOrder: number;
