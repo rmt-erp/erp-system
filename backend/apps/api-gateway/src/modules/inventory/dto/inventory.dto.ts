@@ -122,7 +122,14 @@ export class CreateSalesPersonDto {
     @ApiPropertyOptional({ example: '+977-9800000000' })
     @IsOptional() @IsString() @Length(0, 50)
     phone?: string;
-}
+
+    @ApiPropertyOptional({ example: 'https://...' })
+    @IsOptional() @IsString() @Length(0, 1000)
+    imageUrl?: string;
+
+    @ApiPropertyOptional({ example: ['https://.../cert.pdf'] })
+    @IsOptional() @IsArray() @IsString({ each: true })
+    resourceUrls?: string[];}
 export class UpdateSalesPersonDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsEmail() email?: string;

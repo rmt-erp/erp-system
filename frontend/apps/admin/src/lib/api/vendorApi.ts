@@ -119,7 +119,7 @@ export const inventoryApi = {
     apiClient.get('/inventory/road-captains').then(r => r.data).catch(() => []),
 
   getVehicleConsultants: (): Promise<{ id: string; name: string; phone?: string }[]> =>
-    apiClient.get('/inventory/vehicle-consultants').then(r => r.data).catch(() => []),
+    apiClient.get('/inventory/sales-persons').then(r => r.data).catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
