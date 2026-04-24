@@ -1238,16 +1238,16 @@ export function Step6({
         )}
       </Sec>
 
-      <Sec title="Vehicle Consultant" subtitle="Assign the vehicle consultant for this vendor" icon={<Users className="w-4 h-4" />}>
+      <Sec title="Travel Consultant" subtitle="Assign the Travel consultant for this vendor" icon={<Users className="w-4 h-4" />}>
         {vehicleConsultants.length === 0 ? (
           <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3">
-            No vehicle consultants defined. Add them in Settings → Inventory Setup → Vehicle Consultant.
+            No travel consultants defined. Add them in Settings → Inventory Setup → Travel Consultant.
           </div>
         ) : (
           <div className="space-y-3">
-            <Field label="Select Vehicle Consultant">
+            <Field label="Select Travel Consultant">
               <select className={inputCls} value={data.vehicleConsultantId} onChange={e => handleConsultantSelect(e.target.value)}>
-                <option value="">— Select vehicle consultant —</option>
+                <option value="">— Select Travel consultant —</option>
                 {vehicleConsultants.map(vc => <option key={vc.id} value={vc.id}>{vc.name}</option>)}
               </select>
             </Field>

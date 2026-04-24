@@ -45,10 +45,10 @@ const TABS = [
   { id: "product-types",     label: "Product Types" },
   { id: "passenger-types",   label: "Passenger Types" },
   { id: "package-bases",     label: "Package Basis" },
-  { id: "sales-persons",     label: "Sales Persons" },
+  // { id: "sales-persons",     label: "Sales Persons" },
+  { id: "vehicle-consultants", label: "Travel Consultants" },
   { id: "agents",            label: "Agents" },
   { id: "road-captains",     label: "Road Captain" },
-  { id: "vehicle-consultants", label: "Vehicle Consultant" },
 ] as const;
 
 type TabId = (typeof TABS)[number]["id"];
@@ -1041,137 +1041,6 @@ function PackageBasesTab() {
     />
   );
 }
-
-// ── Sales Persons Tab ─────────────────────────────────────────────────────────
-function SalesPersonsTab() {
-  const canManage = usePermission("settings.manage");
-  const { data: persons = [], isLoading } = useSalesPersons();
-  const create = useCreateSalesPerson();
-  const remove = useDeleteSalesPerson();
-  const update = useUpdateSalesPerson();
-
-  const [newName,  setNewName]  = useState("");
-  const [newEmail, setNewEmail] = useState("");
-  const [newPhone, setNewPhone] = useState("");
-  const [pending,  setPending]  = useState(false);
-
-  const [editId,   setEditId]   = useState<string | null>(null);
-  const [editData, setEditData] = useState({ name: "", email: "", phone: "" });
-
-  const handleAdd = async () => {
-    if (!canManage || !newName.trim()) return;
-    setPending(true);
-    try {
-      await create.mutateAsync({ name: newName.trim(), email: newEmail || undefined, phone: newPhone || undefined });
-      setNewName(""); setNewEmail(""); setNewPhone("");
-      toast.success("Sales person added");
-    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
-    finally { setPending(false); }
-  };
-
-  const startEdit = (sp: SalesPerson) => {
-    setEditId(sp.id);
-    setEditData({ name: sp.name, email: sp.email ?? "", phone: sp.phone ?? "" });
-  };
-
-  const commitEdit = async () => {
-    if (!editId) return;
-    try {
-      await update.mutateAsync({ id: editId, name: editData.name, email: editData.email || undefined, phone: editData.phone || undefined });
-      toast.success("Updated");
-    } catch (e: any) { toast.error(e instanceof Error ? e.message : "Failed"); }
-    finally { setEditId(null); }
-  };
-
-  return (
-    <div className="flex flex-col">
-      <p className="text-sm text-slate-500 mb-6">
-        Define your internal sales team members. They can be assigned to agents during onboarding.
-      </p>
-
-      <div className="bg-slate-50 rounded-lg border border-slate-200 overflow-hidden mb-4">
-        <div className="flex items-center gap-2 px-4 py-2.5 border-b border-slate-200">
-          <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider flex-1">👤 Sales Persons</span>
-          <span className="text-[10px] text-slate-400 font-medium">{persons.length} {persons.length === 1 ? "person" : "people"}</span>
-        </div>
-
-        {/* Add row */}
-        <div className="grid grid-cols-[1fr_160px_140px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-200">
-          <Input placeholder="Full name…" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleAdd()} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
-          <Input type="email" placeholder="Email…" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
-          <Input placeholder="Phone…" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white" />
-          <Can permissions={["settings.manage"]}>
-            <Button size="sm" onClick={handleAdd} disabled={pending || !newName.trim()} className="h-9 w-full bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-xs px-0">
-              {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "+ Add"}
-            </Button>
-          </Can>
-        </div>
-
-        {/* Column headers */}
-        {persons.length > 0 && (
-          <div className="grid grid-cols-[1fr_160px_140px_80px] gap-2 px-4 pt-2.5 pb-1 bg-white border-b border-slate-100">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Name</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Email</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">Phone</span>
-            <span />
-          </div>
-        )}
-
-        {isLoading ? (
-          <div className="flex justify-center py-10 bg-white"><Loader2 className="w-5 h-5 animate-spin text-slate-300" /></div>
-        ) : persons.length === 0 ? (
-          <div className="flex flex-col items-center py-10 bg-white gap-2">
-            <span className="text-2xl">👤</span>
-            <p className="text-sm text-slate-400">No sales persons defined yet.</p>
-          </div>
-        ) : (
-          persons.map((sp, i) => (
-            <div
-              key={sp.id}
-              className={cn(
-                "grid gap-2 items-center px-4 py-3 bg-white transition-colors group hover:bg-slate-50/60",
-                i < persons.length - 1 && "border-b border-slate-100",
-                editId === sp.id ? "grid-cols-[1fr_160px_140px_60px]" : "grid-cols-[1fr_160px_140px_80px]",
-              )}
-            >
-              {editId === sp.id ? (
-                <>
-                  <Input value={editData.name} onChange={(e) => setEditData((d) => ({ ...d, name: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") commitEdit(); if (e.key === "Escape") setEditId(null); }} className="h-8 text-sm border-slate-300 bg-white" autoFocus />
-                  <Input type="email" value={editData.email} onChange={(e) => setEditData((d) => ({ ...d, email: e.target.value }))} className="h-8 text-sm border-slate-300 bg-white" />
-                  <Input value={editData.phone} onChange={(e) => setEditData((d) => ({ ...d, phone: e.target.value }))} className="h-8 text-sm border-slate-300 bg-white" />
-                  <div className="flex items-center gap-1">
-                    <button onClick={commitEdit} className="w-7 h-7 flex items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 transition-colors"><Check className="w-3.5 h-3.5" /></button>
-                    <button onClick={() => setEditId(null)} className="w-7 h-7 flex items-center justify-center rounded text-slate-400 hover:bg-slate-100 transition-colors"><X className="w-3.5 h-3.5" /></button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span className="text-sm text-slate-700 font-medium truncate">{sp.name}</span>
-                  <span className="text-sm text-slate-500 truncate">{sp.email ?? "—"}</span>
-                  <span className="text-sm text-slate-500 truncate">{sp.phone ?? "—"}</span>
-                  <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <Can permissions={["settings.manage"]}>
-                      <button onClick={() => startEdit(sp)} className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors" title="Edit">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" /></svg>
-                      </button>
-                      <button onClick={() => remove.mutateAsync(sp.id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))} className="w-7 h-7 flex items-center justify-center rounded text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors" title="Delete">
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </Can>
-                  </div>
-                </>
-              )}
-            </div>
-          ))
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Agents Tab ────────────────────────────────────────────────────────────────
-// NOTE: Drawer state is intentionally NOT owned here — it lives in the parent
-// InventorySetupPage so the drawer is never unmounted on tab re-renders.
 interface AgentsTabProps {
   onAdd: () => void;
   onEdit: (agent: InventoryAgent) => void;
@@ -1482,8 +1351,8 @@ const PersonFormDrawer = React.memo(function PersonFormDrawer({
   const canManage = usePermission("settings.manage");
   const createRC  = useCreateRoadCaptain();
   const updateRC  = useUpdateRoadCaptain();
-  const createVC  = useCreateVehicleConsultant();
-  const updateVC  = useUpdateVehicleConsultant();
+  const createVC  = useCreateSalesPerson();
+  const updateVC  = useUpdateSalesPerson();
 
   const [pending, setPending] = useState(false);
   const [imagePreview, setImagePreview] = useState<string>(initial?.imageUrl ?? "");
@@ -1588,7 +1457,7 @@ const PersonFormDrawer = React.memo(function PersonFormDrawer({
 
   const isRC = type === "road-captain";
   const emoji = isRC ? "🚗" : "🔧";
-  const label = isRC ? "Road Captain" : "Vehicle Consultant";
+  const label = isRC ? "Road Captain" : "Travel Consultant";
 
   const inputCls = "h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white disabled:opacity-50";
 
@@ -1799,18 +1668,18 @@ interface VehicleConsultantsTabProps {
 }
 
 function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabProps) {
-  const { data: consultants = [], isLoading } = useVehicleConsultants();
-  const remove = useDeleteVehicleConsultant();
+  const { data: consultants = [], isLoading } = useSalesPersons();
+  const remove = useDeleteSalesPerson();
 
   return (
     <div className="flex flex-col">
       <div className="flex items-start justify-between mb-4">
         <p className="text-sm text-slate-500 max-w-lg">
-          Define vehicle consultants available for transport operations. They can be assigned during vendor onboarding.
+          Define Travel consultants available for transport operations. They can be assigned during vendor onboarding.
         </p>
         <Can permissions={["settings.manage"]}>
           <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-[#1e3a5f] hover:bg-[#162d4a] text-white text-sm font-medium shrink-0 ml-4">
-            + Add Vehicle Consultant
+            + Add Travel Consultant
           </Button>
         </Can>
       </div>
@@ -1820,8 +1689,8 @@ function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabProps) {
       ) : consultants.length === 0 ? (
         <div className="flex flex-col items-center py-16 gap-3 border border-dashed border-slate-300 rounded-xl bg-slate-50">
           <span className="text-3xl">🔧</span>
-          <p className="text-sm text-slate-500 font-medium">No vehicle consultants defined yet</p>
-          <p className="text-xs text-slate-400">Click "Add Vehicle Consultant" to create your first entry.</p>
+          <p className="text-sm text-slate-500 font-medium">No travel consultants defined yet</p>
+          <p className="text-xs text-slate-400">Click "Add Travel Consultant" to create your first entry.</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -1990,7 +1859,7 @@ export default function InventorySetupPage() {
 
       case "passenger-types": return <PassengerTypesTab />;
       case "package-bases":   return <PackageBasesTab />;
-      case "sales-persons":   return <SalesPersonsTab />;
+      // case "sales-persons":   return <SalesPersonsTab />;
 
       // AgentsTab no longer owns drawer state — it receives callbacks from here
       case "agents":
@@ -2019,10 +1888,10 @@ export default function InventorySetupPage() {
     "product-types":     "🏷️",
     "passenger-types":   "👥",
     "package-bases":     "📦",
-    "sales-persons":     "👤",
+    "vehicle-consultants": "🔧",    // ← add
+    // "sales-persons":     "👤",
     "agents":            "🧑‍💼",
     "road-captains":     "🚗",       // ← add
-    "vehicle-consultants": "🔧",    // ← add
   };
 
   return (

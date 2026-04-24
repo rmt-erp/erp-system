@@ -161,6 +161,8 @@ export class SalesPerson {
     @Column({ type: 'varchar', length: 50, nullable: true }) phone: string | null;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @Column({ name: 'image_url', type: 'varchar', length: 1000, nullable: true }) imageUrl: string | null;
+    @Column({ name: 'resource_urls', type: 'text', array: true, default: [] }) resourceUrls: string[];
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;

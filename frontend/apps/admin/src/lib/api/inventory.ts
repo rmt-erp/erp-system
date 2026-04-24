@@ -54,6 +54,8 @@ export interface TransportVendorRate {
 
 /** Internal sales person — can be assigned to an agent */
 export interface SalesPerson {
+    imageUrl: string;
+    resourceUrls: string[];
     id: string;
     name: string;
     email: string | null;
@@ -194,7 +196,7 @@ export const useDeletePackageBasis = () => { const qc = useQueryClient(); return
 
 // ── Sales Persons ─────────────────────────────────────────────────────────────
 export const useSalesPersons      = () => useQuery<SalesPerson[]>({ queryKey: ['sales-persons'], queryFn: () => get(`${BASE}/sales-persons`) });
-export const useCreateSalesPerson = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; email?: string; phone?: string }) => post<SalesPerson>(`${BASE}/sales-persons`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }) }); };
+// export const useCreateSalesPerson = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; email?: string; phone?: string }) => post<SalesPerson>(`${BASE}/sales-persons`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }) }); };
 export const useUpdateSalesPerson = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<SalesPerson>) => patch<SalesPerson>(`${BASE}/sales-persons/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }) }); };
 export const useDeleteSalesPerson = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/sales-persons/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }) }); };
 
@@ -222,6 +224,8 @@ export const useCreateVehicleConsultant = () => { const qc = useQueryClient(); r
   onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-consultants'] })
 }); };
 
+export const useCreateSalesPerson = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; email?: string | null; phone?: string | null;  imageUrl?: string | null; resourceUrls: string[] }) => post<SalesPerson>(`${BASE}/sales-persons`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['sales-persons'] }) }); };
+
 export const useVehicleConsultants      = () => useQuery<VehicleConsultant[]>({ queryKey: ['vehicle-consultants'], queryFn: () => get(`${BASE}/vehicle-consultants`) });
 export const useUpdateVehicleConsultant = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<VehicleConsultant>) => patch<VehicleConsultant>(`${BASE}/vehicle-consultants/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-consultants'] }) }); };
 export const useDeleteVehicleConsultant = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vehicle-consultants/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-consultants'] }) }); };
@@ -245,7 +249,7 @@ export async function uploadAgentLogo(file: File): Promise<{ url: string }> {
 
 export async function uploadPersonImage(
   file: File,
-  type: 'road-captain' | 'vehicle-consultant',
+  type: 'road-captain' | 'vehicle-consultant' | 'sales-person',
 ): Promise<{ url: string }> {
   const form = new FormData();
   form.append('file', file);
@@ -259,7 +263,7 @@ export async function uploadPersonImage(
 
 export async function uploadPersonResource(
   file: File,
-  type: 'road-captain' | 'vehicle-consultant',
+  type: 'road-captain' | 'vehicle-consultant' | 'sales-person',
 ): Promise<{ url: string }> {
   const form = new FormData();
   form.append('files', file);
