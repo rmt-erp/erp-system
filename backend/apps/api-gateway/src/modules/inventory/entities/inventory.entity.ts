@@ -166,6 +166,38 @@ export class SalesPerson {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
+// ── Road Captain ──────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'road_captains' })
+export class RoadCaptain {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ type: 'varchar', length: 255, nullable: true }) email: string | null;
+    @Column({ type: 'varchar', length: 50, nullable: true }) phone: string | null;
+    @Column({ name: 'image_url', type: 'varchar', length: 1000, nullable: true }) imageUrl: string | null;
+    @Column({ name: 'resource_urls', type: 'text', array: true, default: [] }) resourceUrls: string[];
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
+// ── Vehicle Consultant ────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'vehicle_consultants' })
+export class VehicleConsultant {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ type: 'varchar', length: 255, nullable: true }) email: string | null;
+    @Column({ type: 'varchar', length: 50, nullable: true }) phone: string | null;
+    @Column({ name: 'image_url', type: 'varchar', length: 1000, nullable: true }) imageUrl: string | null;
+    @Column({ name: 'resource_urls', type: 'text', array: true, default: [] }) resourceUrls: string[];
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
 // ── Agents (expanded) ─────────────────────────────────────────────────────────
 @Entity({ schema: 'inventory_schema', name: 'agents' })
 export class Agent {

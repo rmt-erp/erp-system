@@ -7,6 +7,8 @@ import {
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
     Unit, PackageBasis, SalesPerson, Agent,
     TransportService,
+    VehicleConsultant,
+    RoadCaptain,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -19,6 +21,8 @@ import {
     CreateAgentDto, UpdateAgentDto,
     UpdateVehicleTypeWithMarkupDto, CreateVehicleTypeWithMarkupDto,
     CreateTransportServiceDto, UpdateTransportServiceDto,
+    CreatePersonDto,
+    UpdatePersonDto,
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
@@ -68,6 +72,8 @@ export class InventoryService {
         @InjectRepository(SalesPerson)            private salesPersonRepo: Repository<SalesPerson>,
         @InjectRepository(Agent)                  private agentRepo: Repository<Agent>,
         @InjectRepository(TransportService)       private transportServiceRepo: Repository<TransportService>,
+        @InjectRepository(RoadCaptain)        private roadCaptainRepo: Repository<RoadCaptain>,
+        @InjectRepository(VehicleConsultant)  private vehicleConsultantRepo: Repository<VehicleConsultant>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
@@ -237,6 +243,68 @@ export class InventoryService {
         const sp = await this.salesPersonRepo.findOne({ where: { id } });
         if (!sp) throw new NotFoundException('Sales person not found');
         await this.salesPersonRepo.softDelete(id);
+    }
+
+    // ── Road Captains ─────────────────────────────────────────────────────────────
+    getRoadCaptains() {
+        return this.roadCaptainRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createRoadCaptain(dto: CreatePersonDto) {
+        const count = await this.roadCaptainRepo.count();
+        const item = this.roadCaptainRepo.create({
+            name:         dto.name,
+            email:        dto.email        ?? null,
+            phone:        dto.phone        ?? null,
+            imageUrl:     dto.imageUrl     ?? null,
+            resourceUrls: dto.resourceUrls ?? [],
+            sortOrder:    count,
+        });
+        return this.roadCaptainRepo.save(item);
+    }
+
+    async updateRoadCaptain(id: string, dto: UpdatePersonDto) {
+        const item = await this.roadCaptainRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Road captain not found');
+        Object.assign(item, dto);
+        return this.roadCaptainRepo.save(item);
+    }
+
+    async deleteRoadCaptain(id: string) {
+        const item = await this.roadCaptainRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Road captain not found');
+        await this.roadCaptainRepo.softDelete(id);
+    }
+
+    // ── Vehicle Consultants ───────────────────────────────────────────────────────
+    getVehicleConsultants() {
+        return this.vehicleConsultantRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createVehicleConsultant(dto: CreatePersonDto) {
+        const count = await this.vehicleConsultantRepo.count();
+        const item = this.vehicleConsultantRepo.create({
+            name:         dto.name,
+            email:        dto.email        ?? null,
+            phone:        dto.phone        ?? null,
+            imageUrl:     dto.imageUrl     ?? null,
+            resourceUrls: dto.resourceUrls ?? [],
+            sortOrder:    count,
+        });
+        return this.vehicleConsultantRepo.save(item);
+    }
+
+    async updateVehicleConsultant(id: string, dto: UpdatePersonDto) {
+        const item = await this.vehicleConsultantRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Vehicle consultant not found');
+        Object.assign(item, dto);
+        return this.vehicleConsultantRepo.save(item);
+    }
+
+    async deleteVehicleConsultant(id: string) {
+        const item = await this.vehicleConsultantRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Vehicle consultant not found');
+        await this.vehicleConsultantRepo.softDelete(id);
     }
 
     // ── Agents ────────────────────────────────────────────────────────────────

@@ -20,6 +20,8 @@ import {
     Agent,
     SalesPerson,
     TransportService,
+    RoadCaptain,
+    VehicleConsultant,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
@@ -42,6 +44,8 @@ import { UploadController } from './controllers/upload.controller';
             Agent,
             SalesPerson,
             TransportService,
+            RoadCaptain,
+            VehicleConsultant   
         ]),
     ],
     controllers: [InventoryController, UploadController],

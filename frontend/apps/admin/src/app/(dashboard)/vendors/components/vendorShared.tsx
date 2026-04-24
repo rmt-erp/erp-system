@@ -16,8 +16,8 @@ export interface HotelRoomInventory { id: string; name: string; quantity: number
 export interface PartnerGroup {
   id: string; name: string; color: string; description: string;
   baseCommPct: number; fitMargin: number; gitMargin: number; commissionMargin: number; code: string;
-  partnerType?: string | null;      // FLAT_RATE | RATE_WITH_KM | LOCAL_VEHICLE (Transport only)
-  markupPercentage?: number | null; // Transport partner markup %
+  partnerType?: string | null;
+  markupPercentage?: number | null;
 }
 export interface SeasonBlock {
   id: string; name: string; dateFrom: string; dateTo: string;
@@ -42,7 +42,6 @@ export interface ChildBracket {
   id: string; label: string; ageFrom: number; ageTo: number;
   chargeType: 'percent' | 'fixed'; fitValue: number; gitValue: number; withExtraBed: boolean;
 }
-
 export interface PaymentCondition {
   id: string;
   event: 'invoice_date' | 'travel_date';
@@ -51,7 +50,6 @@ export interface PaymentCondition {
   daysBeforeCheckOut: number;
   note: string;
 }
-
 export interface CancellationTier {
   id: string; daysBeforeArrival: number; chargeType: 'percent' | 'fixed'; chargeValue: number; note: string;
 }
@@ -91,7 +89,26 @@ export interface S4Hotel {
   agentPricing: { id: string; agent: string; currency: string; markup: number }[];
 }
 export interface S4Transport { vehicleRates: VehicleRateGrid; additionalProducts: TransportAdditionalProduct[]; }
-export interface S5 { childPolicies: ChildBracket[]; paymentConditions: PaymentCondition[]; cancellationPolicies: CancellationTier[]; docs: Partial<Record<DocKey, string>>; agentPricingEnabled?: boolean; agentPricing?: { id: string; agent: string; currency: string; markup: number }[]; }
+export interface S5 {
+  childPolicies: ChildBracket[];
+  paymentConditions: PaymentCondition[];
+  cancellationPolicies: CancellationTier[];
+  docs: Partial<Record<DocKey, string>>;
+  agentPricingEnabled?: boolean;
+  agentPricing?: { id: string; agent: string; currency: string; markup: number }[];
+}
+
+// S6 — Vehicle Details (Transport only)
+export interface S6 {
+  vehicleNumber: string;
+  vehicleTypeId: string;
+  vehicleTypeName: string;
+  roadCaptainId: string;
+  roadCaptainName: string;
+  vehicleConsultantId: string;
+  vehicleConsultantName: string;
+}
+
 export interface DetectedInclusion { label: string; code: string; meals: string[]; color: string; }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -101,6 +118,7 @@ export const STEPS = [
   { id: 3, label: 'Financial',      icon: BadgePercent },
   { id: 4, label: 'Products & Rates', icon: Package },
   { id: 5, label: 'Policies',       icon: ShieldCheck },
+  { id: 6, label: 'Vehicle Details', icon: Truck },
 ] as const;
 
 export const CATEGORY_META: Record<string, { emoji: string; gradient: string; border: string }> = {
@@ -137,12 +155,14 @@ export const EMPTY_S4_AIRLINE: S4Airline = {
   sectors: [], baggageAllowance: 15, commissionPct: 0, additionalProducts: [],
 };
 
+// Insurance is included in COMPLIANCE_DOCS for ALL vendor types
 export const COMPLIANCE_DOCS = [
   { key: 'docPanVat',          label: 'PAN / VAT Registration',   icon: '📄' },
   { key: 'docCompanyReg',      label: 'Company Registration',      icon: '🏢' },
   { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: '✅' },
   { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: '📝' },
   { key: 'docBusinessLicense', label: 'Business License',          icon: '🪪' },
+  { key: 'docInsurance',       label: 'Insurance Details',         icon: '🛡️' },
 ] as const;
 export type DocKey = typeof COMPLIANCE_DOCS[number]['key'];
 
@@ -207,7 +227,19 @@ export const EMPTY_S4_HOTEL: S4Hotel = {
   roomTypes: [], mealServices: [], packages: [], agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
-export const EMPTY_S5: S5 = { childPolicies: [], paymentConditions: [], cancellationPolicies: [], docs: {}, agentPricingEnabled: false, agentPricing: [] };
+export const EMPTY_S5: S5 = {
+  childPolicies: [], paymentConditions: [], cancellationPolicies: [],
+  docs: {}, agentPricingEnabled: false, agentPricing: [],
+};
+export const EMPTY_S6: S6 = {
+  vehicleNumber: '',
+  vehicleTypeId: '',
+  vehicleTypeName: '',
+  roadCaptainId: '',
+  roadCaptainName: '',
+  vehicleConsultantId: '',
+  vehicleConsultantName: '',
+};
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
 export function calcFIT(nett: number, fitMargin: number): number {
@@ -266,30 +298,18 @@ export function isRoomInclusionMeal(name: string): boolean {
 // ── Currency conversion hook ──────────────────────────────────────────────────
 export function useCurrencyConverter(currency: string, nprUsdRate: number | null) {
   const [rateToUsd, setRateToUsd] = useState<number | null>(null);
-  const [rateFromUsd, setRateFromUsd] = useState<number | null>(null);
 
   useEffect(() => {
     if (currency === 'NPR') {
-      if (nprUsdRate && nprUsdRate > 0) {
-        setRateToUsd(1 / nprUsdRate);
-        setRateFromUsd(nprUsdRate);
-      }
+      if (nprUsdRate && nprUsdRate > 0) setRateToUsd(1 / nprUsdRate);
       return;
     }
-    if (currency === 'USD') {
-      setRateToUsd(1);
-      setRateFromUsd(1);
-      return;
-    }
+    if (currency === 'USD') { setRateToUsd(1); return; }
     const controller = new AbortController();
     fetch(`https://open.er-api.com/v6/latest/USD`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
-        if (data?.rates?.[currency]) {
-          const usdToCurr = data.rates[currency];
-          setRateToUsd(1 / usdToCurr);
-          setRateFromUsd(usdToCurr);
-        }
+        if (data?.rates?.[currency]) setRateToUsd(1 / data.rates[currency]);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -381,12 +401,9 @@ export function Field({ label, required, hint, children }: {
 export function PriceCell({
   amount, currency, toUsd, colorCls, borderCls, bgCls,
 }: {
-  amount: number;
-  currency: string;
+  amount: number; currency: string;
   toUsd: (v: number) => number | null;
-  colorCls: string;
-  borderCls: string;
-  bgCls: string;
+  colorCls: string; borderCls: string; bgCls: string;
 }) {
   if (!amount) {
     return (
@@ -412,7 +429,6 @@ export function PriceCell({
   );
 }
 
-// ── PricingTable ───────────────────────────────────────────────────────────────
 import { useRef } from 'react';
 
 function TierComboInput({
@@ -631,11 +647,7 @@ export function Step1({
       </Sec>
 
       {partnerGroups.length > 0 && !isTransport && !isAirline && (
-        <Sec
-          title="Assign Partner Group"
-          subtitle="Groups define FIT & GIT margin structures for this vendor"
-          icon={<Users className="w-4 h-4" />}
-        >
+        <Sec title="Assign Partner Group" subtitle="Groups define FIT & GIT margin structures for this vendor" icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2.5">
             {[...partnerGroups].sort((a, b) => {
               const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
@@ -686,12 +698,8 @@ export function Step1({
 }
 
 // ── STEP 2 ────────────────────────────────────────────────────────────────────
-// ── SERVICE SELECTOR (Transport / Airline "Select Service" step) ───────────────
 export interface InventoryServiceItem {
-  id: string;
-  name: string;
-  code: string;
-  city?: string;
+  id: string; name: string; code: string; city?: string;
   partnerGroupName?: string;
   transportVendorRates?: any[];
   mealExtraServices?: any[];
@@ -753,7 +761,7 @@ export function Step2({
       </Sec>
 
       {isHotel && (
-        <Sec title="Hotel Inventory" subtitle="Define room types available at this property. These will be auto-added to Products & Rates." icon={<Hotel className="w-4 h-4" />}>
+        <Sec title="Hotel Inventory" subtitle="Define room types available at this property." icon={<Hotel className="w-4 h-4" />}>
           <div className="space-y-2 mb-3">
             {(data.hotelRooms ?? []).map((room, idx) => (
               <div key={room.id} className="flex items-center gap-2">
@@ -777,7 +785,7 @@ export function Step2({
           {(data.hotelRooms ?? []).length === 0 && (
             <div className="text-center py-6 border-2 border-dashed border-stone-200 rounded-xl mb-3">
               <Hotel className="w-6 h-6 text-stone-300 mx-auto mb-2" />
-              <p className="text-xs text-stone-400">No rooms added yet. Add room types available at this property.</p>
+              <p className="text-xs text-stone-400">No rooms added yet.</p>
             </div>
           )}
           <button type="button"
@@ -802,7 +810,7 @@ export function Step2({
             <input className={inputCls} type="tel" value={data.phone} placeholder="+977-98-XXXXXXXX"
               onChange={e => handlePhone(e.target.value)} />
           </Field>
-          <Field label="WhatsApp Number" hint="Auto-filled from phone number. Edit to override.">
+          <Field label="WhatsApp Number" hint="Auto-filled from phone number.">
             <div className="relative">
               <input className={inputCls} type="tel" value={data.whatsapp} placeholder="+977-98-XXXXXXXX"
                 onChange={e => onChange('whatsapp', e.target.value)} />
@@ -873,11 +881,6 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
                         <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">Override</span>
                       )}
                     </div>
-                    <p className="text-[10px] text-stone-400 mt-1.5">
-                      Effective rate: <strong className="text-stone-600">
-                        {data.tdsRateOverride > 0 ? data.tdsRateOverride : data.tdsFromPolicy || '—'}%
-                      </strong>
-                    </p>
                   </Field>
                 </div>
               )}
@@ -932,8 +935,7 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
 
 // ── STEP 5 ────────────────────────────────────────────────────────────────────
 export function Step5({
-  data, onChange, fitMargin, gitMargin, usdRate, currency,
-  isTransport, isAirline, inventoryAgents,
+  data, onChange, fitMargin, gitMargin, usdRate, currency, isTransport, isAirline, inventoryAgents,
 }: {
   data: S5; onChange: (k: keyof S5, v: any) => void;
   fitMargin: number; gitMargin: number; usdRate: number | null; currency: string;
@@ -945,128 +947,72 @@ export function Step5({
   const addChild    = () => onChange('childPolicies', [...data.childPolicies, { id: uid(), label: '', ageFrom: 0, ageTo: 12, chargeType: 'percent', fitValue: 50, gitValue: 50, withExtraBed: false }]);
   const updateChild = (id: string, patch: Partial<ChildBracket>) => onChange('childPolicies', data.childPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
   const removeChild = (id: string) => onChange('childPolicies', data.childPolicies.filter(c => c.id !== id));
+
   const addPayment    = () => onChange('paymentConditions', [...(data.paymentConditions ?? []), { id: uid(), event: 'invoice_date' as const, daysAfterInvoice: 0, daysBeforeCheckIn: 0, daysBeforeCheckOut: 0, note: '' }]);
   const updatePayment = (id: string, patch: Partial<PaymentCondition>) => onChange('paymentConditions', (data.paymentConditions ?? []).map(p => p.id === id ? { ...p, ...patch } : p));
   const removePayment = (id: string) => onChange('paymentConditions', (data.paymentConditions ?? []).filter(p => p.id !== id));
+
   const addCancel    = () => onChange('cancellationPolicies', [...data.cancellationPolicies, { id: uid(), daysBeforeArrival: 7, chargeType: 'percent', chargeValue: 50, note: '' }]);
   const updateCancel = (id: string, patch: Partial<CancellationTier>) => onChange('cancellationPolicies', data.cancellationPolicies.map(c => c.id === id ? { ...c, ...patch } : c));
   const removeCancel = (id: string) => onChange('cancellationPolicies', data.cancellationPolicies.filter(c => c.id !== id));
 
   return (
     <div className="space-y-5">
-      <Sec title="Child Policy" subtitle="Define age brackets, pricing rules and extra bed charges for children" icon={<Users className="w-4 h-4" />}>
-        {data.childPolicies.length === 0 && (
-          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
-            <Users className="w-6 h-6 text-stone-300 mx-auto mb-2" />
-            <p className="text-xs text-stone-400">No child policy defined yet.</p>
-          </div>
-        )}
-        <div className="space-y-4 mb-3">
-          {data.childPolicies.map(b => (
-            <div key={b.id} className="border border-stone-200 rounded-2xl overflow-hidden">
-              <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
-                <div className="flex items-center gap-2">
-                  <span className="text-base">👦</span>
-                  <input className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
-                    value={b.label} placeholder="e.g. Infant, Child" onChange={e => updateChild(b.id, { label: e.target.value })} />
-                  <span className="text-[10px] text-stone-400 font-medium">Age {b.ageFrom}–{b.ageTo}</span>
-                </div>
-                <button type="button" onClick={() => removeChild(b.id)} className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="p-4 space-y-4">
-                <div className="grid grid-cols-3 gap-3">
-                  <Field label="Age From"><input type="number" min={0} max={17} className={inputCls} value={b.ageFrom} onChange={e => updateChild(b.id, { ageFrom: parseInt(e.target.value) || 0 })} /></Field>
-                  <Field label="Age To"><input type="number" min={0} max={17} className={inputCls} value={b.ageTo} onChange={e => updateChild(b.id, { ageTo: parseInt(e.target.value) || 0 })} /></Field>
-                  <Field label="Charge Type">
-                    <select className={inputCls} value={b.chargeType} onChange={e => updateChild(b.id, { chargeType: e.target.value as 'percent' | 'fixed' })}>
-                      <option value="percent">% of adult rate</option>
-                      <option value="fixed">Fixed amount</option>
-                    </select>
-                  </Field>
-                </div>
-                <div className="border border-stone-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="bg-stone-50 border-b border-stone-200">
-                        <th className="text-left px-4 py-2 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-24">Tier</th>
-                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-stone-600 uppercase">{b.chargeType === 'percent' ? 'Rate %' : `Net (${currency})`}</th>
-                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                        <th className="text-center px-3 py-2 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-b border-stone-100 bg-white">
-                        <td className="px-4 py-2.5 text-xs font-semibold text-stone-700">FIT Rate</td>
-                        <td className="px-2 py-2.5">
-                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
-                            value={b.fitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
-                            onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })}
-                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
-                        </td>
-                        <td className="px-2 py-2.5">
-                          {b.chargeType === 'percent' ? (
-                            <div className={cn('w-full rounded-lg px-2.5 py-1.5 text-center border', b.fitValue ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                              {b.fitValue ? <div className="text-xs font-bold">{b.fitValue}% of adult FIT</div> : '—'}
-                            </div>
-                          ) : (
-                            <PriceCell amount={b.fitValue ? calcFIT(b.fitValue, fitMargin) : 0} currency={currency} toUsd={toUsd}
-                              colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                          )}
-                        </td>
-                        <td className="px-2 py-2.5"><div className="w-full rounded-lg px-2.5 py-1.5 text-xs text-center font-medium bg-stone-50 text-stone-300 border border-stone-100">—</div></td>
-                      </tr>
-                      <tr className="bg-stone-50/40">
-                        <td className="px-4 py-2.5 text-xs font-semibold text-stone-700">GIT Rate</td>
-                        <td className="px-2 py-2.5">
-                          <input type="number" min={0} max={b.chargeType === 'percent' ? 100 : undefined}
-                            value={b.gitValue || ''} placeholder={b.chargeType === 'percent' ? '50' : '0'}
-                            onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })}
-                            className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white" />
-                        </td>
-                        <td className="px-2 py-2.5"><div className="w-full rounded-lg px-2.5 py-1.5 text-xs text-center font-medium bg-stone-50 text-stone-300 border border-stone-100">—</div></td>
-                        <td className="px-2 py-2.5">
-                          {b.chargeType === 'percent' ? (
-                            <div className={cn('w-full rounded-lg px-2.5 py-1.5 text-center border', b.gitValue ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-stone-50 text-stone-300 border-stone-100')}>
-                              {b.gitValue ? <div className="text-xs font-bold">{b.gitValue}% of adult GIT</div> : '—'}
-                            </div>
-                          ) : (
-                            <PriceCell amount={b.gitValue ? calcGIT(b.gitValue, gitMargin) : 0} currency={currency} toUsd={toUsd}
-                              colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                          )}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  {b.chargeType === 'fixed' && (fitMargin > 0 || gitMargin > 0) && (
-                    <div className="px-4 py-2 bg-stone-50 border-t border-stone-100 flex items-center gap-4">
-                      <span className="text-[10px] text-stone-400">Margins applied:</span>
-                      {fitMargin > 0 && <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">FIT {fitMargin}%</span>}
-                      {gitMargin > 0 && <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">GIT {gitMargin}%</span>}
-                    </div>
-                  )}
-                  {b.chargeType === 'percent' && (
-                    <div className="px-4 py-2 bg-stone-50 border-t border-stone-100">
-                      <p className="text-[10px] text-stone-400">Child price = adult FIT/GIT × child %. Margin already embedded in adult rate.</p>
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <input type="checkbox" id={`eb-${b.id}`} checked={b.withExtraBed}
-                    onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })} className="w-4 h-4 accent-slate-700" />
-                  <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">Requires extra bed</label>
-                </div>
-              </div>
+      {/* Child Policy — hidden for Transport */}
+      {!isTransport && (
+        <Sec title="Child Policy" subtitle="Define age brackets, pricing rules and extra bed charges for children" icon={<Users className="w-4 h-4" />}>
+          {data.childPolicies.length === 0 && (
+            <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
+              <Users className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+              <p className="text-xs text-stone-400">No child policy defined yet.</p>
             </div>
-          ))}
-        </div>
-        <button type="button" onClick={addChild}
-          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
-          <Plus className="w-4 h-4" /> Add Child Bracket
-        </button>
-      </Sec>
+          )}
+          <div className="space-y-4 mb-3">
+            {data.childPolicies.map(b => (
+              <div key={b.id} className="border border-stone-200 rounded-2xl overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
+                  <div className="flex items-center gap-2">
+                    <span className="text-base">👦</span>
+                    <input className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
+                      value={b.label} placeholder="e.g. Infant, Child" onChange={e => updateChild(b.id, { label: e.target.value })} />
+                    <span className="text-[10px] text-stone-400 font-medium">Age {b.ageFrom}–{b.ageTo}</span>
+                  </div>
+                  <button type="button" onClick={() => removeChild(b.id)} className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-4 space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    <Field label="Age From"><input type="number" min={0} max={17} className={inputCls} value={b.ageFrom} onChange={e => updateChild(b.id, { ageFrom: parseInt(e.target.value) || 0 })} /></Field>
+                    <Field label="Age To"><input type="number" min={0} max={17} className={inputCls} value={b.ageTo} onChange={e => updateChild(b.id, { ageTo: parseInt(e.target.value) || 0 })} /></Field>
+                    <Field label="Charge Type">
+                      <select className={inputCls} value={b.chargeType} onChange={e => updateChild(b.id, { chargeType: e.target.value as 'percent' | 'fixed' })}>
+                        <option value="percent">% of adult rate</option>
+                        <option value="fixed">Fixed amount</option>
+                      </select>
+                    </Field>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><Field label="FIT Value"><input type="number" min={0} value={b.fitValue || ''} onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field></div>
+                    <div><Field label="GIT Value"><input type="number" min={0} value={b.gitValue || ''} onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field></div>
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <input type="checkbox" id={`eb-${b.id}`} checked={b.withExtraBed}
+                      onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })} className="w-4 h-4 accent-slate-700" />
+                    <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">Requires extra bed</label>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={addChild}
+            className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+            <Plus className="w-4 h-4" /> Add Child Bracket
+          </button>
+        </Sec>
+      )}
 
+      {/* Payment Conditions — shown for all */}
       <Sec title="Payment Conditions" subtitle="Define when payments are due relative to key trip events" icon={<CreditCard className="w-4 h-4" />}>
         {(data.paymentConditions ?? []).length === 0 && (
           <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
@@ -1078,20 +1024,14 @@ export function Step5({
           {(data.paymentConditions ?? []).map(p => (
             <div key={p.id} className="p-3 bg-stone-50 rounded-xl border border-stone-200">
               <div className="flex items-center gap-2 mb-2.5">
-                <select
-                  value={p.event}
-                  onChange={e => updatePayment(p.id, { event: e.target.value as PaymentCondition['event'] })}
-                  className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300"
-                >
+                <select value={p.event} onChange={e => updatePayment(p.id, { event: e.target.value as PaymentCondition['event'] })}
+                  className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300">
                   <option value="invoice_date">Sending Invoice</option>
                   <option value="travel_date">Travel Date</option>
                 </select>
-                <input
-                  value={p.note}
-                  onChange={e => updatePayment(p.id, { note: e.target.value })}
+                <input value={p.note} onChange={e => updatePayment(p.id, { note: e.target.value })}
                   placeholder="Note (optional)"
-                  className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
-                />
+                  className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
                 <button type="button" onClick={() => removePayment(p.id)}
                   className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
                   <Trash2 className="w-4 h-4" />
@@ -1106,13 +1046,9 @@ export function Step5({
                   <div key={field} className="bg-white border border-stone-200 rounded-lg px-2.5 py-2">
                     <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
                     <div className="flex items-baseline gap-0.5">
-                      <input
-                        type="number" min={0}
-                        value={(p[field] as number) || ''}
-                        placeholder="0"
+                      <input type="number" min={0} value={(p[field] as number) || ''} placeholder="0"
                         onChange={e => updatePayment(p.id, { [field]: parseInt(e.target.value) || 0 })}
-                        className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center"
-                      />
+                        className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center" />
                       <span className="text-xs font-semibold text-stone-500">days</span>
                     </div>
                   </div>
@@ -1127,48 +1063,52 @@ export function Step5({
         </button>
       </Sec>
 
-      <Sec title="Cancellation Policy" subtitle="Define tiered cancellation charges based on days before check-in" icon={<Ban className="w-4 h-4" />}>
-        {data.cancellationPolicies.length === 0 && (
-          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
-            <Ban className="w-6 h-6 text-stone-300 mx-auto mb-2" />
-            <p className="text-xs text-stone-400">No cancellation tiers defined yet.</p>
-          </div>
-        )}
-        <div className="space-y-2 mb-3">
-          {data.cancellationPolicies.map(t => (
-            <div key={t.id} className="flex items-center gap-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
-              <div className="flex items-center gap-2 flex-1 flex-wrap">
-                <span className="text-xs text-stone-500 shrink-0">If cancelled</span>
-                <input type="number" min={0} value={t.daysBeforeArrival || ''} placeholder="0"
-                  onChange={e => updateCancel(t.id, { daysBeforeArrival: parseInt(e.target.value) || 0 })}
-                  className="w-16 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
-                <span className="text-xs text-stone-500 shrink-0">days before, charge</span>
-                <input type="number" min={0} value={t.chargeValue || ''} placeholder="0"
-                  onChange={e => updateCancel(t.id, { chargeValue: parseFloat(e.target.value) || 0 })}
-                  className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
-                <select value={t.chargeType} onChange={e => updateCancel(t.id, { chargeType: e.target.value as 'percent' | 'fixed' })}
-                  className="border border-stone-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none">
-                  <option value="percent">%</option>
-                  <option value="fixed">Fixed</option>
-                </select>
-                <input value={t.note} onChange={e => updateCancel(t.id, { note: e.target.value })}
-                  placeholder="Note (optional)"
-                  className="flex-1 min-w-[100px] border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none bg-white" />
-              </div>
-              <button type="button" onClick={() => removeCancel(t.id)}
-                className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
-                <Trash2 className="w-4 h-4" />
-              </button>
+      {/* Cancellation Policy — hidden for Transport */}
+      {!isTransport && (
+        <Sec title="Cancellation Policy" subtitle="Define tiered cancellation charges based on days before check-in" icon={<Ban className="w-4 h-4" />}>
+          {data.cancellationPolicies.length === 0 && (
+            <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
+              <Ban className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+              <p className="text-xs text-stone-400">No cancellation tiers defined yet.</p>
             </div>
-          ))}
-        </div>
-        <button type="button" onClick={addCancel}
-          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
-          <Plus className="w-4 h-4" /> Add Cancellation Tier
-        </button>
-      </Sec>
+          )}
+          <div className="space-y-2 mb-3">
+            {data.cancellationPolicies.map(t => (
+              <div key={t.id} className="flex items-center gap-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
+                <div className="flex items-center gap-2 flex-1 flex-wrap">
+                  <span className="text-xs text-stone-500 shrink-0">If cancelled</span>
+                  <input type="number" min={0} value={t.daysBeforeArrival || ''} placeholder="0"
+                    onChange={e => updateCancel(t.id, { daysBeforeArrival: parseInt(e.target.value) || 0 })}
+                    className="w-16 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                  <span className="text-xs text-stone-500 shrink-0">days before, charge</span>
+                  <input type="number" min={0} value={t.chargeValue || ''} placeholder="0"
+                    onChange={e => updateCancel(t.id, { chargeValue: parseFloat(e.target.value) || 0 })}
+                    className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                  <select value={t.chargeType} onChange={e => updateCancel(t.id, { chargeType: e.target.value as 'percent' | 'fixed' })}
+                    className="border border-stone-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none">
+                    <option value="percent">%</option>
+                    <option value="fixed">Fixed</option>
+                  </select>
+                  <input value={t.note} onChange={e => updateCancel(t.id, { note: e.target.value })}
+                    placeholder="Note (optional)"
+                    className="flex-1 min-w-[100px] border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none bg-white" />
+                </div>
+                <button type="button" onClick={() => removeCancel(t.id)}
+                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <button type="button" onClick={addCancel}
+            className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+            <Plus className="w-4 h-4" /> Add Cancellation Tier
+          </button>
+        </Sec>
+      )}
 
-      <Sec title="KYC & Compliance Documents" subtitle="Optional — vendor will be ACTIVE immediately after save. Documents can be uploaded later." icon={<ShieldCheck className="w-4 h-4" />}>
+      {/* KYC & Compliance Documents — Insurance included for ALL vendors */}
+      <Sec title="KYC & Compliance Documents" subtitle="Insurance document available for all vendor types." icon={<ShieldCheck className="w-4 h-4" />}>
         <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2">
           <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
           <p className="text-xs text-emerald-700">Vendor status will be set to <strong>ACTIVE</strong> immediately after save. Documents can be uploaded later.</p>
@@ -1178,7 +1118,12 @@ export function Step5({
             <div key={key} className="flex items-center justify-between px-5 py-4 hover:bg-stone-50/60 transition-colors">
               <div className="flex items-center gap-3">
                 <span className="text-lg">{icon}</span>
-                <span className="text-sm text-stone-700 font-medium">{label}</span>
+                <div>
+                  <span className="text-sm text-stone-700 font-medium">{label}</span>
+                  {key === 'docInsurance' && (
+                    <p className="text-[10px] text-stone-400 mt-0.5">Required for all vendor types</p>
+                  )}
+                </div>
               </div>
               <label className="cursor-pointer flex items-center gap-2">
                 {data.docs[key] ? (
@@ -1199,13 +1144,147 @@ export function Step5({
   );
 }
 
+// ── STEP 6 (Transport only) — Vehicle Number, Type, Road Captain, Vehicle Consultant ──
+export function Step6({
+  data,
+  onChange,
+  vehicleTypes,
+  roadCaptains,
+  vehicleConsultants,
+}: {
+  data: S6;
+  onChange: (k: keyof S6, v: any) => void;
+  vehicleTypes: { id: string; name: string }[];
+  roadCaptains: { id: string; name: string; phone?: string; email?: string }[];
+  vehicleConsultants: { id: string; name: string; phone?: string; email?: string }[];
+}) {
+  const handleVehicleTypeSelect = (id: string) => {
+    const vt = vehicleTypes.find(v => v.id === id);
+    onChange('vehicleTypeId', id);
+    onChange('vehicleTypeName', vt?.name ?? '');
+  };
+
+  const handleRoadCaptainSelect = (id: string) => {
+    const rc = roadCaptains.find(r => r.id === id);
+    onChange('roadCaptainId', id);
+    onChange('roadCaptainName', rc?.name ?? '');
+  };
+
+  const handleConsultantSelect = (id: string) => {
+    const vc = vehicleConsultants.find(c => c.id === id);
+    onChange('vehicleConsultantId', id);
+    onChange('vehicleConsultantName', vc?.name ?? '');
+  };
+
+  const selectedRC = roadCaptains.find(r => r.id === data.roadCaptainId);
+  const selectedVC = vehicleConsultants.find(c => c.id === data.vehicleConsultantId);
+
+  return (
+    <div className="space-y-5">
+      <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2">
+        <Truck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+        <p className="text-xs text-emerald-700">Vehicle details are specific to Transport vendors and help track fleet and crew assignments.</p>
+      </div>
+
+      <Sec title="Vehicle Information" subtitle="Specify the vehicle assigned to this transport vendor" icon={<Truck className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Vehicle Number" required>
+            <input className={inputCls} value={data.vehicleNumber} placeholder="e.g. BA 1 KHA 1234"
+              onChange={e => onChange('vehicleNumber', e.target.value)} />
+          </Field>
+          <Field label="Vehicle Type" hint="Pulled from inventory vehicle types">
+            <select className={inputCls} value={data.vehicleTypeId} onChange={e => handleVehicleTypeSelect(e.target.value)}>
+              <option value="">— Select vehicle type —</option>
+              {vehicleTypes.map(vt => <option key={vt.id} value={vt.id}>{vt.name}</option>)}
+            </select>
+          </Field>
+        </div>
+      </Sec>
+
+      <Sec title="Road Captain" subtitle="Assign the road captain responsible for this vehicle" icon={<Users className="w-4 h-4" />}>
+        {roadCaptains.length === 0 ? (
+          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3">
+            No road captains defined. Add them in Settings → Inventory Setup → Road Captain.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <Field label="Select Road Captain">
+              <select className={inputCls} value={data.roadCaptainId} onChange={e => handleRoadCaptainSelect(e.target.value)}>
+                <option value="">— Select road captain —</option>
+                {roadCaptains.map(rc => <option key={rc.id} value={rc.id}>{rc.name}</option>)}
+              </select>
+            </Field>
+            {selectedRC && (
+              <div className="flex flex-wrap gap-3 p-3 bg-sky-50 border border-sky-200 rounded-xl">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-sky-200 flex items-center justify-center text-sky-700 font-bold text-sm shrink-0">
+                    {selectedRC.name.charAt(0).toUpperCase()}
+                  </div>
+                  <span className="text-sm font-semibold text-sky-800">{selectedRC.name}</span>
+                </div>
+                {selectedRC.phone && (
+                  <span className="flex items-center gap-1 text-xs text-sky-700 font-medium bg-white border border-sky-200 px-2.5 py-1 rounded-lg">
+                    📞 {selectedRC.phone}
+                  </span>
+                )}
+                {selectedRC.email && (
+                  <span className="flex items-center gap-1 text-xs text-sky-700 font-medium bg-white border border-sky-200 px-2.5 py-1 rounded-lg">
+                    ✉️ {selectedRC.email}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Sec>
+
+      <Sec title="Vehicle Consultant" subtitle="Assign the vehicle consultant for this vendor" icon={<Users className="w-4 h-4" />}>
+        {vehicleConsultants.length === 0 ? (
+          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3">
+            No vehicle consultants defined. Add them in Settings → Inventory Setup → Vehicle Consultant.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <Field label="Select Vehicle Consultant">
+              <select className={inputCls} value={data.vehicleConsultantId} onChange={e => handleConsultantSelect(e.target.value)}>
+                <option value="">— Select vehicle consultant —</option>
+                {vehicleConsultants.map(vc => <option key={vc.id} value={vc.id}>{vc.name}</option>)}
+              </select>
+            </Field>
+            {selectedVC && (
+              <div className="flex flex-wrap gap-3 p-3 bg-violet-50 border border-violet-200 rounded-xl">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-violet-200 flex items-center justify-center text-violet-700 font-bold text-sm shrink-0">
+                    {selectedVC.name.charAt(0).toUpperCase()}
+                  </div>
+                  <span className="text-sm font-semibold text-violet-800">{selectedVC.name}</span>
+                </div>
+                {selectedVC.phone && (
+                  <span className="flex items-center gap-1 text-xs text-violet-700 font-medium bg-white border border-violet-200 px-2.5 py-1 rounded-lg">
+                    📞 {selectedVC.phone}
+                  </span>
+                )}
+                {selectedVC.email && (
+                  <span className="flex items-center gap-1 text-xs text-violet-700 font-medium bg-white border border-violet-200 px-2.5 py-1 rounded-lg">
+                    ✉️ {selectedVC.email}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </Sec>
+    </div>
+  );
+}
+
 // ── Shared payload builder ────────────────────────────────────────────────────
 export function buildVendorPayload({
-  catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel= EMPTY_S4_HOTEL, s4Transport, s4Airline, s5,
+  catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel = EMPTY_S4_HOTEL, s4Transport, s4Airline, s5, s6,
   isTransport, isAirline, selectedInventoryVendorIds,
 }: {
   catId: string; partnerGroups: PartnerGroup[]; partnerGrpId: string;
-  s2: S2; s3: S3; s4Hotel?: S4Hotel; s4Transport: S4Transport; s4Airline: S4Airline; s5: S5;
+  s2: S2; s3: S3; s4Hotel?: S4Hotel; s4Transport: S4Transport; s4Airline: S4Airline; s5: S5; s6?: S6;
   isTransport: boolean; isAirline: boolean; selectedInventoryVendorIds?: string[];
 }) {
   const grp = partnerGroups.find(g => g.id === partnerGrpId);
@@ -1222,14 +1301,14 @@ export function buildVendorPayload({
     const airlineRows: any[] = [];
     for (const s of s4Airline.sectors) {
       if (!s.from.trim() || !s.to.trim()) continue;
-      airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`, unit: 'Per Person', sectorType: 'economy', sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), currency: 'USD', nettRate: s.economyNett, fitRate: s.economyFIT, gitRate: s.economyGIT, baggageAllowance: s4Airline.baggageAllowance, commissionPct: s4Airline.commissionPct });
-      airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`, unit: 'Per Person', sectorType: 'business', sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), currency: 'USD', nettRate: s.businessNett, fitRate: s.businessFIT, gitRate: s.businessGIT, baggageAllowance: s4Airline.baggageAllowance, commissionPct: s4Airline.commissionPct });
+      airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`, unit: 'Per Person', sectorType: 'economy', nettRate: s.economyNett, fitRate: s.economyFIT, gitRate: s.economyGIT });
+      airlineRows.push({ name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`, unit: 'Per Person', sectorType: 'business', nettRate: s.businessNett, fitRate: s.businessFIT, gitRate: s.businessGIT });
     }
     const airlineAgentPricing = s5.agentPricingEnabled
       ? (s5.agentPricing ?? []).filter(a => a.agent.trim()).map(({ id: _, ...r }) => r)
       : undefined;
     productsPayload = {
-      airlineServices: airlineRows.length ? airlineRows : undefined,
+      mealExtraServices: airlineRows.length ? airlineRows : undefined,
       additionalProducts: s4Airline.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r).length
         ? s4Airline.additionalProducts.filter(p => p.name.trim()).map(({ id: _, ...r }) => r) : undefined,
       agentPricing: airlineAgentPricing?.length ? airlineAgentPricing : undefined,
@@ -1267,6 +1346,17 @@ export function buildVendorPayload({
     .filter(b => b.ageTo > b.ageFrom || b.fitValue > 0 || b.gitValue > 0)
     .map(({ id: _, fitValue, gitValue, ...r }) => ({ ...r, fitPct: fitValue, gitPct: gitValue }));
 
+  // Vehicle details — only sent for transport
+  const vehiclePayload = isTransport && s6 ? {
+    vehicleNumber:         s6.vehicleNumber    || undefined,
+    vehicleTypeId:         s6.vehicleTypeId    || undefined,
+    vehicleTypeName:       s6.vehicleTypeName  || undefined,
+    roadCaptainId:         s6.roadCaptainId    || undefined,
+    roadCaptainName:       s6.roadCaptainName  || undefined,
+    vehicleConsultantId:   s6.vehicleConsultantId   || undefined,
+    vehicleConsultantName: s6.vehicleConsultantName || undefined,
+  } : {};
+
   return {
     status: 'active' as const,
     categoryId: catId,
@@ -1301,13 +1391,19 @@ export function buildVendorPayload({
     paymentConditions: (s5.paymentConditions ?? []).length
       ? s5.paymentConditions.map(({ id: _, ...r }) => r)
       : undefined,
-    // For transport (multi): store JSON array in the single column. For airline (single): store the id directly.
     selectedInventoryVendorId: isTransport
       ? (selectedInventoryVendorIds && selectedInventoryVendorIds.length > 0 ? JSON.stringify(selectedInventoryVendorIds) : null)
       : (selectedInventoryVendorIds?.[0] ?? null),
-    ...s5.docs,
+    // Docs — insurance is always included for all vendors
+    docPanVat:          s5.docs.docPanVat          || undefined,
+    docCompanyReg:      s5.docs.docCompanyReg      || undefined,
+    docTaxClearance:    s5.docs.docTaxClearance    || undefined,
+    docMasterAgreement: s5.docs.docMasterAgreement || undefined,
+    docBusinessLicense: s5.docs.docBusinessLicense || undefined,
+    docInsurance:       s5.docs.docInsurance       || undefined,
+    ...vehiclePayload,
   };
 }
 
-// re-export missing icon used in Step2
+// re-exported icon used in Step2
 import { Trash2 } from 'lucide-react';

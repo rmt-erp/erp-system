@@ -25,6 +25,8 @@ import type {
 } from '../../../types/vendor';
 import { TransportPricingTab } from '../components/TransportPricingTab';
 import { serviceApi } from '@/lib/api/serviceApi';
+import { apiClient } from '@/lib/api/client';
+import { VehicleDetailsTab } from '../components/VehicleDetailTab';
 
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -278,6 +280,7 @@ const HOTEL_TABS = [
 const TRANSPORT_TABS = [
   { id: 'dashboard',   label: 'Dashboard',       icon: LayoutDashboard },
   { id: 'transport_pricing',  label: 'Transport Pricing',   icon: Truck    },
+  { id: 'vehicle-details',   label: 'Vehicle & Crew',    icon: Truck       },
   { id: 'financial',          label: 'Financial',           icon: CreditCard },
   { id: 'policies',    label: 'Policies',         icon: ShieldCheck     },
   { id: 'docs',        label: 'Documents',        icon: FileText        },
@@ -303,9 +306,9 @@ const DEFAULT_TABS = [
 ] as const;
 
 type AnyTabId =
-  | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
-  | 'financial'  | 'policies' | 'docs' | 'transport_pricing' | 'extras'
-  | 'airline_rates' | 'change-logs' | 'agent';
+    | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
+    | 'financial'  | 'policies' | 'docs' | 'transport_pricing' | 'extras'
+    | 'airline_rates' | 'change-logs' | 'agent' | 'vehicle-details';
 
 function getTabsForCategory(name: string) {
   if (name === 'Hotel / Lodge') return HOTEL_TABS     as readonly { id: AnyTabId; label: string; icon: any }[];
@@ -492,7 +495,13 @@ function DashboardTab({
   const childPolicies = ((vendor as any).childPricing ?? []) as any[];
   const cancelPols    = (vendor.cancellationPolicy ?? []) as any[];
   const agentPricing  = (vendor.agentPricing ?? []) as any[];
-  const docs          = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean);
+  const docs          = [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense, (vendor as any).docInsurance].filter(Boolean);
+  const vehicleDetails = {
+    vehicleNumber: (vendor as any).vehicleNumber,
+    vehicleTypeName: (vendor as any).vehicleTypeName,
+    roadCaptainName: (vendor as any).roadCaptainName,
+    roadCaptainPhone: (vendor as any).roadCaptainPhone,
+  };
 
   const transportVendorRates = (
     (vendor as any).transportVendorRates?.length > 0
@@ -609,7 +618,7 @@ function DashboardTab({
           <StatCard label="Services"       value={mealRows.length}      icon={<Utensils className="w-4 h-4" />}  colorCls="text-amber-700"   bgCls="bg-amber-50"   borderCls="border-amber-200" />
           <StatCard label="Child Brackets" value={childPolicies.length} icon={<Users className="w-4 h-4" />}    colorCls="text-sky-700"     bgCls="bg-sky-50"     borderCls="border-sky-200" />
           <StatCard label="Cancel Tiers"   value={cancelPols.length}    icon={<Ban className="w-4 h-4" />}      colorCls="text-red-700"     bgCls="bg-red-50"     borderCls="border-red-200" />
-          <StatCard label="Documents"      value={`${docs.length}/5`}   icon={<FileText className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
+          <StatCard label="Documents"      value={`${docs.length}/6`}   icon={<FileText className="w-4 h-4" />} colorCls="text-emerald-700" bgCls="bg-emerald-50" borderCls="border-emerald-200" />
         </div>
       )}
 
@@ -636,9 +645,9 @@ function DashboardTab({
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs text-stone-500">KYC documents</span>
-                <span className={cn('text-xs font-bold', docs.length === 5 ? 'text-emerald-600' : 'text-amber-600')}>{docs.length}/5</span>
+                <span className={cn('text-xs font-bold', docs.length === 6 ? 'text-emerald-600' : 'text-amber-600')}>{docs.length}/6</span>
               </div>
-              <ProgressBar value={docs.length} max={5} colorCls={docs.length === 5 ? 'bg-emerald-500' : 'bg-amber-400'} />
+              <ProgressBar value={docs.length} max={6} colorCls={docs.length === 6 ? 'bg-emerald-500' : 'bg-amber-400'} />
             </div>
             {contractDaysRemaining !== null && (
               <div className={cn('flex items-center justify-between px-3 py-2.5 rounded-xl border text-xs font-medium',
@@ -658,6 +667,26 @@ function DashboardTab({
           </div>
         </Card>
       </div>
+
+      {/* Vehicle Details — Transport only */}
+      {isTransport && (vehicleDetails.vehicleNumber || vehicleDetails.vehicleTypeName || vehicleDetails.roadCaptainName) && (
+        <Card title="Vehicle Details" icon={<Truck className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {vehicleDetails.vehicleNumber && (
+              <KV label="Vehicle Number" value={vehicleDetails.vehicleNumber} mono />
+            )}
+            {vehicleDetails.vehicleTypeName && (
+              <KV label="Vehicle Type" value={vehicleDetails.vehicleTypeName} />
+            )}
+            {vehicleDetails.roadCaptainName && (
+              <KV label="Road Captain" value={vehicleDetails.roadCaptainName} />
+            )}
+            {vehicleDetails.roadCaptainPhone && (
+              <KV label="RC Phone" value={vehicleDetails.roadCaptainPhone} />
+            )}
+          </div>
+        </Card>
+      )}
 
       {(fitMargin > 0 || gitMargin > 0) && (
         <Card title="Applied Margins" icon={<BadgePercent className="w-3.5 h-3.5" />}>
@@ -1669,17 +1698,19 @@ function DocsTab({ vendor }: { vendor: Vendor }) {
     { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: '✅' },
     { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: '📝' },
     { key: 'docBusinessLicense', label: 'Business License',          icon: '🪪' },
+    { key: 'docInsurance',       label: 'Insurance Details',         icon: '🛡️' },
   ] as const;
   const uploaded = docs.filter(d => (vendor as any)[d.key]).length;
+  const total = docs.length;
 
   return (
     <div className="space-y-4">
       <div className="bg-white rounded-2xl border border-stone-200 px-5 py-4 shadow-sm">
         <div className="flex items-center justify-between mb-2.5">
           <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">KYC Completion</span>
-          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border', uploaded === 5 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>{uploaded} / 5</span>
+          <span className={cn('text-xs font-bold px-2.5 py-0.5 rounded-full border', uploaded === total ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200')}>{uploaded} / {total}</span>
         </div>
-        <ProgressBar value={uploaded} max={5} colorCls={uploaded === 5 ? 'bg-emerald-500' : 'bg-amber-400'} />
+        <ProgressBar value={uploaded} max={5} colorCls={uploaded === total ? 'bg-emerald-500' : 'bg-amber-400'} />
       </div>
       <div className="border border-stone-200 rounded-2xl overflow-hidden divide-y divide-stone-100 shadow-sm">
         {docs.map(({ key, label, icon }) => {
@@ -2888,6 +2919,8 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const [recentLogs,           setRecentLogs]           = useState<VendorChangeLog[]>([]);
   /** The linked service-page vendor whose pricing we display on the pricing tab */
   const [linkedServiceVendor,  setLinkedServiceVendor]  = useState<any | null>(null);
+  const [roadCaptainDetail,       setRoadCaptainDetail]       = useState<any | null>(null);
+  const [vehicleConsultantDetail, setVehicleConsultantDetail] = useState<any | null>(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -2941,6 +2974,28 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         }
       } else {
         setLinkedServiceVendor(null);
+      }
+
+      const rcId = (v as any).roadCaptainId;
+      const vcId = (v as any).vehicleConsultantId;
+      if (rcId || vcId) {
+        const [rcList, vcList] = await Promise.allSettled([
+          rcId ? apiClient.get('/inventory/road-captains').then(r => r.data as any[])       : Promise.resolve([]),
+          vcId ? apiClient.get('/inventory/vehicle-consultants').then(r => r.data as any[]) : Promise.resolve([]),
+        ]);
+        setRoadCaptainDetail(
+          rcId && rcList.status === 'fulfilled'
+            ? (rcList.value.find((x: any) => x.id === rcId) ?? null)
+            : null
+        );
+        setVehicleConsultantDetail(
+          vcId && vcList.status === 'fulfilled'
+            ? (vcList.value.find((x: any) => x.id === vcId) ?? null)
+            : null
+        );
+      } else {
+        setRoadCaptainDetail(null);
+        setVehicleConsultantDetail(null);
       }
   
     } catch (e: any) { setError(e?.message ?? 'Failed to load vendor.'); }
@@ -3048,6 +3103,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     policies:        ((vendor.childPricing ?? []) as any[]).length + ((vendor as any).paymentConditions?.length ?? 0) + ((vendor.cancellationPolicy ?? []) as any[]).length + ((vendor.agentPricing ?? []) as any[]).length,
     docs:            [vendor.docPanVat, vendor.docCompanyReg, vendor.docTaxClearance, vendor.docMasterAgreement, vendor.docBusinessLicense].filter(Boolean).length,
     transport_pricing: (linkedServiceVendor?.transportVendorRates?.length ?? (vendor as any).transportVendorRates?.length ?? 0),
+    'vehicle-details': ((vendor as any).vehicleNumber || (vendor as any).vehicleTypeName || (vendor as any).roadCaptainName || (vendor as any).vehicleConsultantName) ? 1 : 0,
     transport_rates: 0,
     airline_rates:   linkedServiceVendor
       ? (linkedServiceVendor.mealExtraServices ?? []).filter((m: any) => /[A-Z]{3}-[A-Z]{3}/.test(m.name ?? '')).length
@@ -3170,6 +3226,13 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
                   : (linkedServiceVendor?.transportVendorRates ?? [])
               }
               linkedServiceVendor={linkedServiceVendor}
+            />
+          )}
+          {activeTab === 'vehicle-details' && (
+            <VehicleDetailsTab
+              vendor={vendor}
+              roadCaptainDetail={roadCaptainDetail}
+              vehicleConsultantDetail={vehicleConsultantDetail}
             />
           )}
           {activeTab === 'airline_rates'   && <AirlinePricingTab vendor={vendor} fitMargin={fitMargin} gitMargin={gitMargin} toUsd={toUsd} currency={currency} linkedServiceVendor={linkedServiceVendor} />}
