@@ -6,31 +6,26 @@ import { ArrowLeft, Check, ChevronRight, ChevronLeft, AlertCircle, Loader2 } fro
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../../types/vendor';
-import type { InventoryAgentItem } from '@/lib/api/vendorApi'; // ── NEW ──
+import type { InventoryAgentItem } from '@/lib/api/vendorApi';
 
 import {
-  // Types
   type PartnerGroup, type RoomTypeInventory, type HotelRoomInventory,
   type SeasonBlock, type RoomTypeEntry, type MealService, type VendorPackage,
   type PackagePricingRow, type PackageDay, type ChildBracket, type CancellationTier,
   type VehicleRateGrid, type TransportAdditionalProduct,
   type AirlineSector, type AirlineAdditionalProduct,
-  type S2, type S3, type S4Hotel, type S4Transport, type S4Airline, type S5,
-  // Constants
+  type S2, type S3, type S4Hotel, type S4Transport, type S4Airline, type S5, type S6,
   STEPS, PREFIXES, VEHICLE_TYPES, ROUTE_TYPES, MEAL_TEMPLATE_MAP, EMPTY_S4_AIRLINE,
-  EMPTY_S2, EMPTY_S3, EMPTY_S4_HOTEL, EMPTY_S4_TRANSPORT, EMPTY_S5,
-  // Helpers
+  EMPTY_S2, EMPTY_S3, EMPTY_S4_HOTEL, EMPTY_S4_TRANSPORT, EMPTY_S5, EMPTY_S6,
   calcFIT, calcGIT, uid, scrollToTop, detectInclusions,
-  // Components
-  StepBar, Step1, Step2, Step3, Step5,
-  // Payload builder
+  StepBar, Step1, Step2, Step3, Step5, Step6,
   buildVendorPayload,
   type PaymentCondition,
 } from '../../components/vendorShared';
 
 import { AgentPricingSection, Step4Hotel } from '../../components/HotelStep4';
 import { Step4Airline } from '../../components/AirlineStep4';
-import  { Step4Transport } from '../../components/TransportStep4';
+import { Step4Transport } from '../../components/TransportStep4';
 
 import { serviceApi } from '@/lib/api/serviceApi';
 import type { InventoryServiceItem } from '../../components/vendorShared';
@@ -215,8 +210,8 @@ export default function EditVendorPage() {
   const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
   const [inventoryUnits, setInvUnits] = useState<string[]>([]);
   const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
-  const [inventoryPackageBases, setInventoryPackageBases] = useState<{ id: string; name: string }[]>([]); // ── NEW ──
-  const [inventoryAgents, setInventoryAgents] = useState<InventoryAgentItem[]>([]);                       // ── NEW ──
+  const [inventoryPackageBases, setInventoryPackageBases] = useState<{ id: string; name: string }[]>([]);
+  const [inventoryAgents, setInventoryAgents] = useState<InventoryAgentItem[]>([]);
   const [inventoryServices, setInventoryServices] = useState<InventoryServiceItem[]>([]);
   const [selectedInventoryVendorIds, setSelectedInventoryVendorIds] = useState<string[]>([]);
   const [catId, setCatId] = useState('');
@@ -230,6 +225,10 @@ export default function EditVendorPage() {
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
   const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
+  const [s6, setS6] = useState<S6>({ ...EMPTY_S6 });
+  // Road captains and vehicle consultants with full contact details
+  const [roadCaptains, setRoadCaptains] = useState<{ id: string; name: string; phone?: string; email?: string }[]>([]);
+  const [vehicleConsultants, setVehicleConsultants] = useState<{ id: string; name: string; phone?: string; email?: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [usdRate, setUsdRate] = useState<number | null>(null);
@@ -250,7 +249,9 @@ export default function EditVendorPage() {
       inventoryApi.getVehicleTypes().catch(() => []),
       inventoryApi.getTransportServices().catch(() => []),
       inventoryApi.getTransportVendorRates(vendorId).catch(() => []),
-    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates]) => {
+      inventoryApi.getRoadCaptains().catch(() => []),
+      inventoryApi.getVehicleConsultants().catch(() => []),
+    ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates, rcs, vcs]) => {
       const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -262,6 +263,23 @@ export default function EditVendorPage() {
       setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
       setInventoryVehicleTypes((vts as any[]).filter(v => v.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter(s => s.isActive !== false));
+
+      // Road captains with full contact details
+      setRoadCaptains((rcs as any[]).map((rc: any) => ({
+        id: rc.id,
+        name: rc.name,
+        phone: rc.phone ?? undefined,
+        email: rc.email ?? undefined,
+      })));
+
+      // Vehicle consultants with full contact details
+      setVehicleConsultants((vcs as any[]).map((vc: any) => ({
+        id: vc.id,
+        name: vc.name,
+        phone: vc.phone ?? undefined,
+        email: vc.email ?? undefined,
+      })));
+
       // Load existing transport rates for edit
       if (Array.isArray(tRates) && tRates.length > 0) {
         setTransportRates(tRates.map((r: any) => ({ ...r, id: r.id ?? `trow_${Math.random()}` })));
@@ -271,7 +289,6 @@ export default function EditVendorPage() {
       const rawSelectedId = (vendor as any).selectedInventoryVendorId;
       if (rawSelectedId) {
         try {
-          // Try JSON array parse first (transport = multi), fallback to single string (airline)
           const parsed = JSON.parse(rawSelectedId);
           setSelectedInventoryVendorIds(Array.isArray(parsed) ? parsed : [rawSelectedId]);
         } catch {
@@ -344,7 +361,7 @@ export default function EditVendorPage() {
         });
       }
 
-      // Step 5 — include agentPricing for transport/airline (hotel uses s4Hotel)
+      // Step 5 — include agentPricing for transport/airline
       const rawAgentP = hydrateAgentPricing((vendor as any).agentPricing ?? []);
       setS5({
         childPolicies: hydrateChildPolicies((vendor as any).childPricing ?? []),
@@ -353,13 +370,26 @@ export default function EditVendorPage() {
         agentPricingEnabled: (catName === 'Transport' || catName === 'Airline') ? rawAgentP.length > 0 : false,
         agentPricing: (catName === 'Transport' || catName === 'Airline') ? rawAgentP : [],
         docs: {
-          docPanVat: vendor.docPanVat || undefined,
-          docCompanyReg: vendor.docCompanyReg || undefined,
-          docTaxClearance: vendor.docTaxClearance || undefined,
-          docMasterAgreement: vendor.docMasterAgreement || undefined,
-          docBusinessLicense: vendor.docBusinessLicense || undefined,
+          docPanVat:          (vendor as any).docPanVat          || undefined,
+          docCompanyReg:      (vendor as any).docCompanyReg      || undefined,
+          docTaxClearance:    (vendor as any).docTaxClearance    || undefined,
+          docMasterAgreement: (vendor as any).docMasterAgreement || undefined,
+          docBusinessLicense: (vendor as any).docBusinessLicense || undefined,
+          docInsurance:       (vendor as any).docInsurance       || undefined,
         },
       });
+
+      // Step 6 — Vehicle details (Transport only)
+      setS6({
+        vehicleNumber:        (vendor as any).vehicleNumber        ?? '',
+        vehicleTypeId:        (vendor as any).vehicleTypeId        ?? '',
+        vehicleTypeName:      (vendor as any).vehicleTypeName      ?? '',
+        roadCaptainId:        (vendor as any).roadCaptainId        ?? '',
+        roadCaptainName:      (vendor as any).roadCaptainName      ?? '',
+        vehicleConsultantId:  (vendor as any).vehicleConsultantId  ?? '',
+        vehicleConsultantName:(vendor as any).vehicleConsultantName ?? '',
+      });
+
     }).catch(e => setLoadError(e instanceof Error ? e.message : 'Failed to load vendor.'))
       .finally(() => setLoading(false));
   }, [vendorId]);
@@ -416,25 +446,17 @@ export default function EditVendorPage() {
   };
 
   const goNext = () => {
-    if (!canNext()) {
-      setError('Please complete all required fields.');
-      return;
-    }
-
+    if (!canNext()) { setError('Please complete all required fields.'); return; }
     setError(null);
 
-    // Skip ONLY step 4
-    if ((isTransport || isAirline) && step === 3) {
-      setStep(5);
-      scrollToTop();
-      return;
-    }
+    // Skip step 4 for transport and airline
+    if ((isTransport || isAirline) && step === 3) { setStep(5); scrollToTop(); return; }
+
+    // Transport: after step 5 go to step 6
+    if (isTransport && step === 5) { setStep(6); scrollToTop(); return; }
 
     // Final submit
-    if (step === 5) {
-      handleSubmit();
-      return;
-    }
+    if (step === 6 || (step === 5 && !isTransport)) { handleSubmit(); return; }
 
     setStep(s => s + 1);
     scrollToTop();
@@ -444,11 +466,10 @@ export default function EditVendorPage() {
     setError(null);
 
     // Skip back over step 4
-    if ((isTransport || isAirline) && step === 5) {
-      setStep(3);
-      scrollToTop();
-      return;
-    }
+    if ((isTransport || isAirline) && step === 5) { setStep(3); scrollToTop(); return; }
+
+    // Back from step 6 to step 5
+    if (isTransport && step === 6) { setStep(5); scrollToTop(); return; }
 
     setStep(s => s - 1);
     scrollToTop();
@@ -458,7 +479,7 @@ export default function EditVendorPage() {
     setSaving(true); setError(null);
     try {
       const payload = buildVendorPayload({
-        catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5,
+        catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5, s6,
         isTransport, isAirline, selectedInventoryVendorIds,
       });
       await vendorApi.update(vendorId, payload);
@@ -517,7 +538,7 @@ export default function EditVendorPage() {
           <h1 className="text-base font-bold text-stone-900">Edit Vendor</h1>
           <p className="text-xs text-stone-400">
             {vendorCode && <span className="font-mono font-semibold text-stone-600 mr-1.5">{vendorCode}</span>}
-            Step {step} of {STEPS.length} — {STEPS[step - 1].label}
+            Step {step} of {isTransport ? STEPS.length : STEPS.length - 1} — {STEPS[step - 1].label}
           </p>
         </div>
         {selectedGroup && (
@@ -593,7 +614,8 @@ export default function EditVendorPage() {
             <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
               fitMargin={fitMargin} gitMargin={gitMargin}
               usdRate={s3.currency === 'NPR' ? usdRate : null}
-              currency={s3.currency} />
+              currency={s3.currency}
+              isTransport={isTransport} />
             {(isTransport || isAirline) && (
               <AgentPricingSection
                 data={{
@@ -608,6 +630,17 @@ export default function EditVendorPage() {
           </>
         )}
 
+        {/* Step 6 — Vehicle Details (Transport only) */}
+        {step === 6 && isTransport && (
+          <Step6
+            data={s6}
+            onChange={(k, v) => setS6(d => ({ ...d, [k]: v }))}
+            vehicleTypes={inventoryVehicleTypes}
+            roadCaptains={roadCaptains}
+            vehicleConsultants={vehicleConsultants}
+          />
+        )}
+
         {/* Navigation */}
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
           {step > 1 ? (
@@ -617,7 +650,7 @@ export default function EditVendorPage() {
             </button>
           ) : <div />}
 
-          {step < STEPS.length ? (
+          {(isTransport ? step < STEPS.length : step < STEPS.length - 1) ? (
             <button type="button" onClick={() => goNext()} disabled={!canNext()}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
               Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />

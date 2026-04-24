@@ -17,6 +17,8 @@ import {
     CreateAgentDto, UpdateAgentDto,
     UpdateVehicleTypeWithMarkupDto, CreateVehicleTypeWithMarkupDto,
     CreateTransportServiceDto, UpdateTransportServiceDto,
+    CreatePersonDto,
+    UpdatePersonDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -218,4 +220,30 @@ export class InventoryController {
 
     @Delete('agents/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteAgent(@Param('id', UUID) id: string) { return this.svc.deleteAgent(id); }
+
+    // ── Road Captains ─────────────────────────────────────────────────────────────
+    @Get('road-captains')    @RequirePermission('settings.view')
+    getRoadCaptains() { return this.svc.getRoadCaptains(); }
+
+    @Post('road-captains')   @RequirePermission('settings.manage')
+    createRoadCaptain(@Body() dto: CreatePersonDto) { return this.svc.createRoadCaptain(dto); }
+
+    @Patch('road-captains/:id') @RequirePermission('settings.manage')
+    updateRoadCaptain(@Param('id', UUID) id: string, @Body() dto: UpdatePersonDto) { return this.svc.updateRoadCaptain(id, dto); }
+
+    @Delete('road-captains/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteRoadCaptain(@Param('id', UUID) id: string) { return this.svc.deleteRoadCaptain(id); }
+
+    // ── Vehicle Consultants ───────────────────────────────────────────────────────
+    @Get('vehicle-consultants')    @RequirePermission('settings.view')
+    getVehicleConsultants() { return this.svc.getVehicleConsultants(); }
+
+    @Post('vehicle-consultants')   @RequirePermission('settings.manage')
+    createVehicleConsultant(@Body() dto: CreatePersonDto) { return this.svc.createVehicleConsultant(dto); }
+
+    @Patch('vehicle-consultants/:id') @RequirePermission('settings.manage')
+    updateVehicleConsultant(@Param('id', UUID) id: string, @Body() dto: UpdatePersonDto) { return this.svc.updateVehicleConsultant(id, dto); }
+
+    @Delete('vehicle-consultants/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteVehicleConsultant(@Param('id', UUID) id: string) { return this.svc.deleteVehicleConsultant(id); }
 }
