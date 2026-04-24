@@ -2981,7 +2981,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       if (rcId || vcId) {
         const [rcList, vcList] = await Promise.allSettled([
           rcId ? apiClient.get('/inventory/road-captains').then(r => r.data as any[])       : Promise.resolve([]),
-          vcId ? apiClient.get('/inventory/vehicle-consultants').then(r => r.data as any[]) : Promise.resolve([]),
+          vcId ? apiClient.get('/inventory/sales-persons').then(r => r.data as any[]) : Promise.resolve([]),
         ]);
         setRoadCaptainDetail(
           rcId && rcList.status === 'fulfilled'

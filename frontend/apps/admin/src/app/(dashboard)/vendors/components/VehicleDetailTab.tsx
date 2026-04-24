@@ -1,20 +1,5 @@
 'use client';
 
-/**
- * ═══════════════════════════════════════════════════════════════════════════
- *  VehicleDetailsTab — Drop this component into VendorDetailPage.tsx
- *
- *  1.  Paste the component below into VendorDetailPage.tsx BEFORE the
- *      "// ── MAIN PAGE" comment.
- *
- *  2.  Apply the state + fetch additions described in the companion
- *      CHANGES section at the bottom of this file.
- *
- *  3.  Update TRANSPORT_TABS, AnyTabId, tabCounts, and JSX tab-render
- *      as shown in CHANGES below.
- * ═══════════════════════════════════════════════════════════════════════════
- */
-
 import { Phone, Mail, ExternalLink, FileText, Image, Truck, Users } from 'lucide-react';
 
 // ─── Helper: resource link ────────────────────────────────────────────────────
@@ -247,7 +232,7 @@ export function VehicleDetailsTab({
                     name: vehicleConsultantName,
                   }
                 }
-                role="Vehicle Consultant"
+                role="Travel Consultant"
                 accentCls="bg-violet-100 text-violet-700"
                 dotCls="bg-violet-400"
                 bgCls="bg-violet-50/40"

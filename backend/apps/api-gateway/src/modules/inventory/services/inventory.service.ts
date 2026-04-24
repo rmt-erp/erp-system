@@ -227,6 +227,8 @@ export class InventoryService {
             name:      dto.name,
             email:     dto.email ?? null,
             phone:     dto.phone ?? null,
+            imageUrl:     dto.imageUrl     ?? null,
+            resourceUrls: dto.resourceUrls ?? [],
             sortOrder: count,
         });
         return this.salesPersonRepo.save(sp);
