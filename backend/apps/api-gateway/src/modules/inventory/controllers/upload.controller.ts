@@ -21,10 +21,13 @@ const UPLOAD_ROOT   = join(process.cwd(), 'uploads');
 const LOGO_DIR      = join(UPLOAD_ROOT, 'agent-logos');
 const PERSON_DIR    = join(UPLOAD_ROOT, 'person-images');
 const RESOURCE_DIR  = join(UPLOAD_ROOT, 'person-resources');
+const GUIDE_LICENSE_DIR = join(UPLOAD_ROOT, 'guide-licenses');
+
 
 ensureDir(LOGO_DIR);
 ensureDir(PERSON_DIR);
 ensureDir(RESOURCE_DIR);
+ensureDir(GUIDE_LICENSE_DIR);
 
 // ── Multer storage factories ───────────────────────────────────────────────────
 
@@ -141,5 +144,18 @@ export class UploadController {
     return {
       urls: files.map(f => `${base}/static/person-resources/${f.filename}`),
     };
+  }
+
+  @Post('guide-license')
+  @HttpCode(HttpStatus.OK)
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
+  @UseInterceptors(FileInterceptor('file', { storage: makeStorage(GUIDE_LICENSE_DIR), fileFilter: resourceFilter }))
+  uploadGuideLicense(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: ExpressRequest,
+  ) {
+    if (!file) throw new BadRequestException('No file uploaded');
+    return { url: `${this.baseUrl(req)}/static/guide-licenses/${file.filename}` };
   }
 }

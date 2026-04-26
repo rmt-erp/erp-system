@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Plus, List, Search, Truck, Plane,
+  Plus, List, Search, Truck, Plane, Compass,
   AlertCircle, Users2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,11 +18,12 @@ import ServiceDetailPage from './ServiceDetailPage';
 import { PartnerGroupsModal } from '@/components/PartnerGroupsModal';
 
 // ── Category meta ─────────────────────────────────────────────────────────────
-const SERVICE_CATEGORIES = ['Transport', 'Airline'];
+const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff'];
 
 const CAT_META: Record<string, { emoji: string; bg: string; icon: React.ElementType; color: string }> = {
-  Transport: { emoji: '🚐', bg: 'bg-emerald-50', icon: Truck, color: 'text-emerald-600' },
-  Airline:   { emoji: '✈️', bg: 'bg-violet-50',  icon: Plane, color: 'text-violet-600'  },
+  Transport:       { emoji: '🚐', bg: 'bg-emerald-50', icon: Truck,   color: 'text-emerald-600' },
+  Airline:         { emoji: '✈️', bg: 'bg-violet-50',  icon: Plane,   color: 'text-violet-600'  },
+  'Guide / Staff': { emoji: '🧭', bg: 'bg-orange-50',  icon: Compass, color: 'text-orange-600'  },
 };
 
 const metaFor = (name: string) =>
@@ -38,7 +39,14 @@ function ServiceRow({
   service: Service; selected: boolean; checked: boolean; bulkMode: boolean;
   onSelect: () => void; onCheck: (v: boolean) => void;
 }) {
-  const meta = metaFor(service.category?.name ?? '');
+  const meta    = metaFor(service.category?.name ?? '');
+  const catName = service.category?.name ?? '';
+  const chipCls =
+    catName === 'Transport'     ? 'bg-emerald-50 text-emerald-700' :
+    catName === 'Airline'       ? 'bg-violet-50 text-violet-700'   :
+    catName === 'Guide / Staff' ? 'bg-orange-50 text-orange-700'   :
+                                  'bg-stone-50 text-stone-600';
+
   return (
     <div className={cn(
       'flex items-center gap-0 border-b border-stone-100 transition-colors hover:bg-stone-50',
@@ -63,11 +71,8 @@ function ServiceRow({
               <><span className="text-stone-300 text-[10px]">·</span>
               <span className="text-[10px] text-stone-400">{service.partnerGroupName}</span></>
             )}
-            <span className={cn(
-              'text-[10px] font-semibold px-1.5 py-0.5 rounded-full',
-              service.category?.name === 'Transport' ? 'bg-emerald-50 text-emerald-700' : 'bg-violet-50 text-violet-700',
-            )}>
-              {service.category?.name}
+            <span className={cn('text-[10px] font-semibold px-1.5 py-0.5 rounded-full', chipCls)}>
+              {catName}
             </span>
           </div>
         </div>
@@ -101,21 +106,21 @@ function StatCard({
 
 // ── Overview panel ────────────────────────────────────────────────────────────
 function OverviewPanel({ categories, countMap, onCategoryClick }: {
-  categories: ServiceCategory[];
-  countMap:   Map<string, number>;
+  categories:      ServiceCategory[];
+  countMap:        Map<string, number>;
   onCategoryClick: (id: string) => void;
 }) {
   return (
     <div className="h-full flex flex-col items-center justify-center p-12 gap-10">
       <div className="text-center">
-        <div className="text-6xl mb-4 select-none">🚐✈️</div>
+        <div className="text-6xl mb-4 select-none">🚐✈️🧭</div>
         <h2 className="text-3xl font-semibold text-stone-800 tracking-tight">Service Network</h2>
         <p className="text-stone-400 mt-2 text-sm max-w-sm mx-auto">
-          Manage Transport and Airline service providers. Select a service to view their profile and pricing.
+          Manage Transport, Airline and Guide / Staff service providers. Select a service to view their profile and pricing.
         </p>
       </div>
       {categories.length > 0 && (
-        <div className="grid grid-cols-2 gap-6 w-full max-w-sm">
+        <div className="grid grid-cols-3 gap-4 w-full max-w-lg">
           {categories.map(cat => (
             <StatCard key={cat.id} category={cat} count={countMap.get(cat.id) ?? 0} onClick={() => onCategoryClick(cat.id)} />
           ))}
@@ -175,7 +180,6 @@ export default function ServiceMasterPage() {
 
       setServices(filtered);
       setCategories(serviceCats);
-      // Keep selected service fresh
       setSelectedService(prev =>
         prev ? (filtered.find(s => s.id === prev.id) ?? prev) : null,
       );
@@ -188,7 +192,6 @@ export default function ServiceMasterPage() {
 
   useEffect(() => { loadData(); }, []);
 
-  // Count per category ID from the live list (no separate stats endpoint needed)
   const countMap = useMemo(() =>
     categories.reduce((m, cat) => {
       m.set(cat.id, services.filter(s => s.categoryId === cat.id).length);
@@ -206,7 +209,7 @@ export default function ServiceMasterPage() {
     })),
   ], [services, categories]);
 
-  const filtered = useMemo(() => services.filter(s => {
+  const filteredServices = useMemo(() => services.filter(s => {
     const matchCat    = !activeCategoryId || s.categoryId === activeCategoryId;
     const q           = search.toLowerCase();
     const matchSearch = !q
@@ -216,10 +219,10 @@ export default function ServiceMasterPage() {
     return matchCat && matchSearch;
   }), [services, activeCategoryId, search]);
 
-  const allChecked = filtered.length > 0 && filtered.every(s => checkedIds.has(s.id));
+  const allChecked = filteredServices.length > 0 && filteredServices.every(s => checkedIds.has(s.id));
   const toggleAll  = () => {
     if (allChecked) setCheckedIds(new Set());
-    else setCheckedIds(new Set(filtered.map(s => s.id)));
+    else setCheckedIds(new Set(filteredServices.map(s => s.id)));
   };
   const toggleOne = (id: string, val: boolean) => {
     const next = new Set(checkedIds);
@@ -293,11 +296,11 @@ export default function ServiceMasterPage() {
         </div>
 
         {/* Select all (bulk mode) */}
-        {bulkMode && filtered.length > 0 && (
+        {bulkMode && filteredServices.length > 0 && (
           <div className="flex items-center gap-3 px-3 py-2 bg-stone-50 border-b border-stone-100">
             <input type="checkbox" checked={allChecked} onChange={toggleAll}
               className="w-4 h-4 accent-stone-900 cursor-pointer rounded" />
-            <span className="text-xs text-stone-500">Select all ({filtered.length})</span>
+            <span className="text-xs text-stone-500">Select all ({filteredServices.length})</span>
           </div>
         )}
 
@@ -312,16 +315,16 @@ export default function ServiceMasterPage() {
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
-          ) : filtered.length === 0 ? (
+          ) : filteredServices.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-32 text-stone-400 text-sm gap-3">
-              <span className="text-3xl">🚐✈️</span>
+              <span className="text-3xl">🚐✈️🧭</span>
               <p>No services found</p>
               <button onClick={() => router.push('/services/add')}
                 className="text-xs text-stone-600 underline underline-offset-2 hover:text-stone-900">
                 Add your first service
               </button>
             </div>
-          ) : filtered.map(s => (
+          ) : filteredServices.map(s => (
             <ServiceRow
               key={s.id}
               service={s}

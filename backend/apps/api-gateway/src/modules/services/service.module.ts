@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { VendorCategory } from '../inventory/entities/inventory.entity';
+import { GuideRole, GuideStatus, VendorCategory } from '../inventory/entities/inventory.entity';
 import { Service } from './entities/service.entity';
 import { ServiceController } from './controllers/service.controller';
 import { ServiceService } from './services/service.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Service, VendorCategory]),
+    TypeOrmModule.forFeature([Service, VendorCategory, GuideRole, GuideStatus]),
   ],
   controllers: [ServiceController],
   providers:   [ServiceService],

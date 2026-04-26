@@ -32,23 +32,149 @@ const CATEGORY_META: Record<string, { emoji: string; accent: string; pill: strin
 };
 
 const PREFIXES: Record<string, string> = {
-  'Hotel / Lodge': 'HTL', 'Transport': 'TRN', 'Airline': 'AIR',
-  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity': 'ACT', 'Miscellaneous': 'MSC',
+  'Hotel / Lodge':   'HTL',
+  'Transport':       'TRN',
+  'Airline':         'AIR',
+  'Guide / Staff':   'GDE',
+  'DMC / Receptive': 'DMC',
+  'Activity':        'ACT',
+  'Miscellaneous':   'MSC',
 };
 
-const GROUP_COLORS = ['#6366f1','#10b981','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#f97316','#84cc16'];
+const GROUP_COLORS = [
+  '#6366f1', '#10b981', '#f59e0b', '#ef4444',
+  '#8b5cf6', '#06b6d4', '#f97316', '#84cc16',
+];
 
-export function PartnerGroupsModal({ open, onClose, categories }: {
-  open: boolean;
-  onClose: () => void;
+// ── Small reusable margin input ───────────────────────────────────────────────
+function MarginField({
+  label,
+  value,
+  onChange,
+  accentColor,
+}: {
+  label:        string;
+  value:        number;
+  onChange:     (v: number) => void;
+  accentColor?: string;
+}) {
+  return (
+    <div className="bg-stone-50 rounded-lg px-2.5 py-2">
+      <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
+      <div className="flex items-baseline gap-0.5">
+        <input
+          type="number"
+          min={0}
+          value={value === 0 ? '' : value}
+          placeholder="0"
+          onChange={e => onChange(e.target.value === '' ? 0 : +e.target.value)}
+          className="w-10 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center"
+        />
+        <span className="text-xs font-semibold text-stone-500">%</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Per-category margin fields ────────────────────────────────────────────────
+function CategoryMarginFields({
+  catName,
+  group,
+  onUpdate,
+}: {
+  catName:  string;
+  group:    PartnerGroup;
+  onUpdate: (key: keyof PartnerGroup, value: any) => void;
+}) {
+  // Transport: partner type selector + markup %
+  if (catName === 'Transport') {
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <div className="bg-stone-50 rounded-lg px-2.5 py-2 col-span-2">
+          <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">
+            Partner Type
+          </p>
+          <select
+            value={group.partnerType ?? ''}
+            onChange={e => onUpdate('partnerType', e.target.value || null)}
+            className="w-full text-xs font-semibold text-stone-800 bg-white border border-stone-200 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-stone-300"
+          >
+            <option value="">— Select —</option>
+            <option value="FLAT_RATE">Flat Rate</option>
+            <option value="RATE_WITH_KM">Rate with KM</option>
+            <option value="LOCAL_VEHICLE">Local Vehicle</option>
+            <option value="4WD_VEHICLE">4WD Vehicle</option>
+          </select>
+        </div>
+        <MarginField
+          label="Markup %"
+          value={group.markupPercentage ?? 0}
+          onChange={v => onUpdate('markupPercentage', v)}
+        />
+      </div>
+    );
+  }
+
+  // Guide / Staff: markup % only
+  if (catName === 'Guide / Staff') {
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <MarginField
+          label="Markup %"
+          value={group.markupPercentage ?? 0}
+          onChange={v => onUpdate('markupPercentage', v)}
+        />
+        {/* Preview cell */}
+        {(group.markupPercentage ?? 0) > 0 && (
+          <div className="bg-orange-50 border border-orange-200 rounded-lg px-2.5 py-2 flex flex-col justify-center">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-orange-400 mb-1">
+              Example
+            </p>
+            <p className="text-[10px] text-orange-700 font-medium leading-tight">
+              NPR 1,000 + {group.markupPercentage}%
+              <br />
+              <span className="font-bold">
+                = NPR {(1000 * (1 + (group.markupPercentage ?? 0) / 100)).toLocaleString()}
+              </span>
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Airline + all others: FIT + GIT margins
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <MarginField
+        label="FIT Margin"
+        value={group.fitMargin}
+        onChange={v => onUpdate('fitMargin', v)}
+      />
+      <MarginField
+        label="GIT Margin"
+        value={group.gitMargin}
+        onChange={v => onUpdate('gitMargin', v)}
+      />
+    </div>
+  );
+}
+
+// ── Main modal ────────────────────────────────────────────────────────────────
+export function PartnerGroupsModal({ open, onClose, categories: categoriesProp }: {
+  open:       boolean;
+  onClose:    () => void;
   categories: VendorCategory[];
 }) {
-  const [activeCatId, setActiveCatId] = useState<string>('');
-  const [groups, setGroups]           = useState<Record<string, PartnerGroup[]>>({});
-  const [loading, setLoading]         = useState(false);
-  const [saving,  setSaving]          = useState(false);
-  const [saveError, setSaveError]     = useState<string | null>(null);
-  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [activeCatId,  setActiveCatId]  = useState<string>('');
+  const [groups,       setGroups]       = useState<Record<string, PartnerGroup[]>>({});
+  const [loading,      setLoading]      = useState(false);
+  const [saving,       setSaving]       = useState(false);
+  const [saveError,    setSaveError]    = useState<string | null>(null);
+  const [deletingIds,  setDeletingIds]  = useState<Set<string>>(new Set());
+
+  // All categories including Guide / Staff — only exclude the old vendor-only ones if needed
+  const categories = categoriesProp;
 
   useEffect(() => {
     if (categories.length > 0 && !activeCatId) {
@@ -79,7 +205,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
     ? (CATEGORY_META[activeCat.name] ?? { emoji: '🏢', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' })
     : null;
 
-  // Sort groups by the numeric suffix in their code (e.g. HTL-G1 < HTL-G2 < HTL-G10)
   const catGroups = [...(groups[activeCatId] ?? [])].sort((a, b) => {
     const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
     const numB = parseInt(b.code.split('-G')[1] ?? '0', 10);
@@ -88,7 +213,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
 
   const addGroup = () => {
     if (!activeCatId) return;
-
     const newGroup: PartnerGroup = {
       id:               `new-${Date.now()}`,
       categoryId:       activeCatId,
@@ -120,7 +244,7 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
         [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id),
       }));
     } catch (e: any) {
-      setSaveError(`Failed to delete group: ${e instanceof Error ? e.message : 'Unknown error'}`);
+      setSaveError(`Failed to delete: ${e instanceof Error ? e.message : 'Unknown error'}`);
     } finally {
       setDeletingIds(prev => { const next = new Set(prev); next.delete(id); return next; });
     }
@@ -129,7 +253,9 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
   const updateGroup = (id: string, key: keyof PartnerGroup, value: any) => {
     setGroups(prev => ({
       ...prev,
-      [activeCatId]: (prev[activeCatId] ?? []).map(g => g.id === id ? { ...g, [key]: value } : g),
+      [activeCatId]: (prev[activeCatId] ?? []).map(g =>
+        g.id === id ? { ...g, [key]: value } : g,
+      ),
     }));
   };
 
@@ -148,17 +274,10 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
 
   if (!open) return null;
 
-  categories = categories.filter(
-    c => c.name !== 'Transport' && c.name !== 'Airline'
-  );
-
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
       {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
-        onClick={onClose}
-      />
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
 
       {/* Modal */}
       <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl flex flex-col max-h-[90vh] overflow-hidden ring-1 ring-black/5">
@@ -192,7 +311,7 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
             </button>
           </div>
 
-          {/* Category tabs — scrollable row */}
+          {/* Category tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0 scrollbar-none -mx-6 px-6">
             {categories.map(cat => {
               const meta   = CATEGORY_META[cat.name] ?? { emoji: '🏢', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' };
@@ -213,12 +332,10 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                   <span className="text-sm">{meta.emoji}</span>
                   {cat.name}
                   {count > 0 && (
-                    <span
-                      className={cn(
-                        'text-[9px] font-bold px-1.5 py-0.5 rounded-full border',
-                        active ? 'bg-stone-900 text-white border-stone-900' : meta.pill,
-                      )}
-                    >
+                    <span className={cn(
+                      'text-[9px] font-bold px-1.5 py-0.5 rounded-full border',
+                      active ? 'bg-stone-900 text-white border-stone-900' : meta.pill,
+                    )}>
                       {count}
                     </span>
                   )}
@@ -227,7 +344,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
             })}
           </div>
 
-          {/* Thin divider under tabs */}
           <div className="h-px bg-stone-100 -mx-6" />
         </div>
 
@@ -261,13 +377,15 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                     key={g.id}
                     className={cn(
                       'group relative border border-stone-200 rounded-xl bg-white overflow-hidden transition-all duration-200',
-                      isDeleting ? 'opacity-40 pointer-events-none' : 'hover:border-stone-300 hover:shadow-sm',
+                      isDeleting
+                        ? 'opacity-40 pointer-events-none'
+                        : 'hover:border-stone-300 hover:shadow-sm',
                     )}
                   >
                     {/* Color accent bar */}
                     <div className="h-1 w-full" style={{ background: g.color }} />
 
-                    <div className="p-4">
+                    <div className="p-4 space-y-3">
                       {/* Delete button */}
                       <button
                         type="button"
@@ -283,9 +401,17 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                       </button>
 
                       {/* Name row */}
-                      <div className="flex items-center gap-2 mb-2 pr-6">
-                        <div
-                          className="w-3 h-3 rounded-full flex-shrink-0 ring-2 ring-white shadow-sm"
+                      <div className="flex items-center gap-2 pr-6">
+                        {/* Color swatch — click to cycle */}
+                        <button
+                          type="button"
+                          title="Change color"
+                          onClick={() => {
+                            const idx = GROUP_COLORS.indexOf(g.color);
+                            const next = GROUP_COLORS[(idx + 1) % GROUP_COLORS.length];
+                            updateGroup(g.id, 'color', next);
+                          }}
+                          className="w-3 h-3 rounded-full flex-shrink-0 ring-2 ring-white shadow-sm hover:scale-125 transition-transform"
                           style={{ background: g.color }}
                         />
                         <input
@@ -304,50 +430,15 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
                         value={g.description}
                         onChange={e => updateGroup(g.id, 'description', e.target.value)}
                         placeholder="Add a description…"
-                        className="w-full text-[11px] text-stone-600 placeholder:text-stone-400 bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-stone-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-100 rounded-md px-2 py-1.5 mb-3.5 transition-all"
+                        className="w-full text-[11px] text-stone-600 placeholder:text-stone-400 bg-stone-50 border border-stone-200 hover:border-stone-300 focus:border-stone-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-100 rounded-md px-2 py-1.5 transition-all"
                       />
 
-                      {/* Margin fields */}
-                      <div className="grid grid-cols-2 gap-2">
-
-                        {activeCat?.name === 'Transport' ? (
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="bg-stone-50 rounded-lg px-2.5 py-2">
-                              <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">Partner Type</p>
-                              <select
-                                value={g.partnerType ?? ''}
-                                onChange={e => updateGroup(g.id, 'partnerType', e.target.value)}
-                                className="w-full text-xs font-semibold text-stone-800 bg-white border border-stone-200 rounded-md px-2 py-1 focus:outline-none focus:ring-1 focus:ring-stone-300"
-                              >
-                                <option value="">— Select —</option>
-                                <option value="FLAT_RATE">Flat Rate</option>
-                                <option value="RATE_WITH_KM">Rate with KM</option>
-                                <option value="LOCAL_VEHICLE">Local Vehicle</option>
-                                <option value="4WD_VEHICLE">4WD Vehicle</option>
-                              </select>
-                            </div>
-                            <MarginField
-                              label="Markup %"
-                              value={g.markupPercentage ?? 0}
-                              onChange={v => updateGroup(g.id, 'markupPercentage', v)}
-                            />
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-2 gap-2">
-                            <MarginField
-                              label="FIT Margin"
-                              value={g.fitMargin}
-                              onChange={v => updateGroup(g.id, 'fitMargin', v)}
-                            />
-                            <MarginField
-                              label="GIT Margin"
-                              value={g.gitMargin}
-                              onChange={v => updateGroup(g.id, 'gitMargin', v)}
-                            />
-                          </div>
-                        )}
-
-                      </div>
+                      {/* Category-specific margin fields */}
+                      <CategoryMarginFields
+                        catName={activeCat?.name ?? ''}
+                        group={g}
+                        onUpdate={(key, val) => updateGroup(g.id, key, val)}
+                      />
                     </div>
                   </div>
                 );
@@ -392,36 +483,6 @@ export function PartnerGroupsModal({ open, onClose, categories }: {
             </button>
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/* ── Small reusable margin input ─────────────────────────────────────────── */
-function MarginField({
-  label,
-  value,
-  onChange,
-  wide = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (v: number) => void;
-  wide?: boolean;
-}) {
-  return (
-    <div className={cn('bg-stone-50 rounded-lg px-2.5 py-2', wide && 'col-span-2')}>
-      <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
-      <div className="flex items-baseline gap-0.5">
-        <input
-          type="number"
-          min={0}
-          value={value === 0 ? '' : value}
-          placeholder="0"
-          onChange={e => onChange(e.target.value === '' ? 0 : +e.target.value)}
-          className="w-10 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center"
-        />
-        <span className="text-xs font-semibold text-stone-500">%</span>
       </div>
     </div>
   );
