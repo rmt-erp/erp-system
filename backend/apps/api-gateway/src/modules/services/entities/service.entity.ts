@@ -5,8 +5,6 @@ import {
 } from 'typeorm';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 
-// ── Re-use the same JSONB sub-shapes as Vendor (transport / airline only) ─────
-
 export interface AirlineService {
   name:             string;
   unit:             string;
@@ -36,18 +34,12 @@ export interface TransportVendorRate {
   pricingType?:    string | null;
 
   // ── LOCAL_VEHICLE only ──────────────────────────────────────────────────────
-  /** Base rate in NPR for the per-person pricing option */
   perPersonBaseRate?:        number | null;
-  /** Human-readable vehicle type shown for the per-person option (e.g. "Shared Minibus") */
   perPersonVehicleDetail?:   string | null;
-  /** Pre-calculated USD total for the per-person rate */
   perPersonTotalUsd?:        number | null;
 
-  /** Base rate in NPR for a full-vehicle reservation */
   reservationBaseRate?:      number | null;
-  /** Human-readable vehicle description for the reservation option (e.g. "Private Hiace") */
   reservationVehicleDetail?: string | null;
-  /** Pre-calculated USD total for the full-vehicle reservation rate */
   reservationTotalUsd?:      number | null;
 }
 
@@ -59,12 +51,40 @@ export interface AdditionalProduct {
   gitRate:  number;
 }
 
+// ── Guide / Staff rate row ─────────────────────────────────────────────────────
+export interface GuideStaffRate {
+  guideName:        string;
+  /** Payment per day in NPR */
+  paymentPerDay:    number;
+  /** Number of days */
+  numberOfDays:     number;
+  /** Markup % from partner group (stored for reference) */
+  markupPercentage: number;
+  /** Base rate + markup, per day */
+  baseRateWithMarkup: number;
+  /** Total = baseRateWithMarkup × numberOfDays */
+  totalNpr:         number;
+  /** Total in USD (Math.ceil) */
+  totalUsd:         number;
+  /** License document URL (uploaded) */
+  guideLicenseUrl?: string | null;
+  contactNumber?:     string | null;
+  email?:             string | null;
+  panNo?:             string | null;
+  bankingDetails?:    string | null;
+  statusId?:          string | null;
+  statusName?:        string | null;
+  roleId?:            string | null;
+  roleName?:          string | null;
+}
+
 export type ServiceStatus = 'active' | 'inactive' | 'pending';
 
 // ── Prefixes per category ─────────────────────────────────────────────────────
 export const SERVICE_CODE_PREFIXES: Record<string, string> = {
-  'Transport': 'STRN',
-  'Airline':   'SAIR',
+  'Transport':    'STRN',
+  'Airline':      'SAIR',
+  'Guide / Staff': 'SGDE',
 };
 
 @Entity({ schema: 'auth_schema', name: 'services' })
@@ -95,26 +115,18 @@ export class Service {
 
   // ── Rates / Products (JSONB) ─────────────────────────────────────────────────
 
-  /**
-   * Transport: isolated rate rows (vehicle × service matrix).
-   *
-   * For LOCAL_VEHICLE rows the matrix columns are not used — instead the row
-   * carries two independent rate pairs:
-   *   • perPersonBaseRate / perPersonVehicleDetail / perPersonTotalUsd
-   *   • reservationBaseRate / reservationVehicleDetail / reservationTotalUsd
-   *
-   * vehicleTypeId is set to the sentinel value "LOCAL" for these rows.
-   */
   @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
   transportVendorRates: TransportVendorRate[] | null;
 
-  /** Airline: sector fares stored the same way as vendor.AirlineServices */
   @Column({ name: 'airline_services', type: 'jsonb', nullable: true })
   AirlineServices: AirlineService[] | null;
 
-  /** Airline: additional products (luggage, airline, etc.) */
   @Column({ name: 'additional_products', type: 'jsonb', nullable: true })
   additionalProducts: AdditionalProduct[] | null;
+
+  /** Guide / Staff: rate rows (one per guide) */
+  @Column({ name: 'guide_staff_rates', type: 'jsonb', nullable: true })
+  guideStaffRates: GuideStaffRate[] | null;
 
   // ── Meta ────────────────────────────────────────────────────────────────────
   @Column({ type: 'varchar', length: 20, default: 'active' })

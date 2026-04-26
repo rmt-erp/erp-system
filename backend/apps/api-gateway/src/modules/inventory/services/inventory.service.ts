@@ -9,6 +9,8 @@ import {
     TransportService,
     VehicleConsultant,
     RoadCaptain,
+    GuideStatus,
+    GuideRole,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -74,6 +76,8 @@ export class InventoryService {
         @InjectRepository(TransportService)       private transportServiceRepo: Repository<TransportService>,
         @InjectRepository(RoadCaptain)        private roadCaptainRepo: Repository<RoadCaptain>,
         @InjectRepository(VehicleConsultant)  private vehicleConsultantRepo: Repository<VehicleConsultant>,
+        @InjectRepository(GuideRole)   private guideRoleRepo: Repository<GuideRole>,
+        @InjectRepository(GuideStatus) private guideStatusRepo: Repository<GuideStatus>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
@@ -83,6 +87,9 @@ export class InventoryService {
     readonly productTypes     = makeSimpleService(this.productTypeRepo,  'Product type');
     readonly units            = makeSimpleService(this.unitRepo,         'Unit');
     readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
+
+    readonly guideRoles    = makeSimpleService(this.guideRoleRepo,    'Guide role');
+    readonly guideStatuses = makeSimpleService(this.guideStatusRepo,  'Guide status');
 
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
     getVehicleTypes() {

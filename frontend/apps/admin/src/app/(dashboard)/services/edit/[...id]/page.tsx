@@ -16,24 +16,34 @@ import {
   type ServicePartnerGroup,
   type S4Transport,
   type S4Airline,
+  type S4GuideStaff,
   EMPTY_S4_AIRLINE,
   EMPTY_S4_TRANSPORT,
+  EMPTY_S4_GUIDE_STAFF,
   calcFIT,
   calcGIT,
   scrollToTop,
   hydrateAirlineSectors,
   buildTransportServicePayload,
   buildAirlineServicePayload,
+  buildGuideStaffServicePayload,
+  uid,
 } from '../../components/ServiceShared';
 
 import { Step4Transport } from '../../../vendors/components/TransportStep4';
 import { Step4Airline }   from '../../../vendors/components/AirlineStep4';
+import { GuideStaffStep } from '../../components/GuideStaffStep';
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 function StepIndicator({ step, catName }: { step: number; catName: string }) {
-  const steps = catName === 'Airline'
-    ? [{ n: 1, label: 'Classification' }, { n: 2, label: 'Sector Fares' }]
-    : [{ n: 1, label: 'Classification' }, { n: 2, label: 'Pricing'      }];
+  const label2 =
+    catName === 'Airline'        ? 'Sector Fares'   :
+    catName === 'Guide / Staff'  ? 'Guide Pricing'  :
+    'Pricing';
+  const steps = [
+    { n: 1, label: 'Classification' },
+    { n: 2, label: label2 },
+  ];
   return (
     <div className="flex items-center gap-3 mb-8">
       {steps.map((s, i) => (
@@ -60,7 +70,7 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
   );
 }
 
-// ── Classification review (category is locked in edit, group is editable) ─────
+// ── Classification review ─────────────────────────────────────────────────────
 function ClassificationReview({
   catName, partnerGroups, partnerGrpId, onGroupSelect,
 }: {
@@ -69,38 +79,43 @@ function ClassificationReview({
   partnerGrpId:  string;
   onGroupSelect: (id: string) => void;
 }) {
-  const catEmoji = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : '🏢';
-  const catColor = catName === 'Transport'
-    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-    : 'border-violet-200 bg-violet-50 text-violet-700';
+  const catEmoji =
+    catName === 'Transport'     ? '🚐' :
+    catName === 'Airline'       ? '✈️' :
+    catName === 'Guide / Staff' ? '🧭' : '🏢';
+
+  const catColor =
+    catName === 'Transport'     ? 'border-emerald-200 bg-emerald-50 text-emerald-700' :
+    catName === 'Airline'       ? 'border-violet-200 bg-violet-50 text-violet-700'    :
+    catName === 'Guide / Staff' ? 'border-orange-200 bg-orange-50 text-orange-700'    :
+                                  'border-stone-200 bg-stone-50 text-stone-700';
 
   return (
     <div className="space-y-6">
       {/* Service type — read-only */}
       <div>
         <h2 className="text-base font-bold text-stone-900 mb-1">Service Type</h2>
-        <p className="text-sm text-stone-500 mb-4">Service type cannot be changed after creation.</p>
-        <div className={cn('p-4 rounded-2xl border-2 flex items-center gap-4', catColor)}>
-          <span className="text-3xl">{catEmoji}</span>
-          <div>
-            <p className="text-sm font-bold">{catName}</p>
-            <p className="text-xs opacity-70">Service category locked</p>
-          </div>
-          <div className="ml-auto">
-            <span className="text-[10px] font-bold px-2 py-0.5 bg-white/60 rounded-md border border-current/20">
-              Locked
-            </span>
-          </div>
+        <p className="text-xs text-stone-500 mb-3">
+          The service type is fixed for existing records.
+        </p>
+        <div className={cn('flex items-center gap-4 p-4 rounded-xl border-2', catColor)}>
+          <span className="text-2xl">{catEmoji}</span>
+          <span className="text-sm font-bold">{catName}</span>
+          <span className="ml-auto text-[10px] font-semibold bg-white/60 px-2 py-0.5 rounded border border-current">
+            LOCKED
+          </span>
         </div>
       </div>
 
       {/* Partner group — editable */}
       <div>
         <h2 className="text-base font-bold text-stone-900 mb-1">Partner Group</h2>
-        <p className="text-sm text-stone-500 mb-4">You can reassign the partner group.</p>
+        <p className="text-sm text-stone-500 mb-4">
+          Change the pricing group to update margins and markup.
+        </p>
         {partnerGroups.length === 0 ? (
           <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-sm text-stone-400 text-center">
-            No partner groups available.
+            No partner groups available for this category.
           </div>
         ) : (
           <div className="space-y-2">
@@ -123,27 +138,9 @@ function ClassificationReview({
                       <p className="text-xs text-stone-400 mt-0.5 truncate">{grp.description}</p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {grp.partnerType && (
-                      <span className={cn(
-                        'text-[10px] font-bold px-2 py-1 rounded-lg border',
-                        grp.partnerType === 'FLAT_RATE'     ? 'bg-violet-50 border-violet-200 text-violet-700' :
-                        grp.partnerType === 'RATE_WITH_KM'  ? 'bg-amber-50  border-amber-200  text-amber-700'  :
-                        grp.partnerType === 'LOCAL_VEHICLE' ? 'bg-sky-50    border-sky-200    text-sky-700'    :
-                        grp.partnerType === '4WD_VEHICLE'   ? 'bg-orange-50 border-orange-200 text-orange-700' :
-                                                              'bg-stone-50  border-stone-200  text-stone-600',
-                      )}>
-                        {grp.partnerType === 'FLAT_RATE'     ? 'Flat Rate'     :
-                        grp.partnerType === 'RATE_WITH_KM'  ? 'Rate + KM'     :
-                        grp.partnerType === 'LOCAL_VEHICLE' ? 'Local Vehicle' :
-                        grp.partnerType === '4WD_VEHICLE'   ? '4WD Vehicle'   :
-                        grp.partnerType}
-                      </span>
-                    )}
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">
-                      {grp.markupPercentage ?? 0}% markup
-                    </span>
-                  </div>
+                  <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-700 shrink-0">
+                    {grp.markupPercentage ?? 0}% markup
+                  </span>
                   {selected && (
                     <div className="w-5 h-5 rounded-full bg-slate-900 flex items-center justify-center shrink-0">
                       <Check className="w-3 h-3 text-white" />
@@ -161,31 +158,24 @@ function ClassificationReview({
 
 // ── Main page ──────────────────────────────────────────────────────────────────
 export default function EditServicePage() {
-  const router   = useRouter();
-  const params   = useParams<{ id: string[] }>();
-  const serviceId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const router    = useRouter();
+  const params    = useParams();
+  const serviceId = Array.isArray(params.id) ? params.id[0] : (params.id as string);
 
-  const [loading,   setLoading]   = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [step,      setStep]      = useState(1);
-
+  const [step,          setStep]          = useState(1);
+  const [loading,       setLoading]       = useState(true);
+  const [loadError,     setLoadError]     = useState<string | null>(null);
+  const [serviceCode,   setServiceCode]   = useState('');
   const [categories,    setCategories]    = useState<{ id: string; name: string; isActive: boolean }[]>([]);
   const [partnerGroups, setPartnerGroups] = useState<ServicePartnerGroup[]>([]);
   const [catId,         setCatId]         = useState('');
   const [partnerGrpId,  setPartnerGrpId]  = useState('');
-  const [serviceCode,   setServiceCode]   = useState('');
-
   const [s4Transport,   setS4Transport]   = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline,     setS4Airline]     = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
-  const [transportRates, setTransportRates] = useState<
-    import('../../../vendors/components/TransportStep4').TransportRateRow[]
-  >([]);
-  const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<
-    import('../../../vendors/components/TransportStep4').VehicleTypeOption[]
-  >([]);
-  const [inventoryTransportServices, setInventoryTransportServices] = useState<
-    import('../../../vendors/components/TransportStep4').TransportServiceOption[]
-  >([]);
+  const [s4Guide,       setS4Guide]       = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
+  const [transportRates,             setTransportRates]             = useState<import('../../../vendors/components/TransportStep4').TransportRateRow[]>([]);
+  const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<import('../../../vendors/components/TransportStep4').VehicleTypeOption[]>([]);
+  const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../../vendors/components/TransportStep4').TransportServiceOption[]>([]);
   const [usdRate, setUsdRate] = useState<number | null>(null);
   const [saving,  setSaving]  = useState(false);
   const [error,   setError]   = useState<string | null>(null);
@@ -194,12 +184,13 @@ export default function EditServicePage() {
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
   const isTransport   = selectedCat?.name === 'Transport';
   const isAirline     = selectedCat?.name === 'Airline';
+  const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
   const fitMargin     = selectedGroup?.fitMargin ?? 0;
   const gitMargin     = selectedGroup?.gitMargin ?? 0;
-  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as
-    import('../../../vendors/components/TransportStep4').TransportPartnerType;
+  const markupPct     = selectedGroup?.markupPercentage ?? 0;
+  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as import('../../../vendors/components/TransportStep4').TransportPartnerType;
 
-  // ── Load service + inventories ─────────────────────────────────────────────
+  // ── Load all data ──────────────────────────────────────────────────────────
   const loadAll = useCallback(async () => {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
@@ -218,20 +209,18 @@ export default function EditServicePage() {
       setInventoryVehicleTypes((vts as any[]).filter((x: any) => x.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((x: any) => x.isActive !== false));
 
-      // Hydrate service state
       const catName = svc.category?.name ?? '';
       const catObj  = allCats.find(c => c.name === catName);
       if (catObj) setCatId(catObj.id);
       setServiceCode(svc.code ?? '');
 
-      // Load partner groups for this category
       if (catObj) {
         const grps = await servicePartnerGroupApi.listByCat(catObj.id).catch(() => []);
         setPartnerGroups(grps);
         if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
       }
 
-      // Hydrate airline sectors from mealExtraServices
+      // Hydrate step 2 data per category
       if (catName === 'Airline') {
         setS4Airline({
           ...EMPTY_S4_AIRLINE,
@@ -239,9 +228,27 @@ export default function EditServicePage() {
         });
       }
 
-      // Hydrate transport rates
       if (catName === 'Transport') {
         setTransportRates((svc.transportVendorRates ?? []) as any[]);
+      }
+
+      if (catName === 'Guide / Staff') {
+        const guideRows = ((svc as any).guideStaffRates ?? []).map((r: any) => ({
+          id:              uid(),
+          guideName:       r.guideName       ?? '',
+          paymentPerDay:   Number(r.paymentPerDay ?? 0),
+          numberOfDays:    Number(r.numberOfDays  ?? 1),
+          guideLicenseUrl: r.guideLicenseUrl  ?? null,
+          contactNumber:   r.contactNumber   ?? '',
+          email:           r.email           ?? '',
+          panNo:           r.panNo           ?? '',
+          bankingDetails:  r.bankingDetails  ?? '',
+          statusId:        r.statusId        ?? '',
+          statusName:      r.statusName      ?? '',
+          roleId:          r.roleId          ?? '',
+          roleName:        r.roleName        ?? '',
+        }));
+        setS4Guide({ rows: guideRows });
       }
     } catch (e: any) {
       setLoadError(e?.message ?? 'Failed to load service data.');
@@ -252,7 +259,7 @@ export default function EditServicePage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  // Re-compute transport FIT/GIT when partner group changes
+  // Recompute transport FIT/GIT when partner group changes
   useEffect(() => {
     if (!isTransport) return;
     setS4Transport(prev => {
@@ -286,16 +293,23 @@ export default function EditServicePage() {
     setSaving(true); setError(null);
     try {
       if (isTransport) {
-        const payload = buildTransportServicePayload({
-          catId, partnerGroups, partnerGrpId,
-          transportRates,
-        });
-        await serviceApi.update(serviceId, payload);
+        await serviceApi.update(serviceId, buildTransportServicePayload({
+          catId, partnerGroups, partnerGrpId, transportRates,
+        }));
       } else if (isAirline) {
-        const payload = buildAirlineServicePayload({
+        await serviceApi.update(serviceId, buildAirlineServicePayload({
           catId, partnerGroups, partnerGrpId, s4Airline,
-        });
-        await serviceApi.update(serviceId, payload);
+        }));
+      } else if (isGuideStaff) {
+        if (s4Guide.rows.filter(r => r.guideName.trim() && r.paymentPerDay > 0).length === 0) {
+          setError('Please add at least one guide with a name and payment per day.');
+          setSaving(false);
+          return;
+        }
+        await serviceApi.update(serviceId, buildGuideStaffServicePayload({
+          catId, partnerGroups, partnerGrpId, s4Guide,
+          usdRate: usdRate ?? 0,
+        }));
       }
       router.push('/services');
     } catch (e: any) {
@@ -336,8 +350,21 @@ export default function EditServicePage() {
   }
 
   const catName   = selectedCat?.name ?? '';
-  const catEmoji  = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : '🏢';
-  const stepLabel = step === 1 ? 'Classification' : isAirline ? 'Sector Fares' : 'Transport Pricing';
+  const catEmoji  =
+    catName === 'Transport'     ? '🚐' :
+    catName === 'Airline'       ? '✈️' :
+    catName === 'Guide / Staff' ? '🧭' : '🏢';
+  const stepLabel =
+    step === 1       ? 'Classification' :
+    isAirline        ? 'Sector Fares'   :
+    isGuideStaff     ? 'Guide Pricing'  :
+                       'Transport Pricing';
+
+  const catChipCls =
+    catName === 'Transport'     ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+    catName === 'Airline'       ? 'bg-violet-50 text-violet-700 border-violet-200'    :
+    catName === 'Guide / Staff' ? 'bg-orange-50 text-orange-700 border-orange-200'    :
+                                  'bg-stone-50 text-stone-600 border-stone-200';
 
   return (
     <div className="min-h-screen bg-[#f5f4f0]">
@@ -365,12 +392,7 @@ export default function EditServicePage() {
         )}
         <div className="ml-auto">
           {catName && (
-            <span className={cn(
-              'text-[10px] font-bold px-2 py-0.5 rounded-full border',
-              catName === 'Transport'
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-violet-50 text-violet-700 border-violet-200',
-            )}>
+            <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border', catChipCls)}>
               {catName}
             </span>
           )}
@@ -386,7 +408,7 @@ export default function EditServicePage() {
           </div>
         )}
 
-        {/* Step 1: Classification review */}
+        {/* Step 1 */}
         {step === 1 && (
           <ClassificationReview
             catName={catName}
@@ -396,7 +418,7 @@ export default function EditServicePage() {
           />
         )}
 
-        {/* Step 2: Transport pricing */}
+        {/* Step 2: Transport */}
         {step === 2 && isTransport && (
           <Step4Transport
             data={{ rates: transportRates }}
@@ -409,13 +431,23 @@ export default function EditServicePage() {
           />
         )}
 
-        {/* Step 2: Airline sector fares */}
+        {/* Step 2: Airline */}
         {step === 2 && isAirline && (
           <Step4Airline
             data={s4Airline}
             onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
             fitMargin={fitMargin}
             gitMargin={gitMargin}
+          />
+        )}
+
+        {/* Step 2: Guide / Staff */}
+        {step === 2 && isGuideStaff && (
+          <GuideStaffStep
+            data={s4Guide}
+            onChange={setS4Guide}
+            markupPercentage={markupPct}
+            usdRate={usdRate}
           />
         )}
 

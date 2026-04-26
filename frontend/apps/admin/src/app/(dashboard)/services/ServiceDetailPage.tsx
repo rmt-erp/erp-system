@@ -3,9 +3,13 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Edit3, Trash2, AlertCircle, Check, Ban,
-  Phone, Mail, MapPin, Calendar, BadgePercent,
-  Plane, Truck, History,
+  Edit3, Trash2, AlertCircle,
+  BadgePercent, Plane, Truck, Users,
+  Phone,
+  FileText,
+  Mail,
+  Hash,
+  Building2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -13,6 +17,7 @@ import {
   serviceInventoryApi,
   servicePartnerGroupApi,
   type Service,
+  type GuideStaffRateRecord,
 } from '@/lib/api/serviceApi';
 import {
   useCurrencyConverter, getCurrSymbol, PriceCell, calcFIT, calcGIT,
@@ -39,19 +44,22 @@ interface PartnerGroup {
 function fmtDate(d: string | null | undefined) {
   if (!d) return '—';
   try {
-    return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+    return new Date(d).toLocaleDateString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
   } catch { return d; }
 }
 
 const STATUS_CFG: Record<string, { bar: string; badge: string; dot: string }> = {
   active:   { bar: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500' },
-  inactive: { bar: 'bg-stone-300',   badge: 'bg-stone-100 text-stone-500 border-stone-200',     dot: 'bg-stone-400'  },
-  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200',       dot: 'bg-amber-400'  },
+  inactive: { bar: 'bg-stone-300',   badge: 'bg-stone-100 text-stone-500 border-stone-200',      dot: 'bg-stone-400'  },
+  pending:  { bar: 'bg-amber-400',   badge: 'bg-amber-50 text-amber-700 border-amber-200',        dot: 'bg-amber-400'  },
 };
 
 const CATEGORY_EMOJI: Record<string, string> = {
-  Transport: '🚐',
-  Airline:   '✈️',
+  Transport:      '🚐',
+  Airline:        '✈️',
+  'Guide / Staff': '🧭',
 };
 
 // ── Primitives ────────────────────────────────────────────────────────────────
@@ -101,11 +109,298 @@ function NetCell({ value, currency }: { value: number | null | undefined; curren
   );
 }
 
+// ── TAB: Guide / Staff rates ──────────────────────────────────────────────────
+function GuideStaffTab({
+  rates,
+  usdRate,
+}: {
+  rates:   GuideStaffRateRecord[];
+  usdRate: number | null;
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  function resolveFileUrl(url: string | null | undefined): string {
+    if (!url) return '';
+    if (url.startsWith('http')) return url;
+    return `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}${url}`;
+  }
+
+  if (!rates || rates.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 border-2 border-dashed border-stone-200 rounded-2xl bg-stone-50/50">
+        <div className="w-14 h-14 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center mb-4">
+          <Users className="w-6 h-6 text-orange-300" />
+        </div>
+        <p className="text-sm font-semibold text-stone-500 mb-1">No guide / staff rates configured</p>
+        <p className="text-xs text-stone-400">Edit this service to add guide pricing.</p>
+      </div>
+    );
+  }
+
+  const totalNpr = rates.reduce((s, r) => s + (r.totalNpr ?? 0), 0);
+  const totalUsd = rates.reduce((s, r) => s + (r.totalUsd ?? 0), 0);
+
+  return (
+    <div className="space-y-5">
+
+      {/* ── Summary strip ── */}
+      <div className="grid grid-cols-3 gap-3">
+        <div className="bg-white border border-stone-200 rounded-2xl px-5 py-4 shadow-sm flex flex-col gap-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400">Total Guides</p>
+          <p className="text-3xl font-bold text-stone-900 tabular-nums">{rates.length}</p>
+          <p className="text-[10px] text-stone-400">staff members</p>
+        </div>
+        <div className="bg-gradient-to-br from-orange-50 to-amber-50 border border-orange-200 rounded-2xl px-5 py-4 shadow-sm flex flex-col gap-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-orange-400">Total (NPR)</p>
+          <p className="text-3xl font-bold text-orange-700 tabular-nums">
+            {Math.round(totalNpr).toLocaleString()}
+          </p>
+          <p className="text-[10px] text-orange-400">Nepali Rupees</p>
+        </div>
+        <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border border-emerald-200 rounded-2xl px-5 py-4 shadow-sm flex flex-col gap-1">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-500">Total (USD)</p>
+          <p className="text-3xl font-bold text-emerald-700 tabular-nums">
+            $ {totalUsd.toLocaleString()}
+          </p>
+          {usdRate && <p className="text-[10px] text-emerald-400">@ NPR {usdRate.toLocaleString()} / USD</p>}
+        </div>
+      </div>
+
+      {/* ── Guide cards ── */}
+      <div className="space-y-2">
+        {rates.map((row, idx) => {
+          const initials   = (row.guideName ?? '?').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
+          const isExpanded = expanded === String(idx);
+          const licenseUrl = resolveFileUrl((row as any).guideLicenseUrl);
+
+          // Hue cycle for avatars
+          const avatarColors = [
+            'bg-orange-100 text-orange-700 border-orange-200',
+            'bg-violet-100 text-violet-700 border-violet-200',
+            'bg-emerald-100 text-emerald-700 border-emerald-200',
+            'bg-blue-100 text-blue-700 border-blue-200',
+            'bg-rose-100 text-rose-700 border-rose-200',
+            'bg-amber-100 text-amber-700 border-amber-200',
+          ];
+          const avatarCls = avatarColors[idx % avatarColors.length];
+
+          return (
+            <div key={idx}
+              className={cn(
+                'bg-white border rounded-2xl overflow-hidden shadow-sm transition-all duration-200',
+                isExpanded ? 'border-orange-300 shadow-md' : 'border-stone-200 hover:border-stone-300',
+              )}
+            >
+              {/* ── Card header (always visible) ── */}
+              <button
+                type="button"
+                onClick={() => setExpanded(isExpanded ? null : String(idx))}
+                className="w-full flex items-center gap-4 px-5 py-4 text-left"
+              >
+                {/* Avatar */}
+                <div className={cn(
+                  'w-10 h-10 rounded-xl border-2 flex items-center justify-center text-sm font-bold shrink-0',
+                  avatarCls,
+                )}>
+                  {initials}
+                </div>
+
+                {/* Name + meta */}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-bold text-stone-900">{row.guideName}</p>
+                    {(row as any).roleName && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-50 border border-orange-200 text-orange-700">
+                        {(row as any).roleName}
+                      </span>
+                    )}
+                    {(row as any).statusName && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
+                        ● {(row as any).statusName}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 mt-1 flex-wrap">
+                    {(row as any).contactNumber && (
+                      <span className="text-[10px] text-stone-400 flex items-center gap-1">
+                        <Phone className="w-2.5 h-2.5" />{(row as any).contactNumber}
+                      </span>
+                    )}
+                    {(row as any).email && (
+                      <span className="text-[10px] text-stone-400 flex items-center gap-1">
+                        <Mail className="w-2.5 h-2.5" />{(row as any).email}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Pricing pills */}
+                <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                  <div className="text-right">
+                    <p className="text-[10px] text-stone-400 font-medium">
+                      {row.numberOfDays}d × NPR {Number(row.paymentPerDay).toLocaleString()}
+                    </p>
+                    <p className="text-xs font-bold text-orange-700 tabular-nums">
+                      NPR {Math.round(row.totalNpr ?? 0).toLocaleString()}
+                    </p>
+                  </div>
+                  <span className="text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 tabular-nums">
+                    $ {(row.totalUsd ?? 0).toLocaleString()}
+                  </span>
+                  <div className={cn(
+                    'w-5 h-5 rounded-full border flex items-center justify-center transition-transform duration-200 shrink-0',
+                    isExpanded ? 'border-orange-300 bg-orange-50 rotate-180' : 'border-stone-200 bg-stone-50',
+                  )}>
+                    <svg className={cn('w-2.5 h-2.5', isExpanded ? 'text-orange-500' : 'text-stone-400')}
+                      fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </div>
+                </div>
+              </button>
+
+              {/* ── Expanded detail ── */}
+              {isExpanded && (
+                <div className="border-t border-stone-100 bg-stone-50/50">
+
+                  {/* Pricing breakdown */}
+                  <div className="px-5 py-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    {[
+                      { label: 'Pay / Day',     value: `NPR ${Number(row.paymentPerDay).toLocaleString()}`,                  sub: 'base rate',         cls: 'text-stone-700' },
+                      { label: 'Markup',         value: `${row.markupPercentage ?? 0}%`,                                      sub: 'from partner group', cls: 'text-amber-700'  },
+                      { label: 'Rate w/ Markup', value: `NPR ${Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}`,   sub: 'per day',           cls: 'text-amber-700'  },
+                      { label: 'Days',           value: String(row.numberOfDays ?? 1),                                        sub: 'total days',        cls: 'text-stone-700'  },
+                    ].map(c => (
+                      <div key={c.label} className="bg-white rounded-xl border border-stone-200 px-3 py-2.5">
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1">{c.label}</p>
+                        <p className={cn('text-sm font-bold tabular-nums', c.cls)}>{c.value}</p>
+                        <p className="text-[9px] text-stone-400 mt-0.5">{c.sub}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Extra info */}
+                  <div className="px-5 pb-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                    {/* Contact / PAN / Banking */}
+                    {((row as any).panNo || (row as any).bankingDetails || (row as any).contactNumber || (row as any).email) && (
+                      <div className="bg-white rounded-xl border border-stone-200 p-4 space-y-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-2">Details</p>
+                        {(row as any).contactNumber && (
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-6 h-6 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                              <Phone className="w-3 h-3 text-stone-400" />
+                            </div>
+                            <span className="text-xs text-stone-700 font-medium">{(row as any).contactNumber}</span>
+                          </div>
+                        )}
+                        {(row as any).email && (
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-6 h-6 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                              <Mail className="w-3 h-3 text-stone-400" />
+                            </div>
+                            <span className="text-xs text-stone-700 font-medium">{(row as any).email}</span>
+                          </div>
+                        )}
+                        {(row as any).panNo && (
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-6 h-6 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                              <Hash className="w-3 h-3 text-stone-400" />
+                            </div>
+                            <div>
+                              <p className="text-[9px] text-stone-400 font-semibold uppercase tracking-wider">PAN</p>
+                              <p className="text-xs text-stone-700 font-medium font-mono">{(row as any).panNo}</p>
+                            </div>
+                          </div>
+                        )}
+                        {(row as any).bankingDetails && (
+                          <div className="flex items-start gap-2.5">
+                            <div className="w-6 h-6 rounded-lg bg-stone-100 flex items-center justify-center shrink-0 mt-0.5">
+                              <Building2 className="w-3 h-3 text-stone-400" />
+                            </div>
+                            <div>
+                              <p className="text-[9px] text-stone-400 font-semibold uppercase tracking-wider mb-0.5">Banking</p>
+                              <p className="text-xs text-stone-700 leading-relaxed whitespace-pre-line">{(row as any).bankingDetails}</p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* License */}
+                    <div className="bg-white rounded-xl border border-stone-200 p-4">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-3">Guide License</p>
+                      {licenseUrl ? (
+                        <a
+                          href={licenseUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors group"
+                        >
+                          <div className="w-9 h-9 rounded-lg bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4 text-emerald-600" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-semibold text-emerald-800 truncate">
+                              {licenseUrl.split('/').pop() ?? 'license-document'}
+                            </p>
+                            <p className="text-[10px] text-emerald-500 mt-0.5">Click to open ↗</p>
+                          </div>
+                        </a>
+                      ) : (
+                        <div className="flex items-center gap-3 p-3 rounded-xl bg-stone-50 border border-dashed border-stone-200">
+                          <div className="w-9 h-9 rounded-lg bg-stone-100 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4 text-stone-300" />
+                          </div>
+                          <p className="text-xs text-stone-400">No license uploaded</p>
+                        </div>
+                      )}
+                    </div>
+
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── Footer totals ── */}
+      {rates.length > 1 && (
+        <div className="flex items-center justify-between px-5 py-3.5 bg-stone-900 rounded-2xl text-white">
+          <span className="text-xs font-bold uppercase tracking-wider text-stone-400">
+            Grand Total · {rates.length} guides
+          </span>
+          <div className="flex items-center gap-4">
+            <div className="text-right">
+              <p className="text-[10px] text-stone-400 font-medium">NPR</p>
+              <p className="text-sm font-bold tabular-nums text-orange-300">
+                {Math.round(totalNpr).toLocaleString()}
+              </p>
+            </div>
+            <div className="w-px h-8 bg-stone-700" />
+            <div className="text-right">
+              <p className="text-[10px] text-stone-400 font-medium">USD</p>
+              <p className="text-sm font-bold tabular-nums text-emerald-300">
+                $ {totalUsd.toLocaleString()}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
+
 // ── TAB: Airline rates ────────────────────────────────────────────────────────
 
 function AirlineRatesTab({ service, fitMargin, gitMargin, toUsd, currency }: {
-  service: Service; fitMargin: number; gitMargin: number;
-  toUsd: (v: number) => number | null; currency: string;
+  service:   Service;
+  fitMargin: number;
+  gitMargin: number;
+  toUsd:     (v: number) => number | null;
+  currency:  string;
 }) {
   const mealRows = (service.airlineServices ?? []) as any[];
   const sectorMap: Record<string, any> = {};
@@ -203,8 +498,8 @@ function MarginTab({ group }: { group: PartnerGroup | null }) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
         {[
-          { label: 'FIT Margin', value: `${group.fitMargin}%`, sub: 'Individual traveller', cls: 'from-amber-50 border-amber-200 text-amber-700' },
-          { label: 'GIT Margin', value: `${group.gitMargin}%`, sub: 'Group inclusive tour',  cls: 'from-blue-50 border-blue-200 text-blue-700'   },
+          { label: 'FIT Margin',  value: `${group.fitMargin}%`,  sub: 'Individual traveller', cls: 'from-amber-50 border-amber-200 text-amber-700' },
+          { label: 'GIT Margin',  value: `${group.gitMargin}%`,  sub: 'Group inclusive tour',  cls: 'from-blue-50 border-blue-200 text-blue-700'   },
         ].map(c => (
           <div key={c.label} className={cn('rounded-2xl border bg-gradient-to-br to-white px-4 py-3 shadow-sm', c.cls)}>
             <p className="text-[10px] font-bold uppercase tracking-widest opacity-60 mb-2">{c.label}</p>
@@ -213,7 +508,6 @@ function MarginTab({ group }: { group: PartnerGroup | null }) {
           </div>
         ))}
       </div>
-
       <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
         <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
           <BadgePercent className="w-3.5 h-3.5 text-stone-400 shrink-0" />
@@ -242,7 +536,7 @@ function MarginTab({ group }: { group: PartnerGroup | null }) {
             <div className="space-y-1">
               <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400">Partner Type</p>
               <p className="text-sm text-stone-800">
-                {group.partnerType === 'FLAT_RATE' ? 'Flat Rate'
+                {group.partnerType === 'FLAT_RATE'    ? 'Flat Rate'
                   : group.partnerType === 'RATE_WITH_KM' ? 'Rate with KM'
                   : 'Local Vehicle'}
               </p>
@@ -260,21 +554,21 @@ function MarginTab({ group }: { group: PartnerGroup | null }) {
 
 // ── Tab configs ───────────────────────────────────────────────────────────────
 
-type AnyTabId = 'transport_pricing' | 'airline_rates' | 'margin';
+type AnyTabId = 'transport_pricing' | 'airline_rates' | 'guide_staff' | 'margin';
 
-const TRANSPORT_TABS: { id: AnyTabId; label: string; icon: any }[] = [
-  { id: 'transport_pricing', label: 'Transport Pricing', icon: Truck       },
-  { id: 'margin',            label: 'Partner & Margins', icon: BadgePercent },
-];
-
-const AIRLINE_TABS: { id: AnyTabId; label: string; icon: any }[] = [
-  { id: 'airline_rates', label: 'Sector Fares',     icon: Plane        },
-  { id: 'margin',        label: 'Partner & Margins', icon: BadgePercent },
-];
-
-function getTabsForCategory(name: string) {
-  if (name === 'Airline') return AIRLINE_TABS;
-  return TRANSPORT_TABS;
+function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: any }[] {
+  if (name === 'Airline') return [
+    { id: 'airline_rates', label: 'Sector Fares',      icon: Plane        },
+    { id: 'margin',        label: 'Partner & Margins',  icon: BadgePercent },
+  ];
+  if (name === 'Guide / Staff') return [
+    { id: 'guide_staff', label: 'Guide / Staff Rates', icon: Users        },
+    { id: 'margin',      label: 'Partner & Margins',   icon: BadgePercent },
+  ];
+  return [
+    { id: 'transport_pricing', label: 'Transport Pricing', icon: Truck        },
+    { id: 'margin',            label: 'Partner & Margins',  icon: BadgePercent },
+  ];
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -307,12 +601,9 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
       setService(svc);
       setUsdRate(usd as number | null);
 
-      // Load partner group if one is assigned
       if (svc.partnerGroupId) {
-        const groups = await servicePartnerGroupApi
-          .listByCat(svc.categoryId)
-          .catch(() => []);
-        const grp = (groups as PartnerGroup[]).find(g => g.id === svc.partnerGroupId) ?? null;
+        const groups = await servicePartnerGroupApi.listByCat(svc.categoryId).catch(() => []);
+        const grp    = (groups as PartnerGroup[]).find(g => g.id === svc.partnerGroupId) ?? null;
         setGroup(grp);
       } else {
         setGroup(null);
@@ -326,11 +617,12 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
 
   useEffect(() => { load(); }, [load]);
 
-  // Set default tab based on category
   useEffect(() => {
     if (!service) return;
-    const catName = service.category?.name ?? '';
-    setActiveTab(catName === 'Airline' ? 'airline_rates' : 'transport_pricing');
+    const name = service.category?.name ?? '';
+    if (name === 'Airline')        setActiveTab('airline_rates');
+    else if (name === 'Guide / Staff') setActiveTab('guide_staff');
+    else                           setActiveTab('transport_pricing');
   }, [service?.id]);
 
   const handleDelete = async () => {
@@ -346,9 +638,9 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
     }
   };
 
-  const currency  = 'USD'; // services store rates in USD
-  const fitMargin = Number(group?.fitMargin  ?? 0);
-  const gitMargin = Number(group?.gitMargin  ?? 0);
+  const currency  = 'USD';
+  const fitMargin = Number(group?.fitMargin ?? 0);
+  const gitMargin = Number(group?.gitMargin ?? 0);
   const { toUsd } = useCurrencyConverter(currency, usdRate);
 
   if (loading) return <LoadingSkeleton />;
@@ -382,12 +674,10 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
         <div className={cn('h-0.5 w-full', statusCfg.bar)} />
 
         <div className="flex items-start gap-3 px-4 sm:px-5 py-3.5">
-          {/* Icon */}
           <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-stone-100 to-stone-200 border border-stone-200 flex items-center justify-center text-xl shrink-0 shadow-sm">
             {catEmoji}
           </div>
 
-          {/* Name / meta */}
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-baseline gap-1.5">
               <h1 className="text-sm sm:text-base font-bold text-stone-900 leading-tight">{service.name}</h1>
@@ -399,7 +689,9 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
               <Chip className={
                 catName === 'Transport'
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-violet-50 text-violet-700 border-violet-200'
+                  : catName === 'Airline'
+                    ? 'bg-violet-50 text-violet-700 border-violet-200'
+                    : 'bg-orange-50 text-orange-700 border-orange-200'
               }>
                 {catName}
               </Chip>
@@ -418,7 +710,6 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
             </div>
           </div>
 
-          {/* Actions */}
           <div className="flex items-center gap-2 shrink-0">
             <button onClick={() => router.push(`/services/edit/${serviceId}`)}
               className="flex items-center gap-1.5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 transition-all shadow-sm">
@@ -476,6 +767,13 @@ export default function ServiceDetailPage({ serviceId, onDeleted }: ServiceDetai
               gitMargin={gitMargin}
               toUsd={toUsd}
               currency={currency}
+            />
+          )}
+
+          {activeTab === 'guide_staff' && (
+            <GuideStaffTab
+              rates={(service.guideStaffRates ?? []) as GuideStaffRateRecord[]}
+              usdRate={usdRate}
             />
           )}
 

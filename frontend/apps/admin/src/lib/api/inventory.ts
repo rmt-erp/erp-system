@@ -234,6 +234,18 @@ export const useDeleteVehicleConsultant = () => { const qc = useQueryClient(); r
 export const usePassengerThresholds      = () => useQuery<PassengerThreshold[]>({ queryKey: ['passenger-thresholds'], queryFn: () => get(`${BASE}/passenger-thresholds`) });
 export const useUpsertPassengerThreshold = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: Partial<PassengerThreshold>) => post<PassengerThreshold>(`${BASE}/passenger-thresholds`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['passenger-thresholds'] }) }); };
 
+// ── Guide Roles ───────────────────────────────────────────────────────────────
+export const useGuideRoles      = () => useQuery<NamedItem[]>({ queryKey: ['guide-roles'],    queryFn: () => get(`${BASE}/guide-roles`) });
+export const useCreateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/guide-roles`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+export const useUpdateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/guide-roles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+export const useDeleteGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/guide-roles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+
+// ── Guide Statuses ────────────────────────────────────────────────────────────
+export const useGuideStatuses      = () => useQuery<NamedItem[]>({ queryKey: ['guide-statuses'],    queryFn: () => get(`${BASE}/guide-statuses`) });
+export const useCreateGuideStatus  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/guide-statuses`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-statuses'] }) }); };
+export const useUpdateGuideStatus  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/guide-statuses/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-statuses'] }) }); };
+export const useDeleteGuideStatus  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/guide-statuses/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-statuses'] }) }); };
+
 // ── File Upload helpers ───────────────────────────────────────────────────────
 
 export async function uploadAgentLogo(file: File): Promise<{ url: string }> {

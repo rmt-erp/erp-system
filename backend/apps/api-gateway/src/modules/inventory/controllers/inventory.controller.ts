@@ -246,4 +246,30 @@ export class InventoryController {
 
     @Delete('vehicle-consultants/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteVehicleConsultant(@Param('id', UUID) id: string) { return this.svc.deleteVehicleConsultant(id); }
+
+    // ── Guide Roles ───────────────────────────────────────────────────────────────
+    @Get('guide-roles')    @RequirePermission('settings.view')
+    getGuideRoles() { return this.svc.guideRoles.findAll(); }
+
+    @Post('guide-roles')   @RequirePermission('settings.manage')
+    createGuideRole(@Body() dto: CreateNamedItemDto) { return this.svc.guideRoles.create(dto); }
+
+    @Patch('guide-roles/:id') @RequirePermission('settings.manage')
+    updateGuideRole(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.guideRoles.update(id, dto); }
+
+    @Delete('guide-roles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteGuideRole(@Param('id', UUID) id: string) { return this.svc.guideRoles.remove(id); }
+
+    // ── Guide Statuses ────────────────────────────────────────────────────────────
+    @Get('guide-statuses')    @RequirePermission('settings.view')
+    getGuideStatuses() { return this.svc.guideStatuses.findAll(); }
+
+    @Post('guide-statuses')   @RequirePermission('settings.manage')
+    createGuideStatus(@Body() dto: CreateNamedItemDto) { return this.svc.guideStatuses.create(dto); }
+
+    @Patch('guide-statuses/:id') @RequirePermission('settings.manage')
+    updateGuideStatus(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.guideStatuses.update(id, dto); }
+
+    @Delete('guide-statuses/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteGuideStatus(@Param('id', UUID) id: string) { return this.svc.guideStatuses.remove(id); }
 }

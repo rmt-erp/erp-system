@@ -16,20 +16,24 @@ import {
   type ServicePartnerGroup,
   type S4Transport,
   type S4Airline,
+  type S4GuideStaff,
   EMPTY_S4_AIRLINE,
   EMPTY_S4_TRANSPORT,
+  EMPTY_S4_GUIDE_STAFF,
   calcFIT,
   calcGIT,
   scrollToTop,
   buildTransportServicePayload,
   buildAirlineServicePayload,
+  buildGuideStaffServicePayload,
 } from '../components/ServiceShared';
 
 import { Step4Transport } from '../../vendors/components/TransportStep4';
 import { Step4Airline }   from '../../vendors/components/AirlineStep4';
+import { GuideStaffStep } from '../components/GuideStaffStep';
 
-// ── Only Transport + Airline exist in services ────────────────────────────────
-const SERVICE_CAT_NAMES = ['Transport', 'Airline'];
+// ── Service categories supported ──────────────────────────────────────────────
+const SERVICE_CAT_NAMES = ['Transport', 'Airline', 'Guide / Staff'];
 
 const SERVICE_META: Record<string, { emoji: string; desc: string; color: string; bg: string }> = {
   Transport: {
@@ -44,13 +48,24 @@ const SERVICE_META: Record<string, { emoji: string; desc: string; color: string;
     color: 'border-violet-300 text-violet-700',
     bg:    'bg-violet-50',
   },
+  'Guide / Staff': {
+    emoji: '🧭',
+    desc:  'Trekking guides, tour staff and support personnel with day rates.',
+    color: 'border-orange-300 text-orange-700',
+    bg:    'bg-orange-50',
+  },
 };
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
 function StepIndicator({ step, catName }: { step: number; catName: string }) {
-  const steps = catName === 'Airline'
-    ? [{ n: 1, label: 'Classification' }, { n: 2, label: 'Sector Fares' }]
-    : [{ n: 1, label: 'Classification' }, { n: 2, label: 'Pricing'      }];
+  const label2 =
+    catName === 'Airline'        ? 'Sector Fares'    :
+    catName === 'Guide / Staff'  ? 'Guide Pricing'   :
+    'Pricing';
+  const steps = [
+    { n: 1, label: 'Classification' },
+    { n: 2, label: label2 },
+  ];
   return (
     <div className="flex items-center gap-3 mb-8">
       {steps.map((s, i) => (
@@ -95,25 +110,31 @@ function ClassificationStep({
       <div>
         <h2 className="text-base font-bold text-stone-900 mb-1">Service Type</h2>
         <p className="text-sm text-stone-500 mb-4">Choose the type of service you are onboarding.</p>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-3 gap-3">
           {serviceCats.map(cat => {
             const meta     = SERVICE_META[cat.name];
             const selected = catId === cat.id;
+            const ringColor =
+              cat.name === 'Transport'    ? 'ring-emerald-400' :
+              cat.name === 'Airline'      ? 'ring-violet-400'  :
+              cat.name === 'Guide / Staff'? 'ring-orange-400'  : 'ring-slate-400';
             return (
               <button key={cat.id} onClick={() => onCatSelect(cat.id)}
                 className={cn(
-                  'relative p-5 rounded-2xl border-2 text-left transition-all hover:shadow-md',
+                  'relative p-4 rounded-2xl border-2 text-left transition-all hover:shadow-md',
                   selected
-                    ? `${meta.color} ${meta.bg} shadow-md ring-2 ring-offset-1 ${cat.name === 'Transport' ? 'ring-emerald-400' : 'ring-violet-400'}`
+                    ? `${meta.color} ${meta.bg} shadow-md ring-2 ring-offset-1 ${ringColor}`
                     : 'border-stone-200 bg-white hover:border-stone-300',
                 )}>
-                <div className="text-3xl mb-3">{meta.emoji}</div>
-                <h3 className="text-sm font-bold text-stone-900 mb-1">{cat.name}</h3>
-                <p className="text-xs text-stone-500 leading-relaxed">{meta.desc}</p>
+                <div className="text-2xl mb-2">{meta.emoji}</div>
+                <h3 className="text-xs font-bold text-stone-900 mb-1">{cat.name}</h3>
+                <p className="text-[10px] text-stone-500 leading-relaxed">{meta.desc}</p>
                 {selected && (
                   <div className={cn(
-                    'absolute top-3 right-3 w-5 h-5 rounded-full flex items-center justify-center',
-                    cat.name === 'Transport' ? 'bg-emerald-500' : 'bg-violet-500',
+                    'absolute top-2.5 right-2.5 w-5 h-5 rounded-full flex items-center justify-center',
+                    cat.name === 'Transport'     ? 'bg-emerald-500' :
+                    cat.name === 'Airline'       ? 'bg-violet-500'  :
+                    cat.name === 'Guide / Staff' ? 'bg-orange-500'  : 'bg-slate-500',
                   )}>
                     <Check className="w-3 h-3 text-white" />
                   </div>
@@ -128,7 +149,9 @@ function ClassificationStep({
       {catId && (
         <div>
           <h2 className="text-base font-bold text-stone-900 mb-1">Partner Group</h2>
-          <p className="text-sm text-stone-500 mb-4">Assign to a pricing group that controls margins.</p>
+          <p className="text-sm text-stone-500 mb-4">
+            Assign to a pricing group that controls margins and markup.
+          </p>
           {partnerGroups.length === 0 ? (
             <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-sm text-stone-400 text-center">
               No partner groups available for this category.
@@ -154,23 +177,7 @@ function ClassificationStep({
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {grp.partnerType && (
-                        <span className={cn(
-                          'text-[10px] font-bold px-2 py-1 rounded-lg border',
-                          grp.partnerType === 'FLAT_RATE'     ? 'bg-violet-50 border-violet-200 text-violet-700' :
-                          grp.partnerType === 'RATE_WITH_KM'  ? 'bg-amber-50  border-amber-200  text-amber-700'  :
-                          grp.partnerType === 'LOCAL_VEHICLE' ? 'bg-sky-50    border-sky-200    text-sky-700'    :
-                          grp.partnerType === '4WD_VEHICLE'   ? 'bg-orange-50 border-orange-200 text-orange-700' :
-                                                                'bg-stone-50  border-stone-200  text-stone-600',
-                        )}>
-                          {grp.partnerType === 'FLAT_RATE'     ? 'Flat Rate'     :
-                          grp.partnerType === 'RATE_WITH_KM'  ? 'Rate + KM'     :
-                          grp.partnerType === 'LOCAL_VEHICLE' ? 'Local Vehicle' :
-                          grp.partnerType === '4WD_VEHICLE'   ? '4WD Vehicle'   :
-                          grp.partnerType}
-                        </span>
-                      )}
-                      <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">
+                      <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-700">
                         {grp.markupPercentage ?? 0}% markup
                       </span>
                     </div>
@@ -201,6 +208,7 @@ export default function AddServicePage() {
   const [partnerGrpId,  setPartnerGrpId]  = useState('');
   const [s4Transport,   setS4Transport]   = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline,     setS4Airline]     = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  const [s4Guide,       setS4Guide]       = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
   const [transportRates, setTransportRates] = useState<import('../../vendors/components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<import('../../vendors/components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../vendors/components/TransportStep4').TransportServiceOption[]>([]);
@@ -212,8 +220,10 @@ export default function AddServicePage() {
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
   const isTransport   = selectedCat?.name === 'Transport';
   const isAirline     = selectedCat?.name === 'Airline';
+  const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
   const fitMargin     = selectedGroup?.fitMargin ?? 0;
   const gitMargin     = selectedGroup?.gitMargin ?? 0;
+  const markupPct     = selectedGroup?.markupPercentage ?? 0;
   const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as import('../../vendors/components/TransportStep4').TransportPartnerType;
 
   // Load inventory data on mount
@@ -281,6 +291,17 @@ export default function AddServicePage() {
           catId, partnerGroups, partnerGrpId, s4Airline,
         });
         await serviceApi.create(payload);
+      } else if (isGuideStaff) {
+        if (s4Guide.rows.filter(r => r.guideName.trim() && r.paymentPerDay > 0).length === 0) {
+          setError('Please add at least one guide with a name and payment per day.');
+          setSaving(false);
+          return;
+        }
+        const payload = buildGuideStaffServicePayload({
+          catId, partnerGroups, partnerGrpId, s4Guide,
+          usdRate: usdRate ?? 0,
+        });
+        await serviceApi.create(payload);
       }
       router.push('/services');
     } catch (e: any) {
@@ -291,8 +312,8 @@ export default function AddServicePage() {
   };
 
   const catName   = selectedCat?.name ?? '';
-  const catEmoji  = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : '🏢';
-  const stepLabel = step === 1 ? 'Classification' : isAirline ? 'Sector Fares' : 'Transport Pricing';
+  const catEmoji  = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : catName === 'Guide / Staff' ? '🧭' : '🏢';
+  const stepLabel = step === 1 ? 'Classification' : isAirline ? 'Sector Fares' : isGuideStaff ? 'Guide Pricing' : 'Transport Pricing';
 
   return (
     <div className="min-h-screen bg-[#f5f4f0]">
@@ -317,7 +338,10 @@ export default function AddServicePage() {
           {catName && (
             <span className={cn(
               'px-2 py-0.5 rounded-full text-[10px] font-bold border',
-              catName === 'Transport' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-violet-50 text-violet-700 border-violet-200',
+              catName === 'Transport'    ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+              catName === 'Airline'      ? 'bg-violet-50 text-violet-700 border-violet-200'    :
+              catName === 'Guide / Staff'? 'bg-orange-50 text-orange-700 border-orange-200'    :
+                                          'bg-stone-50 text-stone-600 border-stone-200',
             )}>
               {catName}
             </span>
@@ -366,6 +390,16 @@ export default function AddServicePage() {
             onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
             fitMargin={fitMargin}
             gitMargin={gitMargin}
+          />
+        )}
+
+        {/* Step 2: Guide / Staff pricing */}
+        {step === 2 && isGuideStaff && (
+          <GuideStaffStep
+            data={s4Guide}
+            onChange={setS4Guide}
+            markupPercentage={markupPct}
+            usdRate={usdRate}
           />
         )}
 

@@ -59,6 +59,33 @@ export interface S4Transport {
   additionalProducts: TransportAdditionalProduct[];
 }
 
+// ── Guide / Staff ──────────────────────────────────────────────────────────────
+export interface GuideStaffRow {
+  id:              string;
+  guideName:       string;
+  paymentPerDay:   number;
+  numberOfDays:    number;
+  guideLicenseUrl: string | null;
+  // ── NEW ──────────────────────────────────────────────
+  contactNumber:   string;
+  email:           string;
+  panNo:           string;
+  bankingDetails:  string;
+  statusId:        string;
+  statusName:      string;
+  roleId:          string;
+  roleName:        string;
+  /** internal upload state */
+  _licenseFile?:   File | null;
+  _uploading?:     boolean;
+}
+
+export interface S4GuideStaff {
+  rows: GuideStaffRow[];
+}
+
+export const EMPTY_S4_GUIDE_STAFF: S4GuideStaff = { rows: [] };
+
 // ── Empty defaults ─────────────────────────────────────────────────────────────
 
 export const EMPTY_S4_AIRLINE: S4Airline = {
@@ -91,12 +118,27 @@ export function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+/**
+ * Calculate guide rate with markup.
+ * baseRateWithMarkup = paymentPerDay * (1 + markupPct / 100)
+ * totalNpr = baseRateWithMarkup * numberOfDays
+ * totalUsd = Math.ceil(totalNpr / usdRate)
+ */
+export function calcGuideRate(opts: {
+  paymentPerDay:    number;
+  numberOfDays:     number;
+  markupPercentage: number;
+  usdRate:          number;
+}): { baseRateWithMarkup: number; totalNpr: number; totalUsd: number } {
+  const { paymentPerDay, numberOfDays, markupPercentage, usdRate } = opts;
+  const baseRateWithMarkup = paymentPerDay * (1 + markupPercentage / 100);
+  const totalNpr           = baseRateWithMarkup * numberOfDays;
+  const totalUsd           = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
+  return { baseRateWithMarkup, totalNpr, totalUsd };
+}
+
 // ── Payload builders ──────────────────────────────────────────────────────────
 
-/**
- * Build the CreateServicePayload / UpdateServicePayload for transport services.
- * Transport rates are stored as transportVendorRates on the service entity.
- */
 export function buildTransportServicePayload(opts: {
   catId:         string;
   partnerGroups: ServicePartnerGroup[];
@@ -115,10 +157,6 @@ export function buildTransportServicePayload(opts: {
   };
 }
 
-/**
- * Build the CreateServicePayload / UpdateServicePayload for airline services.
- * Sector fares are stored as airlineServices (same shape as vendor).
- */
 export function buildAirlineServicePayload(opts: {
   catId:         string;
   partnerGroups: ServicePartnerGroup[];
@@ -171,6 +209,59 @@ export function buildAirlineServicePayload(opts: {
     name:              grp?.name ? `${grp.name} Airline` : 'Airline Service',
     airlineServices: airlineRows.length ? airlineRows : undefined,
     additionalProducts: additionalProducts.length ? additionalProducts : undefined,
+  };
+}
+
+/**
+ * Build payload for Guide / Staff services.
+ */
+export function buildGuideStaffServicePayload(opts: {
+  catId:         string;
+  partnerGroups: ServicePartnerGroup[];
+  partnerGrpId:  string;
+  s4Guide:       S4GuideStaff;
+  usdRate:       number;
+}) {
+  const { catId, partnerGroups, partnerGrpId, s4Guide, usdRate } = opts;
+  const grp = partnerGroups.find(g => g.id === partnerGrpId);
+  const markupPercentage = grp?.markupPercentage ?? 0;
+
+  const guideStaffRates = s4Guide.rows
+    .filter(r => r.guideName.trim() && r.paymentPerDay > 0)
+    .map(r => {
+      const { baseRateWithMarkup, totalNpr, totalUsd } = calcGuideRate({
+        paymentPerDay:    r.paymentPerDay,
+        numberOfDays:     r.numberOfDays,
+        markupPercentage,
+        usdRate,
+      });
+      return {
+        guideName:          r.guideName.trim(),
+        paymentPerDay:      r.paymentPerDay,
+        numberOfDays:       r.numberOfDays,
+        markupPercentage,
+        baseRateWithMarkup,
+        totalNpr,
+        totalUsd,
+        guideLicenseUrl:    r.guideLicenseUrl ?? null,
+        contactNumber:      r.contactNumber  || null,
+        email:              r.email          || null,
+        panNo:              r.panNo          || null,
+        bankingDetails:     r.bankingDetails || null,
+        statusId:           r.statusId       || null,
+        statusName:         r.statusName     || null,
+        roleId:             r.roleId         || null,
+        roleName:           r.roleName       || null,
+      };
+    });
+
+  return {
+    status:          'active' as const,
+    categoryId:      catId,
+    partnerGroupId:  partnerGrpId || undefined,
+    partnerGroupName: grp?.name || undefined,
+    name:            grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service',
+    guideStaffRates: guideStaffRates.length ? guideStaffRates : undefined,
   };
 }
 
