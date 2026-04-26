@@ -254,13 +254,16 @@ export function buildGuideStaffServicePayload(opts: {
         roleName:           r.roleName       || null,
       };
     });
+  
+  const guideNames = guideStaffRates.map(r => r.guideName).join(', ');
+  const serviceName = guideNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
 
   return {
     status:          'active' as const,
     categoryId:      catId,
     partnerGroupId:  partnerGrpId || undefined,
     partnerGroupName: grp?.name || undefined,
-    name:            grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service',
+    name:             serviceName,
     guideStaffRates: guideStaffRates.length ? guideStaffRates : undefined,
   };
 }
