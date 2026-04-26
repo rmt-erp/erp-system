@@ -23,6 +23,10 @@ export class CreateServiceDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   additionalProducts?: any[];
 
+  /** Guide / Staff rate rows */
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
+  guideStaffRates?: any[];
+
   // ── Meta ─────────────────────────────────────────────────────────────────────
   @ApiPropertyOptional({ enum: ['active', 'inactive', 'pending'] })
   @IsOptional() @IsEnum(['active', 'inactive', 'pending'])

@@ -22,6 +22,8 @@ import {
     TransportService,
     RoadCaptain,
     VehicleConsultant,
+    GuideRole,
+    GuideStatus,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
@@ -45,7 +47,9 @@ import { UploadController } from './controllers/upload.controller';
             SalesPerson,
             TransportService,
             RoadCaptain,
-            VehicleConsultant   
+            VehicleConsultant,
+            GuideRole,
+            GuideStatus   
         ]),
     ],
     controllers: [InventoryController, UploadController],

@@ -269,5 +269,29 @@ export class TransportService {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
+// ── Guide Roles ───────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'guide_roles' })
+export class GuideRole {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
+// ── Guide Statuses ────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'guide_statuses' })
+export class GuideStatus {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
 // ── Transport Partner Types ────────────────────────────────────────────────────
 export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
