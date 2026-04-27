@@ -7,6 +7,9 @@ import { AccountingPeriod } from "./entities/accounting-period.entity";
 import { FiscalSetting } from "./entities/fiscal-setting.entity";
 import { Holiday } from "./entities/holiday.entity";
 import { YearEndRollover } from "./entities/year-end-rollover.entity";
+import { FinancialPolicy } from "../financial-policy/entities/financial-policy.entity";
+import { CurrencyFiscalYear } from "../currency/entities/currency-fiscal-year.entity";
+import { CurrencyExchangeRate } from "../currency/entities/exchange-rate.entity";
 
 // Services
 import { FiscalYearService } from "./services/fiscal-year.service";
@@ -30,6 +33,9 @@ import { YearEndRolloverController } from "./controllers/year-end-rollover.contr
       FiscalSetting,
       Holiday,
       YearEndRollover,
+      FinancialPolicy,
+      CurrencyFiscalYear,
+      CurrencyExchangeRate,
     ]),
   ],
   providers: [

@@ -250,16 +250,12 @@ export class FiscalYearService {
       // absent it is always a new creation.
 
       if (existingFy) {
-        if (existingFy.isActive) {
-          throw new BadRequestException(
-            "Active fiscal year cannot be modified",
-          );
-        }
         if (existingFy.isClosed) {
           throw new BadRequestException(
             "Closed fiscal year cannot be modified",
           );
         }
+        // Active FY: allowed to update currencies & policy, but NOT dates/name
       }
 
       const existingFyId = existingFy?.id;
@@ -315,12 +311,16 @@ export class FiscalYearService {
       let fiscalYear: FiscalYear;
 
       if (existingFyId) {
-        // UPDATE existing planned FY
-        await manager.update(FiscalYear, existingFyId, {
-          name,
-          startDateAd: new Date(startDateAd),
-          endDateAd: new Date(endDateAd),
-        });
+        // UPDATE existing FY:
+        // For active FY — only currencies & policy can change; name/dates are frozen.
+        // For planned FY — all fields can be updated.
+        if (!existingFy!.isActive) {
+          await manager.update(FiscalYear, existingFyId, {
+            name,
+            startDateAd: new Date(startDateAd),
+            endDateAd: new Date(endDateAd),
+          });
+        }
         fiscalYear = await manager.findOneOrFail(FiscalYear, {
           where: { id: existingFyId },
         });

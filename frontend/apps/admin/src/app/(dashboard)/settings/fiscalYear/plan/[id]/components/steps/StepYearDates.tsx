@@ -17,9 +17,10 @@ import { FiscalYearData } from "@travel-erp/types";
 interface StepYearDatesProps {
   data: FiscalYearData;
   onChange: (data: FiscalYearData) => void;
+  isActiveFy?: boolean;
 }
 
-export function StepYearDates({ data, onChange }: StepYearDatesProps) {
+export function StepYearDates({ data, onChange, isActiveFy = false }: StepYearDatesProps) {
   const yearsValid = !!data.fiscalYear?.trim();
   const datesValid =
     !!data.startDate &&
@@ -42,13 +43,24 @@ export function StepYearDates({ data, onChange }: StepYearDatesProps) {
         </div>
       </div>
 
-      <div className="flex items-start gap-3 px-4 py-3 mb-6 border rounded-lg border-primary/20 bg-primary/10">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-        <p className="text-sm text-muted-foreground">
-          Define the name and date range for the new fiscal year. This name will
-          be used across the system for identification.
-        </p>
-      </div>
+      {isActiveFy ? (
+        <div className="flex items-start gap-3 px-4 py-3 mb-6 border rounded-lg border-amber-500/20 bg-amber-500/10">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <p className="text-sm text-muted-foreground">
+            This fiscal year is <strong>active</strong>. The name and dates are
+            locked and cannot be changed. You can still update exchange rates
+            and financial policy in the next steps.
+          </p>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 px-4 py-3 mb-6 border rounded-lg border-primary/20 bg-primary/10">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+          <p className="text-sm text-muted-foreground">
+            Define the name and date range for the new fiscal year. This name will
+            be used across the system for identification.
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <div className="space-y-1.5">
@@ -61,8 +73,9 @@ export function StepYearDates({ data, onChange }: StepYearDatesProps) {
             onChange={(e) => onChange({ ...data, fiscalYear: e.target.value })}
             aria-invalid={!yearsValid}
             className="text-foreground"
+            disabled={isActiveFy}
           />
-          {!yearsValid && data.fiscalYear !== "" && (
+          {!yearsValid && data.fiscalYear !== "" && !isActiveFy && (
             <p className="text-xs text-destructive">
               Fiscal year name is required
             </p>
@@ -77,6 +90,7 @@ export function StepYearDates({ data, onChange }: StepYearDatesProps) {
             value={data.startDate}
             onChange={(value) => onChange({ ...data, startDate: value })}
             className="text-foreground"
+            disabled={isActiveFy}
           />
         </div>
 
@@ -88,8 +102,9 @@ export function StepYearDates({ data, onChange }: StepYearDatesProps) {
             value={data.endDate}
             onChange={(value) => onChange({ ...data, endDate: value })}
             className="text-foreground"
+            disabled={isActiveFy}
           />
-          {!datesValid && data.startDate && data.endDate && (
+          {!datesValid && data.startDate && data.endDate && !isActiveFy && (
             <p className="text-xs text-destructive">
               End date must be after start date
             </p>
@@ -103,6 +118,7 @@ export function StepYearDates({ data, onChange }: StepYearDatesProps) {
           <Select
             value={data.dateDisplayFormat}
             onValueChange={(v) => onChange({ ...data, dateDisplayFormat: v })}
+            disabled={isActiveFy}
           >
             <SelectTrigger className="text-foreground">
               <SelectValue />

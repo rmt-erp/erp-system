@@ -74,7 +74,7 @@ function PlanWizard({ id }: { id: string }) {
 
       <main className="max-w-5xl px-6 py-8 mx-auto space-y-4">
         {wizard.step === 1 && (
-          <StepYearDates data={wizard.yearData} onChange={wizard.setYearData} />
+          <StepYearDates data={wizard.yearData} onChange={wizard.setYearData} isActiveFy={wizard.isActiveFy} />
         )}
         {wizard.step === 2 && (
           <StepExchangeRates
