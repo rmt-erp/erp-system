@@ -33,6 +33,8 @@ export interface TransportVendorRate {
   totalUsd:        number;
   pricingType?:    string | null;
 
+  description?:    string | null;
+
   // ── LOCAL_VEHICLE only ──────────────────────────────────────────────────────
   perPersonBaseRate?:        number | null;
   perPersonVehicleDetail?:   string | null;
