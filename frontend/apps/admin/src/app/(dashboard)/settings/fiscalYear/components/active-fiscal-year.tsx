@@ -50,20 +50,20 @@ export function ActiveFiscalYear({
     queryFn: fiscalYearApi.getAll,
   });
 
-  // // ── Mutations ──────────────────────────────────────────────────
-  // const activateFy = useMutation({
-  //   mutationFn: (id: string) => fiscalYearApi.activate(id),
-  //   onSuccess: () => {
-  //     qc.invalidateQueries({ queryKey: ["fiscal-years"] });
-  //     toast({ title: "Fiscal year activated" });
-  //   },
-  //   onError: (e: Error) =>
-  //     toast({
-  //       title: "Activation failed",
-  //       description: e.message,
-  //       variant: "destructive",
-  //     }),
-  // });
+  // ── Mutations ──────────────────────────────────────────────────
+  const activateFy = useMutation({
+    mutationFn: (id: string) => fiscalYearApi.activate(id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["fiscal-years"] });
+      toast({ title: "Fiscal year activated" });
+    },
+    onError: (e: Error) =>
+      toast({
+        title: "Activation failed",
+        description: e.message,
+        variant: "destructive",
+      }),
+  });
 
   // ── Derived state ──────────────────────────────────────────────
   const activeFy = years.find((y) => y.isActive);
@@ -351,9 +351,31 @@ export function ActiveFiscalYear({
                           {isViewing ? "Viewing" : "Switch view"}
                         </Button>
 
-                        {/* Edit + Delete — only for planned (not active, not closed) */}
-                        {!fy.isActive && !fy.isClosed && (
-                          <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+                        <Can permissions={["fiscalYear.manage", "settings.manage"]}>
+                          {/* Activate — only for planned fiscal years */}
+                          {!fy.isActive && !fy.isClosed && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 px-2 text-xs text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/10"
+                              title="Activate fiscal year"
+                              disabled={activateFy.isPending}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                activateFy.mutate(fy.id);
+                              }}
+                            >
+                              {activateFy.isPending && activateFy.variables === fy.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                "Activate"
+                              )}
+                            </Button>
+                          )}
+
+                          {/* Edit — for planned and active fiscal years (not closed) */}
+                          {!fy.isClosed && (
                             <Button
                               type="button"
                               size="sm"
@@ -373,8 +395,11 @@ export function ActiveFiscalYear({
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </Button>
+                          )}
 
-                            {confirmDeleteId === fy.id ? (
+                          {/* Delete — only for planned fiscal years */}
+                          {!fy.isActive && !fy.isClosed && (
+                            confirmDeleteId === fy.id ? (
                               <div
                                 className="flex items-center gap-1"
                                 onClick={(e) => e.stopPropagation()}
@@ -426,9 +451,9 @@ export function ActiveFiscalYear({
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </Button>
-                            )}
-                          </Can>
-                        )}
+                            )
+                          )}
+                        </Can>
                       </div>
                     </td>
                   </tr>
