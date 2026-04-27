@@ -282,10 +282,22 @@ export class GuideRole {
 }
 
 // ── Guide Statuses ────────────────────────────────────────────────────────────
-@Entity({ schema: 'inventory_schema', name: 'guide_statuses' })
-export class GuideStatus {
+// ── Guide Staff Member ────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'guide_staff_members' })
+export class GuideStaffMember {
     @PrimaryGeneratedColumn('uuid') id: string;
-    @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ name: 'guide_name', type: 'varchar', length: 255 }) guideName: string;
+    @Column({ name: 'contact_number', type: 'varchar', length: 50, nullable: true }) contactNumber: string | null;
+    @Column({ type: 'varchar', length: 255, nullable: true }) email: string | null;
+    @Column({ name: 'pan_no', type: 'varchar', length: 50, nullable: true }) panNo: string | null;
+    @Column({ name: 'bank_name', type: 'varchar', length: 255, nullable: true }) bankName: string | null;
+    @Column({ name: 'bank_number', type: 'varchar', length: 100, nullable: true }) bankNumber: string | null;
+    @Column({ name: 'bank_branch', type: 'varchar', length: 255, nullable: true }) bankBranch: string | null;
+    @Column({ name: 'service_ids', type: 'text', array: true, default: [] }) serviceIds: string[];
+    @Column({ name: 'role_id', type: 'varchar', length: 255, nullable: true }) roleId: string | null;
+    @Column({ name: 'role_name', type: 'varchar', length: 255, nullable: true }) roleName: string | null;
+    @Column({ type: 'jsonb', default: [] }) licenses: Array<{ id?: string; type?: string; number?: string; expiryDate?: string }>;
+    @Column({ type: 'jsonb', default: [] }) resources: Array<{ url: string; name: string }>;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;

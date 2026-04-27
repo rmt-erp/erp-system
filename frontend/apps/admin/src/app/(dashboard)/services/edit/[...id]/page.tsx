@@ -24,6 +24,7 @@ import {
   calcGIT,
   scrollToTop,
   hydrateAirlineSectors,
+  hydrateGuideStaffRows,
   buildTransportServicePayload,
   buildAirlineServicePayload,
   buildGuideStaffServicePayload,
@@ -220,7 +221,7 @@ export default function EditServicePage() {
         if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
       }
 
-      // Hydrate step 2 data per category
+      // Hydrate step-2 data per category
       if (catName === 'Airline') {
         setS4Airline({
           ...EMPTY_S4_AIRLINE,
@@ -233,22 +234,7 @@ export default function EditServicePage() {
       }
 
       if (catName === 'Guide / Staff') {
-        const guideRows = ((svc as any).guideStaffRates ?? []).map((r: any) => ({
-          id:              uid(),
-          guideName:       r.guideName       ?? '',
-          paymentPerDay:   Number(r.paymentPerDay ?? 0),
-          numberOfDays:    Number(r.numberOfDays  ?? 1),
-          guideLicenseUrl: r.guideLicenseUrl  ?? null,
-          contactNumber:   r.contactNumber   ?? '',
-          email:           r.email           ?? '',
-          panNo:           r.panNo           ?? '',
-          bankingDetails:  r.bankingDetails  ?? '',
-          statusId:        r.statusId        ?? '',
-          statusName:      r.statusName      ?? '',
-          roleId:          r.roleId          ?? '',
-          roleName:        r.roleName        ?? '',
-        }));
-        setS4Guide({ rows: guideRows });
+        setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
       }
     } catch (e: any) {
       setLoadError(e?.message ?? 'Failed to load service data.');
@@ -301,8 +287,8 @@ export default function EditServicePage() {
           catId, partnerGroups, partnerGrpId, s4Airline,
         }));
       } else if (isGuideStaff) {
-        if (s4Guide.rows.filter(r => r.guideName.trim() && r.paymentPerDay > 0).length === 0) {
-          setError('Please add at least one guide with a name and payment per day.');
+        if (s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length === 0) {
+          setError('Please add at least one guide role with a payment per day.');
           setSaving(false);
           return;
         }

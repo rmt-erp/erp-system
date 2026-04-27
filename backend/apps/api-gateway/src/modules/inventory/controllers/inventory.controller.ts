@@ -19,6 +19,8 @@ import {
     CreateTransportServiceDto, UpdateTransportServiceDto,
     CreatePersonDto,
     UpdatePersonDto,
+    CreateGuideStaffMemberDto,
+    UpdateGuideStaffMemberDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -260,16 +262,16 @@ export class InventoryController {
     @Delete('guide-roles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteGuideRole(@Param('id', UUID) id: string) { return this.svc.guideRoles.remove(id); }
 
-    // ── Guide Statuses ────────────────────────────────────────────────────────────
-    @Get('guide-statuses')    @RequirePermission('settings.view')
-    getGuideStatuses() { return this.svc.guideStatuses.findAll(); }
+    // ── Guide Staff Members ───────────────────────────────────────────────────────
+    @Get('guide-staff')    @RequirePermission('settings.view')
+    getGuideStaffMembers() { return this.svc.getGuideStaffMembers(); }
 
-    @Post('guide-statuses')   @RequirePermission('settings.manage')
-    createGuideStatus(@Body() dto: CreateNamedItemDto) { return this.svc.guideStatuses.create(dto); }
+    @Post('guide-staff')   @RequirePermission('settings.manage')
+    createGuideStaffMember(@Body() dto: CreateGuideStaffMemberDto) { return this.svc.createGuideStaffMember(dto); }
 
-    @Patch('guide-statuses/:id') @RequirePermission('settings.manage')
-    updateGuideStatus(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.guideStatuses.update(id, dto); }
+    @Patch('guide-staff/:id') @RequirePermission('settings.manage')
+    updateGuideStaffMember(@Param('id', UUID) id: string, @Body() dto: UpdateGuideStaffMemberDto) { return this.svc.updateGuideStaffMember(id, dto); }
 
-    @Delete('guide-statuses/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
-    deleteGuideStatus(@Param('id', UUID) id: string) { return this.svc.guideStatuses.remove(id); }
+    @Delete('guide-staff/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteGuideStaffMember(@Param('id', UUID) id: string) { return this.svc.deleteGuideStaffMember(id); }
 }
