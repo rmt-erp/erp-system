@@ -23,6 +23,7 @@ export interface TransportServiceOption {
 export interface ServiceEntry {
   id: string;
   serviceName: string;
+  description: string;  // ← NEW
   baseRate: string;
   km: string;
 }
@@ -31,12 +32,13 @@ export interface ServiceEntry {
 export interface LocalVehicleServiceEntry {
   id: string;
   serviceName: string;
+  description: string;  // ← NEW
   // Per-person
   perPersonBaseRate: string;
-  perPersonVehicleDetail: string; // e.g. "Shared Minibus"
+  perPersonVehicleDetail: string;
   // Reservation
   reservationBaseRate: string;
-  reservationVehicleDetail: string; // e.g. "Private Hiace"
+  reservationVehicleDetail: string;
 }
 
 export interface TransportRateRow {
@@ -46,6 +48,7 @@ export interface TransportRateRow {
   vehicleMarkup: number;
   serviceId: string;
   serviceName: string;
+  description?: string | null;  // ← NEW
   partnerType: TransportPartnerType;
   baseRate: number;
   partnerMargin: number;
@@ -90,7 +93,6 @@ function calcTotal(
   return Math.ceil(totalNpr / usdRate);
 }
 
-/** LOCAL_VEHICLE: no vehicle multiplier, just base × (1 + margin%) / usdRate */
 function calcLocalTotal(
   baseRate: number,
   partnerMargin: number,
@@ -117,6 +119,30 @@ const PT_COLORS: Record<TransportPartnerType, string> = {
   '4WD_VEHICLE': 'bg-orange-50 text-orange-700 border-orange-200',
 };
 
+// ── Shared Description Input ──────────────────────────────────────────────────
+function DescriptionInput({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="col-span-full">
+      <textarea
+        rows={2}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder="Description (optional) — e.g. Airport transfer in AC sedan, includes meet-and-greet and 1 luggage piece"
+        className={cn(
+          inputCls,
+          'resize-none w-full text-[11px] leading-relaxed placeholder:text-stone-300',
+        )}
+      />
+    </div>
+  );
+}
+
 // ── Main Component ─────────────────────────────────────────────────────────────
 export function Step4Transport({
   data,
@@ -136,12 +162,13 @@ export function Step4Transport({
   usdRate: number | null;
 }) {
   const [services, setServices] = useState<ServiceEntry[]>([
-    { id: suid(), serviceName: '', baseRate: '', km: '' },
+    { id: suid(), serviceName: '', description: '', baseRate: '', km: '' },
   ]);
   const [localServices, setLocalServices] = useState<LocalVehicleServiceEntry[]>([
     {
       id: suid(),
       serviceName: '',
+      description: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -154,7 +181,7 @@ export function Step4Transport({
   const isFirstMount    = useRef(true);
   const lastGroupMargin = useRef<number>(defaultPartnerMargin ?? 0);
 
-  const is4WD        = partnerType === '4WD_VEHICLE';
+  const is4WD          = partnerType === '4WD_VEHICLE';
   const isLocalVehicle = partnerType === 'LOCAL_VEHICLE';
 
   useEffect(() => { setMargin(String(defaultPartnerMargin ?? 0)); }, []);
@@ -166,10 +193,11 @@ export function Step4Transport({
 
   useEffect(() => {
     if (isFirstMount.current) { isFirstMount.current = false; return; }
-    setServices([{ id: suid(), serviceName: '', baseRate: '', km: '' }]);
+    setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
     setLocalServices([{
       id: suid(),
       serviceName: '',
+      description: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -188,7 +216,7 @@ export function Step4Transport({
 
   // ── Standard form helpers ──────────────────────────────────────────────────
   const addServiceEntry = () =>
-    setServices(s => [...s, { id: suid(), serviceName: '', baseRate: '', km: '' }]);
+    setServices(s => [...s, { id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
 
   const removeServiceEntry = (id: string) =>
     setServices(s => s.length > 1 ? s.filter(e => e.id !== id) : s);
@@ -201,6 +229,7 @@ export function Step4Transport({
     setLocalServices(s => [...s, {
       id: suid(),
       serviceName: '',
+      description: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -243,7 +272,6 @@ export function Step4Transport({
     if (!canAdd) return;
 
     if (isLocalVehicle) {
-      // LOCAL_VEHICLE: one row per service, no vehicle type columns
       const newRows: TransportRateRow[] = validLocalServices.map(svc => {
         const ppRate  = parseFloat(svc.perPersonBaseRate)  || 0;
         const resRate = parseFloat(svc.reservationBaseRate) || 0;
@@ -256,11 +284,12 @@ export function Step4Transport({
           vehicleMarkup:   1,
           serviceId:       `custom_${suid()}`,
           serviceName:     svc.serviceName.trim(),
+          description:     svc.description.trim() || null,  // ← NEW
           partnerType:     'LOCAL_VEHICLE',
-          baseRate:        ppRate,       // keep for compat (per-person as primary)
+          baseRate:        ppRate,
           partnerMargin:   marginNum,
           km:              null,
-          totalUsd:        ppTotal,      // keep for compat
+          totalUsd:        ppTotal,
           perPersonBaseRate:        ppRate,
           perPersonVehicleDetail:   svc.perPersonVehicleDetail.trim(),
           perPersonTotalUsd:        ppTotal,
@@ -273,13 +302,13 @@ export function Step4Transport({
       setLocalServices([{
         id: suid(),
         serviceName: '',
+        description: '',
         perPersonBaseRate: '',
         perPersonVehicleDetail: '',
         reservationBaseRate: '',
         reservationVehicleDetail: '',
       }]);
     } else {
-      // Standard: one row per service × vehicle type
       const newRows: TransportRateRow[] = [];
       for (const svc of validServices) {
         const baseRate = parseFloat(svc.baseRate) || 0;
@@ -293,6 +322,7 @@ export function Step4Transport({
             vehicleMarkup:   vt.markupPercentage,
             serviceId:       `custom_${suid()}`,
             serviceName:     svc.serviceName.trim(),
+            description:     svc.description.trim() || null,  // ← NEW
             partnerType,
             baseRate,
             partnerMargin:   marginNum,
@@ -302,7 +332,7 @@ export function Step4Transport({
         }
       }
       onChange({ rates: [...data.rates, ...newRows] });
-      setServices([{ id: suid(), serviceName: '', baseRate: '', km: '' }]);
+      setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
     }
   };
 
@@ -328,22 +358,13 @@ export function Step4Transport({
     });
   };
 
-  // ── Matrix grouping (standard) ─────────────────────────────────────────────
-  const serviceNames = useMemo(
-    () => Array.from(new Set(data.rates.map(r => r.serviceName))),
-    [data.rates],
-  );
-
+  // ── Matrix grouping ────────────────────────────────────────────────────────
   const vehicleColumns = useMemo(() => {
     const seen = new Map<string, { id: string; name: string; markup: number }>();
     for (const r of data.rates) {
       if (r.partnerType === 'LOCAL_VEHICLE') continue;
       if (!seen.has(r.vehicleTypeId)) {
-        seen.set(r.vehicleTypeId, {
-          id:     r.vehicleTypeId,
-          name:   r.vehicleTypeName,
-          markup: r.vehicleMarkup,
-        });
+        seen.set(r.vehicleTypeId, { id: r.vehicleTypeId, name: r.vehicleTypeName, markup: r.vehicleMarkup });
       }
     }
     return Array.from(seen.values());
@@ -359,7 +380,6 @@ export function Step4Transport({
   const getLocalRow = (serviceName: string) =>
     data.rates.find(r => r.serviceName === serviceName && r.partnerType === 'LOCAL_VEHICLE');
 
-  // Local vehicle rates in the current dataset
   const localRateServiceNames = useMemo(
     () => Array.from(new Set(
       data.rates.filter(r => r.partnerType === 'LOCAL_VEHICLE').map(r => r.serviceName)
@@ -367,7 +387,6 @@ export function Step4Transport({
     [data.rates],
   );
 
-  // Standard (non-local) service names
   const standardServiceNames = useMemo(
     () => Array.from(new Set(
       data.rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE').map(r => r.serviceName)
@@ -375,7 +394,7 @@ export function Step4Transport({
     [data.rates],
   );
 
-  const previewSvc = validServices[0];
+  const previewSvc          = validServices[0];
   const previewVehicleTypes = is4WD
     ? vehicleTypes.filter(vt => !disabledVehicleIds.has(vt.id))
     : vehicleTypes;
@@ -479,6 +498,12 @@ export function Step4Transport({
                       </button>
                     )}
                   </div>
+
+                  {/* ── Description ── */}
+                  <DescriptionInput
+                    value={svc.description}
+                    onChange={v => updateLocalService(svc.id, 'description', v)}
+                  />
 
                   {/* Per Person */}
                   <div className="space-y-1.5">
@@ -643,53 +668,63 @@ export function Step4Transport({
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-3">
               {services.map(svc => (
-                <div key={svc.id} className="flex items-start gap-2">
-                  <div className="flex-1 space-y-2">
-                    <div className={cn('grid gap-2', partnerType === 'RATE_WITH_KM' ? 'grid-cols-3' : 'grid-cols-2')}>
-                      <input
-                        type="text"
-                        className={inputCls}
-                        placeholder="Service name (e.g. Airport Transfer)"
-                        value={svc.serviceName}
-                        onChange={e => updateService(svc.id, 'serviceName', e.target.value)}
-                      />
-                      <div className="relative">
-                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 font-medium pointer-events-none">NPR</span>
+                <div key={svc.id} className="p-3.5 border border-stone-200 rounded-xl bg-stone-50/50 space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <div className="flex-1 space-y-2.5">
+                      {/* Name + rate + KM row */}
+                      <div className={cn('grid gap-2', partnerType === 'RATE_WITH_KM' ? 'grid-cols-3' : 'grid-cols-2')}>
                         <input
-                          type="number"
-                          min={0}
-                          className={cn(inputCls, 'pl-12')}
-                          placeholder="Base rate"
-                          value={svc.baseRate}
-                          onChange={e => updateService(svc.id, 'baseRate', e.target.value)}
+                          type="text"
+                          className={inputCls}
+                          placeholder="Service name (e.g. Airport Transfer)"
+                          value={svc.serviceName}
+                          onChange={e => updateService(svc.id, 'serviceName', e.target.value)}
                         />
-                      </div>
-                      {partnerType === 'RATE_WITH_KM' && (
                         <div className="relative">
-                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 font-medium pointer-events-none">KM</span>
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 font-medium pointer-events-none">NPR</span>
                           <input
                             type="number"
-                            min={1}
-                            className={cn(inputCls, 'pl-10')}
-                            placeholder="Distance"
-                            value={svc.km}
-                            onChange={e => updateService(svc.id, 'km', e.target.value)}
+                            min={0}
+                            className={cn(inputCls, 'pl-12')}
+                            placeholder="Base rate"
+                            value={svc.baseRate}
+                            onChange={e => updateService(svc.id, 'baseRate', e.target.value)}
                           />
                         </div>
-                      )}
+                        {partnerType === 'RATE_WITH_KM' && (
+                          <div className="relative">
+                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-stone-400 font-medium pointer-events-none">KM</span>
+                            <input
+                              type="number"
+                              min={1}
+                              className={cn(inputCls, 'pl-10')}
+                              placeholder="Distance"
+                              value={svc.km}
+                              onChange={e => updateService(svc.id, 'km', e.target.value)}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* ── Description ── */}
+                      <DescriptionInput
+                        value={svc.description}
+                        onChange={v => updateService(svc.id, 'description', v)}
+                      />
                     </div>
+
+                    {services.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeServiceEntry(svc.id)}
+                        className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0 mt-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                  {services.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeServiceEntry(svc.id)}
-                      className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0 mt-1"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </div>
               ))}
             </div>
@@ -808,7 +843,7 @@ export function Step4Transport({
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
-                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[180px] border-r border-stone-200"
+                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200"
                         rowSpan={2}
                       >
                         Service
@@ -818,18 +853,14 @@ export function Step4Transport({
                           <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                           Per Person
                         </div>
-                        <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">
-                          individual rate
-                        </div>
+                        <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">individual rate</div>
                       </th>
                       <th className="px-3 py-2 text-center text-[10px] font-bold tracking-widest text-violet-600 uppercase min-w-[160px]">
                         <div className="flex items-center justify-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
                           Vehicle Reservation
                         </div>
-                        <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">
-                          full vehicle hire
-                        </div>
+                        <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">full vehicle hire</div>
                       </th>
                       <th className="w-10" rowSpan={2} />
                     </tr>
@@ -863,10 +894,18 @@ export function Step4Transport({
                               <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
                               <span className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</span>
                             </div>
-                            <p className="text-[10px] text-sky-500 mt-0.5 pl-3.5">per person + reservation</p>
+                            {/* Description inline edit */}
+                            <div className="mt-2 pl-3.5">
+                              <textarea
+                                rows={2}
+                                value={row.description ?? ''}
+                                onChange={e => updateRow(row.id, { description: e.target.value || null })}
+                                placeholder="Add a description…"
+                                className="w-full text-[10px] text-stone-500 italic bg-transparent border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded-lg px-2 py-1 resize-none focus:outline-none focus:bg-white transition-all placeholder:text-stone-300"
+                              />
+                            </div>
                           </td>
 
-                          {/* Per Person Cell */}
                           <td className="px-3 py-2.5 border-r border-stone-100">
                             <LocalVehicleCell
                               baseRate={row.perPersonBaseRate ?? 0}
@@ -879,7 +918,6 @@ export function Step4Transport({
                             />
                           </td>
 
-                          {/* Reservation Cell */}
                           <td className="px-3 py-2.5">
                             <LocalVehicleCell
                               baseRate={row.reservationBaseRate ?? 0}
@@ -892,7 +930,6 @@ export function Step4Transport({
                             />
                           </td>
 
-                          {/* Remove row */}
                           <td className="pr-3 py-2.5 text-center">
                             <button
                               type="button"
@@ -900,7 +937,6 @@ export function Step4Transport({
                                 onChange({ rates: data.rates.filter(r => r.serviceName !== serviceName) })
                               }
                               className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                              title={`Remove "${serviceName}"`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -911,13 +947,11 @@ export function Step4Transport({
                   </tbody>
                 </table>
               </div>
-
-              {/* Footer note */}
               <div className="px-4 py-2 bg-stone-50/60 border-t border-stone-100">
                 <p className="text-[10px] text-stone-400">
                   Local Vehicle:{' '}
                   <span className="font-mono text-stone-500">⌈ base × (1 + margin%) ÷ usdRate ⌉</span>
-                  {'  ·  '}No vehicle multiplier applied. Two rates: per-person and full-vehicle reservation.
+                  {'  ·  '}No vehicle multiplier applied.
                 </p>
               </div>
             </div>
@@ -952,7 +986,7 @@ export function Step4Transport({
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
-                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[180px] border-r border-stone-200"
+                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200"
                         rowSpan={2}
                       >
                         Service
@@ -987,41 +1021,65 @@ export function Step4Transport({
                     </tr>
                   </thead>
                   <tbody>
-                    {standardServiceNames.map((serviceName, idx) => (
-                      <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}>
-                        <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100">
-                          <div className="flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                            <span className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</span>
-                          </div>
-                          {(() => {
-                            const anyRow = data.rates.find(r => r.serviceName === serviceName);
-                            if (anyRow?.partnerType === 'RATE_WITH_KM' && anyRow.km) {
-                              return <p className="text-[10px] text-stone-400 mt-0.5 pl-3.5">{anyRow.km} km</p>;
-                            }
-                            return null;
-                          })()}
-                        </td>
-                        {visibleVehicleColumns.map(vc => {
-                          const row = getCell(serviceName, vc.id);
-                          return (
-                            <td key={vc.id} className="px-3 py-2.5">
-                              {row ? (
-                                <MatrixCell row={row} usdRate={usdRate} onBaseRateChange={v => updateRow(row.id, { baseRate: v })} />
-                              ) : (
-                                <div className="text-center text-stone-300 text-[10px] py-2">—</div>
-                              )}
-                            </td>
-                          );
-                        })}
-                        <td className="pr-3 py-2.5 text-center">
-                          <button type="button" onClick={() => onChange({ rates: data.rates.filter(r => r.serviceName !== serviceName) })}
-                            className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {standardServiceNames.map((serviceName, idx) => {
+                      // Get description from any row for this service (they all share the same description)
+                      const anyRow = data.rates.find(r => r.serviceName === serviceName);
+                      return (
+                        <tr
+                          key={serviceName}
+                          className={cn('border-b border-stone-100 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}
+                        >
+                          <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100">
+                            <div className="flex items-center gap-2">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                              <span className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</span>
+                            </div>
+                            {anyRow?.partnerType === 'RATE_WITH_KM' && anyRow.km && (
+                              <p className="text-[10px] text-stone-400 mt-0.5 pl-3.5">{anyRow.km} km</p>
+                            )}
+                            {/* Description inline edit — updates all rows for this service */}
+                            <div className="mt-2 pl-3.5">
+                              <textarea
+                                rows={2}
+                                value={anyRow?.description ?? ''}
+                                onChange={e => {
+                                  const desc = e.target.value || null;
+                                  onChange({
+                                    rates: data.rates.map(r =>
+                                      r.serviceName === serviceName ? { ...r, description: desc } : r
+                                    ),
+                                  });
+                                }}
+                                placeholder="Add a description…"
+                                className="w-full text-[10px] text-stone-500 italic bg-transparent border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded-lg px-2 py-1 resize-none focus:outline-none focus:bg-white transition-all placeholder:text-stone-300"
+                              />
+                            </div>
+                          </td>
+
+                          {visibleVehicleColumns.map(vc => {
+                            const row = getCell(serviceName, vc.id);
+                            return (
+                              <td key={vc.id} className="px-3 py-2.5">
+                                {row ? (
+                                  <MatrixCell row={row} usdRate={usdRate} onBaseRateChange={v => updateRow(row.id, { baseRate: v })} />
+                                ) : (
+                                  <div className="text-center text-stone-300 text-[10px] py-2">—</div>
+                                )}
+                              </td>
+                            );
+                          })}
+
+                          <td className="pr-3 py-2.5 text-center">
+                            <button type="button"
+                              onClick={() => onChange({ rates: data.rates.filter(r => r.serviceName !== serviceName) })}
+                              className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1059,12 +1117,11 @@ function LocalVehicleCell({
   onBaseRateChange: (v: number) => void;
   onVehicleDetailChange: (v: string) => void;
 }) {
-  const usdCls   = accentColor === 'sky'    ? 'bg-sky-50 border-sky-200 text-sky-700'       : 'bg-violet-50 border-violet-200 text-violet-700';
-  const emptyUsd = accentColor === 'sky'    ? 'bg-sky-50/50 border-sky-100'                 : 'bg-violet-50/50 border-violet-100';
+  const usdCls   = accentColor === 'sky'    ? 'bg-sky-50 border-sky-200 text-sky-700'   : 'bg-violet-50 border-violet-200 text-violet-700';
+  const emptyUsd = accentColor === 'sky'    ? 'bg-sky-50/50 border-sky-100'             : 'bg-violet-50/50 border-violet-100';
 
   return (
     <div className="flex flex-col gap-1 min-w-[140px]">
-      {/* Vehicle detail label */}
       <input
         type="text"
         value={vehicleDetail}
@@ -1072,7 +1129,6 @@ function LocalVehicleCell({
         onChange={e => onVehicleDetailChange(e.target.value)}
         className="w-full px-2.5 py-1 text-[10px] border border-stone-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white text-stone-600 placeholder:text-stone-300 transition-all"
       />
-      {/* NPR input */}
       <div className="relative">
         <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-stone-400 pointer-events-none select-none">
           NPR
@@ -1086,7 +1142,6 @@ function LocalVehicleCell({
           className="w-full pl-9 pr-2 py-1.5 text-xs text-right border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white transition-all"
         />
       </div>
-      {/* USD output */}
       {totalUsd > 0 ? (
         <div className={cn('text-center border rounded-lg px-2 py-1', usdCls)}>
           <span className="text-xs font-bold">${totalUsd.toLocaleString()}</span>

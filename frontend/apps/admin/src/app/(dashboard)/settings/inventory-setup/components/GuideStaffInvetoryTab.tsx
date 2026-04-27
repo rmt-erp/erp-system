@@ -148,30 +148,24 @@ async function deleteGuideStaffMember(id: string): Promise<void> {
   await apiClient.delete(`/inventory/guide-staff/${id}`);
 }
 
-async function uploadGuideResource(file: File): Promise<string> {
+// NEW — upload ALL files in one multipart request, return all URLs
+async function uploadGuideResources(files: File[]): Promise<string[]> {
   const form = new FormData();
-  form.append('files', file);
+  files.forEach(f => form.append('files', f));   // backend accepts up to 10
 
   const r = await apiClient.post<any>(
     '/inventory/upload/person-resource/guide-staff',
     form,
     { headers: { 'Content-Type': 'multipart/form-data' } },
   );
-
-  // The backend can return { urls: string[] } OR { url: string } — handle both.
   const data = r.data;
-  const url: string =
-    (Array.isArray(data?.urls) && data.urls[0])   ? data.urls[0]  :
-    (typeof data?.url === 'string' && data.url)   ? data.url      :
-    (typeof data === 'string'      && data)        ? data          :
-    '';
 
-  if (!url) {
-    console.error('[uploadGuideResource] Unexpected response shape:', data);
-    throw new Error('Upload succeeded but no URL was returned. Check the API response shape.');
-  }
+  if (Array.isArray(data?.urls) && data.urls.length > 0) return data.urls;
+  if (typeof data?.url === 'string' && data.url) return [data.url];
+  if (typeof data === 'string' && data) return [data];
 
-  return url;
+  console.error('[uploadGuideResources] Unexpected response shape:', data);
+  throw new Error('Upload succeeded but no URLs were returned.');
 }
 
 async function fetchAllServices(): Promise<ServiceOption[]> {
@@ -350,48 +344,26 @@ function GuideFormDrawer({
     if (!files.length) return;
     setResourceUploading(true);
     try {
-      // Upload all files; collect results including failures
-      const results = await Promise.allSettled(files.map(uploadGuideResource));
-
-      const succeeded: string[] = [];
-      const failed: string[]    = [];
-
-      results.forEach((r, i) => {
-        if (r.status === 'fulfilled' && r.value) {
-          succeeded.push(r.value);
-        } else {
-          failed.push(files[i].name);
-          console.error(`[upload] Failed for "${files[i].name}":`,
-            r.status === 'rejected' ? r.reason : 'Empty URL returned');
-        }
-      });
-
-      if (succeeded.length > 0) {
+        const urls = await uploadGuideResources(files);
         setForm(f => ({
-          ...f,
-          resources: [
+        ...f,
+        resources: [
             ...f.resources,
-            ...succeeded.map(url => ({
-              url,
-              // Use the last path segment as the display name
-              name: decodeURIComponent(url.split('/').pop() ?? 'file'),
+            ...urls.map(url => ({
+            url,
+            name: decodeURIComponent(url.split('/').pop() ?? 'file'),
             })),
-          ],
+        ],
         }));
-        toast.success(`${succeeded.length} file${succeeded.length > 1 ? 's' : ''} uploaded`);
-      }
-
-      if (failed.length > 0) {
-        toast.error(`Failed to upload: ${failed.join(', ')}`);
-      }
+        toast.success(`${urls.length} file${urls.length > 1 ? 's' : ''} uploaded`);
     } catch (err) {
-      console.error('[handleResourceUpload] Unexpected error:', err);
-      toast.error('Upload failed');
+        console.error('[handleResourceUpload]', err);
+        toast.error('Upload failed');
     } finally {
-      setResourceUploading(false);
-      if (e.target) e.target.value = '';
+        setResourceUploading(false);
+        if (e.target) e.target.value = '';
     }
-  };
+    };
 
   const removeResource = (idx: number) =>
     setForm(f => ({ ...f, resources: f.resources.filter((_, i) => i !== idx) }));
