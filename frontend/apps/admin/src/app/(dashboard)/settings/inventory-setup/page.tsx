@@ -26,13 +26,13 @@ import {
   NamedItem, MealPlanCode, InventoryAgent, SalesPerson, RoadCaptain, VehicleConsultant,
   useTransportServices, useCreateTransportService, useDeleteTransportService, useUpdateTransportService,
   uploadAgentLogo, uploadPersonImage, uploadPersonResource, useGuideRoles, useCreateGuideRole, useDeleteGuideRole, useUpdateGuideRole,
-  useGuideStatuses, useCreateGuideStatus, useDeleteGuideStatus, useUpdateGuideStatus,
 } from "@/lib/api/inventory";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
 import { useQuery } from "@tanstack/react-query";
 import { companyApi } from "@/lib/api/companyApi";
+import { GuideStaffInventoryTab } from "./components/GuideStaffInvetoryTab";
 
 // ── Tab config ────────────────────────────────────────────────────────────────
 const TABS = [
@@ -47,8 +47,8 @@ const TABS = [
   { id: "passenger-types",   label: "Passenger Types" },
   { id: "package-bases",     label: "Package Basis" },
 
-  { id: "guide-roles",         label: "Guide Roles" },      // ← NEW
-  { id: "guide-statuses",      label: "Guide Statuses" },
+  { id: "guide-roles",         label: "Guide Roles" },
+  { id: "guide-staff", label: "Guide / Staff" },
   // { id: "sales-persons",     label: "Sales Persons" },
   { id: "vehicle-consultants", label: "Travel Consultants" },
   { id: "agents",            label: "Agents" },
@@ -1801,12 +1801,6 @@ export default function InventorySetupPage() {
   const deleteGR       = useDeleteGuideRole();
   const updateGR       = useUpdateGuideRole();
 
-  // Guide Statuses
-  const guideStatuses  = useGuideStatuses();
-  const createGS       = useCreateGuideStatus();
-  const deleteGS       = useDeleteGuideStatus();
-  const updateGS       = useUpdateGuideStatus();
-
   const makeReorderFn = (
     _items: NamedItem[],
     updateFn: ReturnType<typeof useUpdateRoomType>,
@@ -1891,20 +1885,8 @@ export default function InventorySetupPage() {
         />
       );
 
-    case "guide-statuses":
-      return (
-        <DraggableSimpleList
-          title="Guide Statuses"
-          description="Define availability or employment statuses for guides — e.g. Active, On Leave, Inactive."
-          items={guideStatuses.data ?? []}
-          isLoading={guideStatuses.isLoading}
-          onCreate={async (n) => { if (!canManage) return; await createGS.mutateAsync(n); toast.success("Added"); }}
-          onDelete={async (id) => { if (!canManage) return; await deleteGS.mutateAsync(id); toast.success("Deleted"); }}
-          onReorder={makeReorderFn(guideStatuses.data ?? [], updateGS)}
-          addPlaceholder="e.g. Active, On Leave, Inactive…"
-          emptyEmoji="🟢"
-        />
-      );
+    case "guide-staff":
+        return <GuideStaffInventoryTab />
       // case "sales-persons":   return <SalesPersonsTab />;
 
       // AgentsTab no longer owns drawer state — it receives callbacks from here
@@ -1934,8 +1916,8 @@ export default function InventorySetupPage() {
     "product-types":     "🏷️",
     "passenger-types":   "👥",
     "package-bases":     "📦",
-    "guide-roles":    "🧭",
-    "guide-statuses": "🟢",
+    "guide-roles":    "🟢",
+    "guide-staff": "🧭",
     "vehicle-consultants": "🔧",    // ← ad
     // "sales-persons":     "👤",
     "agents":            "🧑‍💼",

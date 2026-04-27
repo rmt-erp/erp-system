@@ -292,11 +292,11 @@ export default function AddServicePage() {
         });
         await serviceApi.create(payload);
       } else if (isGuideStaff) {
-        if (s4Guide.rows.filter(r => r.guideName.trim() && r.paymentPerDay > 0).length === 0) {
-          setError('Please add at least one guide with a name and payment per day.');
-          setSaving(false);
-          return;
-        }
+          if (s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length === 0) {
+            setError('Please add at least one guide role with a payment per day.');
+            setSaving(false);
+            return;
+          }
         const payload = buildGuideStaffServicePayload({
           catId, partnerGroups, partnerGrpId, s4Guide,
           usdRate: usdRate ?? 0,

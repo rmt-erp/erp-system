@@ -9,8 +9,8 @@ import {
     TransportService,
     VehicleConsultant,
     RoadCaptain,
-    GuideStatus,
     GuideRole,
+    GuideStaffMember,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -25,6 +25,8 @@ import {
     CreateTransportServiceDto, UpdateTransportServiceDto,
     CreatePersonDto,
     UpdatePersonDto,
+    CreateGuideStaffMemberDto,
+    UpdateGuideStaffMemberDto,
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
@@ -77,7 +79,7 @@ export class InventoryService {
         @InjectRepository(RoadCaptain)        private roadCaptainRepo: Repository<RoadCaptain>,
         @InjectRepository(VehicleConsultant)  private vehicleConsultantRepo: Repository<VehicleConsultant>,
         @InjectRepository(GuideRole)   private guideRoleRepo: Repository<GuideRole>,
-        @InjectRepository(GuideStatus) private guideStatusRepo: Repository<GuideStatus>,
+        @InjectRepository(GuideStaffMember) private guideStaffRepo: Repository<GuideStaffMember>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
@@ -89,8 +91,6 @@ export class InventoryService {
     readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
 
     readonly guideRoles    = makeSimpleService(this.guideRoleRepo,    'Guide role');
-    readonly guideStatuses = makeSimpleService(this.guideStatusRepo,  'Guide status');
-
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
     getVehicleTypes() {
         return this.vehicleTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
@@ -427,5 +427,58 @@ export class InventoryService {
         const item = await this.transportServiceRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Transport service not found');
         await this.transportServiceRepo.softDelete(id);
+    }
+
+    // ── Guide Staff Members ───────────────────────────────────────────────────────
+    getGuideStaffMembers() {
+        return this.guideStaffRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createGuideStaffMember(dto: CreateGuideStaffMemberDto) {
+        const count = await this.guideStaffRepo.count();
+        const item = this.guideStaffRepo.create({
+            guideName:     dto.guideName,
+            contactNumber: dto.contactNumber ?? null,
+            email:         dto.email         ?? null,
+            panNo:         dto.panNo         ?? null,
+            bankName:      dto.bankName      ?? null,
+            bankNumber:    dto.bankNumber    ?? null,
+            bankBranch:    dto.bankBranch    ?? null,
+            serviceIds:    dto.serviceIds    ?? [],
+            roleId:        dto.roleId        ?? null,
+            roleName:      dto.roleName      ?? null,
+            licenses:      (dto.licenses ?? []).map(l => ({
+                ...l,
+                id: l.id ?? Math.random().toString(36).slice(2),
+            })),
+            resources:     dto.resources     ?? [],
+            sortOrder:     count,
+        });
+        return this.guideStaffRepo.save(item);
+    }
+
+    async updateGuideStaffMember(id: string, dto: UpdateGuideStaffMemberDto) {
+        const item = await this.guideStaffRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Guide staff member not found');
+
+        const { licenses, resources, ...rest } = dto;
+        Object.assign(item, rest);
+
+        if (licenses !== undefined) {
+            item.licenses = licenses.map(l => ({
+                ...l,
+                id: l.id ?? Math.random().toString(36).slice(2),
+            }));
+        }
+        if (resources !== undefined) {
+            item.resources = [...resources];
+        }
+
+        return this.guideStaffRepo.save(item);
+    }
+    async deleteGuideStaffMember(id: string) {
+        const item = await this.guideStaffRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Guide staff member not found');
+        await this.guideStaffRepo.softDelete(id);
     }
 }

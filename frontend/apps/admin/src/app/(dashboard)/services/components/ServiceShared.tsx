@@ -10,7 +10,7 @@ export interface ServicePartnerGroup {
   gitMargin:        number;
   commissionMargin: number;
   code:             string;
-  partnerType?:     string | null;      // FLAT_RATE | RATE_WITH_KM | LOCAL_VEHICLE
+  partnerType?:     string | null;
   markupPercentage?: number | null;
 }
 
@@ -59,25 +59,12 @@ export interface S4Transport {
   additionalProducts: TransportAdditionalProduct[];
 }
 
-// ── Guide / Staff ──────────────────────────────────────────────────────────────
+// ── Guide / Staff — role + paymentPerDay only ─────────────────────────────────
 export interface GuideStaffRow {
-  id:              string;
-  guideName:       string;
-  paymentPerDay:   number;
-  numberOfDays:    number;
-  guideLicenseUrl: string | null;
-  // ── NEW ──────────────────────────────────────────────
-  contactNumber:   string;
-  email:           string;
-  panNo:           string;
-  bankingDetails:  string;
-  statusId:        string;
-  statusName:      string;
-  roleId:          string;
-  roleName:        string;
-  /** internal upload state */
-  _licenseFile?:   File | null;
-  _uploading?:     boolean;
+  id:            string;
+  roleId:        string;
+  roleName:      string;
+  paymentPerDay: number;
 }
 
 export interface S4GuideStaff {
@@ -118,12 +105,6 @@ export function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/**
- * Calculate guide rate with markup.
- * baseRateWithMarkup = paymentPerDay * (1 + markupPct / 100)
- * totalNpr = baseRateWithMarkup * numberOfDays
- * totalUsd = Math.ceil(totalNpr / usdRate)
- */
 export function calcGuideRate(opts: {
   paymentPerDay:    number;
   numberOfDays:     number;
@@ -140,9 +121,9 @@ export function calcGuideRate(opts: {
 // ── Payload builders ──────────────────────────────────────────────────────────
 
 export function buildTransportServicePayload(opts: {
-  catId:         string;
-  partnerGroups: ServicePartnerGroup[];
-  partnerGrpId:  string;
+  catId:          string;
+  partnerGroups:  ServicePartnerGroup[];
+  partnerGrpId:   string;
   transportRates?: any[];
 }) {
   const { catId, partnerGroups, partnerGrpId, transportRates } = opts;
@@ -177,23 +158,23 @@ export function buildAirlineServicePayload(opts: {
     };
     airlineRows.push({
       ...base,
-      name:        `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`,
-      sectorType:  'economy',
-      sectorFrom:  s.from.toUpperCase(),
-      sectorTo:    s.to.toUpperCase(),
-      nettRate:    s.economyNett,
-      fitRate:     s.economyFIT,
-      gitRate:     s.economyGIT,
+      name:       `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`,
+      sectorType: 'economy',
+      sectorFrom: s.from.toUpperCase(),
+      sectorTo:   s.to.toUpperCase(),
+      nettRate:   s.economyNett,
+      fitRate:    s.economyFIT,
+      gitRate:    s.economyGIT,
     });
     airlineRows.push({
       ...base,
-      name:        `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`,
-      sectorType:  'business',
-      sectorFrom:  s.from.toUpperCase(),
-      sectorTo:    s.to.toUpperCase(),
-      nettRate:    s.businessNett,
-      fitRate:     s.businessFIT,
-      gitRate:     s.businessGIT,
+      name:       `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`,
+      sectorType: 'business',
+      sectorFrom: s.from.toUpperCase(),
+      sectorTo:   s.to.toUpperCase(),
+      nettRate:   s.businessNett,
+      fitRate:    s.businessFIT,
+      gitRate:    s.businessGIT,
     });
   }
 
@@ -202,18 +183,19 @@ export function buildAirlineServicePayload(opts: {
     .map(({ id: _, ...r }) => r);
 
   return {
-    status:            'active' as const,
-    categoryId:        catId,
-    partnerGroupId:    partnerGrpId || undefined,
-    partnerGroupName:  grp?.name || undefined,
-    name:              grp?.name ? `${grp.name} Airline` : 'Airline Service',
-    airlineServices: airlineRows.length ? airlineRows : undefined,
+    status:             'active' as const,
+    categoryId:         catId,
+    partnerGroupId:     partnerGrpId || undefined,
+    partnerGroupName:   grp?.name || undefined,
+    name:               grp?.name ? `${grp.name} Airline` : 'Airline Service',
+    airlineServices:    airlineRows.length ? airlineRows : undefined,
     additionalProducts: additionalProducts.length ? additionalProducts : undefined,
   };
 }
 
 /**
  * Build payload for Guide / Staff services.
+ * Service name = comma-separated role names from selected rows.
  */
 export function buildGuideStaffServicePayload(opts: {
   catId:         string;
@@ -223,48 +205,40 @@ export function buildGuideStaffServicePayload(opts: {
   usdRate:       number;
 }) {
   const { catId, partnerGroups, partnerGrpId, s4Guide, usdRate } = opts;
-  const grp = partnerGroups.find(g => g.id === partnerGrpId);
+  const grp              = partnerGroups.find(g => g.id === partnerGrpId);
   const markupPercentage = grp?.markupPercentage ?? 0;
 
   const guideStaffRates = s4Guide.rows
-    .filter(r => r.guideName.trim() && r.paymentPerDay > 0)
+    .filter(r => r.roleId && r.paymentPerDay > 0)
     .map(r => {
       const { baseRateWithMarkup, totalNpr, totalUsd } = calcGuideRate({
         paymentPerDay:    r.paymentPerDay,
-        numberOfDays:     r.numberOfDays,
+        numberOfDays:     1,       // always 1 — no numberOfDays field anymore
         markupPercentage,
         usdRate,
       });
       return {
-        guideName:          r.guideName.trim(),
+        roleId:             r.roleId,
+        roleName:           r.roleName,
         paymentPerDay:      r.paymentPerDay,
-        numberOfDays:       r.numberOfDays,
         markupPercentage,
         baseRateWithMarkup,
         totalNpr,
         totalUsd,
-        guideLicenseUrl:    r.guideLicenseUrl ?? null,
-        contactNumber:      r.contactNumber  || null,
-        email:              r.email          || null,
-        panNo:              r.panNo          || null,
-        bankingDetails:     r.bankingDetails || null,
-        statusId:           r.statusId       || null,
-        statusName:         r.statusName     || null,
-        roleId:             r.roleId         || null,
-        roleName:           r.roleName       || null,
       };
     });
-  
-  const guideNames = guideStaffRates.map(r => r.guideName).join(', ');
-  const serviceName = guideNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
+
+  // Service name = comma-joined role names
+  const roleNames   = guideStaffRates.map(r => r.roleName).filter(Boolean).join(', ');
+  const serviceName = roleNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
 
   return {
-    status:          'active' as const,
-    categoryId:      catId,
-    partnerGroupId:  partnerGrpId || undefined,
+    status:           'active' as const,
+    categoryId:       catId,
+    partnerGroupId:   partnerGrpId || undefined,
     partnerGroupName: grp?.name || undefined,
     name:             serviceName,
-    guideStaffRates: guideStaffRates.length ? guideStaffRates : undefined,
+    guideStaffRates:  guideStaffRates.length ? guideStaffRates : undefined,
   };
 }
 
@@ -297,4 +271,18 @@ export function hydrateAirlineSectors(airlineServices: any[]): AirlineSector[] {
     }
   }
   return Object.values(map);
+}
+
+/**
+ * Hydrate guide staff rows from DB records.
+ * Only maps roleId, roleName, paymentPerDay — all other fields dropped.
+ */
+export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
+  if (!Array.isArray(guideStaffRates)) return [];
+  return guideStaffRates.map(r => ({
+    id:            uid(),
+    roleId:        r.roleId   ?? '',
+    roleName:      r.roleName ?? '',
+    paymentPerDay: Number(r.paymentPerDay ?? 0),
+  }));
 }

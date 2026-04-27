@@ -2,8 +2,9 @@
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
     IsEmail, IsIn, IsArray, Length, Min, Max, Matches,
+    ValidateNested,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 const toNum    = ({ value }: { value: any }) => Number(value);
@@ -311,6 +312,77 @@ export class UpdatePersonDto {
     @IsOptional() @IsString() @Length(0, 50) phone?: string;
     @IsOptional() @IsString() @Length(0, 1000) imageUrl?: string;
     @IsOptional() @IsArray() @IsString({ each: true }) resourceUrls?: string[];
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+// ── Guide Staff Member ────────────────────────────────────────────────────────
+export class LicenseEntryDto {
+    @IsOptional() @IsString() id?: string;       // client-side key, stripped if present
+    @IsOptional() @IsString() type?: string;
+    @IsOptional() @IsString() number?: string;
+    @IsOptional() @IsString() expiryDate?: string;
+}
+
+export class GuideResourceDto {
+    @IsString() url: string;
+    @IsString() name: string;
+}
+
+export class CreateGuideStaffMemberDto {
+    @ApiProperty({ example: 'Ram Bahadur Thapa' })
+    @IsString() @Length(1, 255)
+    guideName: string;
+
+    @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 50) contactNumber?: string;
+    @ApiPropertyOptional() @IsOptional() @IsEmail() email?: string;
+    @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 50) panNo?: string;
+    @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 255) bankName?: string;
+    @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 100) bankNumber?: string;
+    @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 255) bankBranch?: string;
+    @ApiPropertyOptional() @IsOptional() @IsArray() @IsString({ each: true }) serviceIds?: string[];
+    @ApiPropertyOptional() @IsOptional() @IsString() roleId?: string;
+    @ApiPropertyOptional() @IsOptional() @IsString() roleName?: string;
+
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => LicenseEntryDto)
+    licenses?: LicenseEntryDto[];
+
+    @ApiPropertyOptional()
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => GuideResourceDto)
+    resources?: GuideResourceDto[];
+}
+
+export class UpdateGuideStaffMemberDto {
+    @IsOptional() @IsString() @Length(1, 255) guideName?: string;
+    @IsOptional() @IsString() @Length(0, 50) contactNumber?: string;
+    @IsOptional() @IsEmail() email?: string;
+    @IsOptional() @IsString() @Length(0, 50) panNo?: string;
+    @IsOptional() @IsString() @Length(0, 255) bankName?: string;
+    @IsOptional() @IsString() @Length(0, 100) bankNumber?: string;
+    @IsOptional() @IsString() @Length(0, 255) bankBranch?: string;
+    @IsOptional() @IsArray() @IsString({ each: true }) serviceIds?: string[];
+    @IsOptional() @IsString() roleId?: string;
+    @IsOptional() @IsString() roleName?: string;
+
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => LicenseEntryDto)
+    licenses?: LicenseEntryDto[];
+
+    @IsOptional()
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => GuideResourceDto)
+    resources?: GuideResourceDto[];
+
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }

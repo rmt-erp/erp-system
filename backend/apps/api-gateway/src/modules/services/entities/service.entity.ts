@@ -53,12 +53,8 @@ export interface AdditionalProduct {
 
 // ── Guide / Staff rate row ─────────────────────────────────────────────────────
 export interface GuideStaffRate {
-  guideName:        string;
   /** Payment per day in NPR */
   paymentPerDay:    number;
-  /** Number of days */
-  numberOfDays:     number;
-  /** Markup % from partner group (stored for reference) */
   markupPercentage: number;
   /** Base rate + markup, per day */
   baseRateWithMarkup: number;
@@ -66,14 +62,6 @@ export interface GuideStaffRate {
   totalNpr:         number;
   /** Total in USD (Math.ceil) */
   totalUsd:         number;
-  /** License document URL (uploaded) */
-  guideLicenseUrl?: string | null;
-  contactNumber?:     string | null;
-  email?:             string | null;
-  panNo?:             string | null;
-  bankingDetails?:    string | null;
-  statusId?:          string | null;
-  statusName?:        string | null;
   roleId?:            string | null;
   roleName?:          string | null;
 }

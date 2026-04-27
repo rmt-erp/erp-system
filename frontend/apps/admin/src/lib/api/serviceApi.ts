@@ -2,21 +2,11 @@
 import { apiClient } from './client';
 
 export interface GuideStaffRateRecord {
-  guideName:          string;
   paymentPerDay:      number;
-  numberOfDays:       number;
   markupPercentage:   number;
   baseRateWithMarkup: number;
   totalNpr:           number;
   totalUsd:           number;
-  guideLicenseUrl:    string | null;
-  // ── NEW ──────────────────────────────────────────────
-  contactNumber?:     string | null;
-  email?:             string | null;
-  panNo?:             string | null;
-  bankingDetails?:    string | null;
-  statusId?:          string | null;
-  statusName?:        string | null;
   roleId?:            string | null;
   roleName?:          string | null;
 }
