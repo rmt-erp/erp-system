@@ -141,15 +141,17 @@ export function usePlanWizard(id: string) {
     );
   }, [policy]);
 
+  const editingPlannedFy =
+    !isNew && existingFy && !existingFy.isActive && !existingFy.isClosed;
+
+  const isActiveFy = !isNew && !!existingFy?.isActive;
+
   const canGoNext = useMemo(() => {
-    if (step === 1) return yearDatesValid;
+    if (step === 1) return isActiveFy || yearDatesValid;
     if (step === 2) return rates.length > 0;
     if (step === 3) return policyValid;
     return true;
-  }, [step, yearDatesValid, rates, policyValid]);
-
-  const editingPlannedFy =
-    !isNew && existingFy && !existingFy.isActive && !existingFy.isClosed;
+  }, [step, isActiveFy, yearDatesValid, rates, policyValid]);
 
   // ── Single atomic mutation ──────────────────────────────────────────────
   const planMutation = useMutation({
@@ -231,6 +233,7 @@ export function usePlanWizard(id: string) {
     handleNext,
     handleBack,
     editingPlannedFy:  !!editingPlannedFy,
+    isActiveFy,
     isPending:         planMutation.isPending || isLoadingFy,
     isLoadingInitial:  !isNew && isLoadingFy,
     isFetchingRates:   exchangeRates.isFetching,
