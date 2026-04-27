@@ -1,6 +1,6 @@
 'use client';
 
-import { Truck, Users } from 'lucide-react';
+import { Truck, Users, AlignLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const PT_LABELS: Record<string, string> = {
@@ -20,6 +20,7 @@ const PT_BADGE: Record<string, string> = {
 interface RateRow {
   id?: string;
   serviceName?: string;
+  description?: string | null;           // ← NEW
   vehicleTypeId?: string;
   vehicleTypeName?: string;
   vehicleMarkup?: number;
@@ -51,14 +52,11 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
     );
   }
 
-  // Split local vehicle rows from standard rows
   const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
   const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
 
   return (
     <div className="space-y-6">
-
-      {/* ── Header ──────────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-2">
         <Truck className="w-4 h-4 text-stone-400" />
         <h3 className="text-sm font-bold text-stone-700">Transport Pricing Matrix</h3>
@@ -67,15 +65,23 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
         </span>
       </div>
 
-      {/* ── LOCAL VEHICLE matrix ─────────────────────────────────────────────── */}
       {localRates.length > 0 && (
         <LocalVehicleMatrix rates={localRates} />
       )}
 
-      {/* ── Standard matrix ──────────────────────────────────────────────────── */}
       {standardRates.length > 0 && (
         <StandardMatrix rates={standardRates} />
       )}
+    </div>
+  );
+}
+
+// ── Description pill ──────────────────────────────────────────────────────────
+function DescriptionBadge({ text }: { text: string }) {
+  return (
+    <div className="flex items-start gap-1 mt-1.5">
+      <AlignLeft className="w-3 h-3 text-stone-300 shrink-0 mt-px" />
+      <p className="text-[10px] text-stone-400 leading-relaxed italic">{text}</p>
     </div>
   );
 }
@@ -110,11 +116,10 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
               <th
                 rowSpan={2}
                 className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-500 uppercase
-                           sticky left-0 bg-stone-50 min-w-[170px] max-w-[220px] border-r border-stone-200 z-10"
+                           sticky left-0 bg-stone-50 min-w-[200px] max-w-[260px] border-r border-stone-200 z-10"
               >
                 Service
               </th>
-              {/* Per Person */}
               <th className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-sky-600 uppercase
                              min-w-[160px] border-r border-stone-100">
                 <div className="flex items-center justify-center gap-1.5">
@@ -125,7 +130,6 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                   individual rate
                 </div>
               </th>
-              {/* Reservation */}
               <th className="px-4 py-2 text-center text-[10px] font-bold tracking-widest text-violet-600 uppercase
                              min-w-[160px]">
                 <div className="flex items-center justify-center gap-1.5">
@@ -161,11 +165,10 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                     sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20',
                   )}
                 >
-                  {/* Service name */}
                   <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100 z-10">
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 mt-1" />
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded border', PT_BADGE['LOCAL_VEHICLE'])}>
@@ -175,11 +178,12 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{margin}% markup</span>
                           )}
                         </div>
+                        {/* ── Description ── */}
+                        {row.description && <DescriptionBadge text={row.description} />}
                       </div>
                     </div>
                   </td>
 
-                  {/* Per Person cell */}
                   <td className="px-3 py-2.5 border-r border-stone-100">
                     <LocalDisplayCell
                       baseRate={Number(row.perPersonBaseRate ?? row.baseRate ?? 0)}
@@ -189,7 +193,6 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                     />
                   </td>
 
-                  {/* Reservation cell */}
                   <td className="px-3 py-2.5">
                     <LocalDisplayCell
                       baseRate={Number(row.reservationBaseRate ?? 0)}
@@ -319,12 +322,22 @@ const VEHICLE_COL_COLORS = [
 
 // ── Standard Matrix ───────────────────────────────────────────────────────────
 function StandardMatrix({ rates }: { rates: RateRow[] }) {
+  // Deduplicate by serviceName — keep first occurrence (description lives on the row)
   const serviceGroups = new Map<string, RateRow[]>();
-  
+  const serviceDescriptions = new Map<string, string | null>();
+
   for (const r of rates) {
     const key = r.serviceName ?? 'Unnamed Service';
-    if (!serviceGroups.has(key)) serviceGroups.set(key, []);
+    if (!serviceGroups.has(key)) {
+      serviceGroups.set(key, []);
+      // Capture description from whichever row first carries it
+      serviceDescriptions.set(key, r.description ?? null);
+    }
     serviceGroups.get(key)!.push(r);
+    // If we haven't captured a description yet but this row has one, take it
+    if (!serviceDescriptions.get(key) && r.description) {
+      serviceDescriptions.set(key, r.description);
+    }
   }
 
   const vehicleColMap = new Map<string, { id: string; name: string; markup: number }>();
@@ -354,7 +367,6 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
             {PT_LABELS[t] ?? t}
           </span>
         ))}
-        {/* Vehicle type color legend */}
         <div className="flex items-center gap-1.5 ml-2">
           {vehicleCols.map((vc, colIdx) => {
             const clr = VEHICLE_COL_COLORS[colIdx % VEHICLE_COL_COLORS.length];
@@ -379,7 +391,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
               <th
                 rowSpan={2}
                 className="text-left px-4 py-3 text-[10px] font-bold tracking-widest text-stone-500 uppercase
-                           sticky left-0 bg-stone-50 min-w-[170px] max-w-[220px] border-r border-stone-200 z-10"
+                           sticky left-0 bg-stone-50 min-w-[200px] max-w-[260px] border-r border-stone-200 z-10"
               >
                 Service
               </th>
@@ -416,10 +428,11 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
           </thead>
           <tbody>
             {serviceList.map((serviceName, sIdx) => {
-              const firstRow = getCell(serviceName, vehicleCols[0]?.id ?? '');
-              const pType    = firstRow?.partnerType ?? 'FLAT_RATE';
-              const km       = firstRow?.km;
-              const margin   = firstRow?.partnerMargin ?? 0;
+              const firstRow  = getCell(serviceName, vehicleCols[0]?.id ?? '');
+              const pType     = firstRow?.partnerType ?? 'FLAT_RATE';
+              const km        = firstRow?.km;
+              const margin    = firstRow?.partnerMargin ?? 0;
+              const desc      = serviceDescriptions.get(serviceName);
 
               return (
                 <tr
@@ -432,7 +445,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                   <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100 z-10">
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1" />
-                      <div>
+                      <div className="min-w-0">
                         <p className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-bold px-1.5 py-0.5 rounded border', PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200')}>
@@ -447,6 +460,8 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{margin}% markup</span>
                           )}
                         </div>
+                        {/* ── Description ── */}
+                        {desc && <DescriptionBadge text={desc} />}
                       </div>
                     </div>
                   </td>
