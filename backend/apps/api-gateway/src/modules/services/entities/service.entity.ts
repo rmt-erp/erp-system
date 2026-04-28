@@ -68,6 +68,16 @@ export interface GuideStaffRate {
   roleName?:          string | null;
 }
 
+export interface PermitRate {
+  id?:              string;
+  name:             string;
+  shortDescription: string | null;
+  basePrice:        number;
+  markupPercentage: number;
+  totalNpr:         number;
+  totalUsd:         number;
+}
+
 export type ServiceStatus = 'active' | 'inactive' | 'pending';
 
 // ── Prefixes per category ─────────────────────────────────────────────────────
@@ -75,7 +85,9 @@ export const SERVICE_CODE_PREFIXES: Record<string, string> = {
   'Transport':    'STRN',
   'Airline':      'SAIR',
   'Guide / Staff': 'SGDE',
+  'Permit':       'SPMT',
 };
+
 
 @Entity({ schema: 'auth_schema', name: 'services' })
 export class Service {
@@ -117,6 +129,9 @@ export class Service {
   /** Guide / Staff: rate rows (one per guide) */
   @Column({ name: 'guide_staff_rates', type: 'jsonb', nullable: true })
   guideStaffRates: GuideStaffRate[] | null;
+
+  @Column({ name: 'permit_rates', type: 'jsonb', nullable: true })
+  permitRates: PermitRate[] | null;
 
   // ── Meta ────────────────────────────────────────────────────────────────────
   @Column({ type: 'varchar', length: 20, default: 'active' })

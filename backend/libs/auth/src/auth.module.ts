@@ -26,20 +26,11 @@ import { RolePermission } from './entities/role-permission.entity';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
 
-// FIX: Use a RELATIVE path instead of the @app/inventory alias.
-// The alias `@app/inventory` → `apps/api-gateway/src/modules/inventory` is defined
-// in tsconfig.json, but NestJS CLI path-mapping can silently fail at runtime when
-// a lib (libs/auth) imports from the apps layer via an alias.  The relative path is
-// explicit and always resolves correctly.
-// TypeORM deduplicates entity registrations by class reference, so having the same
-// entity class in forFeature([]) of multiple modules is safe — it does NOT throw a
-// "duplicate entity" error; each module just gets its own Repository token.
 import {
   VendorCategory,
   RoomType,
   VehicleType,
   MealPlanCode,
-  PermitType,
 } from '../../../apps/api-gateway/src/modules/inventory/entities/inventory.entity';
 
 @Global()
@@ -63,14 +54,10 @@ import {
       UserSession,
       Permission,
       RolePermission,
-      // FIX: PermissionSeederService injects repositories for these inventory entities.
-      // Keep them here; the import is now a relative path (see above) so it resolves
-      // reliably at runtime from inside the libs/ layer.
       VendorCategory,
       RoomType,
       VehicleType,
       MealPlanCode,
-      PermitType,
     ]),
   ],
   controllers: [AuthController, UsersController, RolesController],

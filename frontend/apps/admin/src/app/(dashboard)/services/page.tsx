@@ -4,7 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Plus, List, Search, Truck, Plane, Compass,
-  AlertCircle, Users2,
+  AlertCircle, Users2, FileText,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,12 +18,13 @@ import ServiceDetailPage from './ServiceDetailPage';
 import { PartnerGroupsModal } from '@/components/PartnerGroupsModal';
 
 // ── Category meta ─────────────────────────────────────────────────────────────
-const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff'];
+const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
 
 const CAT_META: Record<string, { emoji: string; bg: string; icon: React.ElementType; color: string }> = {
-  Transport:       { emoji: '🚐', bg: 'bg-emerald-50', icon: Truck,   color: 'text-emerald-600' },
-  Airline:         { emoji: '✈️', bg: 'bg-violet-50',  icon: Plane,   color: 'text-violet-600'  },
-  'Guide / Staff': { emoji: '🧭', bg: 'bg-orange-50',  icon: Compass, color: 'text-orange-600'  },
+  Transport:       { emoji: '🚐', bg: 'bg-emerald-50', icon: Truck,    color: 'text-emerald-600' },
+  Airline:         { emoji: '✈️', bg: 'bg-violet-50',  icon: Plane,    color: 'text-violet-600'  },
+  'Guide / Staff': { emoji: '🧭', bg: 'bg-orange-50',  icon: Compass,  color: 'text-orange-600'  },
+  Permit:          { emoji: '📋', bg: 'bg-rose-50',    icon: FileText, color: 'text-rose-600'    },
 };
 
 const metaFor = (name: string) =>
@@ -45,6 +46,7 @@ function ServiceRow({
     catName === 'Transport'     ? 'bg-emerald-50 text-emerald-700' :
     catName === 'Airline'       ? 'bg-violet-50 text-violet-700'   :
     catName === 'Guide / Staff' ? 'bg-orange-50 text-orange-700'   :
+    catName === 'Permit'        ? 'bg-rose-50 text-rose-700'       :
                                   'bg-stone-50 text-stone-600';
 
   return (
@@ -113,14 +115,14 @@ function OverviewPanel({ categories, countMap, onCategoryClick }: {
   return (
     <div className="h-full flex flex-col items-center justify-center p-12 gap-10">
       <div className="text-center">
-        <div className="text-6xl mb-4 select-none">🚐✈️🧭</div>
+        <div className="text-6xl mb-4 select-none">🚐✈️🧭📋</div>
         <h2 className="text-3xl font-semibold text-stone-800 tracking-tight">Service Network</h2>
         <p className="text-stone-400 mt-2 text-sm max-w-sm mx-auto">
-          Manage Transport, Airline and Guide / Staff service providers. Select a service to view their profile and pricing.
+          Manage Transport, Airline, Guide / Staff and Permit service providers. Select a service to view their profile and pricing.
         </p>
       </div>
       {categories.length > 0 && (
-        <div className="grid grid-cols-3 gap-4 w-full max-w-lg">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 w-full max-w-2xl">
           {categories.map(cat => (
             <StatCard key={cat.id} category={cat} count={countMap.get(cat.id) ?? 0} onClick={() => onCategoryClick(cat.id)} />
           ))}
@@ -172,9 +174,14 @@ export default function ServiceMasterPage() {
         serviceApi.list(),
         fetchServiceCategories(),
       ]);
+      console.log('ALL CATS FROM API:', JSON.stringify(cats, null, 2));
 
       const serviceCats = (cats as ServiceCategory[])
-        .filter(c => c.isActive && SERVICE_CATEGORIES.includes(c.name));
+        .filter(c => SERVICE_CATEGORIES.includes(c.name))
+        .sort((a, b) =>
+          SERVICE_CATEGORIES.indexOf(a.name) - SERVICE_CATEGORIES.indexOf(b.name),
+        );
+
       const serviceCatIds = new Set(serviceCats.map(c => c.id));
       const filtered = (svcs as Service[]).filter(s => serviceCatIds.has(s.categoryId));
 
@@ -317,7 +324,7 @@ export default function ServiceMasterPage() {
             <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
           ) : filteredServices.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-32 text-stone-400 text-sm gap-3">
-              <span className="text-3xl">🚐✈️🧭</span>
+              <span className="text-3xl">🚐✈️🧭📋</span>
               <p>No services found</p>
               <button onClick={() => router.push('/services/add')}
                 className="text-xs text-stone-600 underline underline-offset-2 hover:text-stone-900">

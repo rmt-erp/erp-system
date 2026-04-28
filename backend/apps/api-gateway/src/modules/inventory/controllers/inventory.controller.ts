@@ -21,6 +21,8 @@ import {
     UpdatePersonDto,
     CreateGuideStaffMemberDto,
     UpdateGuideStaffMemberDto,
+    CreateActivityDto,
+    UpdateActivityDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -84,19 +86,6 @@ export class InventoryController {
 
     @Delete('transport-services/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteTransportService(@Param('id', UUID) id: string) { return this.svc.deleteTransportService(id); }
-
-    // ── Permit Types ──────────────────────────────────────────────────────────
-    @Get('permit-types')    @RequirePermission('settings.view')
-    getPermitTypes() { return this.svc.permitTypes.findAll(); }
-
-    @Post('permit-types')   @RequirePermission('settings.manage')
-    createPermitType(@Body() dto: CreateNamedItemDto) { return this.svc.permitTypes.create(dto); }
-
-    @Patch('permit-types/:id') @RequirePermission('settings.manage')
-    updatePermitType(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.permitTypes.update(id, dto); }
-
-    @Delete('permit-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
-    deletePermitType(@Param('id', UUID) id: string) { return this.svc.permitTypes.remove(id); }
 
     // ── Product Types ─────────────────────────────────────────────────────────
     @Get('product-types')    @RequirePermission('settings.view')
@@ -274,4 +263,17 @@ export class InventoryController {
 
     @Delete('guide-staff/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteGuideStaffMember(@Param('id', UUID) id: string) { return this.svc.deleteGuideStaffMember(id); }
+
+    // ── Activities ────────────────────────────────────────────────────────────────
+    @Get('activities')    @RequirePermission('settings.view')
+    getActivities() { return this.svc.getActivities(); }
+
+    @Post('activities')   @RequirePermission('settings.manage')
+    createActivity(@Body() dto: CreateActivityDto) { return this.svc.createActivity(dto); }
+
+    @Patch('activities/:id') @RequirePermission('settings.manage')
+    updateActivity(@Param('id', UUID) id: string, @Body() dto: UpdateActivityDto) { return this.svc.updateActivity(id, dto); }
+
+    @Delete('activities/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    deleteActivity(@Param('id', UUID) id: string) { return this.svc.deleteActivity(id); }
 }

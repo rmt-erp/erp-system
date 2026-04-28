@@ -3,7 +3,7 @@ import { Injectable, NotFoundException, ConflictException } from '@nestjs/common
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
-    VendorCategory, RoomType, VehicleType, PermitType, ProductType,
+    VendorCategory, RoomType, VehicleType, ProductType,
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
     Unit, PackageBasis, SalesPerson, Agent,
     TransportService,
@@ -11,6 +11,7 @@ import {
     RoadCaptain,
     GuideRole,
     GuideStaffMember,
+    Activity,
 } from '../entities/inventory.entity';
 import {
     CreateNamedItemDto, UpdateNamedItemDto,
@@ -27,6 +28,8 @@ import {
     UpdatePersonDto,
     CreateGuideStaffMemberDto,
     UpdateGuideStaffMemberDto,
+    CreateActivityDto,
+    UpdateActivityDto,
 } from '../dto/inventory.dto';
 
 // ── Generic helper for simple name-only lists ─────────────────────────────────
@@ -64,7 +67,6 @@ export class InventoryService {
         @InjectRepository(VendorCategory)         private vendorCatRepo: Repository<VendorCategory>,
         @InjectRepository(RoomType)               private roomTypeRepo: Repository<RoomType>,
         @InjectRepository(VehicleType)            private vehicleTypeRepo: Repository<VehicleType>,
-        @InjectRepository(PermitType)             private permitTypeRepo: Repository<PermitType>,
         @InjectRepository(ProductType)            private productTypeRepo: Repository<ProductType>,
         @InjectRepository(MealPlanCode)           private mealPlanRepo: Repository<MealPlanCode>,
         @InjectRepository(DestinationCode)        private destCodeRepo: Repository<DestinationCode>,
@@ -80,12 +82,12 @@ export class InventoryService {
         @InjectRepository(VehicleConsultant)  private vehicleConsultantRepo: Repository<VehicleConsultant>,
         @InjectRepository(GuideRole)   private guideRoleRepo: Repository<GuideRole>,
         @InjectRepository(GuideStaffMember) private guideStaffRepo: Repository<GuideStaffMember>,
+        @InjectRepository(Activity) private activityRepo: Repository<Activity>,
     ) {}
 
     // ── Simple lists ──────────────────────────────────────────────────────────
     readonly vendorCategories = makeSimpleService(this.vendorCatRepo,   'Vendor category');
     readonly roomTypes        = makeSimpleService(this.roomTypeRepo,     'Room type');
-    readonly permitTypes      = makeSimpleService(this.permitTypeRepo,   'Permit type');
     readonly productTypes     = makeSimpleService(this.productTypeRepo,  'Product type');
     readonly units            = makeSimpleService(this.unitRepo,         'Unit');
     readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
@@ -480,5 +482,33 @@ export class InventoryService {
         const item = await this.guideStaffRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Guide staff member not found');
         await this.guideStaffRepo.softDelete(id);
+    }
+
+    // ── Activities ────────────────────────────────────────────────────────────────
+    getActivities() {
+        return this.activityRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createActivity(dto: CreateActivityDto) {
+        const count = await this.activityRepo.count();
+        const item = this.activityRepo.create({
+            productName:  dto.productName,
+            description:  dto.description ?? null,
+            sortOrder:    count,
+        });
+        return this.activityRepo.save(item);
+    }
+
+    async updateActivity(id: string, dto: UpdateActivityDto) {
+        const item = await this.activityRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Activity not found');
+        Object.assign(item, dto);
+        return this.activityRepo.save(item);
+    }
+
+    async deleteActivity(id: string) {
+        const item = await this.activityRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Activity not found');
+        await this.activityRepo.softDelete(id);
     }
 }

@@ -42,6 +42,20 @@ export interface S4Airline {
   additionalProducts: AirlineAdditionalProduct[];
 }
 
+export interface PermitRow {
+  id:               string;
+  name:             string;
+  shortDescription: string;
+  basePrice:        number;
+  markupPercentage: number;   // pulled from partner group, editable override
+  totalNpr:         number;   // basePrice + (basePrice * markupPercentage / 100)
+  totalUsd:         number;   // Math.ceil(totalNpr / usdRate)
+}
+
+export interface S4Permit {
+  rows: PermitRow[];
+}
+
 export interface VehicleRouteRate { nett: number; fit: number; git: number; }
 export type VehicleRateGrid = Record<string, Record<string, VehicleRouteRate>>;
 
@@ -87,6 +101,9 @@ export const EMPTY_S4_TRANSPORT: S4Transport = {
   additionalProducts: [],
 };
 
+export const EMPTY_S4_PERMIT: S4Permit = { rows: [] };
+
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 export function calcFIT(nett: number, fitMargin: number): number {
@@ -95,6 +112,17 @@ export function calcFIT(nett: number, fitMargin: number): number {
 
 export function calcGIT(nett: number, gitMargin: number): number {
   return gitMargin > 0 ? +(nett / (1 - gitMargin / 100)).toFixed(2) : nett;
+}
+
+export function calcPermitTotals(opts: {
+  basePrice:        number;
+  markupPercentage: number;
+  usdRate:          number;
+}): { totalNpr: number; totalUsd: number } {
+  const { basePrice, markupPercentage, usdRate } = opts;
+  const totalNpr = basePrice + (basePrice * markupPercentage / 100);
+  const totalUsd = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
+  return { totalNpr, totalUsd };
 }
 
 export function uid(): string {
@@ -284,5 +312,60 @@ export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
     roleId:        r.roleId   ?? '',
     roleName:      r.roleName ?? '',
     paymentPerDay: Number(r.paymentPerDay ?? 0),
+  }));
+}
+
+export function buildPermitServicePayload(opts: {
+  catId:         string;
+  partnerGroups: ServicePartnerGroup[];
+  partnerGrpId:  string;
+  s4Permit:      S4Permit;
+  usdRate:       number;
+}) {
+  const { catId, partnerGroups, partnerGrpId, s4Permit, usdRate } = opts;
+  const grp              = partnerGroups.find(g => g.id === partnerGrpId);
+  const markupPercentage = grp?.markupPercentage ?? 0;
+
+  const permitRates = s4Permit.rows
+    .filter(r => r.name.trim() && r.basePrice > 0)
+    .map(r => {
+      const { totalNpr, totalUsd } = calcPermitTotals({
+        basePrice:        r.basePrice,
+        markupPercentage: r.markupPercentage,
+        usdRate,
+      });
+      return {
+        id:               r.id,
+        name:             r.name.trim(),
+        shortDescription: r.shortDescription || null,
+        basePrice:        r.basePrice,
+        markupPercentage: r.markupPercentage,
+        totalNpr,
+        totalUsd,
+      };
+    });
+
+  const serviceNames = permitRates.map(r => r.name).filter(Boolean).join(', ');
+
+  return {
+    status:       'active' as const,
+    categoryId:   catId,
+    partnerGroupId:   partnerGrpId || undefined,
+    partnerGroupName: grp?.name || undefined,
+    name:         serviceNames || (grp?.name ? `${grp.name} Permit` : 'Permit Service'),
+    permitRates:  permitRates.length ? permitRates : undefined,
+  };
+}
+
+export function hydratePermitRows(permitRates: any[]): PermitRow[] {
+  if (!Array.isArray(permitRates)) return [];
+  return permitRates.map(r => ({
+    id:               r.id ?? uid(),
+    name:             r.name ?? '',
+    shortDescription: r.shortDescription ?? '',
+    basePrice:        Number(r.basePrice ?? 0),
+    markupPercentage: Number(r.markupPercentage ?? 0),
+    totalNpr:         Number(r.totalNpr ?? 0),
+    totalUsd:         Number(r.totalUsd ?? 0),
   }));
 }

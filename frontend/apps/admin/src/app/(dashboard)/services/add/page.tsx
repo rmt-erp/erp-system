@@ -26,14 +26,16 @@ import {
   buildTransportServicePayload,
   buildAirlineServicePayload,
   buildGuideStaffServicePayload,
+  type S4Permit, EMPTY_S4_PERMIT, calcPermitTotals, buildPermitServicePayload, hydratePermitRows,
 } from '../components/ServiceShared';
 
 import { Step4Transport } from '../../vendors/components/TransportStep4';
 import { Step4Airline }   from '../../vendors/components/AirlineStep4';
 import { GuideStaffStep } from '../components/GuideStaffStep';
+import { PermitStep } from '../components/PermitStep';
 
 // ── Service categories supported ──────────────────────────────────────────────
-const SERVICE_CAT_NAMES = ['Transport', 'Airline', 'Guide / Staff'];
+const SERVICE_CAT_NAMES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
 
 const SERVICE_META: Record<string, { emoji: string; desc: string; color: string; bg: string }> = {
   Transport: {
@@ -54,6 +56,12 @@ const SERVICE_META: Record<string, { emoji: string; desc: string; color: string;
     color: 'border-orange-300 text-orange-700',
     bg:    'bg-orange-50',
   },
+  Permit: {
+    emoji: '📋',
+    desc:  'Entry permits, national park fees and trekking area permits.',
+    color: 'border-rose-300 text-rose-700',
+    bg:    'bg-rose-50',
+  },
 };
 
 // ── Step indicator ─────────────────────────────────────────────────────────────
@@ -61,6 +69,7 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
   const label2 =
     catName === 'Airline'        ? 'Sector Fares'    :
     catName === 'Guide / Staff'  ? 'Guide Pricing'   :
+    catName === 'Permit'         ? 'Permit Pricing' :
     'Pricing';
   const steps = [
     { n: 1, label: 'Classification' },
@@ -209,6 +218,7 @@ export default function AddServicePage() {
   const [s4Transport,   setS4Transport]   = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline,     setS4Airline]     = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [s4Guide,       setS4Guide]       = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
+  const [s4Permit, setS4Permit] = useState<S4Permit>({ ...EMPTY_S4_PERMIT });
   const [transportRates, setTransportRates] = useState<import('../../vendors/components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<import('../../vendors/components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../vendors/components/TransportStep4').TransportServiceOption[]>([]);
@@ -221,6 +231,7 @@ export default function AddServicePage() {
   const isTransport   = selectedCat?.name === 'Transport';
   const isAirline     = selectedCat?.name === 'Airline';
   const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
+  const isPermit = selectedCat?.name === 'Permit';
   const fitMargin     = selectedGroup?.fitMargin ?? 0;
   const gitMargin     = selectedGroup?.gitMargin ?? 0;
   const markupPct     = selectedGroup?.markupPercentage ?? 0;
@@ -302,6 +313,17 @@ export default function AddServicePage() {
           usdRate: usdRate ?? 0,
         });
         await serviceApi.create(payload);
+      } else if (isPermit) {
+        if (s4Permit.rows.filter(r => r.name && r.basePrice > 0).length === 0) {
+          setError('Please add at least one permit entry.');
+          setSaving(false);
+          return;
+        }
+        const payload = buildPermitServicePayload({
+          catId, partnerGroups, partnerGrpId, s4Permit,
+          usdRate: usdRate ?? 0,
+        });
+        await serviceApi.create(payload);
       }
       router.push('/services');
     } catch (e: any) {
@@ -312,7 +334,7 @@ export default function AddServicePage() {
   };
 
   const catName   = selectedCat?.name ?? '';
-  const catEmoji  = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : catName === 'Guide / Staff' ? '🧭' : '🏢';
+  const catEmoji  = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : catName === 'Guide / Staff' ? '🧭' : catName === 'Permit' ? '📋' : '🏢';
   const stepLabel = step === 1 ? 'Classification' : isAirline ? 'Sector Fares' : isGuideStaff ? 'Guide Pricing' : 'Transport Pricing';
 
   return (
@@ -341,6 +363,7 @@ export default function AddServicePage() {
               catName === 'Transport'    ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
               catName === 'Airline'      ? 'bg-violet-50 text-violet-700 border-violet-200'    :
               catName === 'Guide / Staff'? 'bg-orange-50 text-orange-700 border-orange-200'    :
+              catName === 'Permit' ? 'bg-rose-50 text-rose-700 border-rose-200' :
                                           'bg-stone-50 text-stone-600 border-stone-200',
             )}>
               {catName}
@@ -398,6 +421,15 @@ export default function AddServicePage() {
           <GuideStaffStep
             data={s4Guide}
             onChange={setS4Guide}
+            markupPercentage={markupPct}
+            usdRate={usdRate}
+          />
+        )}
+
+        {step === 2 && isPermit && (
+          <PermitStep
+            data={s4Permit}
+            onChange={setS4Permit}
             markupPercentage={markupPct}
             usdRate={usdRate}
           />

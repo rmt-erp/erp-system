@@ -15,7 +15,6 @@ import {
   RoomType,
   VehicleType,
   MealPlanCode,
-  PermitType,
 } from '../../../../apps/api-gateway/src/modules/inventory/entities/inventory.entity';
 
 // ── Lazy entity imports — NOT registered in AuthModule to avoid circular deps.
@@ -87,17 +86,6 @@ const MEAL_PLAN_SEEDS = [
   { code: 'FB', name: 'Full Board',      sortOrder: 2 },
   { code: 'AI', name: 'All Inclusive',   sortOrder: 3 },
   { code: 'RO', name: 'Room Only',       sortOrder: 4 },
-];
-
-const PERMIT_TYPE_SEEDS = [
-  { name: 'TIMS Card',                sortOrder: 0 },
-  { name: 'Sagarmatha NP',            sortOrder: 1 },
-  { name: 'Annapurna CA',             sortOrder: 2 },
-  { name: 'Langtang NP',              sortOrder: 3 },
-  { name: 'Upper Mustang Restricted', sortOrder: 4 },
-  { name: 'Kanchenjunga CA',          sortOrder: 5 },
-  { name: 'Manaslu CA',               sortOrder: 6 },
-  { name: 'Special Permit',           sortOrder: 7 },
 ];
 
 // ── Currency seed data ────────────────────────────────────────────────────────
@@ -222,13 +210,6 @@ export class PermissionSeederService {
     private readonly vehicleTypeRepository: Repository<VehicleType>,
     @InjectRepository(MealPlanCode)
     private readonly mealPlanCodeRepository: Repository<MealPlanCode>,
-    @InjectRepository(PermitType)
-    private readonly permitTypeRepository: Repository<PermitType>,
-    // ── DataSource — used to get settings repos without circular dep ──────────
-    // SettingsModule (loaded via AppModule) registers FiscalYear, Currency, etc.
-    // We retrieve their repositories from the shared DataSource at runtime
-    // instead of declaring @InjectRepository here (which would require AuthModule
-    // to import SettingsModule entities, causing a circular dependency).
     private readonly dataSource: DataSource,
   ) {}
 
@@ -342,7 +323,6 @@ export class PermissionSeederService {
     await this.seedSimpleList('Vendor Categories', this.vendorCategoryRepository, VENDOR_CATEGORY_SEEDS);
     await this.seedSimpleList('Room Types',        this.roomTypeRepository,        ROOM_TYPE_SEEDS);
     await this.seedSimpleList('Vehicle Types',     this.vehicleTypeRepository,     VEHICLE_TYPE_SEEDS);
-    await this.seedSimpleList('Permit Types',      this.permitTypeRepository,      PERMIT_TYPE_SEEDS);
     await this.seedMealPlanCodes();
     this.logger.log('─── Inventory Lookup Seeding Complete ────────────────');
   }
