@@ -27,10 +27,13 @@ import {
   useDeleteExpenseCategory,
   FinancialPolicy,
   CommissionTier,
+  TdsRule,
 } from "@/lib/api/financial-policy";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission, usePermissions } from "@/hooks/use-permission"; // ← import the hook
+// import { v4 as uuidv4 } from 'uuid'; // or use crypto.randomUUID()
+
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -920,6 +923,147 @@ function CommissionSection({
   );
 }
 
+function TdsRulesSection({
+  form,
+  set,
+}: {
+  form: Partial<FinancialPolicy>;
+  set: (k: any, v: any) => void;
+}) {
+  const canManage = usePermission('settings.manage');
+  const rules: TdsRule[] = form.tdsRules ?? [];
+
+  const addRule = () => {
+    const newRule: TdsRule = {
+      id: crypto.randomUUID(),
+      label: '',
+      rate: 0,
+      description: null,
+      isActive: true,
+    };
+    set('tdsRules', [...rules, newRule]);
+  };
+
+  const updateRule = (id: string, key: keyof TdsRule, value: any) => {
+    set('tdsRules', rules.map(r => r.id === id ? { ...r, [key]: value } : r));
+  };
+
+  const removeRule = (id: string) => {
+    set('tdsRules', rules.filter(r => r.id !== id));
+  };
+
+  return (
+    <SectionCard>
+      <SectionHeader
+        title="Additional TDS Rules"
+        subtitle="Optional category-specific TDS rates — supplements the default rate above"
+      />
+
+      {/* Column headers */}
+      <div className="grid grid-cols-[1fr_90px_1fr_80px_44px] gap-3 px-6 py-2.5 bg-slate-50 border-b border-slate-200">
+        {['Label / Payment Type', 'Rate (%)', 'Notes', 'Active', ''].map(h => (
+          <span key={h} className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            {h}
+          </span>
+        ))}
+      </div>
+
+      {rules.length === 0 ? (
+        <div className="flex flex-col items-center py-10 bg-white gap-2">
+          <p className="text-sm text-slate-400">No additional TDS rules configured</p>
+          {canManage && (
+            <button
+              onClick={addRule}
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 px-3 py-1.5 rounded border border-slate-200 hover:bg-slate-50 transition-colors mt-1"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add first rule
+            </button>
+          )}
+        </div>
+      ) : (
+        <div>
+          {rules.map((rule, i) => (
+            <div
+              key={rule.id}
+              className={cn(
+                'grid grid-cols-[1fr_90px_1fr_80px_44px] gap-3 items-center px-6 py-3 bg-white',
+                i < rules.length - 1 && 'border-b border-slate-100',
+              )}
+            >
+              {/* Label */}
+              <Input
+                value={rule.label}
+                onChange={e => updateRule(rule.id, 'label', e.target.value)}
+                placeholder="e.g. Contractor payments"
+                disabled={!canManage}
+                className="h-8 text-sm bg-slate-50 border-slate-200 disabled:opacity-60"
+              />
+
+              {/* Rate */}
+              <div className="relative">
+                <Input
+                  type="number"
+                  value={rule.rate === 0 ? '' : rule.rate}
+                  onChange={e => updateRule(rule.id, 'rate', e.target.value === '' ? 0 : Number(e.target.value))}
+                  placeholder="0"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  disabled={!canManage}
+                  className="h-8 text-sm font-mono bg-slate-50 border-slate-200 pr-6 disabled:opacity-60"
+                />
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-slate-400 pointer-events-none">%</span>
+              </div>
+
+              {/* Notes / description */}
+              <Input
+                value={rule.description ?? ''}
+                onChange={e => updateRule(rule.id, 'description', e.target.value || null)}
+                placeholder="Optional note"
+                disabled={!canManage}
+                className="h-8 text-sm bg-slate-50 border-slate-200 disabled:opacity-60"
+              />
+
+              {/* Active toggle */}
+              <div className="flex items-center">
+                <Switch
+                  checked={rule.isActive}
+                  onCheckedChange={v => updateRule(rule.id, 'isActive', v)}
+                  disabled={!canManage}
+                  className="data-[state=checked]:bg-[#1e3a5f]"
+                />
+              </div>
+
+              {/* Delete */}
+              {canManage ? (
+                <button
+                  onClick={() => removeRule(rule.id)}
+                  className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <span />
+              )}
+            </div>
+          ))}
+
+          {canManage && (
+            <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/60">
+              <button
+                onClick={addRule}
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-1.5 rounded hover:bg-slate-100 transition-colors uppercase tracking-wider"
+              >
+                <Plus className="w-3.5 h-3.5" /> Add Rule
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function FinancialPolicyPage() {
@@ -1021,6 +1165,7 @@ export default function FinancialPolicyPage() {
 
           <div className="space-y-5">
             <TaxSection form={form} set={set} />
+            <TdsRulesSection form={form} set={set} />
             <NumberingSection form={form} set={set} />
             <ExpenseCategoriesSection />
             <CostCentreSection />

@@ -23,6 +23,24 @@ export class CommissionTierDto {
     pct: number;
 }
 
+export class TdsRuleDto {
+    @IsString()
+    id: string;                       // uuid, generated on client
+
+    @IsString() @Length(1, 120)
+    label: string;
+
+    @Transform(({ value }) => Number(value))
+    @IsNumber() @Min(0) @Max(100)
+    rate: number;
+
+    @IsOptional() @IsString() @Length(0, 500)
+    description?: string | null;
+
+    @IsBoolean()
+    isActive: boolean;
+}
+
 export class UpdateFinancialPolicyDto {
     @IsOptional() @IsUUID()
     id?: string;
@@ -33,6 +51,9 @@ export class UpdateFinancialPolicyDto {
     // ── Tax
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100)
     tdsRate?: number;
+
+    @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => TdsRuleDto)
+    tdsRules?: TdsRuleDto[];
 
     @IsOptional() @Transform(toNum) @IsNumber() @Min(0) @Max(100)
     vatRate?: number;

@@ -116,6 +116,15 @@ export interface VehicleConsultant {
     isActive: boolean;
 }
 
+export interface Activity {
+    id: string;
+    productName: string;
+    description: string | null;
+    sortOrder: number;
+    isActive: boolean;
+}
+
+
 // ── Generic fetchers ──────────────────────────────────────────────────────────
 const get   = async <T>(url: string)            => { const { data } = await apiClient.get<T>(url);         return data; };
 const post  = async <T>(url: string, body: any) => { const { data } = await apiClient.post<T>(url, body);  return data; };
@@ -145,12 +154,6 @@ export const useTransportServices      = () => useQuery<TransportService[]>({ qu
 export const useCreateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { serviceName: string; rate: number }) => post<TransportService>(`${BASE}/transport-services`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
 export const useUpdateTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<TransportService>) => patch<TransportService>(`${BASE}/transport-services/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
 export const useDeleteTransportService = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/transport-services/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['transport-services'] }) }); };
-
-// ── Permit Types ──────────────────────────────────────────────────────────────
-export const usePermitTypes      = () => useQuery<NamedItem[]>({ queryKey: ['permit-types'],   queryFn: () => get(`${BASE}/permit-types`) });
-export const useCreatePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/permit-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
-export const useUpdatePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/permit-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
-export const useDeletePermitType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/permit-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['permit-types'] }) }); };
 
 // ── Product Types ─────────────────────────────────────────────────────────────
 export const useProductTypes      = () => useQuery<NamedItem[]>({ queryKey: ['product-types'],  queryFn: () => get(`${BASE}/product-types`) });
@@ -240,6 +243,10 @@ export const useCreateGuideRole = () => { const qc = useQueryClient(); return us
 export const useUpdateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/guide-roles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 export const useDeleteGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/guide-roles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 
+export const useActivities      = () => useQuery<Activity[]>({ queryKey: ['activities'], queryFn: () => get(`${BASE}/activities`) });
+export const useCreateActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { productName: string; description?: string }) => post<Activity>(`${BASE}/activities`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
+export const useUpdateActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<Activity>) => patch<Activity>(`${BASE}/activities/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
+export const useDeleteActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/activities/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
 
 // ── File Upload helpers ───────────────────────────────────────────────────────
 

@@ -5,6 +5,14 @@ import {
 } from 'typeorm';
 import { FiscalYear } from '../../fiscalYear/entities/fiscal-year.entity';
 
+export interface TdsRule {
+    id: string;          // client-generated uuid for stable keys
+    label: string;       // e.g. "Contractor payments", "Technical services"
+    rate: number;        // e.g. 10, 1.5
+    description: string | null;
+    isActive: boolean;
+}
+
 @Entity({ name: 'financial_policy' })
 export class FinancialPolicy {
     @PrimaryGeneratedColumn('uuid')
@@ -21,6 +29,9 @@ export class FinancialPolicy {
     // ── Tax Rates ─────────────────────────────────────
     @Column({ name: 'tds_rate', type: 'decimal', precision: 5, scale: 2, default: 15 })
     tdsRate: number;
+
+    @Column({ name: 'tds_rules', type: 'jsonb', nullable: true, default: null })
+    tdsRules: TdsRule[] | null;
 
     @Column({ name: 'vat_rate', type: 'decimal', precision: 5, scale: 2, default: 13 })
     vatRate: number;
