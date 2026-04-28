@@ -42,17 +42,6 @@ export class VehicleType {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'inventory_schema', name: 'permit_types' })
-export class PermitType {
-    @PrimaryGeneratedColumn('uuid') id: string;
-    @Column({ type: 'varchar', length: 255 }) name: string;
-    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
-    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
-    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
-    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
-    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
-}
-
 @Entity({ schema: 'inventory_schema', name: 'product_types' })
 export class ProductType {
     @PrimaryGeneratedColumn('uuid') id: string;
@@ -298,6 +287,19 @@ export class GuideStaffMember {
     @Column({ name: 'role_name', type: 'varchar', length: 255, nullable: true }) roleName: string | null;
     @Column({ type: 'jsonb', default: [] }) licenses: Array<{ id?: string; type?: string; number?: string; expiryDate?: string }>;
     @Column({ type: 'jsonb', default: [] }) resources: Array<{ url: string; name: string }>;
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
+// ── Activity ──────────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'activities' })
+export class Activity {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ name: 'product_name', type: 'varchar', length: 255 }) productName: string;
+    @Column({ type: 'text', nullable: true }) description: string | null;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;

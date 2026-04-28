@@ -27,7 +27,7 @@ const CATEGORY_META: Record<string, { emoji: string; accent: string; pill: strin
   'Airline':         { emoji: '✈️', accent: '#8b5cf6', pill: 'bg-violet-50 text-violet-700 border-violet-200' },
   'Guide / Staff':   { emoji: '🧭', accent: '#f97316', pill: 'bg-orange-50 text-orange-700 border-orange-200' },
   'DMC / Receptive': { emoji: '🌐', accent: '#14b8a6', pill: 'bg-teal-50 text-teal-700 border-teal-200' },
-  'Activity':        { emoji: '🎯', accent: '#ef4444', pill: 'bg-rose-50 text-rose-700 border-rose-200' },
+  'Permit':          { emoji: '📋', accent: '#f43f5e', pill: 'bg-rose-50 text-rose-700 border-rose-200' },
   'Miscellaneous':   { emoji: '📦', accent: '#78716c', pill: 'bg-stone-100 text-stone-600 border-stone-200' },
 };
 
@@ -38,6 +38,7 @@ const PREFIXES: Record<string, string> = {
   'Guide / Staff':   'GDE',
   'DMC / Receptive': 'DMC',
   'Activity':        'ACT',
+  'Permit':          'PMT',
   'Miscellaneous':   'MSC',
 };
 
@@ -131,6 +132,32 @@ function CategoryMarginFields({
               Example
             </p>
             <p className="text-[10px] text-orange-700 font-medium leading-tight">
+              NPR 1,000 + {group.markupPercentage}%
+              <br />
+              <span className="font-bold">
+                = NPR {(1000 * (1 + (group.markupPercentage ?? 0) / 100)).toLocaleString()}
+              </span>
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (catName === 'Permit') {
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <MarginField
+          label="Markup %"
+          value={group.markupPercentage ?? 0}
+          onChange={v => onUpdate('markupPercentage', v)}
+        />
+        {(group.markupPercentage ?? 0) > 0 && (
+          <div className="bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-2 flex flex-col justify-center">
+            <p className="text-[9px] font-bold uppercase tracking-widest text-rose-400 mb-1">
+              Example
+            </p>
+            <p className="text-[10px] text-rose-700 font-medium leading-tight">
               NPR 1,000 + {group.markupPercentage}%
               <br />
               <span className="font-bold">

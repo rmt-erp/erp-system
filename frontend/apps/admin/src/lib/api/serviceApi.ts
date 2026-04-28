@@ -25,6 +25,7 @@ export interface Service {
   airlineServices?:      any[] | null;
   additionalProducts?:   any[] | null;
   guideStaffRates?:      GuideStaffRateRecord[] | null;
+  permitRates?:          PermitRateRecord[] | null;
   createdAt:        string;
   updatedAt:        string;
 }
@@ -39,6 +40,17 @@ export interface CreateServicePayload {
   airlineServices?:      any[];
   additionalProducts?:   any[];
   guideStaffRates?:      GuideStaffRateRecord[];
+  permitRates?: PermitRateRecord[];
+}
+
+export interface PermitRateRecord {
+  id?:              string;
+  name:             string;
+  shortDescription: string | null;
+  basePrice:        number;
+  markupPercentage: number;
+  totalNpr:         number;
+  totalUsd:         number;
 }
 
 export type UpdateServicePayload = Partial<CreateServicePayload>;

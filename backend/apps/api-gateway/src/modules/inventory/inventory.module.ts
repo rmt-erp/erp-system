@@ -8,7 +8,6 @@ import {
     VendorCategory,
     RoomType,
     VehicleType,
-    PermitType,
     ProductType,
     MealPlanCode,
     DestinationCode,
@@ -24,6 +23,7 @@ import {
     VehicleConsultant,
     GuideRole,
     GuideStaffMember,
+    Activity
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
@@ -34,7 +34,6 @@ import { UploadController } from './controllers/upload.controller';
             VendorCategory,
             RoomType,
             VehicleType,
-            PermitType,
             ProductType,
             MealPlanCode,
             DestinationCode,
@@ -49,7 +48,8 @@ import { UploadController } from './controllers/upload.controller';
             RoadCaptain,
             VehicleConsultant,
             GuideRole,
-            GuideStaffMember 
+            GuideStaffMember,
+            Activity 
         ]),
     ],
     controllers: [InventoryController, UploadController],

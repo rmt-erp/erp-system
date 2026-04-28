@@ -387,5 +387,23 @@ export class UpdateGuideStaffMemberDto {
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
 
+// ── Activity ──────────────────────────────────────────────────────────────────
+export class CreateActivityDto {
+    @ApiProperty({ example: 'White Water Rafting' })
+    @IsString() @Length(1, 255)
+    productName: string;
+
+    @ApiPropertyOptional({ example: 'Grade 3-4 rapids on the Trishuli River' })
+    @IsOptional() @IsString()
+    description?: string;
+}
+
+export class UpdateActivityDto {
+    @IsOptional() @IsString() @Length(1, 255) productName?: string;
+    @IsOptional() @IsString() description?: string;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
 // ── Transport Partners ────────────────────────────────────────────────────────
 const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

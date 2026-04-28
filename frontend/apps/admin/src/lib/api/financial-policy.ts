@@ -6,10 +6,19 @@ const BASE = '/settings/financial-policy';
 
 export interface CommissionTier { upTo: number | null; pct: number; }
 
+export interface TdsRule {
+    id: string;
+    label: string;
+    rate: number;
+    description: string | null;
+    isActive: boolean;
+}
+
 export interface FinancialPolicy {
     id: string;
     // Tax
     tdsRate: number; vatRate: number;
+    tdsRules: TdsRule[] | null;
     tdsAutoCalculate: boolean; vatAutoApply: boolean;
     // Payment
     paymentTermsDays: number; overdueAlertDays: number;
