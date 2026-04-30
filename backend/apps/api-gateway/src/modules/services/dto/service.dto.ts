@@ -1,19 +1,17 @@
 import {
-  IsString, IsOptional, IsEnum, IsArray, IsUUID,
+  IsString, IsOptional, IsEnum, IsArray, IsUUID, IsObject,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { AirlineV2 } from '../entities/service.entity';
 
 export class CreateServiceDto {
-  // ── Classification ──────────────────────────────────────────────────────────
   @ApiProperty()    @IsUUID()                             categoryId: string;
   @ApiPropertyOptional() @IsOptional() @IsString()        partnerGroupId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString()        partnerGroupName?: string;
 
-  // ── Identity ────────────────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString()        name?: string;
 
-  // ── Rates (JSONB) ─────────────────────────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   transportVendorRates?: any[];
 
@@ -23,14 +21,17 @@ export class CreateServiceDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   additionalProducts?: any[];
 
-  /** Guide / Staff rate rows */
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   guideStaffRates?: any[];
 
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   permitRates?: any[];
 
-  // ── Meta ─────────────────────────────────────────────────────────────────────
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsObject()
+  airlineV2?: AirlineV2;
+
   @ApiPropertyOptional({ enum: ['active', 'inactive', 'pending'] })
   @IsOptional() @IsEnum(['active', 'inactive', 'pending'])
   status?: string;

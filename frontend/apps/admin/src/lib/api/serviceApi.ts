@@ -1,5 +1,6 @@
 // lib/api/serviceApi.ts
 import { apiClient } from './client';
+import type { AirlineV2 } from '@/app/(dashboard)/services/components/Servicesharedairlinev2';
 
 export interface GuideStaffRateRecord {
   paymentPerDay:      number;
@@ -9,6 +10,16 @@ export interface GuideStaffRateRecord {
   totalUsd:           number;
   roleId?:            string | null;
   roleName?:          string | null;
+}
+
+export interface PermitRateRecord {
+  id?:              string;
+  name:             string;
+  shortDescription: string | null;
+  basePrice:        number;
+  markupPercentage: number;
+  totalNpr:         number;
+  totalUsd:         number;
 }
 
 export interface Service {
@@ -22,10 +33,11 @@ export interface Service {
   status:           'active' | 'inactive' | 'pending';
   notes:            string | null;
   transportVendorRates?: any[] | null;
-  airlineServices?:      any[] | null;
+  airlineServices?:      any[] | null;   // legacy — kept for backward compat
   additionalProducts?:   any[] | null;
   guideStaffRates?:      GuideStaffRateRecord[] | null;
   permitRates?:          PermitRateRecord[] | null;
+  airlineV2?:            AirlineV2 | null;   // NEW — airline V2 structure
   createdAt:        string;
   updatedAt:        string;
 }
@@ -40,17 +52,8 @@ export interface CreateServicePayload {
   airlineServices?:      any[];
   additionalProducts?:   any[];
   guideStaffRates?:      GuideStaffRateRecord[];
-  permitRates?: PermitRateRecord[];
-}
-
-export interface PermitRateRecord {
-  id?:              string;
-  name:             string;
-  shortDescription: string | null;
-  basePrice:        number;
-  markupPercentage: number;
-  totalNpr:         number;
-  totalUsd:         number;
+  permitRates?:          PermitRateRecord[];
+  airlineV2?:            AirlineV2;
 }
 
 export type UpdateServicePayload = Partial<CreateServicePayload>;
@@ -79,6 +82,14 @@ export const serviceApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/services/${id}`).then(() => undefined),
+
+  recalculateAirline: (
+    partnerGroupId: string,
+    payload: { fuelSurcharge: number; airportTax: number; vatRate?: number },
+  ) =>
+    apiClient
+      .post<{ updated: number }>(`/services/recalculate-airline/${partnerGroupId}`, payload)
+      .then(r => r.data),
 };
 
 export const serviceInventoryApi = {

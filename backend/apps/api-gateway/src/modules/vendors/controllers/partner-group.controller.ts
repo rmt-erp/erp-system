@@ -22,6 +22,9 @@ const PATCHABLE_FIELDS: (keyof VendorPartnerGroup)[] = [
   'code',
   'partnerType',        // ← was missing
   'markupPercentage',   // ← was missing
+  'serviceType',      // ← add
+  'fuelSurcharge',    // ← add
+  'airportTax',
 ];
 
 @ApiTags('Vendor Partner Groups')
