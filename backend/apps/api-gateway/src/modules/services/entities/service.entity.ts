@@ -32,14 +32,10 @@ export interface TransportVendorRate {
   km?:             number | null;
   totalUsd:        number;
   pricingType?:    string | null;
-
   description?:    string | null;
-
-  // ── LOCAL_VEHICLE only ──────────────────────────────────────────────────────
   perPersonBaseRate?:        number | null;
   perPersonVehicleDetail?:   string | null;
   perPersonTotalUsd?:        number | null;
-
   reservationBaseRate?:      number | null;
   reservationVehicleDetail?: string | null;
   reservationTotalUsd?:      number | null;
@@ -53,19 +49,14 @@ export interface AdditionalProduct {
   gitRate:  number;
 }
 
-// ── Guide / Staff rate row ─────────────────────────────────────────────────────
 export interface GuideStaffRate {
-  /** Payment per day in NPR */
   paymentPerDay:    number;
   markupPercentage: number;
-  /** Base rate + markup, per day */
   baseRateWithMarkup: number;
-  /** Total = baseRateWithMarkup × numberOfDays */
   totalNpr:         number;
-  /** Total in USD (Math.ceil) */
   totalUsd:         number;
-  roleId?:            string | null;
-  roleName?:          string | null;
+  roleId?:          string | null;
+  roleName?:        string | null;
 }
 
 export interface PermitRate {
@@ -78,14 +69,45 @@ export interface PermitRate {
   totalUsd:         number;
 }
 
+// ── Airline V2 — new dedicated structure ──────────────────────────────────────
+
+export type AirlineServiceType = 'international' | 'national';
+
+export interface AirlineSectorV2 {
+  id:             string;
+  from:           string;
+  to:             string;
+  airlineName:    string;
+  // Economy
+  economyNett:    number;
+  economyVat:     number;      // derived from financial policy at save time
+  economySelling: number;      // calculated: nett + vat + fuelSurcharge + airportTax (ceil to USD if intl)
+  // Business
+  businessNett:    number;
+  businessVat:     number;
+  businessSelling: number;
+  // Snapshot of partner group charges at save time (for audit / display)
+  fuelSurchargeSnapshot: number;
+  airportTaxSnapshot:    number;
+  vatRateSnapshot:       number;   // the VAT% used
+  currency:              string;   // 'USD' for international, 'NPR' for national
+}
+
+export interface AirlineV2 {
+  serviceType:  AirlineServiceType;
+  sectors:      AirlineSectorV2[];
+  partnerGroupFuelSurcharge: number;  // snapshot at save time
+  partnerGroupAirportTax:    number;  // snapshot at save time
+  vatRate:                   number;  // snapshot from financial policy
+}
+
 export type ServiceStatus = 'active' | 'inactive' | 'pending';
 
-// ── Prefixes per category ─────────────────────────────────────────────────────
 export const SERVICE_CODE_PREFIXES: Record<string, string> = {
-  'Transport':    'STRN',
-  'Airline':      'SAIR',
+  'Transport':     'STRN',
+  'Airline':       'SAIR',
   'Guide / Staff': 'SGDE',
-  'Permit':       'SPMT',
+  'Permit':        'SPMT',
 };
 
 
@@ -94,7 +116,6 @@ export class Service {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  // ── Classification ──────────────────────────────────────────────────────────
   @Column({ name: 'category_id', type: 'uuid' })
   categoryId: string;
 
@@ -108,14 +129,13 @@ export class Service {
   @Column({ name: 'partner_group_name', type: 'varchar', length: 255, nullable: true })
   partnerGroupName: string | null;
 
-  // ── Identity ────────────────────────────────────────────────────────────────
   @Column({ type: 'varchar', length: 20, unique: true })
   code: string;
 
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  // ── Rates / Products (JSONB) ─────────────────────────────────────────────────
+  // ── Existing rate columns (unchanged) ────────────────────────────────────────
 
   @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
   transportVendorRates: TransportVendorRate[] | null;
@@ -126,14 +146,15 @@ export class Service {
   @Column({ name: 'additional_products', type: 'jsonb', nullable: true })
   additionalProducts: AdditionalProduct[] | null;
 
-  /** Guide / Staff: rate rows (one per guide) */
   @Column({ name: 'guide_staff_rates', type: 'jsonb', nullable: true })
   guideStaffRates: GuideStaffRate[] | null;
 
   @Column({ name: 'permit_rates', type: 'jsonb', nullable: true })
   permitRates: PermitRate[] | null;
 
-  // ── Meta ────────────────────────────────────────────────────────────────────
+  @Column({ name: 'airline_v2', type: 'jsonb', nullable: true })
+  airlineV2: AirlineV2 | null;
+
   @Column({ type: 'varchar', length: 20, default: 'active' })
   status: ServiceStatus;
 

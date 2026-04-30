@@ -109,6 +109,9 @@ export interface PartnerGroup {
   code:          string;
 }
 
+// ── Airline group service type ────────────────────────────────────────────────
+export type AirlineGroupServiceType = 'international' | 'national';
+
 @Entity({ schema: 'auth_schema', name: 'vendors' })
 export class Vendor {
   @PrimaryGeneratedColumn('uuid')
@@ -292,7 +295,6 @@ export class Vendor {
   @Column({ name: 'doc_tax_clearance',    type: 'varchar', length: 500, nullable: true }) docTaxClearance: string | null;
   @Column({ name: 'doc_master_agreement', type: 'varchar', length: 500, nullable: true }) docMasterAgreement: string | null;
   @Column({ name: 'doc_business_license', type: 'varchar', length: 500, nullable: true }) docBusinessLicense: string | null;
-  /** NEW — insurance certificate / policy document */
   @Column({ name: 'doc_insurance',        type: 'varchar', length: 500, nullable: true }) docInsurance: string | null;
 
   // ── Meta ────────────────────────────────────────────────────────────────────
@@ -350,6 +352,19 @@ export class VendorPartnerGroup {
 
   @Column({ name: 'sort_order', type: 'int', default: 0 })
   sortOrder: number;
+
+  // ── Airline-specific fields ──────────────────────────────────────────────────
+  /** 'international' | 'national' — only relevant when this group covers airline partners */
+  @Column({ name: 'service_type', type: 'varchar', length: 20, nullable: true })
+  serviceType: AirlineGroupServiceType | null;
+
+  /** Fuel surcharge amount (NPR for national, USD for international) */
+  @Column({ name: 'fuel_surcharge', type: 'decimal', precision: 10, scale: 2, default: 0 })
+  fuelSurcharge: number;
+
+  /** Airport tax amount */
+  @Column({ name: 'airport_tax', type: 'decimal', precision: 10, scale: 2, default: 0 })
+  airportTax: number;
 
   @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
   @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;

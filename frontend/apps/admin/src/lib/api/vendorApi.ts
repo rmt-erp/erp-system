@@ -159,7 +159,7 @@ export interface InventoryAgentItem {
 const ALLOWED_GROUP_FIELDS = new Set([
   'categoryId', 'name', 'color', 'description',
   'baseCommPct', 'fitMargin', 'gitMargin', 'commissionMargin', 'code',
-  'partnerType', 'markupPercentage',
+  'partnerType', 'markupPercentage', 'serviceType', 'fuelSurcharge', 'airportTax',
 ]);
 
 function sanitizeGroupPayload(g: any): Record<string, any> {

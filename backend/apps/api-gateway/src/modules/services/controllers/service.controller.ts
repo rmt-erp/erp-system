@@ -13,42 +13,47 @@ export class ServiceController {
   constructor(private readonly svc: ServiceService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all services (Transport / Airline) with optional filters' })
-  list(@Query() query: ServiceQueryDto) {
-    return this.svc.list(query);
-  }
+  list(@Query() query: ServiceQueryDto) { return this.svc.list(query); }
 
   @Get('stats')
-  @ApiOperation({ summary: 'Service count grouped by category' })
-  stats() {
-    return this.svc.stats();
-  }
+  stats() { return this.svc.stats(); }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get a single service by ID' })
-  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.svc.findOne(id);
-  }
+  findOne(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.findOne(id); }
 
   @Post()
-  @ApiOperation({ summary: 'Create a new service' })
-  create(@Body() dto: CreateServiceDto) {
-    return this.svc.create(dto);
-  }
+  create(@Body() dto: CreateServiceDto) { return this.svc.create(dto); }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update an existing service' })
-  update(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: UpdateServiceDto,
-  ) {
+  update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateServiceDto) {
     return this.svc.update(id, dto);
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Soft-delete a service' })
-  remove(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.svc.remove(id);
+  remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
+
+  @Post('recalculate-airline/:partnerGroupId')
+  @ApiOperation({ summary: 'Recalculate airline selling prices for a partner group' })
+  async recalculateAirline(
+    @Param('partnerGroupId', new ParseUUIDPipe()) partnerGroupId: string,
+    @Body() body: { fuelSurcharge: number; airportTax: number; vatRate?: number },
+  ) {
+    let vatRate = body.vatRate ? Number(body.vatRate) : 13;
+    try {
+      const rows = await this.svc['repo'].manager.query<{ vat_rate: string }[]>(
+        `SELECT vat_rate FROM auth_schema.financial_policies
+        WHERE is_active = true
+        ORDER BY updated_at DESC LIMIT 1`,
+      );
+      if (rows?.[0]?.vat_rate) vatRate = Number(rows[0].vat_rate);
+    } catch { /* fall back to body/default */ }
+
+    return this.svc.recalculateAirlineServicesForGroup(
+      partnerGroupId,
+      Number(body.fuelSurcharge ?? 0),
+      Number(body.airportTax   ?? 0),
+      vatRate,
+    );
   }
 }
