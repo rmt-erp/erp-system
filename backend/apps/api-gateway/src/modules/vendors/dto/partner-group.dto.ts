@@ -1,20 +1,91 @@
-// dto/partner-group.dto.ts
-import { IsString, IsOptional, IsNumber, IsUUID, Min } from 'class-validator';
+import {
+  IsString, IsOptional, IsNumber, IsUUID, IsEnum, Min,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import { AirlineGroupServiceType } from '../entities/vendor.entity';
 
 export class CreatePartnerGroupDto {
-  @ApiProperty() @IsUUID() categoryId: string;
-  @ApiProperty() @IsString() name: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() color?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) baseCommPct?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) fitMargin?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) gitMargin?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) commissionMargin?: number;
-  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) markupPercentage?: number;
+  // ── Core ────────────────────────────────────────────────────────────────────
+  @ApiProperty()
+  @IsUUID()
+  categoryId: string;
+
+  @ApiProperty()
+  @IsString()
+  name: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  color?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  // ── Margin / commission ──────────────────────────────────────────────────────
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  baseCommPct?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  fitMargin?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  gitMargin?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  commissionMargin?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  markupPercentage?: number;
+
+  // ── Pricing type & code ──────────────────────────────────────────────────────
   @ApiPropertyOptional({ enum: ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] })
-  @IsOptional() @IsString() partnerType?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() code?: string;
+  @IsOptional()
+  @IsString()
+  partnerType?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  code?: string;
+
+  // ── Airline-specific ─────────────────────────────────────────────────────────
+  /** Only relevant for airline partner groups */
+  @ApiPropertyOptional({ enum: ['international', 'national'] })
+  @IsOptional()
+  @IsEnum(['international', 'national'])
+  serviceType?: AirlineGroupServiceType;
+
+  /** Fuel surcharge amount — NPR for national routes, USD for international */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  fuelSurcharge?: number;
+
+  /** Airport tax amount */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  airportTax?: number;
 }
 
 export class UpdatePartnerGroupDto extends PartialType(CreatePartnerGroupDto) {}

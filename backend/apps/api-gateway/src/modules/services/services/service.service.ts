@@ -3,7 +3,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Service, ServiceStatus, SERVICE_CODE_PREFIXES } from '../entities/service.entity';
+import {
+  Service, ServiceStatus, SERVICE_CODE_PREFIXES,
+  AirlineV2, AirlineSectorV2,
+} from '../entities/service.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
 
@@ -17,7 +20,7 @@ export class ServiceService {
     private readonly categoryRepo: Repository<VendorCategory>,
   ) {}
 
-  // ── List ─────────────────────────────────────────────────────────────────────
+  // ── List ──────────────────────────────────────────────────────────────────────
 
   async list(query: ServiceQueryDto = {}): Promise<Service[]> {
     const qb = this.repo
@@ -84,11 +87,115 @@ export class ServiceService {
     return this.findOne(saved.id);
   }
 
-  // ── Remove (soft delete) ──────────────────────────────────────────────────────
+  // ── Remove ────────────────────────────────────────────────────────────────────
 
   async remove(id: string): Promise<void> {
     const existing = await this.findOne(id);
     await this.repo.softRemove(existing);
+  }
+
+
+  async recalculateAirlineServicesForGroup(
+    partnerGroupId: string,
+    fuelSurcharge:  number,  // percentage e.g. 20 means 20%
+    airportTax:     number,  // percentage e.g. 15 means 15%
+    vatRate:        number,  // percentage e.g. 10 means 10%
+  ): Promise<{ updated: number }> {
+
+    const services = await this.repo.find({
+      where:     { partnerGroupId },
+      relations: ['category'],
+    });
+
+    const airlineServices = services.filter(
+      s => s.category?.name === 'Airline' && s.airlineV2 != null,
+    );
+
+    if (airlineServices.length === 0) return { updated: 0 };
+
+    // Fetch current USD rate from the correct schema/tables
+    let usdRate: number | undefined;
+    try {
+      const rows = await this.repo.manager.query<{ rate_to_npr: string }[]>(
+        `SELECT er.rate_to_npr
+        FROM setting_schema.exchange_rate er
+        INNER JOIN setting_schema.currency c
+          ON c.id = er.currency_id
+        INNER JOIN setting_schema.fiscal_years fy
+          ON fy.id = er.fiscal_year_id
+        WHERE UPPER(c.code) = 'USD'
+          AND fy.is_active = true
+          AND fy.is_closed = false
+        ORDER BY er.updated_at DESC
+        LIMIT 1`,
+      );
+      const raw = rows?.[0]?.rate_to_npr;
+      usdRate = raw ? Number(raw) : undefined;
+      console.log('[recalcAirline] usdRate from DB:', usdRate);
+    } catch (err) {
+      console.error('[recalcAirline] Failed to fetch USD rate:', err);
+    }
+
+    let updated = 0;
+    for (const svc of airlineServices) {
+      const v2     = svc.airlineV2!;
+      const isIntl = v2.serviceType === 'international';
+
+      if (isIntl && (!usdRate || usdRate <= 0)) {
+        console.warn(`[recalcAirline] Skipping international svc=${svc.id} — no valid USD rate`);
+        continue;
+      }
+
+      svc.airlineV2 = {
+        ...v2,
+        partnerGroupFuelSurcharge: fuelSurcharge,
+        partnerGroupAirportTax:    airportTax,
+        vatRate,
+        sectors: v2.sectors.map(sector => {
+
+          // ── Economy ───────────────────────────────────────────────
+          const ecoVatAmt      = roundTwo(sector.economyNett * vatRate      / 100);
+          const ecoFuelAmt     = roundTwo(sector.economyNett * fuelSurcharge / 100);
+          const ecoAirportAmt  = roundTwo(sector.economyNett * airportTax   / 100);
+          const ecoTotalNpr    = sector.economyNett + ecoVatAmt + ecoFuelAmt + ecoAirportAmt;
+
+          // ── Business ──────────────────────────────────────────────
+          const bizVatAmt      = roundTwo(sector.businessNett * vatRate      / 100);
+          const bizFuelAmt     = roundTwo(sector.businessNett * fuelSurcharge / 100);
+          const bizAirportAmt  = roundTwo(sector.businessNett * airportTax   / 100);
+          const bizTotalNpr    = sector.businessNett + bizVatAmt + bizFuelAmt + bizAirportAmt;
+
+          // ── Convert to USD for international, keep NPR for national
+          const ecoVat     = isIntl ? Math.ceil(ecoVatAmt   / usdRate!) : ecoVatAmt;
+          const bizVat     = isIntl ? Math.ceil(bizVatAmt   / usdRate!) : bizVatAmt;
+          const ecoSelling = isIntl ? Math.ceil(ecoTotalNpr / usdRate!) : roundTwo(ecoTotalNpr);
+          const bizSelling = isIntl ? Math.ceil(bizTotalNpr / usdRate!) : roundTwo(bizTotalNpr);
+
+          console.log(
+            `[recalcAirline] ${sector.from}-${sector.to}`,
+            `| eco: ${sector.economyNett} + vat(${ecoVatAmt}) + fuel(${ecoFuelAmt}) + airport(${ecoAirportAmt}) = ${ecoTotalNpr} NPR → selling=${ecoSelling}`,
+            `| biz: ${sector.businessNett} + vat(${bizVatAmt}) + fuel(${bizFuelAmt}) + airport(${bizAirportAmt}) = ${bizTotalNpr} NPR → selling=${bizSelling}`,
+          );
+
+          return {
+            ...sector,
+            currency:              isIntl ? 'USD' : 'NPR',
+            economyVat:            ecoVat,
+            economySelling:        ecoSelling,
+            businessVat:           bizVat,
+            businessSelling:       bizSelling,
+            fuelSurchargeSnapshot: fuelSurcharge,
+            airportTaxSnapshot:    airportTax,
+            vatRateSnapshot:       vatRate,
+          };
+        }),
+      };
+
+      await this.repo.save(svc);
+      updated++;
+    }
+
+    return { updated };
   }
 
   // ── Code generator ────────────────────────────────────────────────────────────
@@ -115,4 +222,29 @@ export class ServiceService {
 
     return `${prefix}-${Date.now()}`;
   }
+}
+
+// ── Pure helpers ──────────────────────────────────────────────────────────────
+
+function roundTwo(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function calcSellingPrice(
+  nett:            number,
+  vatRatePct:      number,
+  fuelSurchargePct: number,
+  airportTaxPct:   number,
+  isInternational: boolean,
+  usdRate?:        number,
+): number {
+  const vat      = roundTwo(nett * vatRatePct       / 100);
+  const fuel     = roundTwo(nett * fuelSurchargePct / 100);
+  const airport  = roundTwo(nett * airportTaxPct    / 100);
+  const totalNpr = nett + vat + fuel + airport;
+
+  if (isInternational && usdRate && usdRate > 0) {
+    return Math.ceil(totalNpr / usdRate);
+  }
+  return roundTwo(totalNpr);
 }

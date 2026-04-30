@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Plus, List, Search, Truck, Plane, Compass,
@@ -17,7 +17,6 @@ import {
 import ServiceDetailPage from './ServiceDetailPage';
 import { PartnerGroupsModal } from '@/components/PartnerGroupsModal';
 
-// ── Category meta ─────────────────────────────────────────────────────────────
 const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
 
 const CAT_META: Record<string, { emoji: string; bg: string; icon: React.ElementType; color: string }> = {
@@ -30,10 +29,8 @@ const CAT_META: Record<string, { emoji: string; bg: string; icon: React.ElementT
 const metaFor = (name: string) =>
   CAT_META[name] ?? { emoji: '🏢', bg: 'bg-stone-100', icon: Truck, color: 'text-stone-500' };
 
-// ── Types ─────────────────────────────────────────────────────────────────────
 interface ServiceCategory { id: string; name: string; isActive: boolean; }
 
-// ── Service row ───────────────────────────────────────────────────────────────
 function ServiceRow({
   service, selected, checked, bulkMode, onSelect, onCheck,
 }: {
@@ -91,10 +88,9 @@ function ServiceRow({
   );
 }
 
-// ── Stat card ─────────────────────────────────────────────────────────────────
-function StatCard({
-  category, count, onClick,
-}: { category: ServiceCategory; count: number; onClick: () => void }) {
+function StatCard({ category, count, onClick }: {
+  category: ServiceCategory; count: number; onClick: () => void;
+}) {
   const meta = metaFor(category.name);
   return (
     <button onClick={onClick}
@@ -106,7 +102,6 @@ function StatCard({
   );
 }
 
-// ── Overview panel ────────────────────────────────────────────────────────────
 function OverviewPanel({ categories, countMap, onCategoryClick }: {
   categories:      ServiceCategory[];
   countMap:        Map<string, number>;
@@ -132,7 +127,6 @@ function OverviewPanel({ categories, countMap, onCategoryClick }: {
   );
 }
 
-// ── Bulk action bar ───────────────────────────────────────────────────────────
 function BulkBar({ count, onDelete, onExit }: {
   count: number; onDelete: () => void; onExit: () => void;
 }) {
@@ -152,7 +146,6 @@ function BulkBar({ count, onDelete, onExit }: {
   );
 }
 
-// ── Page ──────────────────────────────────────────────────────────────────────
 export default function ServiceMasterPage() {
   const router = useRouter();
 
@@ -166,15 +159,16 @@ export default function ServiceMasterPage() {
   const [checkedIds,       setCheckedIds]       = useState<Set<string>>(new Set());
   const [error,            setError]            = useState<string | null>(null);
   const [groupsOpen,       setGroupsOpen]       = useState(false);
+  // Incrementing this remounts ServiceDetailPage, forcing a fresh fetch
+  const [detailKey,        setDetailKey]        = useState(0);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setError(null);
     try {
       const [svcs, cats] = await Promise.all([
         serviceApi.list(),
         fetchServiceCategories(),
       ]);
-      console.log('ALL CATS FROM API:', JSON.stringify(cats, null, 2));
 
       const serviceCats = (cats as ServiceCategory[])
         .filter(c => SERVICE_CATEGORIES.includes(c.name))
@@ -187,6 +181,7 @@ export default function ServiceMasterPage() {
 
       setServices(filtered);
       setCategories(serviceCats);
+      // Keep selected service pointer fresh — update to latest data from API
       setSelectedService(prev =>
         prev ? (filtered.find(s => s.id === prev.id) ?? prev) : null,
       );
@@ -195,9 +190,19 @@ export default function ServiceMasterPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { loadData(); }, [loadData]);
+
+  // Called when the partner groups modal closes after saving.
+  // Re-fetches the service list AND remounts the detail panel so recalculated
+  // airline prices (fuel surcharge, airport tax, selling prices) are shown immediately.
+  const handleGroupsClose = useCallback(async () => {
+    setGroupsOpen(false);
+    await loadData();
+    // Bump key to remount ServiceDetailPage — guarantees a fresh serviceApi.get() call
+    setDetailKey(k => k + 1);
+  }, [loadData]);
 
   const countMap = useMemo(() =>
     categories.reduce((m, cat) => {
@@ -250,7 +255,6 @@ export default function ServiceMasterPage() {
       {/* ── Left pane ──────────────────────────────────────────────────────── */}
       <div className="w-[360px] shrink-0 flex flex-col border-r border-stone-200 bg-white">
 
-        {/* Toolbar */}
         {bulkMode && checkedIds.size > 0 ? (
           <BulkBar count={checkedIds.size} onDelete={handleBulkDelete} onExit={exitBulk} />
         ) : (
@@ -272,7 +276,6 @@ export default function ServiceMasterPage() {
           </div>
         )}
 
-        {/* Search */}
         <div className="px-3 pt-3 pb-2 border-b border-stone-100">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-stone-400" />
@@ -282,7 +285,6 @@ export default function ServiceMasterPage() {
           </div>
         </div>
 
-        {/* Category chips */}
         <div className="flex flex-wrap gap-1.5 px-3 py-2 border-b border-stone-100">
           {chips.map(chip => {
             const active = chip.id === activeCategoryId;
@@ -302,7 +304,6 @@ export default function ServiceMasterPage() {
           })}
         </div>
 
-        {/* Select all (bulk mode) */}
         {bulkMode && filteredServices.length > 0 && (
           <div className="flex items-center gap-3 px-3 py-2 bg-stone-50 border-b border-stone-100">
             <input type="checkbox" checked={allChecked} onChange={toggleAll}
@@ -311,14 +312,12 @@ export default function ServiceMasterPage() {
           </div>
         )}
 
-        {/* Error state */}
         {error && (
           <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-red-600 bg-red-50 border-b border-red-100">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />{error}
           </div>
         )}
 
-        {/* List */}
         <div className="flex-1 overflow-y-auto">
           {loading ? (
             <div className="flex items-center justify-center h-24 text-stone-400 text-sm">Loading…</div>
@@ -348,18 +347,26 @@ export default function ServiceMasterPage() {
       {/* ── Right pane ─────────────────────────────────────────────────────── */}
       <div className="flex-1 overflow-y-auto bg-stone-50">
         {selectedService
-          ? <ServiceDetailPage serviceId={selectedService.id} onDeleted={loadData} />
-          : <OverviewPanel
+          ? (
+            <ServiceDetailPage
+              key={`${selectedService.id}-${detailKey}`}
+              serviceId={selectedService.id}
+              onDeleted={loadData}
+            />
+          )
+          : (
+            <OverviewPanel
               categories={categories}
               countMap={countMap}
               onCategoryClick={id => { setActiveCategoryId(id); setSelectedService(null); }}
             />
+          )
         }
       </div>
 
       <PartnerGroupsModal
         open={groupsOpen}
-        onClose={() => setGroupsOpen(false)}
+        onClose={handleGroupsClose}
         categories={categories as any}
       />
     </div>
