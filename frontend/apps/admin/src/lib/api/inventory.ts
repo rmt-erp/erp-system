@@ -124,6 +124,30 @@ export interface Activity {
     isActive: boolean;
 }
 
+export interface AirportTax {
+  id: string;
+  airportName: string;
+  taxMarkup: number;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface FuelSurcharge {
+  id: string;
+  sectorName: string;
+  surchargeMarkup: number;
+  sortOrder: number;
+  isActive: boolean;
+}
+
+export interface ImportResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  errors: string[];
+}
+
+
 
 // ── Generic fetchers ──────────────────────────────────────────────────────────
 const get   = async <T>(url: string)            => { const { data } = await apiClient.get<T>(url);         return data; };
@@ -247,6 +271,106 @@ export const useActivities      = () => useQuery<Activity[]>({ queryKey: ['activ
 export const useCreateActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { productName: string; description?: string }) => post<Activity>(`${BASE}/activities`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
 export const useUpdateActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<Activity>) => patch<Activity>(`${BASE}/activities/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
 export const useDeleteActivity  = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/activities/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['activities'] }) }); };
+
+export const useAirportTaxes = () =>
+  useQuery<AirportTax[]>({
+    queryKey: ['airport-taxes'],
+    queryFn: () => get(`${BASE}/airport-taxes`),
+  });
+
+export const useCreateAirportTax = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (dto: { airportName: string; taxMarkup: number }) =>
+      post<AirportTax>(`${BASE}/airport-taxes`, dto),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['airport-taxes'] }),
+  });
+};
+
+export const useUpdateAirportTax = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...dto }: { id: string } & Partial<AirportTax>) =>
+      patch<AirportTax>(`${BASE}/airport-taxes/${id}`, dto),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['airport-taxes'] }),
+  });
+};
+
+export const useDeleteAirportTax = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => del(`${BASE}/airport-taxes/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['airport-taxes'] }),
+  });
+};
+
+export const useImportAirportTaxes = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File): Promise<ImportResult> => {
+      const form = new FormData();
+      form.append('file', file);
+      const { data } = await apiClient.post<ImportResult>(
+        `/inventory/upload/airport-taxes/import`,
+        form,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      return data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['airport-taxes'] }),
+  });
+};
+
+// ── Fuel Surcharge hooks ──────────────────────────────────────────────────────
+
+export const useFuelSurcharges = () =>
+  useQuery<FuelSurcharge[]>({
+    queryKey: ['fuel-surcharges'],
+    queryFn: () => get(`${BASE}/fuel-surcharges`),
+  });
+
+export const useCreateFuelSurcharge = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (dto: { sectorName: string; surchargeMarkup: number }) =>
+      post<FuelSurcharge>(`${BASE}/fuel-surcharges`, dto),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fuel-surcharges'] }),
+  });
+};
+
+export const useUpdateFuelSurcharge = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...dto }: { id: string } & Partial<FuelSurcharge>) =>
+      patch<FuelSurcharge>(`${BASE}/fuel-surcharges/${id}`, dto),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fuel-surcharges'] }),
+  });
+};
+
+export const useDeleteFuelSurcharge = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => del(`${BASE}/fuel-surcharges/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fuel-surcharges'] }),
+  });
+};
+
+export const useImportFuelSurcharges = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File): Promise<ImportResult> => {
+      const form = new FormData();
+      form.append('file', file);
+      const { data } = await apiClient.post<ImportResult>(
+        `/inventory/upload/fuel-surcharges/import`,
+        form,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      return data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['fuel-surcharges'] }),
+  });
+};
 
 // ── File Upload helpers ───────────────────────────────────────────────────────
 

@@ -2,7 +2,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { ArrowLeft, Check, ChevronRight, ChevronLeft, AlertCircle, Loader2 } from 'lucide-react';
+import {
+  ArrowLeft, Check, ChevronRight, ChevronLeft,
+  AlertCircle, Loader2, Lock,
+  Truck, Plane, Users, FileText,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 import {
@@ -20,11 +24,13 @@ import {
   hydrateGuideStaffRows,
   buildTransportServicePayload,
   buildGuideStaffServicePayload,
-  type S4Permit, EMPTY_S4_PERMIT, buildPermitServicePayload, hydratePermitRows,
+  type S4Permit, EMPTY_S4_PERMIT,
+  buildPermitServicePayload, hydratePermitRows,
 } from '../../components/ServiceShared';
 
 import {
   type AirlineSectorV2, type AirlineServiceType, type AirlineV2,
+  type InventoryFuelSurcharge, type InventoryAirportTax,
   buildAirlineV2ServicePayload, hydrateAirlineV2Sectors,
 } from '../../components/Servicesharedairlinev2';
 
@@ -34,39 +40,50 @@ import { PermitStep }     from '../../components/PermitStep';
 import { AirlineV2Step }  from '../../components/Airlinev2step';
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
-  serviceType?:   AirlineServiceType | null;
-  fuelSurcharge?: number;
-  airportTax?:    number;
+  serviceType?: AirlineServiceType | null;
 }
 
+const CAT_META: Record<string, { icon: React.ElementType; badge: string; border: string }> = {
+  Transport:       { icon: Truck,    badge: 'bg-teal-50 text-teal-700 border-teal-200',       border: 'border-teal-200'   },
+  Airline:         { icon: Plane,    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', border: 'border-indigo-200' },
+  'Guide / Staff': { icon: Users,    badge: 'bg-amber-50 text-amber-700 border-amber-200',    border: 'border-amber-200'  },
+  Permit:          { icon: FileText, badge: 'bg-rose-50 text-rose-700 border-rose-200',       border: 'border-rose-200'   },
+};
+
 function StepIndicator({ step, catName }: { step: number; catName: string }) {
-  const steps = [
-    { label: 'Classification' },
-    {
-      label: catName === 'Guide / Staff' ? 'Guide Pricing' :
-             catName === 'Permit'        ? 'Permit Pricing' :
-             catName === 'Airline'       ? 'Sector Pricing' : 'Pricing',
-    },
+  const labels = [
+    'Classification',
+    catName === 'Guide / Staff' ? 'Staff pricing' :
+    catName === 'Permit'        ? 'Permit pricing' :
+    catName === 'Airline'       ? 'Sector pricing' : 'Pricing',
   ];
   return (
-    <div className="flex items-center gap-3 mb-8">
-      {steps.map((s, i) => (
-        <div key={i} className="flex items-center gap-3">
+    <div className="flex items-center gap-0 mb-8">
+      {labels.map((label, i) => (
+        <div key={i} className="flex items-center">
           <div className="flex items-center gap-2">
             <div className={cn(
-              'w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-all',
-              step === i + 1 ? 'bg-slate-900 text-white border-slate-900' :
-              step > i + 1   ? 'bg-emerald-500 text-white border-emerald-500' :
-                               'bg-white text-stone-400 border-stone-200',
+              'w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold border transition-all',
+              step === i + 1
+                ? 'bg-stone-900 text-white border-stone-900'
+                : step > i + 1
+                  ? 'bg-emerald-500 text-white border-emerald-500'
+                  : 'bg-white text-stone-400 border-stone-200',
             )}>
-              {step > i + 1 ? <Check className="w-3.5 h-3.5" /> : i + 1}
+              {step > i + 1 ? <Check className="w-3 h-3" /> : i + 1}
             </div>
-            <span className={cn('text-xs font-medium', step === i + 1 ? 'text-stone-900' : 'text-stone-400')}>
-              {s.label}
+            <span className={cn(
+              'text-xs font-medium',
+              step === i + 1 ? 'text-stone-800' : 'text-stone-400',
+            )}>
+              {label}
             </span>
           </div>
-          {i < steps.length - 1 && (
-            <div className={cn('flex-1 h-px min-w-8', step > i + 1 ? 'bg-emerald-400' : 'bg-stone-200')} />
+          {i < labels.length - 1 && (
+            <div className={cn(
+              'w-12 h-px mx-3',
+              step > i + 1 ? 'bg-emerald-400' : 'bg-stone-200',
+            )} />
           )}
         </div>
       ))}
@@ -77,42 +94,46 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
 function ClassificationReview({
   catName, partnerGroups, partnerGrpId, onGroupSelect, isAirline,
 }: {
-  catName: string; partnerGroups: AirlinePartnerGroup[];
-  partnerGrpId: string; onGroupSelect: (id: string) => void; isAirline: boolean;
+  catName:       string;
+  partnerGroups: AirlinePartnerGroup[];
+  partnerGrpId:  string;
+  onGroupSelect: (id: string) => void;
+  isAirline:     boolean;
 }) {
-  const catEmoji =
-    catName === 'Transport'     ? '🚐' :
-    catName === 'Airline'       ? '✈️' :
-    catName === 'Guide / Staff' ? '🧭' :
-    catName === 'Permit'        ? '📋' : '🏢';
-  const catColor =
-    catName === 'Transport'     ? 'border-emerald-200 bg-emerald-50 text-emerald-700' :
-    catName === 'Airline'       ? 'border-violet-200 bg-violet-50 text-violet-700'    :
-    catName === 'Guide / Staff' ? 'border-orange-200 bg-orange-50 text-orange-700'    :
-    catName === 'Permit'        ? 'border-rose-200 bg-rose-50 text-rose-700'          :
-                                  'border-stone-200 bg-stone-50 text-stone-700';
+  const meta   = CAT_META[catName];
+  const Icon   = meta?.icon ?? Truck;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
+      {/* Locked category */}
       <div>
-        <h2 className="text-base font-bold text-stone-900 mb-1">Service Type</h2>
+        <h2 className="text-sm font-semibold text-stone-900 mb-1">Service type</h2>
         <p className="text-xs text-stone-500 mb-3">The service type is fixed for existing records.</p>
-        <div className={cn('flex items-center gap-4 p-4 rounded-xl border-2', catColor)}>
-          <span className="text-2xl">{catEmoji}</span>
-          <span className="text-sm font-bold">{catName}</span>
-          <span className="ml-auto text-[10px] font-semibold bg-white/60 px-2 py-0.5 rounded border border-current">LOCKED</span>
+        <div className={cn(
+          'flex items-center gap-3 p-4 rounded-xl border-2 bg-stone-50',
+          meta?.border ?? 'border-stone-200',
+        )}>
+          <div className="w-8 h-8 rounded-lg border border-stone-200 bg-white flex items-center justify-center shrink-0">
+            <Icon className="w-4 h-4 text-stone-400" />
+          </div>
+          <span className="text-sm font-medium text-stone-700">{catName}</span>
+          <div className="ml-auto flex items-center gap-1.5 text-[10px] font-semibold text-stone-400">
+            <Lock className="w-3 h-3" />
+            Locked
+          </div>
         </div>
       </div>
 
+      {/* Partner group selector */}
       <div>
-        <h2 className="text-base font-bold text-stone-900 mb-1">Partner Group</h2>
-        <p className="text-sm text-stone-500 mb-4">
+        <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
+        <p className="text-xs text-stone-500 mb-4">
           {isAirline
-            ? 'Change the pricing group to update fuel surcharge, airport tax and service type.'
+            ? 'Change the pricing group to update the service type (international / national).'
             : 'Change the pricing group to update margins and markup.'}
         </p>
         {partnerGroups.length === 0 ? (
-          <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-sm text-stone-400 text-center">
+          <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
             No partner groups available for this category.
           </div>
         ) : (
@@ -120,45 +141,47 @@ function ClassificationReview({
             {partnerGroups.map(grp => {
               const selected = partnerGrpId === grp.id;
               return (
-                <button key={grp.id} onClick={() => onGroupSelect(grp.id)}
+                <button
+                  key={grp.id}
+                  onClick={() => onGroupSelect(grp.id)}
                   className={cn(
-                    'w-full flex items-center gap-4 p-4 rounded-xl border-2 text-left transition-all hover:shadow-sm',
-                    selected ? 'border-slate-900 bg-slate-50' : 'border-stone-200 bg-white hover:border-stone-300',
-                  )}>
-                  <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white text-sm font-bold shrink-0"
-                    style={{ background: grp.color || '#6b7280' }}>
+                    'w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all',
+                    selected
+                      ? 'border-stone-900 bg-stone-50'
+                      : 'border-stone-200 bg-white hover:border-stone-300',
+                  )}
+                >
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
+                    style={{ background: (grp as any).color || '#78716c' }}
+                  >
                     {grp.code?.slice(0, 2) ?? grp.name.slice(0, 2).toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-semibold text-stone-900">{grp.name}</p>
+                      <p className="text-sm font-medium text-stone-900">{grp.name}</p>
                       {isAirline && grp.serviceType && (
                         <span className={cn(
-                          'text-[9px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-full border',
+                          'text-[9px] font-semibold px-1.5 py-0.5 rounded border',
                           grp.serviceType === 'international'
-                            ? 'bg-violet-50 text-violet-700 border-violet-200'
-                            : 'bg-blue-50 text-blue-700 border-blue-200',
+                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                            : 'bg-sky-50 text-sky-700 border-sky-200',
                         )}>
-                          {grp.serviceType === 'international' ? '🌐 Intl' : '📍 National'}
+                          {grp.serviceType === 'international' ? 'International' : 'National'}
                         </span>
                       )}
                     </div>
-                    {isAirline ? (
-                      <div className="flex items-center gap-3 mt-0.5 text-[10px] text-stone-400">
-                        <span>Fuel: <strong className="text-amber-600">{grp.fuelSurcharge ?? 0}</strong></span>
-                        <span>Tax: <strong className="text-blue-600">{grp.airportTax ?? 0}</strong></span>
-                      </div>
-                    ) : (
+                    {!isAirline && (
                       <p className="text-xs text-stone-400 mt-0.5 truncate">{(grp as any).description}</p>
                     )}
                   </div>
                   {!isAirline && (
-                    <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-orange-50 border border-orange-200 text-orange-700 shrink-0">
-                      {grp.markupPercentage ?? 0}% markup
+                    <span className="text-[10px] font-medium px-2 py-1 rounded-md bg-stone-100 text-stone-600 border border-stone-200 shrink-0">
+                      {(grp as any).markupPercentage ?? 0}% markup
                     </span>
                   )}
                   {selected && (
-                    <div className="w-5 h-5 rounded-full bg-slate-900 flex items-center justify-center shrink-0">
+                    <div className="w-5 h-5 rounded-full bg-stone-900 flex items-center justify-center shrink-0">
                       <Check className="w-3 h-3 text-white" />
                     </div>
                   )}
@@ -191,10 +214,12 @@ export default function EditServicePage() {
   const [transportRates, setTransportRates] = useState<any[]>([]);
   const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<any[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<any[]>([]);
-  const [usdRate, setUsdRate] = useState<number | null>(null);
-  const [vatRate, setVatRate] = useState<number | null>(null);
-  const [saving,  setSaving]  = useState(false);
-  const [error,   setError]   = useState<string | null>(null);
+  const [fuelSurcharges, setFuelSurcharges] = useState<InventoryFuelSurcharge[]>([]);
+  const [airportTaxes,   setAirportTaxes]   = useState<InventoryAirportTax[]>([]);
+  const [usdRate,        setUsdRate]        = useState<number | null>(null);
+  const [vatRate,        setVatRate]        = useState<number | null>(null);
+  const [saving,         setSaving]         = useState(false);
+  const [error,          setError]          = useState<string | null>(null);
 
   const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -202,25 +227,23 @@ export default function EditServicePage() {
   const isAirline     = selectedCat?.name === 'Airline';
   const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
   const isPermit      = selectedCat?.name === 'Permit';
-  const markupPct     = selectedGroup?.markupPercentage ?? 0;
-  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as any;
-
-  const airlineServiceType = selectedGroup?.serviceType ?? 'international';
-  const fuelSurcharge      = Number(selectedGroup?.fuelSurcharge ?? 0);
-  const airportTax         = Number(selectedGroup?.airportTax    ?? 0);
-
-  const maxStep = 2;
+  const markupPct     = (selectedGroup as any)?.markupPercentage ?? 0;
+  const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
+  const airlineServiceType: AirlineServiceType = selectedGroup?.serviceType ?? 'international';
+  const catName  = selectedCat?.name ?? '';
 
   const loadAll = useCallback(async () => {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
     try {
-      const [cats, svc, usd, vts, tsvcs, fp] = await Promise.all([
+      const [cats, svc, usd, vts, tsvcs, fuels, airportT, fp] = await Promise.all([
         fetchServiceCategories().catch(() => []),
         serviceApi.get(serviceId),
         serviceInventoryApi.getUSDRate().catch(() => null),
         serviceInventoryApi.getVehicleTypes().catch(() => []),
         serviceInventoryApi.getTransportServices().catch(() => []),
+        serviceInventoryApi.getFuelSurcharges().catch(() => []),
+        serviceInventoryApi.getAirportTaxes().catch(() => []),
         fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
       ]);
 
@@ -229,10 +252,12 @@ export default function EditServicePage() {
       setUsdRate(usd as number | null);
       setInventoryVehicleTypes((vts as any[]).filter((x: any) => x.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((x: any) => x.isActive !== false));
+      setFuelSurcharges(fuels as InventoryFuelSurcharge[]);
+      setAirportTaxes(airportT as InventoryAirportTax[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
 
-      const catName = svc.category?.name ?? '';
-      const catObj  = allCats.find(c => c.name === catName);
+      const svcCatName = svc.category?.name ?? '';
+      const catObj     = allCats.find(c => c.name === svcCatName);
       if (catObj) setCatId(catObj.id);
       setServiceCode(svc.code ?? '');
 
@@ -242,12 +267,10 @@ export default function EditServicePage() {
         if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
       }
 
-      if (catName === 'Airline') {
-        setAirlineSectors(hydrateAirlineV2Sectors((svc as any).airlineV2 as AirlineV2 | null));
-      }
-      if (catName === 'Transport')     setTransportRates((svc.transportVendorRates ?? []) as any[]);
-      if (catName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
-      if (catName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
+      if (svcCatName === 'Airline')        setAirlineSectors(hydrateAirlineV2Sectors((svc as any).airlineV2 as AirlineV2 | null));
+      if (svcCatName === 'Transport')      setTransportRates((svc.transportVendorRates ?? []) as any[]);
+      if (svcCatName === 'Guide / Staff')  setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
+      if (svcCatName === 'Permit')         setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
 
     } catch (e: any) {
       setLoadError(e?.message ?? 'Failed to load service data.');
@@ -258,15 +281,12 @@ export default function EditServicePage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  const canNext = () => {
-    if (step === 1) return !!catId && !!partnerGrpId;
-    return true;
-  };
+  const canNext = () => step === 1 ? !!catId && !!partnerGrpId : true;
 
   const goNext = () => {
     if (!canNext()) { setError('Please select a partner group.'); return; }
     setError(null);
-    if (step < maxStep) { setStep(s => s + 1); scrollToTop(); }
+    if (step < 2) { setStep(s => s + 1); scrollToTop(); }
     else handleSubmit();
   };
 
@@ -279,34 +299,28 @@ export default function EditServicePage() {
     setSaving(true); setError(null);
     try {
       if (isAirline) {
-        if (airlineSectors.filter(s => s.from.trim() && s.to.trim()).length === 0) {
-          setError('Please add at least one sector.'); setSaving(false); return;
+        const validSectors = airlineSectors.filter(s => s.fuelSurchargeId && s.airportTaxId);
+        if (!validSectors.length) {
+          setError('Please add at least one sector with fuel surcharge and airport tax.');
+          setSaving(false); return;
         }
-        const payload = buildAirlineV2ServicePayload({
-          catId,
-          partnerGroupId:   partnerGrpId,
-          partnerGroupName: selectedGroup?.name ?? '',
-          airlineName:      '',   // per-sector
-          serviceType:      airlineServiceType,
-          sectors:          airlineSectors,
-          fuelSurcharge,
-          airportTax,
-          vatRate:          vatRate ?? 13,
-          usdRate,
-        });
-        await serviceApi.update(serviceId, payload as any);
+        await serviceApi.update(serviceId, buildAirlineV2ServicePayload({
+          catId, partnerGroupId: partnerGrpId, partnerGroupName: selectedGroup?.name ?? '',
+          serviceName: selectedGroup?.name ?? 'Airline Service', serviceType: airlineServiceType,
+          sectors: airlineSectors, vatRate: vatRate ?? 13, usdRate,
+        }) as any);
       } else if (isTransport) {
-        await serviceApi.update(serviceId, buildTransportServicePayload({ catId, partnerGroups, partnerGrpId, transportRates }));
+        await serviceApi.update(serviceId, buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates }));
       } else if (isGuideStaff) {
-        if (s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length === 0) {
+        if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) {
           setError('Please add at least one guide role.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildGuideStaffServicePayload({ catId, partnerGroups, partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }));
+        await serviceApi.update(serviceId, buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }));
       } else if (isPermit) {
-        if (s4Permit.rows.filter(r => r.name && r.basePrice > 0).length === 0) {
+        if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) {
           setError('Please add at least one permit entry.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildPermitServicePayload({ catId, partnerGroups, partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }));
+        await serviceApi.update(serviceId, buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }));
       }
       router.push('/services');
     } catch (e: any) {
@@ -318,10 +332,10 @@ export default function EditServicePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 text-stone-400 animate-spin" />
-          <p className="text-sm text-stone-500 font-medium">Loading service data…</p>
+          <Loader2 className="w-7 h-7 text-stone-400 animate-spin" />
+          <p className="text-sm text-stone-500">Loading service…</p>
         </div>
       </div>
     );
@@ -329,59 +343,59 @@ export default function EditServicePage() {
 
   if (loadError) {
     return (
-      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
-        <div className="bg-white rounded-2xl border border-red-200 shadow-sm px-8 py-8 flex flex-col items-center gap-4 max-w-md text-center">
-          <AlertCircle className="w-10 h-10 text-red-400" />
+      <div className="min-h-screen bg-stone-50 flex items-center justify-center p-8">
+        <div className="bg-white rounded-xl border border-red-200 px-8 py-8 flex flex-col items-center gap-4 max-w-sm text-center">
+          <AlertCircle className="w-8 h-8 text-red-400" />
           <div>
-            <p className="text-base font-semibold text-stone-900 mb-1">Failed to load service</p>
-            <p className="text-sm text-stone-500">{loadError}</p>
+            <p className="text-sm font-semibold text-stone-900 mb-1">Failed to load</p>
+            <p className="text-xs text-stone-500">{loadError}</p>
           </div>
-          <button onClick={() => router.back()}
-            className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors">
-            <ArrowLeft className="w-4 h-4" /> Go Back
+          <button
+            onClick={() => router.back()}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Go back
           </button>
         </div>
       </div>
     );
   }
 
-  const catName  = selectedCat?.name ?? '';
-  const catEmoji = catName === 'Transport' ? '🚐' : catName === 'Airline' ? '✈️' : catName === 'Guide / Staff' ? '🧭' : catName === 'Permit' ? '📋' : '🏢';
-  const catChipCls =
-    catName === 'Transport'     ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-    catName === 'Airline'       ? 'bg-violet-50 text-violet-700 border-violet-200'    :
-    catName === 'Guide / Staff' ? 'bg-orange-50 text-orange-700 border-orange-200'    :
-    catName === 'Permit'        ? 'bg-rose-50 text-rose-700 border-rose-200'          :
-                                  'bg-stone-50 text-stone-600 border-stone-200';
+  const meta = catName ? CAT_META[catName] : null;
 
   return (
-    <div className="min-h-screen bg-[#f5f4f0]">
-      <div className="bg-white border-b border-stone-200 px-8 py-4 flex items-center gap-4 sticky top-0 z-10 shadow-sm">
-        <button onClick={() => router.back()}
-          className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium group">
-          <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
+    <div className="min-h-screen bg-stone-50">
+      {/* Top bar */}
+      <div className="bg-white border-b border-stone-200 px-6 py-3 flex items-center gap-4 sticky top-0 z-10">
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          Back
         </button>
         <div className="w-px h-5 bg-stone-200" />
         <div>
-          <h1 className="text-base font-bold text-stone-900">{catEmoji} Edit Service</h1>
-          <p className="text-xs text-stone-400">
-            {serviceCode && <span className="font-mono font-semibold text-stone-600 mr-1.5">{serviceCode}</span>}
-            Step {step} of {maxStep}
+          <h1 className="text-sm font-semibold text-stone-900">Edit service</h1>
+          <p className="text-[11px] text-stone-400">
+            {serviceCode && <span className="font-mono font-semibold text-stone-600 mr-1">{serviceCode} ·</span>}
+            Step {step} of 2
           </p>
         </div>
         {selectedGroup && (
-          <div className="ml-4 flex items-center gap-2 px-3 py-1.5 bg-stone-50 rounded-full border border-stone-200">
-            <div className="w-2.5 h-2.5 rounded-full" style={{ background: selectedGroup.color || '#6b7280' }} />
-            <span className="text-xs font-semibold text-stone-600">{selectedGroup.name}</span>
+          <div className="flex items-center gap-2 px-2.5 py-1 bg-stone-50 rounded-lg border border-stone-200 ml-2">
+            <div className="w-2 h-2 rounded-full" style={{ background: (selectedGroup as any).color || '#78716c' }} />
+            <span className="text-xs font-medium text-stone-600">{selectedGroup.name}</span>
           </div>
         )}
-        <div className="ml-auto">
-          {catName && (
-            <span className={cn('text-[10px] font-bold px-2 py-0.5 rounded-full border', catChipCls)}>
+        {catName && meta && (
+          <div className="ml-auto">
+            <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border', meta.badge)}>
               {catName}
             </span>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <div className="max-w-3xl mx-auto px-6 py-8">
@@ -389,7 +403,8 @@ export default function EditServicePage() {
 
         {error && (
           <div className="mb-5 bg-red-50 border border-red-200 text-red-700 text-sm rounded-xl px-4 py-3 flex items-start gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />{error}
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            {error}
           </div>
         )}
 
@@ -406,11 +421,11 @@ export default function EditServicePage() {
         {step === 2 && isAirline && (
           <AirlineV2Step
             serviceType={airlineServiceType}
-            fuelSurcharge={fuelSurcharge}
-            airportTax={airportTax}
             vatRate={vatRate}
             usdRate={usdRate}
             sectors={airlineSectors}
+            fuelSurcharges={fuelSurcharges}
+            airportTaxes={airportTaxes}
             onChange={setAirlineSectors}
           />
         )}
@@ -435,26 +450,41 @@ export default function EditServicePage() {
           <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} />
         )}
 
-        <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
+        {/* Navigation */}
+        <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">
           {step > 1 ? (
-            <button type="button" onClick={goBack}
-              className="flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors group">
-              <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
+            <button
+              type="button"
+              onClick={goBack}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              Back
             </button>
           ) : <div />}
 
-          {step < maxStep ? (
-            <button type="button" onClick={goNext} disabled={!canNext()}
-              className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
-              Continue <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+          {step < 2 ? (
+            <button
+              type="button"
+              onClick={goNext}
+              disabled={!canNext()}
+              className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-stone-900 text-white text-sm font-medium hover:bg-stone-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              Continue
+              <ChevronRight className="w-4 h-4" />
             </button>
           ) : (
-            <button type="button" onClick={handleSubmit} disabled={saving}
-              className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-40 shadow-sm transition-colors">
-              {saving
-                ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
-                : <><Check className="w-4 h-4" /> Save Changes</>
-              }
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={saving}
+              className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+            >
+              {saving ? (
+                <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
+              ) : (
+                <><Check className="w-4 h-4" /> Save changes</>
+              )}
             </button>
           )}
         </div>

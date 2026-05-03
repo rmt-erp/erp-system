@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-// Controllers
 import { InventoryService } from './services/inventory.service';
 
 import {
@@ -23,7 +22,9 @@ import {
     VehicleConsultant,
     GuideRole,
     GuideStaffMember,
-    Activity
+    Activity,
+    AirportTax,
+    FuelSurcharge,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
@@ -49,15 +50,13 @@ import { UploadController } from './controllers/upload.controller';
             VehicleConsultant,
             GuideRole,
             GuideStaffMember,
-            Activity 
+            Activity,
+            AirportTax,
+            FuelSurcharge,
         ]),
     ],
     controllers: [InventoryController, UploadController],
-    providers: [
-        InventoryService,
-    ],
-    exports: [
-        InventoryService,
-    ],
+    providers: [InventoryService],
+    exports: [InventoryService],
 })
 export class InventoryModule {}
