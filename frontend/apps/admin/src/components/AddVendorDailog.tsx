@@ -5,7 +5,7 @@ import { X, ChevronLeft, ChevronRight, Check, Plus, Trash2, ChevronDown, Chevron
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory, CreateVendorPayload } from '../app/types/vendor';
-import { PartnerGroupsModal } from './PartnerGroupsModal';
+import { VendorPartnerGroupsModal } from '@/app/(dashboard)/vendors/components/VendorPartnerGroup';
 
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
 
@@ -1080,7 +1080,7 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
         </div>
       </div>
 
-      <PartnerGroupsModal open={groupsOpen} onClose={()=>setGroupsOpen(false)} categories={categories} />
+      <VendorPartnerGroupsModal open={groupsOpen} onClose={()=>setGroupsOpen(false)} categories={categories} />
     </>
   );
 }

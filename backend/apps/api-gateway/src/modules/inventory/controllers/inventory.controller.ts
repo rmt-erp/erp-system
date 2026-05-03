@@ -23,6 +23,10 @@ import {
     UpdateGuideStaffMemberDto,
     CreateActivityDto,
     UpdateActivityDto,
+    UpdateFuelSurchargeDto,
+    CreateFuelSurchargeDto,
+    CreateAirportTaxDto,
+    UpdateAirportTaxDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -276,4 +280,45 @@ export class InventoryController {
 
     @Delete('activities/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteActivity(@Param('id', UUID) id: string) { return this.svc.deleteActivity(id); }
+
+    @Get('airport-taxes')
+    @RequirePermission('settings.view')
+    getAirportTaxes() { return this.svc.getAirportTaxes(); }
+    
+    @Post('airport-taxes')
+    @RequirePermission('settings.manage')
+    createAirportTax(@Body() dto: CreateAirportTaxDto) { return this.svc.createAirportTax(dto); }
+    
+    @Patch('airport-taxes/:id')
+    @RequirePermission('settings.manage')
+    updateAirportTax(@Param('id', UUID) id: string, @Body() dto: UpdateAirportTaxDto) {
+        return this.svc.updateAirportTax(id, dto);
+    }
+    
+    @Delete('airport-taxes/:id')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    @RequirePermission('settings.manage')
+    deleteAirportTax(@Param('id', UUID) id: string) { return this.svc.deleteAirportTax(id); }
+    
+    // ── Fuel Surcharges ─────────────────────────────────────────────────────────
+    
+    @Get('fuel-surcharges')
+    @RequirePermission('settings.view')
+    getFuelSurcharges() { return this.svc.getFuelSurcharges(); }
+    
+    @Post('fuel-surcharges')
+    @RequirePermission('settings.manage')
+    createFuelSurcharge(@Body() dto: CreateFuelSurchargeDto) { return this.svc.createFuelSurcharge(dto); }
+    
+    @Patch('fuel-surcharges/:id')
+    @RequirePermission('settings.manage')
+    updateFuelSurcharge(@Param('id', UUID) id: string, @Body() dto: UpdateFuelSurchargeDto) {
+        return this.svc.updateFuelSurcharge(id, dto);
+    }
+    
+    @Delete('fuel-surcharges/:id')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    @RequirePermission('settings.manage')
+    deleteFuelSurcharge(@Param('id', UUID) id: string) { return this.svc.deleteFuelSurcharge(id); }
+    
 }

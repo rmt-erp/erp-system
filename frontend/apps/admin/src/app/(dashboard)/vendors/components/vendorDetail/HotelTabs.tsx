@@ -1,0 +1,627 @@
+// vendor-detail/tabs/HotelTabs.tsx
+// Hotel Inventory, Room Rates, Meals & Services, Packages tabs
+'use client';
+
+import React, { useState } from 'react';
+import {
+  Hotel, BedDouble, Utensils, Tag, Package, Clock,
+  Check, Calendar, Mail,
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import type { Vendor } from '../../../../types/vendor';
+import {
+  SectionCard, EmptyState, NetCell, RateTableHead, KV, BADGE_COLOURS, fmtDate,
+} from './Shared';
+import {
+  useCurrencyConverter, getCurrSymbol, PriceCell, calcFIT, calcGIT,
+  type DetectedInclusion,
+} from '@/app/(dashboard)/vendors/components/vendorShared';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+
+// ── Hotel Inventory Tab ───────────────────────────────────────────────────────
+export function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
+  const rooms      = ((vendor as any).hotelRooms ?? []) as any[];
+  const salesEmail = (vendor as any).salesEmail as string | undefined;
+
+  if (rooms.length === 0 && !salesEmail) {
+    return <EmptyState icon={<Hotel className="w-8 h-8" />} text="No hotel inventory defined yet." />;
+  }
+
+  return (
+    <div className="space-y-4">
+      {(vendor.email || salesEmail) && (
+        <SectionCard title="Contact Details" icon={<Mail className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <KV label="Primary Email" value={vendor.email} />
+            {salesEmail && <KV label="Sales Email" value={salesEmail} />}
+          </div>
+        </SectionCard>
+      )}
+
+      {((vendor as any).checkInTime || (vendor as any).checkOutTime) && (
+        <SectionCard title="Check-in & Check-out" icon={<Clock className="w-3.5 h-3.5" />}>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="flex items-center gap-3 p-3 bg-emerald-50 rounded-lg border border-emerald-200">
+              <div className="w-8 h-8 rounded-lg bg-emerald-100 border border-emerald-200 flex items-center justify-center shrink-0">
+                <Clock className="w-3.5 h-3.5 text-emerald-600" />
+              </div>
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-emerald-500 mb-0.5">Check-in</p>
+                <p className="text-sm font-semibold text-emerald-800">
+                  {(vendor as any).checkInTime
+                    ? new Date(`1970-01-01T${(vendor as any).checkInTime}`).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                    : '—'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 p-3 bg-amber-50 rounded-lg border border-amber-200">
+              <div className="w-8 h-8 rounded-lg bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+              </div>
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-amber-500 mb-0.5">Check-out</p>
+                <p className="text-sm font-semibold text-amber-800">
+                  {(vendor as any).checkOutTime
+                    ? new Date(`1970-01-01T${(vendor as any).checkOutTime}`).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+                    : '—'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </SectionCard>
+      )}
+
+      {rooms.length > 0 && (
+        <SectionCard
+          title="Room Inventory"
+          icon={<Hotel className="w-3.5 h-3.5" />}
+          badge={
+            <span className="text-[10px] bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-500">
+              {rooms.length} types
+            </span>
+          }
+        >
+          <div className="border border-slate-200 rounded-lg overflow-hidden">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">#</th>
+                  <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase">Room Type</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rooms.map((room: any, idx: number) => (
+                  <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
+                    <td className="px-4 py-2.5 text-slate-400 font-medium">{idx + 1}</td>
+                    <td className="px-3 py-2.5 font-medium text-slate-800">{room.name || '—'}</td>
+                    <td className="px-3 py-2.5 text-center">
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                        {room.quantity ?? 1}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </SectionCard>
+      )}
+    </div>
+  );
+}
+
+// ── Room Rates Tab ────────────────────────────────────────────────────────────
+export function RoomRatesTab({
+  vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd, currency, mealPlanCodes,
+}: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  inventoryRoomTypes: { name: string; sortOrder: number }[];
+  toUsd: (v: number) => number | null; currency: string;
+  mealPlanCodes: { code: string; name: string; items?: string[] }[];
+}) {
+  const rooms = vendor.roomTypeRates ?? [];
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  if (rooms.length === 0) {
+    return <EmptyState icon={<BedDouble className="w-8 h-8" />} text="No room rates configured." />;
+  }
+
+  const resolveMealPlan = (code: string) =>
+    mealPlanCodes.find(p => p.code.toUpperCase() === code.toUpperCase());
+
+  return (
+    <div className="space-y-4">
+      {(fitMargin > 0 || gitMargin > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-slate-400 font-medium">Margins from partner group:</span>
+          <span className="font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+            FIT {fitMargin}%
+          </span>
+          <span className="font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+            GIT {gitMargin}%
+          </span>
+        </div>
+      )}
+
+      {rooms.map((room: any, rIdx: number) => {
+        const roomKey    = room.id ?? `room-${rIdx}`;
+        const isExpanded = expanded[roomKey] !== false;
+        const seasons: any[] = Array.isArray(room.seasons) && room.seasons.length > 0
+          ? room.seasons
+          : [{ name: 'Default', dateFrom: '', dateTo: '', nettPayable: room.nettPayable ?? {}, fit: room.fit ?? {}, git: room.git ?? {} }];
+        const detectedInclusions: DetectedInclusion[] = room.detectedInclusions ?? [];
+
+        return (
+          <div key={roomKey} className="border border-slate-200 rounded-xl overflow-hidden">
+            <button
+              className="w-full flex items-center gap-2.5 px-4 py-3 bg-slate-50 border-b border-slate-200 hover:bg-slate-100 transition-colors text-left"
+              onClick={() => setExpanded(p => ({ ...p, [roomKey]: !isExpanded }))}
+            >
+              <BedDouble className="w-4 h-4 text-slate-400 shrink-0" />
+              <span className="text-sm font-semibold text-slate-800 flex-1">
+                {room.roomTypeName || `Room ${rIdx + 1}`}
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end shrink-0">
+                {detectedInclusions.map((det: DetectedInclusion) => (
+                  <span key={det.code} className={cn(
+                    'text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wider',
+                    BADGE_COLOURS[det.color] ?? 'bg-slate-100 text-slate-600 border-slate-200',
+                  )}>
+                    {det.code}
+                  </span>
+                ))}
+                <span className="text-[11px] text-slate-400">
+                  {seasons.length} season{seasons.length !== 1 ? 's' : ''}
+                </span>
+                {isExpanded
+                  ? <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                }
+              </div>
+            </button>
+
+            {isExpanded && (
+              <>
+                {detectedInclusions.length > 0 && (
+                  <div className="px-4 py-3 bg-emerald-50/60 border-b border-emerald-100 flex flex-wrap items-start gap-2">
+                    <Utensils className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="flex flex-wrap gap-2 flex-1">
+                      {detectedInclusions.map((det: DetectedInclusion) => {
+                        const inv = resolveMealPlan(det.code);
+                        const mealsToShow = inv?.items && inv.items.length > 0 ? inv.items : det.meals;
+                        return (
+                          <div key={det.code} className={cn(
+                            'inline-flex items-center gap-1.5 text-[10px] font-medium px-2 py-1 rounded border',
+                            BADGE_COLOURS[det.code] ?? BADGE_COLOURS[det.color] ?? 'bg-slate-100 text-slate-600 border-slate-200',
+                          )}>
+                            <span className="font-bold">{det.code}</span>
+                            {inv?.name && <span className="opacity-70">· {inv.name}</span>}
+                            {mealsToShow.length > 0 && <span className="opacity-60">· {mealsToShow.join(' + ')}</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <span className="text-[10px] text-emerald-600 font-medium whitespace-nowrap">Included in rate</span>
+                  </div>
+                )}
+
+                {room.description && (
+                  <div className="px-4 py-3 bg-white border-b border-slate-100">
+                    <p className="text-xs text-slate-500 leading-relaxed whitespace-pre-line">{room.description}</p>
+                  </div>
+                )}
+
+                {seasons.map((season: any, sIdx: number) => {
+                  const nett = season.nettPayable ?? {};
+                  const fit  = season.fit ?? {};
+                  const git  = season.git ?? {};
+                  const hasData = Object.keys(nett).some(t => Number(nett[t]) > 0);
+                  const sortedTiers = Object.keys(nett).sort((a, b) => {
+                    const ai = inventoryRoomTypes.findIndex(rt => rt.name.toLowerCase() === a.toLowerCase());
+                    const bi = inventoryRoomTypes.findIndex(rt => rt.name.toLowerCase() === b.toLowerCase());
+                    return (ai === -1 ? 9999 : inventoryRoomTypes[ai].sortOrder) -
+                           (bi === -1 ? 9999 : inventoryRoomTypes[bi].sortOrder) ||
+                           a.localeCompare(b);
+                  });
+
+                  return (
+                    <div key={sIdx} className={cn('bg-white', sIdx < seasons.length - 1 && 'border-b border-slate-100')}>
+                      {(seasons.length > 1 || season.name !== 'Default') && (
+                        <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-slate-50/50 border-b border-slate-50">
+                          <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span className="text-[11px] font-medium text-slate-600">{season.name}</span>
+                          {(season.dateFrom || season.dateTo) && (
+                            <span className="ml-auto text-[10px] text-slate-400">
+                              {fmtDate(season.dateFrom)} → {fmtDate(season.dateTo)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {!hasData ? (
+                        <p className="text-center text-[11px] text-slate-300 py-3 italic">No rates entered</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs min-w-[400px]">
+                            <thead><RateTableHead currency={currency} /></thead>
+                            <tbody>
+                              {sortedTiers.map((tier, tIdx) => {
+                                const nv = Number(nett[tier] ?? 0);
+                                const fv = Number(fit[tier] ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                                const gv = Number(git[tier] ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                                return (
+                                  <tr key={tier} className={cn('border-b border-slate-50 last:border-0', tIdx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
+                                    <td className="px-4 py-2 font-medium text-slate-700">{tier}</td>
+                                    <td className="px-2 py-1.5 min-w-[90px]"><NetCell value={nv || null} currency={currency} /></td>
+                                    <td className="px-2 py-1.5 min-w-[100px]">
+                                      <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                                    </td>
+                                    <td className="px-2 py-1.5 min-w-[100px]">
+                                      <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      {(vendor.singleSupplementPct || vendor.extraBedRate || vendor.focEveryNRooms) && (
+        <div className="flex flex-wrap gap-3">
+          {vendor.singleSupplementPct != null && (
+            <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+              <span className="text-slate-500">Single Supplement</span>
+              <span className="font-semibold text-slate-700">{vendor.singleSupplementPct}%</span>
+            </div>
+          )}
+          {vendor.extraBedRate != null && (
+            <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 rounded-lg border border-slate-200 text-xs">
+              <span className="text-slate-500">Extra Bed</span>
+              <span className="font-semibold text-slate-700">{Number(vendor.extraBedRate).toLocaleString()} {currency}</span>
+            </div>
+          )}
+          {vendor.focEveryNRooms != null && (
+            <div className="flex items-center gap-2 px-3 py-2 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-700">
+              FOC every <strong>{vendor.focEveryNRooms}</strong> rooms
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Meals & Services Tab ──────────────────────────────────────────────────────
+export function MealsTab({
+  vendor, fitMargin, gitMargin, toUsd, currency,
+}: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+}) {
+  const meals    = (vendor.mealExtraServices ?? []) as any[];
+  const extra    = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit !== '__package__');
+  const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
+
+  if (mealRows.length === 0 && extra.length === 0) {
+    return <EmptyState icon={<Utensils className="w-8 h-8" />} text="No meals or services configured." />;
+  }
+
+  return (
+    <div className="space-y-4">
+      {mealRows.length > 0 && (
+        <div className="border border-slate-200 rounded-xl overflow-hidden">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+            <Utensils className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider flex-1">Meals & Services</span>
+            <span className="text-[10px] bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-500">
+              {mealRows.length}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs min-w-[520px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Service</th>
+                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Unit</th>
+                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-400 uppercase text-center">Mand.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mealRows.map((m: any, idx: number) => {
+                  const nv = Number(m.nettRate ?? 0);
+                  const fv = Number(m.fitRate ?? 0) || (nv ? calcFIT(nv, fitMargin) : 0);
+                  const gv = Number(m.gitRate ?? 0) || (nv ? calcGIT(nv, gitMargin) : 0);
+                  return (
+                    <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
+                      <td className="px-4 py-2.5">
+                        <span className="font-medium text-slate-800">{m.name}</span>
+                      </td>
+                      <td className="px-3 py-2 text-center text-slate-500">{m.unit || '—'}</td>
+                      <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nv || null} currency={currency} /></td>
+                      <td className="px-2 py-1.5 min-w-[100px]">
+                        <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                      </td>
+                      <td className="px-2 py-1.5 min-w-[100px]">
+                        <PriceCell amount={gv} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        {m.mandatory
+                          ? <span className="w-5 h-5 rounded bg-emerald-100 inline-flex items-center justify-center"><Check className="w-3 h-3 text-emerald-600" /></span>
+                          : <span className="text-slate-200">—</span>
+                        }
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {extra.length > 0 && (
+        <div className="border border-slate-200 rounded-xl overflow-hidden">
+          <div className="flex items-center gap-2 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+            <Tag className="w-3.5 h-3.5 text-slate-400" />
+            <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Additional Products</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs min-w-[440px]">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Product</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Unit</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                  <th className="px-3 py-2 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {extra.map((p: any, idx: number) => (
+                  <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
+                    <td className="px-4 py-2.5 font-medium text-slate-800">{p.name}</td>
+                    <td className="px-3 py-2 text-center text-slate-500">{p.unit || '—'}</td>
+                    <td className="px-2 py-1.5 min-w-[100px]">
+                      <PriceCell amount={Number(p.fitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                    </td>
+                    <td className="px-2 py-1.5 min-w-[100px]">
+                      <PriceCell amount={Number(p.gitRate) || 0} currency={p.currency || currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Packages Tab ──────────────────────────────────────────────────────────────
+export function PackagesTab({
+  vendor, fitMargin, gitMargin, toUsd, currency,
+}: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+}) {
+  const pkgs = ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__');
+
+  if (pkgs.length === 0) {
+    return <EmptyState icon={<Package className="w-8 h-8" />} text="No packages configured." />;
+  }
+
+  return (
+    <div className="space-y-5">
+      {pkgs.map((pkg: any, pIdx: number) => (
+        <div key={pIdx} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+          <div className="flex flex-wrap items-center gap-2.5 px-5 py-3.5 bg-slate-50 border-b border-slate-200">
+            <Package className="w-4 h-4 text-slate-400 shrink-0" />
+            <span className="text-sm font-semibold text-slate-800 flex-1">{pkg.name}</span>
+            {pkg.duration && (
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                {pkg.duration}
+              </span>
+            )}
+            <span className="text-[10px] text-slate-400">{(pkg.days ?? []).length} days</span>
+          </div>
+
+          {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
+            <div className="px-5 py-4 border-b border-slate-100">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs min-w-[400px]">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200">
+                      <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
+                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pkg.pricing.map((row: any, idx: number) => {
+                      const nett = Number(row.nett ?? 0);
+                      const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
+                      const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
+                      return (
+                        <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
+                          <td className="px-4 py-2.5 font-medium text-slate-700">{row.label || '—'}</td>
+                          <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                          <td className="px-2 py-1.5 min-w-[100px]">
+                            <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                          </td>
+                          <td className="px-2 py-1.5 min-w-[100px]">
+                            <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {Array.isArray(pkg.inclusions) && pkg.inclusions.length > 0 && (
+            <div className="px-5 py-4 border-b border-slate-100">
+              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-3">What's Included</p>
+              <div className="flex flex-wrap gap-1.5">
+                {pkg.inclusions.map((inc: string, idx: number) => (
+                  <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700">
+                    <Check className="w-3 h-3" />{inc}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-100">
+            {(pkg.days ?? []).map((day: any, dIdx: number) => (
+              <div key={dIdx} className="px-5 py-4">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-semibold shrink-0">
+                    {day.dayNumber}
+                  </div>
+                  <span className="text-sm font-medium text-slate-800">{day.title || `Day ${day.dayNumber}`}</span>
+                </div>
+                <ul className="ml-10 space-y-1.5">
+                  {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
+                    <li key={aIdx} className="flex items-start gap-2 text-sm text-slate-600">
+                      <span className="text-slate-300 font-bold mt-0.5 shrink-0">·</span>
+                      <span>{act}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Airline Pricing Tab ───────────────────────────────────────────────────────
+export function AirlinePricingTab({
+  vendor, linkedServiceVendor, fitMargin, gitMargin, toUsd, currency,
+}: {
+  vendor: Vendor; fitMargin: number; gitMargin: number;
+  toUsd: (v: number) => number | null; currency: string;
+  linkedServiceVendor?: any | null;
+}) {
+  const sourceMeals: any[] = linkedServiceVendor?.mealExtraServices?.length
+    ? linkedServiceVendor.mealExtraServices
+    : (vendor.mealExtraServices ?? []);
+
+  const sectorMap: Record<string, any> = {};
+  for (const row of sourceMeals) {
+    const match = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})\s*\/\s*(Economy|Business)/i);
+    if (!match) continue;
+    const [, from, to, cls] = match;
+    const key = `${from}-${to}`;
+    if (!sectorMap[key]) sectorMap[key] = { from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
+    if (cls.toLowerCase() === 'economy') {
+      sectorMap[key].economyNett = Number(row.nettRate ?? 0);
+      sectorMap[key].economyFIT  = Number(row.fitRate  ?? 0);
+      sectorMap[key].economyGIT  = Number(row.gitRate  ?? 0);
+    } else {
+      sectorMap[key].businessNett = Number(row.nettRate ?? 0);
+      sectorMap[key].businessFIT  = Number(row.fitRate  ?? 0);
+      sectorMap[key].businessGIT  = Number(row.gitRate  ?? 0);
+    }
+  }
+  const sectors = Object.values(sectorMap);
+
+  const LinkedBanner = linkedServiceVendor && (
+    <div className="flex items-center gap-3 p-4 bg-sky-50 border border-sky-200 rounded-xl mb-4">
+      <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center shrink-0">
+        <Package className="w-4 h-4 text-white" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-xs font-semibold text-sky-900">Linked Airline Service</p>
+        <p className="text-sm font-medium text-sky-800 truncate">{linkedServiceVendor.name}</p>
+        {linkedServiceVendor.city && <p className="text-[11px] text-sky-600">{linkedServiceVendor.city}</p>}
+      </div>
+      <span className="text-[10px] font-mono text-sky-500 bg-sky-100 px-2 py-1 rounded border border-sky-200 shrink-0">
+        {linkedServiceVendor.code}
+      </span>
+    </div>
+  );
+
+  if (sectors.length === 0) {
+    return (
+      <div className="space-y-4">
+        {LinkedBanner}
+        <EmptyState icon={<Package className="w-8 h-8" />} text="No sector fares configured." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {LinkedBanner}
+      <div className="border border-slate-200 rounded-xl overflow-hidden">
+        <div className="flex items-center gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
+          <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider flex-1">
+            Sector × Class Fare Table
+          </span>
+          {linkedServiceVendor?.name && (
+            <span className="text-[10px] text-sky-500 font-medium">from {linkedServiceVendor.name}</span>
+          )}
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[580px]">
+            <thead>
+              <tr className="bg-white border-b border-slate-100">
+                <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">FROM</th>
+                <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">TO</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase text-center" colSpan={3}>ECONOMY</th>
+                <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase text-center" colSpan={3}>BUSINESS</th>
+              </tr>
+              <tr className="bg-slate-50/60 border-b border-slate-100">
+                <th colSpan={2} />
+                {['Net', 'FIT', 'GIT', 'Net', 'FIT', 'GIT'].map((h, i) => (
+                  <th key={i} className={cn(
+                    'px-2 py-1.5 text-[10px] font-semibold uppercase text-center min-w-[90px]',
+                    h === 'FIT' ? 'text-amber-500' : h === 'GIT' ? 'text-blue-500' : 'text-slate-400',
+                  )}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sectors.map((s: any, idx: number) => {
+                const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0);
+                const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0);
+                const bFIT = Number(s.businessFIT) || (s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0);
+                const bGIT = Number(s.businessGIT) || (s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0);
+                return (
+                  <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
+                    <td className="px-4 py-2.5 font-semibold font-mono text-slate-800 text-xs">{s.from}</td>
+                    <td className="px-3 py-2.5 font-semibold font-mono text-slate-800 text-xs">{s.to}</td>
+                    <td className="px-2 py-1.5"><NetCell value={s.economyNett || null} currency={currency} /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={eFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={eGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
+                    <td className="px-2 py-1.5"><NetCell value={s.businessNett || null} currency={currency} /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={bFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
+                    <td className="px-2 py-1.5"><PriceCell amount={bGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

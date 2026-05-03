@@ -33,11 +33,11 @@ export interface Service {
   status:           'active' | 'inactive' | 'pending';
   notes:            string | null;
   transportVendorRates?: any[] | null;
-  airlineServices?:      any[] | null;   // legacy — kept for backward compat
+  airlineServices?:      any[] | null;
   additionalProducts?:   any[] | null;
   guideStaffRates?:      GuideStaffRateRecord[] | null;
   permitRates?:          PermitRateRecord[] | null;
-  airlineV2?:            AirlineV2 | null;   // NEW — airline V2 structure
+  airlineV2?:            AirlineV2 | null;
   createdAt:        string;
   updatedAt:        string;
 }
@@ -83,12 +83,23 @@ export const serviceApi = {
   remove: (id: string) =>
     apiClient.delete(`/services/${id}`).then(() => undefined),
 
+  // Recalculate a single partner group's airline services.
+  // vatRate comes from the active fiscal year financial policy.
+  // Fuel surcharge and airport tax are now looked up server-side
+  // from the inventory tables — no need to pass them from the client.
   recalculateAirline: (
     partnerGroupId: string,
-    payload: { fuelSurcharge: number; airportTax: number; vatRate?: number },
+    payload: { vatRate: number },
   ) =>
     apiClient
       .post<{ updated: number }>(`/services/recalculate-airline/${partnerGroupId}`, payload)
+      .then(r => r.data),
+
+  // Recalculate ALL airline services across every partner group.
+  // Called automatically after any airport tax or fuel surcharge change.
+  recalculateAllAirline: (payload: { vatRate: number }) =>
+    apiClient
+      .post<{ updated: number }>('/services/recalculate-airline/all', payload)
       .then(r => r.data),
 };
 
@@ -106,6 +117,16 @@ export const serviceInventoryApi = {
   getGuideStatuses: () =>
     apiClient.get<{ id: string; name: string }[]>('/inventory/guide-statuses')
       .then(r => r.data).catch(() => []),
+
+  getFuelSurcharges: () =>
+    apiClient.get<{ id: string; sectorName: string; surchargeMarkup: number }[]>(
+      '/inventory/fuel-surcharges',
+    ).then(r => r.data).catch(() => []),
+
+  getAirportTaxes: () =>
+    apiClient.get<{ id: string; airportName: string; taxMarkup: number }[]>(
+      '/inventory/airport-taxes',
+    ).then(r => r.data).catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
