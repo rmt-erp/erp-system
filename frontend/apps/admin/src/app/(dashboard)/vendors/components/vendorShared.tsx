@@ -5,7 +5,9 @@ import {
   Check, ChevronRight, Plus, X,
   Building2, FileText, Package, ShieldCheck,
   Info, BedDouble, CalendarRange,
-  BadgePercent, Users, Ban, Truck, Hotel, CreditCard, Plane, Search,
+  BadgePercent, Users, Ban, Truck, Hotel, CreditCard, Plane,
+  Star, MapPin, Phone, Mail, Landmark, Globe, Activity,
+  Navigation, Compass, Layers, Tag, Hash,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
@@ -97,8 +99,6 @@ export interface S5 {
   agentPricingEnabled?: boolean;
   agentPricing?: { id: string; agent: string; currency: string; markup: number }[];
 }
-
-// S6 — Vehicle Details (Transport only)
 export interface S6 {
   vehicleNumber: string;
   vehicleTypeId: string;
@@ -108,7 +108,6 @@ export interface S6 {
   vehicleConsultantId: string;
   vehicleConsultantName: string;
 }
-
 export interface DetectedInclusion { label: string; code: string; meals: string[]; color: string; }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
@@ -121,14 +120,14 @@ export const STEPS = [
   { id: 6, label: 'Vehicle Details', icon: Truck },
 ] as const;
 
-export const CATEGORY_META: Record<string, { emoji: string; gradient: string; border: string }> = {
-  'Hotel / Lodge':   { emoji: '🏨', gradient: 'from-sky-50 to-sky-100/60',        border: 'border-sky-200' },
-  'Transport':       { emoji: '🚐', gradient: 'from-emerald-50 to-emerald-100/60', border: 'border-emerald-200' },
-  'Airline':         { emoji: '✈️', gradient: 'from-violet-50 to-violet-100/60',   border: 'border-violet-200' },
-  'Guide / Staff':   { emoji: '🧭', gradient: 'from-orange-50 to-orange-100/60',   border: 'border-orange-200' },
-  'DMC / Receptive': { emoji: '🌐', gradient: 'from-teal-50 to-teal-100/60',       border: 'border-teal-200' },
-  'Activity':        { emoji: '🎯', gradient: 'from-rose-50 to-rose-100/60',       border: 'border-rose-200' },
-  'Miscellaneous':   { emoji: '📦', gradient: 'from-stone-50 to-stone-100/60',     border: 'border-stone-200' },
+export const CATEGORY_META: Record<string, { icon: React.ComponentType<any>; accent: string; bg: string; border: string }> = {
+  'Hotel / Lodge':   { icon: Hotel,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Transport':       { icon: Truck,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Airline':         { icon: Plane,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Guide / Staff':   { icon: Compass,    accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'DMC / Receptive': { icon: Globe,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Activity':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Miscellaneous':   { icon: Layers,     accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
 };
 
 export const PREFIXES: Record<string, string> = {
@@ -155,28 +154,27 @@ export const EMPTY_S4_AIRLINE: S4Airline = {
   sectors: [], baggageAllowance: 15, commissionPct: 0, additionalProducts: [],
 };
 
-// Insurance is included in COMPLIANCE_DOCS for ALL vendor types
 export const COMPLIANCE_DOCS = [
-  { key: 'docPanVat',          label: 'PAN / VAT Registration',   icon: '📄' },
-  { key: 'docCompanyReg',      label: 'Company Registration',      icon: '🏢' },
-  { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: '✅' },
-  { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: '📝' },
-  { key: 'docBusinessLicense', label: 'Business License',          icon: '🪪' },
-  { key: 'docInsurance',       label: 'Insurance Details',         icon: '🛡️' },
+  { key: 'docPanVat',          label: 'PAN / VAT Registration',   icon: Hash },
+  { key: 'docCompanyReg',      label: 'Company Registration',      icon: Building2 },
+  { key: 'docTaxClearance',    label: 'Tax Clearance Certificate', icon: Check },
+  { key: 'docMasterAgreement', label: 'Signed Master Agreement',   icon: FileText },
+  { key: 'docBusinessLicense', label: 'Business License',          icon: Tag },
+  { key: 'docInsurance',       label: 'Insurance Details',         icon: ShieldCheck },
 ] as const;
 export type DocKey = typeof COMPLIANCE_DOCS[number]['key'];
 
 export const DURATION_PRESETS = ['1D', '1N/2D', '2N/3D', '3N/4D', '4N/5D', '5N/6D'];
 
 export const MEAL_TEMPLATES = [
-  { label: 'Breakfast',       emoji: '🥐', unit: 'Per Person' },
-  { label: 'Lunch',           emoji: '🍽️', unit: 'Per Person' },
-  { label: 'Dinner',          emoji: '🍷', unit: 'Per Person' },
-  { label: 'Gala Dinner',     emoji: '🎊', unit: 'Per Person' },
-  { label: 'Airport Pick-up', emoji: '🚗', unit: 'Per Transfer' },
-  { label: 'Airport Drop',    emoji: '🚕', unit: 'Per Transfer' },
-  { label: 'Spa Access',      emoji: '💆', unit: 'Per Person' },
-  { label: 'Guided Tour',     emoji: '🗺️', unit: 'Per Person' },
+  { label: 'Breakfast',       emoji: '', unit: 'Per Person' },
+  { label: 'Lunch',           emoji: '', unit: 'Per Person' },
+  { label: 'Dinner',          emoji: '', unit: 'Per Person' },
+  { label: 'Gala Dinner',     emoji: '', unit: 'Per Person' },
+  { label: 'Airport Pick-up', emoji: '', unit: 'Per Transfer' },
+  { label: 'Airport Drop',    emoji: '', unit: 'Per Transfer' },
+  { label: 'Spa Access',      emoji: '', unit: 'Per Person' },
+  { label: 'Guided Tour',     emoji: '', unit: 'Per Person' },
 ];
 
 export const INCLUSION_MAP: {
@@ -324,8 +322,8 @@ export function useCurrencyConverter(currency: string, nprUsdRate: number | null
 }
 
 // ── UI primitives ─────────────────────────────────────────────────────────────
-export const inputCls = "w-full border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 bg-white transition-all";
-export const readonlyCls = "w-full border border-stone-100 rounded-xl px-3.5 py-2.5 text-sm bg-stone-50 text-stone-400 cursor-not-allowed select-none";
+export const inputCls = "w-full border border-stone-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-400 bg-white transition-all placeholder:text-stone-400";
+export const readonlyCls = "w-full border border-stone-100 rounded-lg px-3 py-2.5 text-sm bg-stone-50 text-stone-400 cursor-not-allowed select-none";
 
 export function StepBar({ current }: { current: number }) {
   return (
@@ -336,20 +334,20 @@ export function StepBar({ current }: { current: number }) {
         return (
           <div key={s.id} className="flex items-center flex-1 last:flex-none">
             {i > 0 && (
-              <div className={cn('flex-1 h-0.5 mx-3 rounded-full transition-colors duration-500',
-                done ? 'bg-emerald-400' : 'bg-stone-200')} />
+              <div className={cn('flex-1 h-px mx-3 transition-colors duration-500',
+                done ? 'bg-slate-900' : 'bg-stone-200')} />
             )}
             <div className="flex flex-col items-center gap-1.5 shrink-0">
               <div className={cn(
-                'w-10 h-10 rounded-full flex items-center justify-center transition-all duration-300',
-                done   && 'bg-emerald-500 text-white shadow shadow-emerald-200',
-                active && 'bg-slate-900 text-white shadow-md shadow-slate-200 ring-4 ring-slate-100',
-                !done && !active && 'border-2 border-stone-200 text-stone-400 bg-white',
+                'w-9 h-9 rounded-full flex items-center justify-center transition-all duration-300 border',
+                done   && 'bg-green-600 border-green-600 text-white',
+                active && 'bg-white border-slate-900 text-slate-900 ring-4 ring-slate-900/8',
+                !done && !active && 'border-stone-200 text-stone-400 bg-white',
               )}>
-                {done ? <Check className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+                {done ? <Check className="w-3.5 h-3.5" /> : <Icon className="w-3.5 h-3.5" />}
               </div>
-              <span className={cn('text-[9px] font-bold tracking-widest uppercase whitespace-nowrap',
-                done && 'text-emerald-600', active && 'text-slate-800', !done && !active && 'text-stone-400')}>
+              <span className={cn('text-[9px] font-semibold tracking-widest uppercase whitespace-nowrap',
+                done && 'text-slate-700', active && 'text-slate-900', !done && !active && 'text-stone-400')}>
                 {s.label}
               </span>
             </div>
@@ -364,12 +362,12 @@ export function Sec({ title, subtitle, icon, children, className }: {
   title: string; subtitle?: string; icon?: React.ReactNode; children: React.ReactNode; className?: string;
 }) {
   return (
-    <div className={cn('bg-white rounded-2xl border border-stone-200/80 shadow-sm overflow-hidden mb-5', className)}>
-      <div className="px-6 py-4 border-b border-stone-100 bg-gradient-to-r from-stone-50 to-white flex items-start gap-3">
-        {icon && <span className="text-stone-400 mt-0.5">{icon}</span>}
+    <div className={cn('bg-white rounded-xl border border-stone-200 shadow-sm overflow-hidden mb-5', className)}>
+      <div className="px-6 py-4 border-b border-stone-100 flex items-start gap-3">
+        {icon && <span className="text-stone-500 mt-0.5 shrink-0">{icon}</span>}
         <div>
-          <p className="text-sm font-semibold text-stone-800">{title}</p>
-          {subtitle && <p className="text-xs text-stone-400 mt-0.5">{subtitle}</p>}
+          <p className="text-sm font-semibold text-stone-900">{title}</p>
+          {subtitle && <p className="text-xs text-stone-500 mt-0.5 leading-relaxed">{subtitle}</p>}
         </div>
       </div>
       <div className="px-6 py-5">{children}</div>
@@ -382,12 +380,12 @@ export function Field({ label, required, hint, children }: {
 }) {
   return (
     <div>
-      <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-1.5">
+      <label className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-stone-500 mb-1.5">
         {label}{required && <span className="text-red-500">*</span>}
         {hint && (
           <span className="group relative cursor-help">
             <Info className="w-3 h-3 text-stone-300" />
-            <span className="hidden group-hover:block absolute left-4 -top-1 bg-stone-800 text-white text-[10px] rounded-lg px-2.5 py-1.5 w-48 z-50 shadow-xl font-normal normal-case tracking-normal leading-relaxed">
+            <span className="hidden group-hover:block absolute left-4 -top-1 bg-slate-900 text-white text-[10px] rounded-lg px-2.5 py-1.5 w-52 z-50 shadow-xl font-normal normal-case tracking-normal leading-relaxed">
               {hint}
             </span>
           </span>
@@ -407,22 +405,22 @@ export function PriceCell({
 }) {
   if (!amount) {
     return (
-      <div className="w-full rounded-lg px-2.5 py-1.5 text-center bg-stone-50 text-stone-300 border border-stone-100">—</div>
+      <div className="w-full rounded-md px-2.5 py-1.5 text-center bg-stone-50 text-stone-300 border border-stone-100 text-xs">—</div>
     );
   }
   const sym = getCurrSymbol(currency);
   const usdAmt = toUsd(amount);
   const isUsd = currency === 'USD';
   return (
-    <div className={cn('w-full rounded-lg px-2.5 py-1.5 text-center border', bgCls, borderCls, colorCls)}>
+    <div className={cn('w-full rounded-md px-2.5 py-1.5 text-center border', bgCls, borderCls, colorCls)}>
       {isUsd ? (
-        <div className="text-sm font-bold">$ {amount.toLocaleString()}</div>
+        <div className="text-sm font-semibold">$ {amount.toLocaleString()}</div>
       ) : (
         <>
           {usdAmt !== null && (
-            <div className="text-sm font-bold">$ {Math.ceil(usdAmt).toLocaleString('en-US')}</div>
+            <div className="text-sm font-semibold">$ {Math.ceil(usdAmt).toLocaleString('en-US')}</div>
           )}
-          <div className="text-xs font-semibold opacity-70 mb-0.5">{sym} {amount.toLocaleString()}</div>
+          <div className="text-xs font-medium opacity-60">{sym} {amount.toLocaleString()}</div>
         </>
       )}
     </div>
@@ -477,34 +475,34 @@ function TierComboInput({
 
   return (
     <div ref={containerRef} className="relative">
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1.5">
         <div className="relative flex items-center">
-          <Plus className="absolute left-3 w-4 h-4 text-stone-400 pointer-events-none" />
+          <Plus className="absolute left-3 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
           <input
             ref={inputRef} value={value}
             onChange={e => { setValue(e.target.value); setOpen(true); positionDropdown(); }}
             onFocus={() => { setOpen(true); positionDropdown(); }}
             onKeyDown={handleKeyDown}
             placeholder="Add tier…"
-            className="pl-9 pr-3 py-2.5 text-sm font-semibold border border-dashed border-stone-300 hover:border-slate-400 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-200 focus:border-slate-400 bg-white text-stone-700 placeholder-stone-400 transition-all w-72"
+            className="pl-8 pr-3 py-2 text-sm border border-stone-200 hover:border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/20 focus:border-slate-400 bg-white text-stone-700 placeholder-stone-400 transition-all w-64"
           />
         </div>
         {value.trim() && (
           <button type="button" onMouseDown={() => handleAdd()}
-            className="text-[10px] font-bold px-2 py-1.5 bg-slate-900 text-white rounded-lg hover:bg-slate-700 transition-colors">
+            className="text-xs font-semibold px-3 py-2 bg-slate-900 text-white rounded-lg hover:bg-slate-700 transition-colors">
             Add
           </button>
         )}
       </div>
       {open && suggestions.length > 0 && (
         <div style={dropdownStyle} className="bg-white border border-stone-200 rounded-xl shadow-xl overflow-hidden">
-          <div className="px-3 py-1.5 border-b border-stone-100">
-            <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400">Room types from inventory</p>
+          <div className="px-3 py-2 border-b border-stone-100">
+            <p className="text-[9px] font-semibold uppercase tracking-widest text-stone-400">From inventory</p>
           </div>
           <div className="max-h-48 overflow-y-auto">
             {suggestions.map(tier => (
               <button key={tier} type="button" onMouseDown={() => handleAdd(tier)}
-                className="w-full flex items-center gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-slate-50 text-stone-700 font-medium transition-colors">
+                className="w-full flex items-center gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-stone-50 text-stone-700 font-medium transition-colors">
                 <BedDouble className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                 {tier}
               </button>
@@ -512,7 +510,7 @@ function TierComboInput({
           </div>
           {value.trim() && !suggestions.find(s => s.toLowerCase() === value.toLowerCase()) && (
             <button type="button" onMouseDown={() => handleAdd(value.trim())}
-              className="w-full flex items-center gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-emerald-50 text-emerald-700 font-medium border-t border-stone-100 transition-colors">
+              className="w-full flex items-center gap-2 px-3.5 py-2.5 text-left text-sm hover:bg-stone-50 text-stone-700 font-medium border-t border-stone-100 transition-colors">
               <Plus className="w-3.5 h-3.5 shrink-0" />
               Add "{value.trim()}" as custom tier
             </button>
@@ -535,10 +533,10 @@ export function PricingTable({
   const activeTiers = season.tiers ?? [];
 
   return (
-    <div className="border border-stone-200 rounded-xl overflow-visible">
+    <div className="border border-stone-200 rounded-lg overflow-visible">
       {activeTiers.length === 0 ? (
-        <div className="px-4 py-6 text-center">
-          <BedDouble className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+        <div className="px-4 py-8 text-center">
+          <BedDouble className="w-5 h-5 text-stone-300 mx-auto mb-2" />
           <p className="text-xs text-stone-400 mb-3">No room type tiers added for this season.</p>
           <TierComboInput availableTiers={availableTiers} activeTiers={activeTiers} onAdd={onAddTier} />
         </div>
@@ -547,12 +545,12 @@ export function PricingTable({
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-stone-50 border-b border-stone-200">
-                <th className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase w-44">Room Type</th>
-                <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-stone-600 uppercase">
+                <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-wider text-stone-500 uppercase w-44">Room Type</th>
+                <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-wider text-stone-600 uppercase">
                   Net Payable <span className="font-normal text-stone-400">({currency})</span>
                 </th>
-                <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-amber-600 uppercase">FIT</th>
-                <th className="text-center px-3 py-2.5 text-[10px] font-bold tracking-widest text-blue-600 uppercase">GIT</th>
+                <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-wider text-amber-600 uppercase">FIT</th>
+                <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-wider text-blue-600 uppercase">GIT</th>
                 <th className="w-8" />
               </tr>
             </thead>
@@ -562,26 +560,26 @@ export function PricingTable({
                 const fit = nett ? calcFIT(nett, fitMargin) : 0;
                 const git = nett ? calcGIT(nett, gitMargin) : 0;
                 return (
-                  <tr key={col} className={cn('border-b border-stone-50 last:border-0 group', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/40')}>
-                    <td className="px-4 py-2 font-semibold text-xs text-stone-700">
+                  <tr key={col} className={cn('border-b border-stone-50 last:border-0 group', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/50')}>
+                    <td className="px-4 py-2 font-medium text-xs text-stone-700">
                       <span className="truncate max-w-[120px] block" title={col}>{col}</span>
                     </td>
                     <td className="px-2 py-2">
                       <input type="number" min={0} value={nett || ''} placeholder="0"
                         onChange={e => onNettChange(col, parseFloat(e.target.value) || 0)}
-                        className="w-full border border-stone-200 rounded-lg px-2.5 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white transition-all" />
+                        className="w-full border border-stone-200 rounded-md px-2.5 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-slate-900/20 bg-white transition-all" />
                     </td>
                     <td className="px-2 py-2">
                       <PriceCell amount={fit} currency={currency} toUsd={toUsd}
-                        colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                        colorCls="text-amber-700" borderCls="border-amber-100" bgCls="bg-amber-50" />
                     </td>
                     <td className="px-2 py-2">
                       <PriceCell amount={git} currency={currency} toUsd={toUsd}
-                        colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                        colorCls="text-blue-700" borderCls="border-blue-100" bgCls="bg-blue-50" />
                     </td>
                     <td className="pr-2 py-2 text-center">
                       <button type="button" onClick={() => onRemoveTier(col)}
-                        className="p-1 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100">
+                        className="p-1 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors opacity-0 group-hover:opacity-100">
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </td>
@@ -590,12 +588,12 @@ export function PricingTable({
               })}
             </tbody>
           </table>
-          <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center gap-4 flex-wrap">
+          <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center gap-3 flex-wrap">
             {(fitMargin > 0 || gitMargin > 0) && (
               <>
-                <span className="text-[10px] text-stone-400">Margins applied:</span>
-                <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">FIT {fitMargin}%</span>
-                <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">GIT {gitMargin}%</span>
+                <span className="text-[10px] text-stone-400">Margins:</span>
+                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">FIT {fitMargin}%</span>
+                <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">GIT {gitMargin}%</span>
               </>
             )}
             <div className="ml-auto">
@@ -618,26 +616,31 @@ export function Step1({
 }) {
   return (
     <div className="space-y-5">
-      <Sec title="Select Vendor Type" subtitle="Choose the category that best describes this vendor" icon={<Building2 className="w-4 h-4" />}>
-        <div className="grid grid-cols-2 gap-3">
+      <Sec title="Vendor Category" subtitle="Select the category that best describes this vendor" icon={<Building2 className="w-4 h-4" />}>
+        <div className="grid grid-cols-2 gap-2.5">
           {categories.map(cat => {
-            const meta = CATEGORY_META[cat.name] ?? { emoji: '🏢', gradient: 'from-stone-50 to-stone-100', border: 'border-stone-200' };
+            const meta = CATEGORY_META[cat.name] ?? { icon: Layers, accent: 'text-slate-700', bg: 'bg-slate-50', border: 'border-slate-200' };
+            const Icon = meta.icon;
             const active = catId === cat.id;
             return (
               <button key={cat.id} type="button" onClick={() => onCatSelect(cat.id)}
-                className={cn('group relative flex items-center gap-3 px-4 py-4 rounded-2xl border-2 text-left transition-all duration-200',
-                  active ? 'border-emerald-400 bg-gradient-to-br from-emerald-50 to-emerald-50/40 shadow-sm shadow-emerald-100'
-                    : `border-stone-200 bg-gradient-to-br ${meta.gradient} hover:border-stone-300 hover:shadow-sm`)}>
-                <span className={cn('w-11 h-11 rounded-xl flex items-center justify-center text-2xl shrink-0 transition-transform duration-200',
-                  active ? 'scale-105' : 'group-hover:scale-105',
-                  `bg-gradient-to-br ${meta.gradient} border ${meta.border}`)}>{meta.emoji}</span>
+                className={cn(
+                  'group relative flex items-center gap-3 px-4 py-3.5 rounded-lg border text-left transition-all duration-150',
+                  active
+                    ? 'border-green-900 bg-green-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 text-slate-700'
+                )}>
+                <div className={cn('w-8 h-8 rounded-md flex items-center justify-center shrink-0 transition-all',
+                  active ? 'bg-white/15' : 'bg-slate-100 group-hover:bg-slate-200')}>
+                  <Icon className={cn('w-4 h-4', active ? 'text-white' : 'text-green-600')} />
+                </div>
                 <div className="min-w-0">
-                  <p className={cn('text-sm font-semibold truncate', active ? 'text-emerald-800' : 'text-stone-700')}>{cat.name}</p>
-                  <p className="text-[10px] font-mono text-stone-400 mt-0.5">{PREFIXES[cat.name] ?? 'MSC'}-XXX</p>
+                  <p className={cn('text-sm font-semibold truncate', active ? 'text-white' : 'text-slate-800')}>{cat.name}</p>
+                  <p className={cn('text-[10px] font-mono mt-0.5', active ? 'text-white/60' : 'text-slate-400')}>{PREFIXES[cat.name] ?? 'MSC'}-XXX</p>
                 </div>
                 {active && (
-                  <div className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center">
-                    <Check className="w-3 h-3 text-white" />
+                  <div className="absolute top-3 right-3 w-4 h-4 rounded-full bg-white/20 flex items-center justify-center">
+                    <Check className="w-2.5 h-2.5 text-white" />
                   </div>
                 )}
               </button>
@@ -647,8 +650,8 @@ export function Step1({
       </Sec>
 
       {partnerGroups.length > 0 && !isTransport && !isAirline && (
-        <Sec title="Assign Partner Group" subtitle="Groups define FIT & GIT margin structures for this vendor" icon={<Users className="w-4 h-4" />}>
-          <div className="space-y-2.5">
+        <Sec title="Partner Group" subtitle="Groups define the FIT & GIT margin structure applied to this vendor" icon={<Users className="w-4 h-4" />}>
+          <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
               const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
               const numB = parseInt(b.code.split('-G')[1] ?? '0', 10);
@@ -657,35 +660,32 @@ export function Step1({
               const selected = g.id === partnerGrpId;
               return (
                 <button key={g.id} type="button" onClick={() => onGroupSelect(g.id === partnerGrpId ? '' : g.id)}
-                  className={cn('w-full flex items-center justify-between px-5 py-4 rounded-2xl border-2 text-left transition-all duration-200',
-                    selected ? 'border-emerald-400 bg-gradient-to-r from-emerald-50 to-emerald-50/40 shadow-sm shadow-emerald-100'
-                      : 'border-stone-200 bg-white hover:border-stone-300 hover:bg-stone-50/60')}>
-                  <div className="flex items-center gap-3.5">
+                  className={cn(
+                    'w-full flex items-center justify-between px-4 py-3.5 rounded-lg border text-left transition-all duration-150',
+                    selected
+                      ? 'border-green-600 bg-green-50 shadow-sm'
+                      : 'border-stone-200 bg-white hover:border-stone-300 hover:bg-stone-50'
+                  )}>
+                  <div className="flex items-center gap-3">
                     <div className="relative">
-                      <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white text-xs font-bold shadow-sm"
-                        style={{ background: g.color || '#6b7280' }}>
+                      <div className="w-8 h-8 rounded-md flex items-center justify-center text-white text-xs font-bold shadow-sm"
+                        style={{ background: g.color || '#374151' }}>
                         {g.code?.slice(0, 2) || g.name.slice(0, 2).toUpperCase()}
                       </div>
                       {selected && (
-                        <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 flex items-center justify-center ring-2 ring-white">
-                          <Check className="w-2.5 h-2.5 text-white" />
+                        <div className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-green-600 flex items-center justify-center ring-2 ring-white">
+                          <Check className="w-2 h-2 text-white" />
                         </div>
                       )}
                     </div>
                     <div>
-                      <p className={cn('text-sm font-semibold', selected ? 'text-emerald-800' : 'text-stone-800')}>{g.name}</p>
+                      <p className={cn('text-sm font-semibold', selected ? 'text-slate-900' : 'text-stone-800')}>{g.name}</p>
                       {g.description && <p className="text-xs text-stone-500 mt-0.5">{g.description}</p>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 ml-4">
-                    {[{ label: 'FIT', value: g.fitMargin ?? 0, color: 'bg-amber-50 text-amber-700 border-amber-200' },
-                      { label: 'GIT', value: g.gitMargin ?? 0, color: 'bg-blue-50 text-blue-700 border-blue-200' }]
-                      .map(({ label, value, color }) => (
-                        <span key={label} className={cn('text-[10px] font-bold px-2 py-1 rounded-lg border', color)}>
-                          {label} {value}%
-                        </span>
-                      ))
-                    }
+                  <div className="flex items-center gap-1.5 shrink-0 ml-4">
+                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-100">FIT {g.fitMargin ?? 0}%</span>
+                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-100">GIT {g.gitMargin ?? 0}%</span>
                   </div>
                 </button>
               );
@@ -718,7 +718,7 @@ export function Step2({
 
   return (
     <div className="space-y-5">
-      <Sec title="Legal Entity" subtitle="Official registration details" icon={<Building2 className="w-4 h-4" />}>
+      <Sec title="Legal Entity" subtitle="Official registration and business details" icon={<Building2 className="w-4 h-4" />}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Registered Name" required>
             <input className={inputCls} value={data.name} placeholder="e.g. Shangri-La Hotels Pvt Ltd"
@@ -732,14 +732,14 @@ export function Step2({
               onChange={e => onChange('businessName', e.target.value)} />
           </Field>
           <Field label="Star Rating">
-            <div className="flex items-center gap-1 pt-1.5">
+            <div className="flex items-center gap-1 pt-1">
               {[1, 2, 3, 4, 5].map(n => (
                 <button key={n} type="button" onClick={() => onChange('starRating', n === data.starRating ? 0 : n)}
-                  className="text-2xl leading-none transition-transform hover:scale-110 active:scale-95">
-                  <span className={n <= data.starRating ? 'text-amber-400' : 'text-stone-200'}>★</span>
+                  className="transition-transform hover:scale-110 active:scale-95 p-0.5">
+                  <Star className={cn('w-5 h-5 transition-colors', n <= data.starRating ? 'text-amber-400 fill-amber-400' : 'text-stone-200')} />
                 </button>
               ))}
-              {data.starRating > 0 && <span className="ml-1 text-xs text-amber-600 font-semibold">{data.starRating} Star</span>}
+              {data.starRating > 0 && <span className="ml-1 text-xs text-amber-600 font-semibold">{data.starRating}-Star</span>}
             </div>
           </Field>
         </div>
@@ -761,11 +761,11 @@ export function Step2({
       </Sec>
 
       {isHotel && (
-        <Sec title="Hotel Inventory" subtitle="Define room types available at this property." icon={<Hotel className="w-4 h-4" />}>
+        <Sec title="Room Inventory" subtitle="Define room types available at this property." icon={<Hotel className="w-4 h-4" />}>
           <div className="space-y-2 mb-3">
             {(data.hotelRooms ?? []).map((room, idx) => (
               <div key={room.id} className="flex items-center gap-2">
-                <span className="text-xs font-bold text-stone-400 w-5 shrink-0">{idx + 1}.</span>
+                <span className="text-xs font-semibold text-stone-400 w-5 shrink-0 text-center">{idx + 1}</span>
                 <input className={cn(inputCls, 'flex-1')} value={room.name}
                   placeholder="Room type name (e.g. Deluxe BB, Suite HB)…"
                   onChange={e => onChange('hotelRooms', (data.hotelRooms ?? []).map(r => r.id === room.id ? { ...r, name: e.target.value } : r))} />
@@ -776,22 +776,22 @@ export function Step2({
                     onChange('hotelRooms', (data.hotelRooms ?? []).map(r => r.id === room.id ? { ...r, quantity: val } : r));
                   }} />
                 <button type="button" onClick={() => onChange('hotelRooms', (data.hotelRooms ?? []).filter(r => r.id !== room.id))}
-                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-colors shrink-0">
+                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             ))}
           </div>
           {(data.hotelRooms ?? []).length === 0 && (
-            <div className="text-center py-6 border-2 border-dashed border-stone-200 rounded-xl mb-3">
-              <Hotel className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <div className="text-center py-6 border border-dashed border-stone-200 rounded-lg mb-3">
+              <Hotel className="w-5 h-5 text-stone-300 mx-auto mb-1.5" />
               <p className="text-xs text-stone-400">No rooms added yet.</p>
             </div>
           )}
           <button type="button"
             onClick={() => onChange('hotelRooms', [...(data.hotelRooms ?? []), { id: uid(), name: '', quantity: 1 }])}
-            className="mt-3 w-full border-2 border-dashed border-stone-200 rounded-xl py-2.5 text-xs text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
-            <Plus className="w-3.5 h-3.5" /> Add Room
+            className="mt-3 w-full border border-dashed border-stone-200 rounded-lg py-2.5 text-xs text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+            <Plus className="w-3.5 h-3.5" /> Add Room Type
           </button>
         </Sec>
       )}
@@ -807,29 +807,42 @@ export function Step2({
               onChange={e => onChange('position', e.target.value)} />
           </Field>
           <Field label="Phone Number" required>
-            <input className={inputCls} type="tel" value={data.phone} placeholder="+977-98-XXXXXXXX"
-              onChange={e => handlePhone(e.target.value)} />
+            <div className="relative">
+              <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} type="tel" value={data.phone} placeholder="+977-98-XXXXXXXX"
+                onChange={e => handlePhone(e.target.value)} />
+            </div>
           </Field>
           <Field label="WhatsApp Number" hint="Auto-filled from phone number.">
             <div className="relative">
-              <input className={inputCls} type="tel" value={data.whatsapp} placeholder="+977-98-XXXXXXXX"
+              <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} type="tel" value={data.whatsapp} placeholder="+977-98-XXXXXXXX"
                 onChange={e => onChange('whatsapp', e.target.value)} />
               {data.whatsapp && data.whatsapp === data.phone && (
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wider text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">Auto</span>
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-semibold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-100 px-1.5 py-0.5 rounded">Auto</span>
               )}
             </div>
           </Field>
           <Field label="Primary Email" required>
-            <input className={inputCls} type="email" value={data.email} placeholder="info@vendor.com"
-              onChange={e => onChange('email', e.target.value)} />
+            <div className="relative">
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} type="email" value={data.email} placeholder="info@vendor.com"
+                onChange={e => onChange('email', e.target.value)} />
+            </div>
           </Field>
           <Field label="Sales Email" hint="Optional — separate email for sales/pricing queries">
-            <input className={inputCls} type="email" value={data.salesEmail || ''} placeholder="sales@vendor.com"
-              onChange={e => onChange('salesEmail', e.target.value)} />
+            <div className="relative">
+              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} type="email" value={data.salesEmail || ''} placeholder="sales@vendor.com"
+                onChange={e => onChange('salesEmail', e.target.value)} />
+            </div>
           </Field>
           <Field label="City" required>
-            <input className={inputCls} value={data.city} placeholder="e.g. Kathmandu"
-              onChange={e => onChange('city', e.target.value)} />
+            <div className="relative">
+              <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} value={data.city} placeholder="e.g. Kathmandu"
+                onChange={e => onChange('city', e.target.value)} />
+            </div>
           </Field>
         </div>
         <div className="mt-4">
@@ -850,19 +863,22 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
       <Sec title="Tax Registration" icon={<BadgePercent className="w-4 h-4" />}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="VAT / PAN Number" required>
-            <input className={inputCls} value={data.vatPan} placeholder="123456789"
-              onChange={e => onChange('vatPan', e.target.value)} />
+            <div className="relative">
+              <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-stone-400 pointer-events-none" />
+              <input className={cn(inputCls, 'pl-9')} value={data.vatPan} placeholder="123456789"
+                onChange={e => onChange('vatPan', e.target.value)} />
+            </div>
           </Field>
           <div />
           <div className="col-span-2">
-            <div className="flex items-start gap-6 p-4 bg-stone-50 rounded-xl border border-stone-200">
+            <div className="flex items-start gap-6 p-4 bg-stone-50 rounded-lg border border-stone-200">
               <div className="flex items-center gap-3 shrink-0">
                 <Field label="TDS Applicable">
                   <button type="button" onClick={() => onChange('tdsApplicable', !data.tdsApplicable)}
-                    className={cn('relative inline-flex h-6 w-11 rounded-full mt-1 transition-colors duration-200',
-                      data.tdsApplicable ? 'bg-emerald-500' : 'bg-stone-300')}>
-                    <span className={cn('inline-block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200',
-                      data.tdsApplicable ? 'translate-x-5' : 'translate-x-0.5')} />
+                    className={cn('relative inline-flex h-5 w-9 rounded-full mt-1 transition-colors duration-200',
+                      data.tdsApplicable ? 'bg-slate-900' : 'bg-stone-200')}>
+                    <span className={cn('inline-block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200',
+                      data.tdsApplicable ? 'translate-x-4' : 'translate-x-0.5')} />
                   </button>
                 </Field>
               </div>
@@ -878,7 +894,7 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
                         placeholder={data.tdsFromPolicy > 0 ? `${data.tdsFromPolicy} (policy)` : '1.5'}
                         onChange={e => onChange('tdsRateOverride', parseFloat(e.target.value) || 0)} />
                       {data.tdsRateOverride > 0 && (
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-md">Override</span>
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-semibold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">Override</span>
                       )}
                     </div>
                   </Field>
@@ -888,7 +904,7 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
           </div>
         </div>
       </Sec>
-      <Sec title="Bank Details" icon={<FileText className="w-4 h-4" />}>
+      <Sec title="Bank Details" icon={<Landmark className="w-4 h-4" />}>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Bank Name" required>
             <input className={inputCls} value={data.bankName} placeholder="e.g. NIC Asia Bank"
@@ -921,8 +937,8 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
             <div className="flex gap-1 pt-1">
               {[1, 2, 3, 4, 5].map(n => (
                 <button key={n} type="button" onClick={() => onChange('internalRating', n === data.internalRating ? 0 : n)}
-                  className="text-xl transition-transform hover:scale-110 active:scale-95">
-                  <span className={n <= data.internalRating ? 'text-amber-400' : 'text-stone-200'}>★</span>
+                  className="transition-transform hover:scale-110 active:scale-95 p-0.5">
+                  <Star className={cn('w-5 h-5 transition-colors', n <= data.internalRating ? 'text-amber-400 fill-amber-400' : 'text-stone-200')} />
                 </button>
               ))}
             </div>
@@ -958,27 +974,26 @@ export function Step5({
 
   return (
     <div className="space-y-5">
-      {/* Child Policy — hidden for Transport */}
       {!isTransport && (
         <Sec title="Child Policy" subtitle="Define age brackets, pricing rules and extra bed charges for children" icon={<Users className="w-4 h-4" />}>
           {data.childPolicies.length === 0 && (
-            <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
-              <Users className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <div className="text-center py-8 border border-dashed border-stone-200 rounded-lg mb-4">
+              <Users className="w-5 h-5 text-stone-300 mx-auto mb-1.5" />
               <p className="text-xs text-stone-400">No child policy defined yet.</p>
             </div>
           )}
-          <div className="space-y-4 mb-3">
+          <div className="space-y-3 mb-3">
             {data.childPolicies.map(b => (
-              <div key={b.id} className="border border-stone-200 rounded-2xl overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-2.5 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
+              <div key={b.id} className="border border-stone-200 rounded-xl overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-stone-50 border-b border-stone-100">
                   <div className="flex items-center gap-2">
-                    <span className="text-base">👦</span>
+                    <Users className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                     <input className="bg-transparent border-0 text-sm font-semibold text-stone-800 focus:outline-none placeholder-stone-300 w-36"
                       value={b.label} placeholder="e.g. Infant, Child" onChange={e => updateChild(b.id, { label: e.target.value })} />
                     <span className="text-[10px] text-stone-400 font-medium">Age {b.ageFrom}–{b.ageTo}</span>
                   </div>
-                  <button type="button" onClick={() => removeChild(b.id)} className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors">
-                    <Trash2 className="w-4 h-4" />
+                  <button type="button" onClick={() => removeChild(b.id)} className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors">
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="p-4 space-y-4">
@@ -993,12 +1008,12 @@ export function Step5({
                     </Field>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <div><Field label="FIT Value"><input type="number" min={0} value={b.fitValue || ''} onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field></div>
-                    <div><Field label="GIT Value"><input type="number" min={0} value={b.gitValue || ''} onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field></div>
+                    <Field label="FIT Value"><input type="number" min={0} value={b.fitValue || ''} onChange={e => updateChild(b.id, { fitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field>
+                    <Field label="GIT Value"><input type="number" min={0} value={b.gitValue || ''} onChange={e => updateChild(b.id, { gitValue: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field>
                   </div>
                   <div className="flex items-center gap-2 pt-0.5">
                     <input type="checkbox" id={`eb-${b.id}`} checked={b.withExtraBed}
-                      onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })} className="w-4 h-4 accent-slate-700" />
+                      onChange={e => updateChild(b.id, { withExtraBed: e.target.checked })} className="w-4 h-4 accent-slate-700 cursor-pointer" />
                     <label htmlFor={`eb-${b.id}`} className="text-xs text-stone-600 cursor-pointer select-none">Requires extra bed</label>
                   </div>
                 </div>
@@ -1006,35 +1021,34 @@ export function Step5({
             ))}
           </div>
           <button type="button" onClick={addChild}
-            className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+            className="w-full border border-dashed border-stone-200 rounded-lg py-2.5 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
             <Plus className="w-4 h-4" /> Add Child Bracket
           </button>
         </Sec>
       )}
 
-      {/* Payment Conditions — shown for all */}
       <Sec title="Payment Conditions" subtitle="Define when payments are due relative to key trip events" icon={<CreditCard className="w-4 h-4" />}>
         {(data.paymentConditions ?? []).length === 0 && (
-          <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
-            <CreditCard className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+          <div className="text-center py-8 border border-dashed border-stone-200 rounded-lg mb-4">
+            <CreditCard className="w-5 h-5 text-stone-300 mx-auto mb-1.5" />
             <p className="text-xs text-stone-400">No payment conditions defined yet.</p>
           </div>
         )}
         <div className="space-y-2 mb-3">
           {(data.paymentConditions ?? []).map(p => (
-            <div key={p.id} className="p-3 bg-stone-50 rounded-xl border border-stone-200">
+            <div key={p.id} className="p-3 bg-stone-50 rounded-lg border border-stone-200">
               <div className="flex items-center gap-2 mb-2.5">
                 <select value={p.event} onChange={e => updatePayment(p.id, { event: e.target.value as PaymentCondition['event'] })}
-                  className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300">
+                  className="border border-stone-200 rounded-md px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-300">
                   <option value="invoice_date">Sending Invoice</option>
                   <option value="travel_date">Travel Date</option>
                 </select>
                 <input value={p.note} onChange={e => updatePayment(p.id, { note: e.target.value })}
                   placeholder="Note (optional)"
-                  className="flex-1 border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
+                  className="flex-1 border border-stone-200 rounded-md px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white" />
                 <button type="button" onClick={() => removePayment(p.id)}
-                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
-                  <Trash2 className="w-4 h-4" />
+                  className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors shrink-0">
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -1043,13 +1057,13 @@ export function Step5({
                   { label: 'Before Check In',     field: 'daysBeforeCheckIn'  },
                   { label: 'Before Check Out',    field: 'daysBeforeCheckOut' },
                 ] as { label: string; field: keyof PaymentCondition }[]).map(({ label, field }) => (
-                  <div key={field} className="bg-white border border-stone-200 rounded-lg px-2.5 py-2">
-                    <p className="text-[9px] font-bold uppercase tracking-widest text-stone-400 mb-1.5">{label}</p>
+                  <div key={field} className="bg-white border border-stone-200 rounded-md px-2.5 py-2">
+                    <p className="text-[9px] font-semibold uppercase tracking-widest text-stone-400 mb-1">{label}</p>
                     <div className="flex items-baseline gap-0.5">
                       <input type="number" min={0} value={(p[field] as number) || ''} placeholder="0"
                         onChange={e => updatePayment(p.id, { [field]: parseInt(e.target.value) || 0 })}
-                        className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-300 focus:border-stone-500 focus:outline-none text-center" />
-                      <span className="text-xs font-semibold text-stone-500">days</span>
+                        className="w-12 text-sm font-bold text-stone-800 bg-transparent border-b border-stone-200 focus:border-stone-500 focus:outline-none text-center" />
+                      <span className="text-xs font-medium text-stone-500">days</span>
                     </div>
                   </div>
                 ))}
@@ -1058,66 +1072,66 @@ export function Step5({
           ))}
         </div>
         <button type="button" onClick={addPayment}
-          className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+          className="w-full border border-dashed border-stone-200 rounded-lg py-2.5 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
           <Plus className="w-4 h-4" /> Add Payment Condition
         </button>
       </Sec>
 
-      {/* Cancellation Policy — hidden for Transport */}
       {!isTransport && (
         <Sec title="Cancellation Policy" subtitle="Define tiered cancellation charges based on days before check-in" icon={<Ban className="w-4 h-4" />}>
           {data.cancellationPolicies.length === 0 && (
-            <div className="text-center py-8 border-2 border-dashed border-stone-200 rounded-xl mb-4">
-              <Ban className="w-6 h-6 text-stone-300 mx-auto mb-2" />
+            <div className="text-center py-8 border border-dashed border-stone-200 rounded-lg mb-4">
+              <Ban className="w-5 h-5 text-stone-300 mx-auto mb-1.5" />
               <p className="text-xs text-stone-400">No cancellation tiers defined yet.</p>
             </div>
           )}
           <div className="space-y-2 mb-3">
             {data.cancellationPolicies.map(t => (
-              <div key={t.id} className="flex items-center gap-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
+              <div key={t.id} className="flex items-center gap-3 p-3 bg-stone-50 rounded-lg border border-stone-200">
                 <div className="flex items-center gap-2 flex-1 flex-wrap">
                   <span className="text-xs text-stone-500 shrink-0">If cancelled</span>
                   <input type="number" min={0} value={t.daysBeforeArrival || ''} placeholder="0"
                     onChange={e => updateCancel(t.id, { daysBeforeArrival: parseInt(e.target.value) || 0 })}
-                    className="w-16 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                    className="w-16 border border-stone-200 rounded-md px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
                   <span className="text-xs text-stone-500 shrink-0">days before, charge</span>
                   <input type="number" min={0} value={t.chargeValue || ''} placeholder="0"
                     onChange={e => updateCancel(t.id, { chargeValue: parseFloat(e.target.value) || 0 })}
-                    className="w-20 border border-stone-200 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
+                    className="w-20 border border-stone-200 rounded-md px-2 py-1.5 text-sm text-center focus:outline-none bg-white" />
                   <select value={t.chargeType} onChange={e => updateCancel(t.id, { chargeType: e.target.value as 'percent' | 'fixed' })}
-                    className="border border-stone-200 rounded-lg px-2 py-1.5 text-xs bg-white focus:outline-none">
+                    className="border border-stone-200 rounded-md px-2 py-1.5 text-xs bg-white focus:outline-none">
                     <option value="percent">%</option>
                     <option value="fixed">Fixed</option>
                   </select>
                   <input value={t.note} onChange={e => updateCancel(t.id, { note: e.target.value })}
                     placeholder="Note (optional)"
-                    className="flex-1 min-w-[100px] border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none bg-white" />
+                    className="flex-1 min-w-[100px] border border-stone-200 rounded-md px-2.5 py-1.5 text-xs focus:outline-none bg-white" />
                 </div>
                 <button type="button" onClick={() => removeCancel(t.id)}
-                  className="p-2 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0">
-                  <Trash2 className="w-4 h-4" />
+                  className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors shrink-0">
+                  <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
             ))}
           </div>
           <button type="button" onClick={addCancel}
-            className="w-full border-2 border-dashed border-stone-200 rounded-xl py-3 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
+            className="w-full border border-dashed border-stone-200 rounded-lg py-2.5 text-sm text-stone-500 hover:border-slate-400 hover:text-slate-700 transition-colors flex items-center justify-center gap-1.5 font-medium">
             <Plus className="w-4 h-4" /> Add Cancellation Tier
           </button>
         </Sec>
       )}
 
-      {/* KYC & Compliance Documents — Insurance included for ALL vendors */}
-      <Sec title="KYC & Compliance Documents" subtitle="Insurance document available for all vendor types." icon={<ShieldCheck className="w-4 h-4" />}>
-        <div className="mb-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2">
-          <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-          <p className="text-xs text-emerald-700">Vendor status will be set to <strong>ACTIVE</strong> immediately after save. Documents can be uploaded later.</p>
+      <Sec title="KYC & Compliance Documents" subtitle="Documents can be uploaded now or later. Vendor is activated immediately on save." icon={<ShieldCheck className="w-4 h-4" />}>
+        <div className="mb-3 p-3 bg-blue-50 border border-blue-100 rounded-lg flex items-start gap-2">
+          <Info className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+          <p className="text-xs text-blue-700">Vendor status will be set to <strong>Active</strong> immediately after save. Documents can be uploaded later.</p>
         </div>
-        <div className="border border-stone-200 rounded-xl overflow-hidden divide-y divide-stone-100">
-          {COMPLIANCE_DOCS.map(({ key, label, icon }) => (
-            <div key={key} className="flex items-center justify-between px-5 py-4 hover:bg-stone-50/60 transition-colors">
+        <div className="border border-stone-200 rounded-lg overflow-hidden divide-y divide-stone-100">
+          {COMPLIANCE_DOCS.map(({ key, label, icon: DocIcon }) => (
+            <div key={key} className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
               <div className="flex items-center gap-3">
-                <span className="text-lg">{icon}</span>
+                <div className="w-7 h-7 rounded-md bg-stone-100 flex items-center justify-center shrink-0">
+                  <DocIcon className="w-3.5 h-3.5 text-stone-500" />
+                </div>
                 <div>
                   <span className="text-sm text-stone-700 font-medium">{label}</span>
                   {key === 'docInsurance' && (
@@ -1127,11 +1141,11 @@ export function Step5({
               </div>
               <label className="cursor-pointer flex items-center gap-2">
                 {data.docs[key] ? (
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-full">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-md">
                     <Check className="w-3 h-3" />{data.docs[key]?.split('/').pop()?.slice(0, 20)}…
                   </span>
                 ) : (
-                  <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-full hover:border-slate-400 transition-colors">Choose File…</span>
+                  <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-md hover:border-slate-300 transition-colors">Choose File…</span>
                 )}
                 <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png"
                   onChange={e => { const f = e.target.files?.[0]; if (f) onChange('docs', { ...data.docs, [key]: f.name }); }} />
@@ -1144,13 +1158,9 @@ export function Step5({
   );
 }
 
-// ── STEP 6 (Transport only) — Vehicle Number, Type, Road Captain, Vehicle Consultant ──
+// ── STEP 6 ────────────────────────────────────────────────────────────────────
 export function Step6({
-  data,
-  onChange,
-  vehicleTypes,
-  roadCaptains,
-  vehicleConsultants,
+  data, onChange, vehicleTypes, roadCaptains, vehicleConsultants,
 }: {
   data: S6;
   onChange: (k: keyof S6, v: any) => void;
@@ -1181,9 +1191,9 @@ export function Step6({
 
   return (
     <div className="space-y-5">
-      <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2">
-        <Truck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-        <p className="text-xs text-emerald-700">Vehicle details are specific to Transport vendors and help track fleet and crew assignments.</p>
+      <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg flex items-start gap-2.5">
+        <Truck className="w-4 h-4 text-stone-500 shrink-0 mt-0.5" />
+        <p className="text-xs text-stone-600">Vehicle details are specific to Transport vendors and help track fleet and crew assignments.</p>
       </div>
 
       <Sec title="Vehicle Information" subtitle="Specify the vehicle assigned to this transport vendor" icon={<Truck className="w-4 h-4" />}>
@@ -1201,9 +1211,9 @@ export function Step6({
         </div>
       </Sec>
 
-      <Sec title="Road Captain" subtitle="Assign the road captain responsible for this vehicle" icon={<Users className="w-4 h-4" />}>
+      <Sec title="Road Captain" subtitle="Assign the road captain responsible for this vehicle" icon={<Navigation className="w-4 h-4" />}>
         {roadCaptains.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3">
+          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
             No road captains defined. Add them in Settings → Inventory Setup → Road Captain.
           </div>
         ) : (
@@ -1215,21 +1225,21 @@ export function Step6({
               </select>
             </Field>
             {selectedRC && (
-              <div className="flex flex-wrap gap-3 p-3 bg-sky-50 border border-sky-200 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-sky-200 flex items-center justify-center text-sky-700 font-bold text-sm shrink-0">
+              <div className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
                     {selectedRC.name.charAt(0).toUpperCase()}
                   </div>
-                  <span className="text-sm font-semibold text-sky-800">{selectedRC.name}</span>
+                  <span className="text-sm font-semibold text-stone-800">{selectedRC.name}</span>
                 </div>
                 {selectedRC.phone && (
-                  <span className="flex items-center gap-1 text-xs text-sky-700 font-medium bg-white border border-sky-200 px-2.5 py-1 rounded-lg">
-                    📞 {selectedRC.phone}
+                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
+                    <Phone className="w-3 h-3 text-stone-400" /> {selectedRC.phone}
                   </span>
                 )}
                 {selectedRC.email && (
-                  <span className="flex items-center gap-1 text-xs text-sky-700 font-medium bg-white border border-sky-200 px-2.5 py-1 rounded-lg">
-                    ✉️ {selectedRC.email}
+                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
+                    <Mail className="w-3 h-3 text-stone-400" /> {selectedRC.email}
                   </span>
                 )}
               </div>
@@ -1238,35 +1248,35 @@ export function Step6({
         )}
       </Sec>
 
-      <Sec title="Travel Consultant" subtitle="Assign the Travel consultant for this vendor" icon={<Users className="w-4 h-4" />}>
+      <Sec title="Travel Consultant" subtitle="Assign the travel consultant for this vendor" icon={<Users className="w-4 h-4" />}>
         {vehicleConsultants.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-xl px-3.5 py-3">
+          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
             No travel consultants defined. Add them in Settings → Inventory Setup → Travel Consultant.
           </div>
         ) : (
           <div className="space-y-3">
             <Field label="Select Travel Consultant">
               <select className={inputCls} value={data.vehicleConsultantId} onChange={e => handleConsultantSelect(e.target.value)}>
-                <option value="">— Select Travel consultant —</option>
+                <option value="">— Select travel consultant —</option>
                 {vehicleConsultants.map(vc => <option key={vc.id} value={vc.id}>{vc.name}</option>)}
               </select>
             </Field>
             {selectedVC && (
-              <div className="flex flex-wrap gap-3 p-3 bg-violet-50 border border-violet-200 rounded-xl">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-violet-200 flex items-center justify-center text-violet-700 font-bold text-sm shrink-0">
+              <div className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
                     {selectedVC.name.charAt(0).toUpperCase()}
                   </div>
-                  <span className="text-sm font-semibold text-violet-800">{selectedVC.name}</span>
+                  <span className="text-sm font-semibold text-stone-800">{selectedVC.name}</span>
                 </div>
                 {selectedVC.phone && (
-                  <span className="flex items-center gap-1 text-xs text-violet-700 font-medium bg-white border border-violet-200 px-2.5 py-1 rounded-lg">
-                    📞 {selectedVC.phone}
+                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
+                    <Phone className="w-3 h-3 text-stone-400" /> {selectedVC.phone}
                   </span>
                 )}
                 {selectedVC.email && (
-                  <span className="flex items-center gap-1 text-xs text-violet-700 font-medium bg-white border border-violet-200 px-2.5 py-1 rounded-lg">
-                    ✉️ {selectedVC.email}
+                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
+                    <Mail className="w-3 h-3 text-stone-400" /> {selectedVC.email}
                   </span>
                 )}
               </div>
@@ -1346,7 +1356,6 @@ export function buildVendorPayload({
     .filter(b => b.ageTo > b.ageFrom || b.fitValue > 0 || b.gitValue > 0)
     .map(({ id: _, fitValue, gitValue, ...r }) => ({ ...r, fitPct: fitValue, gitPct: gitValue }));
 
-  // Vehicle details — only sent for transport
   const vehiclePayload = isTransport && s6 ? {
     vehicleNumber:         s6.vehicleNumber    || undefined,
     vehicleTypeId:         s6.vehicleTypeId    || undefined,
@@ -1394,7 +1403,6 @@ export function buildVendorPayload({
     selectedInventoryVendorId: isTransport
       ? (selectedInventoryVendorIds && selectedInventoryVendorIds.length > 0 ? JSON.stringify(selectedInventoryVendorIds) : null)
       : (selectedInventoryVendorIds?.[0] ?? null),
-    // Docs — insurance is always included for all vendors
     docPanVat:          s5.docs.docPanVat          || undefined,
     docCompanyReg:      s5.docs.docCompanyReg      || undefined,
     docTaxClearance:    s5.docs.docTaxClearance    || undefined,
@@ -1405,5 +1413,4 @@ export function buildVendorPayload({
   };
 }
 
-// re-exported icon used in Step2
 import { Trash2 } from 'lucide-react';

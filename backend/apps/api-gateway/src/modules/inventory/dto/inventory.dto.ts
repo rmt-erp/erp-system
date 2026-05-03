@@ -404,6 +404,81 @@ export class UpdateActivityDto {
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
+ 
+// ── Airport Tax ─────────────────────────────────────────────────────────────── 
+export class CreateAirportTaxDto {
+  @ApiProperty({ example: 'Tribhuvan International Airport' })
+  @IsString()
+  @Length(1, 255)
+  airportName: string;
+ 
+  @ApiProperty({ example: 18 })
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  taxMarkup: number;
+}
+ 
+export class UpdateAirportTaxDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  airportName?: string;
+ 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  taxMarkup?: number;
+ 
+  @IsOptional() @IsBoolean() isActive?: boolean;
+ 
+  @IsOptional()
+  @Transform(toNum)
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
+ 
+// ── Fuel Surcharge ────────────────────────────────────────────────────────────
+ 
+export class CreateFuelSurchargeDto {
+  @ApiProperty({ example: 'KTM–DEL' })
+  @IsString()
+  @Length(1, 255)
+  sectorName: string;
+ 
+  @ApiProperty({ example: 5.5 })
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  surchargeMarkup: number;
+}
+ 
+export class UpdateFuelSurchargeDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 255)
+  sectorName?: string;
+ 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  surchargeMarkup?: number;
+ 
+  @IsOptional() @IsBoolean() isActive?: boolean;
+ 
+  @IsOptional()
+  @Transform(toNum)
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
 
 // ── Transport Partners ────────────────────────────────────────────────────────
 const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

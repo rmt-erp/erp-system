@@ -33,11 +33,10 @@ export class ServiceController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
-  @Post('recalculate-airline/:partnerGroupId')
-  @ApiOperation({ summary: 'Recalculate airline selling prices for a partner group' })
-  async recalculateAirline(
-    @Param('partnerGroupId', new ParseUUIDPipe()) partnerGroupId: string,
-    @Body() body: { fuelSurcharge: number; airportTax: number; vatRate?: number },
+  @Post('recalculate-airline/all')
+  @ApiOperation({ summary: 'Recalculate airline selling prices for ALL partner groups' })
+  async recalculateAllAirline(
+    @Body() body: { vatRate?: number },
   ) {
     let vatRate = body.vatRate ? Number(body.vatRate) : 13;
     try {
@@ -49,11 +48,6 @@ export class ServiceController {
       if (rows?.[0]?.vat_rate) vatRate = Number(rows[0].vat_rate);
     } catch { /* fall back to body/default */ }
 
-    return this.svc.recalculateAirlineServicesForGroup(
-      partnerGroupId,
-      Number(body.fuelSurcharge ?? 0),
-      Number(body.airportTax   ?? 0),
-      vatRate,
-    );
+    return this.svc.recalculateAllAirlineServices(vatRate);
   }
 }

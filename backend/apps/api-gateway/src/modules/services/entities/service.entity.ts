@@ -78,6 +78,8 @@ export interface AirlineSectorV2 {
   from:           string;
   to:             string;
   airlineName:    string;
+  sectorName:            string;   // e.g. "BRT-KTM"
+  airportName:           string;
   // Economy
   economyNett:    number;
   economyVat:     number;      // derived from financial policy at save time

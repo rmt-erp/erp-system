@@ -307,5 +307,44 @@ export class Activity {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
+@Entity({ schema: 'inventory_schema', name: 'airport_taxes' })
+export class AirportTax {
+  @PrimaryGeneratedColumn('uuid') id: string;
+ 
+  /** Airport name — used as the unique upsert key during import */
+  @Column({ name: 'airport_name', type: 'varchar', length: 255, unique: true })
+  airportName: string;
+ 
+  /** Tax markup percentage (e.g. 18 = 18 %) */
+  @Column({ name: 'tax_markup', type: 'decimal', precision: 8, scale: 2, default: 0 })
+  taxMarkup: number;
+ 
+  @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+  @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+  @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+ 
+// ── Fuel Surcharge ────────────────────────────────────────────────────────────
+@Entity({ schema: 'inventory_schema', name: 'fuel_surcharges' })
+export class FuelSurcharge {
+  @PrimaryGeneratedColumn('uuid') id: string;
+ 
+  /** Sector name — used as the unique upsert key during import */
+  @Column({ name: 'sector_name', type: 'varchar', length: 255, unique: true })
+  sectorName: string;
+ 
+  /** Surcharge markup percentage (e.g. 5.5 = 5.5 %) */
+  @Column({ name: 'surcharge_markup', type: 'decimal', precision: 8, scale: 2, default: 0 })
+  surchargeMarkup: number;
+ 
+  @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+  @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+  @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
 // ── Transport Partner Types ────────────────────────────────────────────────────
 export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
