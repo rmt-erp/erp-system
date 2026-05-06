@@ -20,35 +20,63 @@ import {
   useDeleteAirportSector,
   useImportAirportSectors,
 } from "@/lib/api/inventory";
-import { serviceApi } from "@/lib/api/serviceApi";
+import { serviceApi, serviceInventoryApi } from "@/lib/api/serviceApi";
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
 async function getActiveVatRate(): Promise<number> {
   try {
     const { apiClient } = await import("@/lib/api/client");
-    const fyRes = await apiClient.get<any[]>("/settings/fiscal-years");
-    const fiscalYears = Array.isArray(fyRes.data) ? fyRes.data : [];
-    const activeFY =
-      fiscalYears.find((fy: any) => fy.isActive && !fy.isClosed) ??
-      fiscalYears.find((fy: any) => !fy.isClosed);
-    if (!activeFY) return 0;
-    return Number(activeFY.vatRate ?? activeFY.financialPolicy?.vatRate ?? 0);
+    const fp = await apiClient.get('/settings/financial-policy').then(r => r.data).catch(() => null);
+    if (fp?.vatRate) return Number(fp.vatRate);
+    return 13; // safe fallback
   } catch {
-    return 0;
+    return 13;
   }
 }
 
-async function triggerAirlineRecalculate(): Promise<void> {
+async function triggerSectorRecalculate(sector: {
+  id:                string;
+  baseFareRate:      number;
+  fuelSurchargeRate: number;
+  airportRate:       number;
+}): Promise<void> {
   try {
-    const vatRate = await getActiveVatRate();
-    const result  = await serviceApi.recalculateAllAirline({ vatRate });
+    const [vatRate, usdRate] = await Promise.all([
+      getActiveVatRate(),
+      serviceInventoryApi.getUSDRate().catch(() => null),
+    ]);
+
+    const result = await serviceApi.recalculateBySector(sector.id, {
+      baseFareRate:      Number(sector.baseFareRate),
+      fuelSurchargeRate: Number(sector.fuelSurchargeRate),
+      airportRate:       Number(sector.airportRate),
+      vatRate,
+      usdRate,
+    });
+
     if (result.updated > 0) {
-      toast.success(`Airline prices recalculated — ${result.updated} service(s) updated.`);
+      toast.success(`${result.updated} airline service(s) repriced.`);
     }
   } catch (err) {
-    console.error("[triggerAirlineRecalculate]", err);
-    toast.warning("Inventory saved, but airline price recalculation failed. Refresh and retry.");
+    console.error("[triggerSectorRecalculate]", err);
+    toast.warning("Sector saved, but airline price recalculation failed.");
+  }
+}
+
+async function triggerAllAirlineRecalculate(): Promise<void> {
+  try {
+    const [vatRate, usdRate] = await Promise.all([
+      getActiveVatRate(),
+      serviceInventoryApi.getUSDRate().catch(() => null),
+    ]);
+    const result = await serviceApi.recalculateAllAirline({ vatRate, usdRate });
+    if (result.updated > 0) {
+      toast.success(`${result.updated} airline service(s) repriced.`);
+    }
+  } catch (err) {
+    console.error("[triggerAllAirlineRecalculate]", err);
+    toast.warning("Import saved, but airline price recalculation failed.");
   }
 }
 
@@ -154,7 +182,8 @@ function ImportZone({
         toast.warning("No records were imported.");
       } else {
         toast.success(`Import done: ${res.created} created, ${res.updated} updated.`);
-        await triggerAirlineRecalculate();
+        // Import affects multiple sectors — use broad recalculate
+        await triggerAllAirlineRecalculate();
       }
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : "Import failed");
@@ -280,13 +309,19 @@ function InlineEditRow({
     setSaving(true);
     try {
       await onSave(item.id, {
-        sectorName:        sectorName.trim(),
+        sectorName: sectorName.trim(),
         baseFareRate:      base,
         fuelSurchargeRate: fuel,
         airportRate:       airport,
       });
       setEditing(false);
-      await triggerAirlineRecalculate();
+      // Recalculate only services using this sector, with the new rates
+      await triggerSectorRecalculate({
+        id:                item.id,
+        baseFareRate:      base,
+        fuelSurchargeRate: fuel,
+        airportRate:       airport,
+      });
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : "Failed to update");
     } finally {
@@ -408,7 +443,7 @@ export function AirportSectorTab() {
     if (!canManage || !newSector.trim() || isNaN(base) || isNaN(fuel) || isNaN(airport)) return;
     setPending(true);
     try {
-      await create.mutateAsync({
+      const created = await create.mutateAsync({
         sectorName:        newSector.trim(),
         baseFareRate:      base,
         fuelSurchargeRate: fuel,
@@ -416,7 +451,14 @@ export function AirportSectorTab() {
       });
       setNewSector(""); setNewBaseFare(""); setNewFuel(""); setNewAirport("");
       toast.success("Airport sector added");
-      await triggerAirlineRecalculate();
+      // New sector can't be referenced by any service yet — no recalc needed,
+      // but we fire it anyway in case someone just re-added a deleted sector.
+      await triggerSectorRecalculate({
+        id:                created.id,
+        baseFareRate:      created.baseFareRate,
+        fuelSurchargeRate: created.fuelSurchargeRate,
+        airportRate:       created.airportRate,
+      });
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : "Failed to add");
     } finally {
@@ -438,7 +480,8 @@ export function AirportSectorTab() {
         { label: "Airport Rate",        values: ["Airport Rate", "Airport", "Airport Charge"] },
       ]} />
 
-      {/* <ImportZone
+      {/* Uncomment to enable import:
+      <ImportZone
         label="Import from Excel / CSV"
         hint="Drag & drop or click to browse. Matching sectors are updated; new ones are created. Airline prices recalculate automatically."
         onImport={file => importMut.mutateAsync(file)}
@@ -557,11 +600,28 @@ export function AirportSectorTab() {
                 onSave={async (id, values) => {
                   await update.mutateAsync({ id, ...values });
                   toast.success("Updated");
+                  await triggerSectorRecalculate({
+                    id,
+                    baseFareRate:      values.baseFareRate,
+                    fuelSurchargeRate: values.fuelSurchargeRate,
+                    airportRate:       values.airportRate,
+                  });
                 }}
                 onDelete={async (id) => {
+                  // Capture rates before deletion so we can zero out snapshots
+                  const deletedItem = items.find(i => i.id === id);
                   await remove.mutateAsync(id);
                   toast.success("Deleted");
-                  await triggerAirlineRecalculate();
+                  if (deletedItem) {
+                    // Push zeroed rates so services show visibly broken prices
+                    // rather than silently stale ones
+                    await triggerSectorRecalculate({
+                      id,
+                      baseFareRate:      0,
+                      fuelSurchargeRate: 0,
+                      airportRate:       0,
+                    });
+                  }
                 }}
               />
             ))}

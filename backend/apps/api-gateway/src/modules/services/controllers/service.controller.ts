@@ -1,8 +1,5 @@
-import {
-  Controller, Get, Post, Patch, Delete,
-  Body, Param, Query, ParseUUIDPipe, HttpCode, HttpStatus,
-} from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ServiceService } from '../services/service.service';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
 
@@ -33,4 +30,40 @@ export class ServiceController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
+  @Post('recalculate-airline/all')
+  recalculateAllAirline(@Body() body: { vatRate: number; usdRate?: number | null }) {
+    return this.svc.recalculateAllAirline(body);
+  }
+
+  // Must come AFTER the /all route so 'all' isn't caught as a UUID
+  @Post('recalculate-airline/:partnerGroupId')
+  recalculateAirline(
+    @Param('partnerGroupId') partnerGroupId: string,
+    @Body() body: { vatRate: number },
+  ) {
+    return this.svc.recalculateAllAirline(body);
+  }
+
+  @Post('recalculate-by-sector/:inventorySectorId')
+  recalculateBySector(
+    @Param('inventorySectorId') inventorySectorId: string,
+    @Body() body: {
+      baseFareRate:      number;
+      fuelSurchargeRate: number;
+      airportRate:       number;
+      vatRate:           number;
+      usdRate?:          number | null;
+    },
+  ) {
+    return this.svc.recalculateByInventorySectorWithUsd(
+      inventorySectorId,
+      {
+        baseFareRate:      body.baseFareRate,
+        fuelSurchargeRate: body.fuelSurchargeRate,
+        airportRate:       body.airportRate,
+      },
+      body.vatRate,
+      body.usdRate ?? null,
+    );
+  }
 }

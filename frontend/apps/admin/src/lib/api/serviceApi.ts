@@ -92,9 +92,27 @@ export const serviceApi = {
       .post<{ updated: number }>(`/services/recalculate-airline/${partnerGroupId}`, payload)
       .then(r => r.data),
 
-  recalculateAllAirline: (payload: { vatRate: number }) =>
+  recalculateAllAirline: (payload: { vatRate: number; usdRate?: number | null }) =>
     apiClient
       .post<{ updated: number }>('/services/recalculate-airline/all', payload)
+      .then(r => r.data),
+
+  // Add inside serviceApi object:
+  recalculateBySector: (
+    inventorySectorId: string,
+    payload: {
+      baseFareRate:      number;
+      fuelSurchargeRate: number;
+      airportRate:       number;
+      vatRate:           number;
+      usdRate?:          number | null;
+    },
+  ) =>
+    apiClient
+      .post<{ updated: number }>(
+        `/services/recalculate-by-sector/${inventorySectorId}`,
+        payload,
+      )
       .then(r => r.data),
 };
 

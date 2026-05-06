@@ -101,7 +101,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         <Info className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
         <p className="text-[11px] text-stone-500 leading-relaxed">
           <span className="font-semibold text-stone-600">Formula:</span>{' '}
-          Base + VAT({vatRate ?? 13}%) + Fuel% + VAT on Fuel + Airport tax
+          Base + VAT({vatRate ?? 13}%) + Fuel surcharge + VAT on fuel + Airport tax
           {isCommission ? ` − (${markupPct ?? 0}% of base)` : ''}
           {' → '}National = NPR · International = USD (math.ceil)
         </p>
@@ -130,7 +130,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                 <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Sector</th>
                 <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Currency</th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">Base fare</th>
-                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-500 uppercase">Fuel %</th>
+                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-500 uppercase">Fuel (NPR)</th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-sky-500 uppercase">Airport tax</th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">VAT%</th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">
@@ -165,7 +165,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     <span className="text-xs text-stone-600 font-mono tabular-nums">{fmtNPR(s.baseFareRate)}</span>
                   </td>
                   <td className="px-3 py-3 text-right">
-                    <span className="text-xs text-amber-600 font-mono font-medium">{s.fuelSurchargeRate}%</span>
+                    <span className="text-xs text-amber-600 font-mono tabular-nums">{fmtNPR(s.fuelSurchargeRate)}</span>
                   </td>
                   <td className="px-3 py-3 text-right">
                     <span className="text-xs text-sky-600 font-mono tabular-nums">{fmtNPR(s.airportTaxRate)}</span>
