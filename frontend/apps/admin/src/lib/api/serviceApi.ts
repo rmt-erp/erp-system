@@ -1,6 +1,7 @@
 // lib/api/serviceApi.ts
 import { apiClient } from './client';
 import type { AirlineV2 } from '@/app/(dashboard)/services/components/Servicesharedairlinev2';
+import { normalizeInventorySector } from '@/app/(dashboard)/services/components/Servicesharedairlinev2';
 
 export interface GuideStaffRateRecord {
   paymentPerDay:      number;
@@ -83,10 +84,6 @@ export const serviceApi = {
   remove: (id: string) =>
     apiClient.delete(`/services/${id}`).then(() => undefined),
 
-  // Recalculate a single partner group's airline services.
-  // vatRate comes from the active fiscal year financial policy.
-  // Fuel surcharge and airport tax are now looked up server-side
-  // from the inventory tables — no need to pass them from the client.
   recalculateAirline: (
     partnerGroupId: string,
     payload: { vatRate: number },
@@ -95,8 +92,6 @@ export const serviceApi = {
       .post<{ updated: number }>(`/services/recalculate-airline/${partnerGroupId}`, payload)
       .then(r => r.data),
 
-  // Recalculate ALL airline services across every partner group.
-  // Called automatically after any airport tax or fuel surcharge change.
   recalculateAllAirline: (payload: { vatRate: number }) =>
     apiClient
       .post<{ updated: number }>('/services/recalculate-airline/all', payload)
@@ -118,15 +113,13 @@ export const serviceInventoryApi = {
     apiClient.get<{ id: string; name: string }[]>('/inventory/guide-statuses')
       .then(r => r.data).catch(() => []),
 
-  getFuelSurcharges: () =>
-    apiClient.get<{ id: string; sectorName: string; surchargeMarkup: number }[]>(
-      '/inventory/fuel-surcharges',
-    ).then(r => r.data).catch(() => []),
-
-  getAirportTaxes: () =>
-    apiClient.get<{ id: string; airportName: string; taxMarkup: number }[]>(
-      '/inventory/airport-taxes',
-    ).then(r => r.data).catch(() => []),
+  getAirlineSectors: () =>
+    apiClient.get('/inventory/airport-sectors')
+      .then(r => {
+        const raw = Array.isArray(r.data) ? r.data : [];
+        return raw.map(normalizeInventorySector);
+      })
+      .catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
@@ -160,8 +153,23 @@ export const fetchServiceCategories = () =>
     .then(r => r.data);
 
 export const servicePartnerGroupApi = {
-  listByCat: (categoryId: string) =>
+  listByCat: (categoryId: string, airlineType?: string | null) =>
     apiClient
-      .get('/vendor-partner-groups', { params: { categoryId } })
-      .then(r => r.data),
+      .get('/vendor-partner-groups', {
+        params: {
+          categoryId,
+          ...(airlineType ? { airlineType } : {}),
+        },
+      })
+      .then(r => {
+        const data: any[] = r.data;
+        const normalized = data.map(g => {
+          if (g.airlineType) return g;  // already tagged, trust it
+          if (g.code?.startsWith('AIR-F')) return { ...g, airlineType: 'foreigner' };
+          if (g.code?.startsWith('AIR-L')) return { ...g, airlineType: 'local' };
+          return g;
+        });
+
+        return normalized;
+      }),
 };

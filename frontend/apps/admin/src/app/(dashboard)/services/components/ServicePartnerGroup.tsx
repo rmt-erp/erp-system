@@ -7,9 +7,11 @@ import { partnerGroupApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../types/vendor';
 import {
   type PartnerGroup,
+  type AirlineType,
   SERVICE_CATEGORIES,
-  CAT_ICON, CAT_BADGE, PREFIXES, GROUP_COLORS,
+  CAT_ICON, CAT_BADGE, PREFIXES, AIRLINE_PREFIXES, GROUP_COLORS,
   GroupTable,
+  AirlineSubTabs,
 } from '@/components/PartnerGroupShared';
 
 export function ServicePartnerGroupsModal({
@@ -21,12 +23,13 @@ export function ServicePartnerGroupsModal({
 }) {
   const visibleCats = categories.filter(c => SERVICE_CATEGORIES.includes(c.name));
 
-  const [activeCatId, setActiveCatId] = useState<string>('');
-  const [groups,      setGroups]      = useState<Record<string, PartnerGroup[]>>({});
-  const [loading,     setLoading]     = useState(false);
-  const [saving,      setSaving]      = useState(false);
-  const [saveError,   setSaveError]   = useState<string | null>(null);
-  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [activeCatId,      setActiveCatId]      = useState<string>('');
+  const [activeAirlineType, setActiveAirlineType] = useState<AirlineType>('local');
+  const [groups,           setGroups]           = useState<Record<string, PartnerGroup[]>>({});
+  const [loading,          setLoading]          = useState(false);
+  const [saving,           setSaving]           = useState(false);
+  const [saveError,        setSaveError]        = useState<string | null>(null);
+  const [deletingIds,      setDeletingIds]      = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (visibleCats.length > 0 && !activeCatId) setActiveCatId(visibleCats[0].id);
@@ -41,7 +44,19 @@ export function ServicePartnerGroupsModal({
         const grouped: Record<string, PartnerGroup[]> = {};
         all.forEach((g: any) => {
           if (!grouped[g.categoryId]) grouped[g.categoryId] = [];
-          grouped[g.categoryId].push(g);
+          // Normalize airlineType: if the category is Airline and airlineType
+          // is missing/null, infer it from the code prefix so legacy records
+          // aren't silently bucketed into the wrong sub-tab.
+          const isAirline = g.category?.name === 'Airline' ||
+            (g.code && (g.code.startsWith('AIR-L') || g.code.startsWith('AIR-F') || g.code.startsWith('AIR')));
+          let airlineType = g.airlineType ?? null;
+          if (isAirline && !airlineType) {
+            // Infer from code prefix if present, otherwise leave null (won't match either tab)
+            if (g.code?.startsWith('AIR-F')) airlineType = 'foreigner';
+            else if (g.code?.startsWith('AIR-L')) airlineType = 'local';
+            // Plain 'AIR-' codes: leave null so they surface as orphans, not silently misplaced
+          }
+          grouped[g.categoryId].push({ ...g, airlineType });
         });
         setGroups(grouped);
       })
@@ -50,36 +65,68 @@ export function ServicePartnerGroupsModal({
   }, [open]);
 
   const activeCat = visibleCats.find(c => c.id === activeCatId);
+  const isAirlineCat = activeCat?.name === 'Airline';
 
-  const catGroups = [...(groups[activeCatId] ?? [])].sort((a, b) => {
+  // All groups for the active category
+  const allCatGroups = [...(groups[activeCatId] ?? [])].sort((a, b) => {
     const numA = parseInt(a.code?.split('-G')[1] ?? '0', 10);
     const numB = parseInt(b.code?.split('-G')[1] ?? '0', 10);
     return numA - numB;
   });
 
+  // For Airline: filter by airlineType sub-tab strictly (no fallback default)
+  const catGroups = isAirlineCat
+    ? allCatGroups.filter(g => g.airlineType === activeAirlineType)
+    : allCatGroups;
+
+  // Counts for the airline sub-tab badges
+  const localCount     = isAirlineCat ? allCatGroups.filter(g => g.airlineType === 'local').length     : 0;
+  const foreignerCount = isAirlineCat ? allCatGroups.filter(g => g.airlineType === 'foreigner').length : 0;
+
   const addGroup = () => {
     if (!activeCatId || !activeCat) return;
+
+    let prefix: string;
+    let groupNumber: number;
+
+    if (isAirlineCat) {
+      // Use airline-type-specific prefix and count only within that sub-tab
+      prefix      = AIRLINE_PREFIXES[activeAirlineType];
+      groupNumber = catGroups.length + 1;
+    } else {
+      prefix      = PREFIXES[activeCat.name] ?? 'GRP';
+      groupNumber = allCatGroups.length + 1;
+    }
+
     const newGroup: PartnerGroup = {
       id:               `new-${Date.now()}`,
       categoryId:       activeCatId,
       name:             '',
-      color:            GROUP_COLORS[catGroups.length % GROUP_COLORS.length],
+      color:            GROUP_COLORS[(isAirlineCat ? catGroups.length : allCatGroups.length) % GROUP_COLORS.length],
       description:      '',
       baseCommPct:      10,
       fitMargin:        0,
       gitMargin:        0,
       commissionMargin: 0,
-      code:             `${PREFIXES[activeCat.name] ?? 'GRP'}-G${catGroups.length + 1}`,
+      code:             `${prefix}-G${groupNumber}`,
       partnerType:      null,
       markupPercentage: 0,
-      serviceType:      activeCat.name === 'Airline' ? 'international' : null,
+      serviceType:      isAirlineCat ? 'non-commission' : null,
+      airlineType:      isAirlineCat ? activeAirlineType : null,
     };
-    setGroups(prev => ({ ...prev, [activeCatId]: [...(prev[activeCatId] ?? []), newGroup] }));
+
+    setGroups(prev => ({
+      ...prev,
+      [activeCatId]: [...(prev[activeCatId] ?? []), newGroup],
+    }));
   };
 
   const removeGroup = async (id: string) => {
     if (id.startsWith('new-')) {
-      setGroups(prev => ({ ...prev, [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id) }));
+      setGroups(prev => ({
+        ...prev,
+        [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id),
+      }));
       return;
     }
     setDeletingIds(prev => new Set(prev).add(id));
@@ -100,7 +147,9 @@ export function ServicePartnerGroupsModal({
   const updateGroup = (id: string, key: keyof PartnerGroup, value: any) => {
     setGroups(prev => ({
       ...prev,
-      [activeCatId]: (prev[activeCatId] ?? []).map(g => g.id === id ? { ...g, [key]: value } : g),
+      [activeCatId]: (prev[activeCatId] ?? []).map(g =>
+        g.id === id ? { ...g, [key]: value } : g,
+      ),
     }));
   };
 
@@ -145,6 +194,7 @@ export function ServicePartnerGroupsModal({
             {visibleCats.map(cat => {
               const Icon   = CAT_ICON[cat.name] ?? Truck;
               const active = cat.id === activeCatId;
+              // For Airline, badge shows total across both sub-types
               const count  = (groups[cat.id] ?? []).length;
               return (
                 <button
@@ -183,16 +233,30 @@ export function ServicePartnerGroupsModal({
               <Loader2 className="w-4 h-4 animate-spin" />
               <span className="text-xs">Loading…</span>
             </div>
-          ) : catGroups.length === 0 ? (
-            <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
           ) : (
-            <GroupTable
-              catName={activeCat?.name ?? ''}
-              groups={catGroups}
-              onUpdate={updateGroup}
-              onRemove={removeGroup}
-              deletingIds={deletingIds}
-            />
+            <>
+              {/* Airline sub-tabs — only rendered for the Airline category */}
+              {isAirlineCat && (
+                <AirlineSubTabs
+                  active={activeAirlineType}
+                  onChange={setActiveAirlineType}
+                  localCount={localCount}
+                  foreignerCount={foreignerCount}
+                />
+              )}
+
+              {catGroups.length === 0 ? (
+                <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
+              ) : (
+                <GroupTable
+                  catName={activeCat?.name ?? ''}
+                  groups={catGroups}
+                  onUpdate={updateGroup}
+                  onRemove={removeGroup}
+                  deletingIds={deletingIds}
+                />
+              )}
+            </>
           )}
         </div>
 
@@ -206,7 +270,10 @@ export function ServicePartnerGroupsModal({
               className="flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-stone-900 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add group
+              {isAirlineCat
+                ? `Add ${activeAirlineType === 'local' ? 'local' : 'foreigner'} airline group`
+                : 'Add group'
+              }
             </button>
             {saveError && (
               <p className="text-[11px] text-red-500 max-w-xs leading-snug">{saveError}</p>

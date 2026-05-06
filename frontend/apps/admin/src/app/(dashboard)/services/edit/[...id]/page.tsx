@@ -4,8 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
   ArrowLeft, Check, ChevronRight, ChevronLeft,
-  AlertCircle, Loader2, Lock,
-  Truck, Plane, Users, FileText,
+  AlertCircle, Loader2, Lock, Truck, Plane, Users, FileText,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -18,29 +17,26 @@ import {
 
 import {
   type ServicePartnerGroup,
-  type S4GuideStaff,
-  EMPTY_S4_GUIDE_STAFF,
-  scrollToTop,
-  hydrateGuideStaffRows,
-  buildTransportServicePayload,
-  buildGuideStaffServicePayload,
-  type S4Permit, EMPTY_S4_PERMIT,
-  buildPermitServicePayload, hydratePermitRows,
+  type S4GuideStaff, EMPTY_S4_GUIDE_STAFF, scrollToTop,
+  hydrateGuideStaffRows, buildTransportServicePayload, buildGuideStaffServicePayload,
+  type S4Permit, EMPTY_S4_PERMIT, buildPermitServicePayload, hydratePermitRows,
 } from '../../components/ServiceShared';
 
 import {
-  type AirlineSectorV2, type AirlineServiceType, type AirlineV2,
-  type InventoryFuelSurcharge, type InventoryAirportTax,
+  type AirlineSectorV2, type AirlineServiceType, type AirlineV2, type AirlineType,
+  type InventoryAirlineSector,
   buildAirlineV2ServicePayload, hydrateAirlineV2Sectors,
 } from '../../components/Servicesharedairlinev2';
 
-import { Step4Transport } from '../../../vendors/components/TransportStep4';
-import { GuideStaffStep } from '../../components/GuideStaffStep';
-import { PermitStep }     from '../../components/PermitStep';
-import { AirlineV2Step }  from '../../components/Airlinev2step';
+import { Step4Transport }  from '../../../vendors/components/TransportStep4';
+import { GuideStaffStep }  from '../../components/GuideStaffStep';
+import { PermitStep }      from '../../components/PermitStep';
+import { AirlineV2Step }   from '../../components/Airlinev2step';
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
   serviceType?: AirlineServiceType | null;
+  airlineType?: AirlineType | null;
+  markupPercentage?: number;
 }
 
 const CAT_META: Record<string, { icon: React.ElementType; badge: string; border: string }> = {
@@ -64,26 +60,18 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
           <div className="flex items-center gap-2">
             <div className={cn(
               'w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold border transition-all',
-              step === i + 1
-                ? 'bg-stone-900 text-white border-stone-900'
-                : step > i + 1
-                  ? 'bg-emerald-500 text-white border-emerald-500'
-                  : 'bg-white text-stone-400 border-stone-200',
+              step === i + 1 ? 'bg-stone-900 text-white border-stone-900' :
+              step > i + 1   ? 'bg-emerald-500 text-white border-emerald-500' :
+                               'bg-white text-stone-400 border-stone-200',
             )}>
               {step > i + 1 ? <Check className="w-3 h-3" /> : i + 1}
             </div>
-            <span className={cn(
-              'text-xs font-medium',
-              step === i + 1 ? 'text-stone-800' : 'text-stone-400',
-            )}>
+            <span className={cn('text-xs font-medium', step === i + 1 ? 'text-stone-800' : 'text-stone-400')}>
               {label}
             </span>
           </div>
           {i < labels.length - 1 && (
-            <div className={cn(
-              'w-12 h-px mx-3',
-              step > i + 1 ? 'bg-emerald-400' : 'bg-stone-200',
-            )} />
+            <div className={cn('w-12 h-px mx-3', step > i + 1 ? 'bg-emerald-400' : 'bg-stone-200')} />
           )}
         </div>
       ))}
@@ -91,17 +79,21 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
   );
 }
 
+// ── Classification review — category locked, group editable ──────────────────
+
 function ClassificationReview({
-  catName, partnerGroups, partnerGrpId, onGroupSelect, isAirline,
+  catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect, isAirline, groupsLoading,
 }: {
   catName:       string;
+  airlineType:   AirlineType | null;
   partnerGroups: AirlinePartnerGroup[];
   partnerGrpId:  string;
   onGroupSelect: (id: string) => void;
   isAirline:     boolean;
+  groupsLoading: boolean;
 }) {
-  const meta   = CAT_META[catName];
-  const Icon   = meta?.icon ?? Truck;
+  const meta = CAT_META[catName];
+  const Icon = meta?.icon ?? Truck;
 
   return (
     <div className="space-y-8">
@@ -109,17 +101,23 @@ function ClassificationReview({
       <div>
         <h2 className="text-sm font-semibold text-stone-900 mb-1">Service type</h2>
         <p className="text-xs text-stone-500 mb-3">The service type is fixed for existing records.</p>
-        <div className={cn(
-          'flex items-center gap-3 p-4 rounded-xl border-2 bg-stone-50',
-          meta?.border ?? 'border-stone-200',
-        )}>
+        <div className={cn('flex items-center gap-3 p-4 rounded-xl border-2 bg-stone-50', meta?.border ?? 'border-stone-200')}>
           <div className="w-8 h-8 rounded-lg border border-stone-200 bg-white flex items-center justify-center shrink-0">
             <Icon className="w-4 h-4 text-stone-400" />
           </div>
-          <span className="text-sm font-medium text-stone-700">{catName}</span>
+          <div className="flex-1">
+            <span className="text-sm font-medium text-stone-700">{catName}</span>
+            {isAirline && airlineType && (
+              <span className={cn(
+                'ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded border',
+                'bg-indigo-50 text-indigo-700 border-indigo-200',
+              )}>
+                {airlineType === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+              </span>
+            )}
+          </div>
           <div className="ml-auto flex items-center gap-1.5 text-[10px] font-semibold text-stone-400">
-            <Lock className="w-3 h-3" />
-            Locked
+            <Lock className="w-3 h-3" />Locked
           </div>
         </div>
       </div>
@@ -129,10 +127,14 @@ function ClassificationReview({
         <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
         <p className="text-xs text-stone-500 mb-4">
           {isAirline
-            ? 'Change the pricing group to update the service type (international / national).'
+            ? `Change the ${airlineType} airline pricing group.`
             : 'Change the pricing group to update margins and markup.'}
         </p>
-        {partnerGroups.length === 0 ? (
+        {groupsLoading ? (
+          <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
+            Loading groups…
+          </div>
+        ) : partnerGroups.length === 0 ? (
           <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
             No partner groups available for this category.
           </div>
@@ -146,9 +148,7 @@ function ClassificationReview({
                   onClick={() => onGroupSelect(grp.id)}
                   className={cn(
                     'w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all',
-                    selected
-                      ? 'border-stone-900 bg-stone-50'
-                      : 'border-stone-200 bg-white hover:border-stone-300',
+                    selected ? 'border-stone-900 bg-stone-50' : 'border-stone-200 bg-white hover:border-stone-300',
                   )}
                 >
                   <div
@@ -163,11 +163,16 @@ function ClassificationReview({
                       {isAirline && grp.serviceType && (
                         <span className={cn(
                           'text-[9px] font-semibold px-1.5 py-0.5 rounded border',
-                          grp.serviceType === 'international'
-                            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                            : 'bg-sky-50 text-sky-700 border-sky-200',
+                          grp.serviceType === 'commission'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200',
                         )}>
-                          {grp.serviceType === 'international' ? 'International' : 'National'}
+                          {grp.serviceType === 'commission' ? 'Commission' : 'Non-Commission'}
+                        </span>
+                      )}
+                      {isAirline && grp.markupPercentage != null && grp.markupPercentage > 0 && (
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-stone-100 text-stone-600 border-stone-200">
+                          {grp.markupPercentage}% markup
                         </span>
                       )}
                     </div>
@@ -195,31 +200,42 @@ function ClassificationReview({
   );
 }
 
+// ── Page ──────────────────────────────────────────────────────────────────────
+
 export default function EditServicePage() {
   const router    = useRouter();
   const params    = useParams();
   const serviceId = Array.isArray(params.id) ? params.id[0] : (params.id as string);
 
-  const [step,           setStep]           = useState(1);
-  const [loading,        setLoading]        = useState(true);
-  const [loadError,      setLoadError]      = useState<string | null>(null);
-  const [serviceCode,    setServiceCode]    = useState('');
-  const [categories,     setCategories]     = useState<{ id: string; name: string; isActive: boolean }[]>([]);
-  const [partnerGroups,  setPartnerGroups]  = useState<AirlinePartnerGroup[]>([]);
-  const [catId,          setCatId]          = useState('');
-  const [partnerGrpId,   setPartnerGrpId]   = useState('');
-  const [airlineSectors, setAirlineSectors] = useState<AirlineSectorV2[]>([]);
-  const [s4Guide,        setS4Guide]        = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
-  const [s4Permit,       setS4Permit]       = useState<S4Permit>({ ...EMPTY_S4_PERMIT });
-  const [transportRates, setTransportRates] = useState<any[]>([]);
+  const [step,              setStep]              = useState(1);
+  const [loading,           setLoading]           = useState(true);
+  const [loadError,         setLoadError]         = useState<string | null>(null);
+  const [serviceCode,       setServiceCode]       = useState('');
+  const [categories,        setCategories]        = useState<{ id: string; name: string; isActive: boolean }[]>([]);
+  const [partnerGroups,     setPartnerGroups]     = useState<AirlinePartnerGroup[]>([]);
+  const [groupsLoading,     setGroupsLoading]     = useState(false);
+  const [catId,             setCatId]             = useState('');
+  const [partnerGrpId,      setPartnerGrpId]      = useState('');
+  const [airlineType,       setAirlineType]       = useState<AirlineType | null>(null);
+  const [airlineSectors,    setAirlineSectors]    = useState<AirlineSectorV2[]>([]);
+  const [inventorySectors,  setInventorySectors]  = useState<InventoryAirlineSector[]>([]);
+  const [s4Guide,           setS4Guide]           = useState<S4GuideStaff>({ ...EMPTY_S4_GUIDE_STAFF });
+  const [s4Permit,          setS4Permit]          = useState<S4Permit>({ ...EMPTY_S4_PERMIT });
+  const [transportRates,    setTransportRates]    = useState<any[]>([]);
   const [inventoryVehicleTypes,      setInventoryVehicleTypes]      = useState<any[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<any[]>([]);
-  const [fuelSurcharges, setFuelSurcharges] = useState<InventoryFuelSurcharge[]>([]);
-  const [airportTaxes,   setAirportTaxes]   = useState<InventoryAirportTax[]>([]);
-  const [usdRate,        setUsdRate]        = useState<number | null>(null);
-  const [vatRate,        setVatRate]        = useState<number | null>(null);
-  const [saving,         setSaving]         = useState(false);
-  const [error,          setError]          = useState<string | null>(null);
+  const [usdRate,           setUsdRate]           = useState<number | null>(null);
+  const [vatRate,           setVatRate]           = useState<number | null>(null);
+  const [saving,            setSaving]            = useState(false);
+  const [error,             setError]             = useState<string | null>(null);
+
+  /**
+   * Set to true once loadAll() has finished populating catId, airlineType,
+   * and partnerGroups. The reactive useEffect below is skipped until this
+   * flag is true so it doesn't overwrite the already-correct initial fetch
+   * with a second (possibly unfiltered) request.
+   */
+  const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -227,23 +243,23 @@ export default function EditServicePage() {
   const isAirline     = selectedCat?.name === 'Airline';
   const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
   const isPermit      = selectedCat?.name === 'Permit';
-  const markupPct     = (selectedGroup as any)?.markupPercentage ?? 0;
+  const markupPct     = selectedGroup?.markupPercentage ?? 0;
   const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
-  const airlineServiceType: AirlineServiceType = selectedGroup?.serviceType ?? 'international';
-  const catName  = selectedCat?.name ?? '';
+  const airlineServiceType: AirlineServiceType = (selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission';
+  const catName = selectedCat?.name ?? '';
 
+  // ── Initial data load ────────────────────────────────────────────────────────
   const loadAll = useCallback(async () => {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
     try {
-      const [cats, svc, usd, vts, tsvcs, fuels, airportT, fp] = await Promise.all([
+      const [cats, svc, usd, vts, tsvcs, airSectors, fp] = await Promise.all([
         fetchServiceCategories().catch(() => []),
         serviceApi.get(serviceId),
         serviceInventoryApi.getUSDRate().catch(() => null),
         serviceInventoryApi.getVehicleTypes().catch(() => []),
         serviceInventoryApi.getTransportServices().catch(() => []),
-        serviceInventoryApi.getFuelSurcharges().catch(() => []),
-        serviceInventoryApi.getAirportTaxes().catch(() => []),
+        serviceInventoryApi.getAirlineSectors().catch(() => []),
         fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
       ]);
 
@@ -252,8 +268,8 @@ export default function EditServicePage() {
       setUsdRate(usd as number | null);
       setInventoryVehicleTypes((vts as any[]).filter((x: any) => x.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((x: any) => x.isActive !== false));
-      setFuelSurcharges(fuels as InventoryFuelSurcharge[]);
-      setAirportTaxes(airportT as InventoryAirportTax[]);
+      // airSectors already normalised by serviceInventoryApi.getAirlineSectors()
+      setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
 
       const svcCatName = svc.category?.name ?? '';
@@ -261,17 +277,34 @@ export default function EditServicePage() {
       if (catObj) setCatId(catObj.id);
       setServiceCode(svc.code ?? '');
 
-      if (catObj) {
-        const grps = await servicePartnerGroupApi.listByCat(catObj.id).catch(() => []);
-        setPartnerGroups(grps as AirlinePartnerGroup[]);
-        if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
+      // Hydrate airline type from saved airlineV2 BEFORE fetching groups
+      let resolvedAirlineType: AirlineType | null = null;
+      if (svcCatName === 'Airline') {
+        const av2 = (svc as any).airlineV2 as AirlineV2 | null;
+        resolvedAirlineType = av2?.airlineType ?? null;
+        setAirlineType(resolvedAirlineType);
+        setAirlineSectors(hydrateAirlineV2Sectors(av2));
       }
 
-      if (svcCatName === 'Airline')        setAirlineSectors(hydrateAirlineV2Sectors((svc as any).airlineV2 as AirlineV2 | null));
-      if (svcCatName === 'Transport')      setTransportRates((svc.transportVendorRates ?? []) as any[]);
-      if (svcCatName === 'Guide / Staff')  setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
-      if (svcCatName === 'Permit')         setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
+      if (svcCatName === 'Transport')     setTransportRates((svc.transportVendorRates ?? []) as any[]);
+      if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
+      if (svcCatName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
 
+      // Fetch partner groups with the correct airlineType filter from the start.
+      // For airline: pass the resolved type so only matching groups are returned.
+      // For non-airline: pass null so all groups for that category come back.
+      if (catObj) {
+        setGroupsLoading(true);
+        const typeParam = svcCatName === 'Airline' ? resolvedAirlineType : null;
+        const grps = await servicePartnerGroupApi.listByCat(catObj.id, typeParam).catch(() => []);
+        setPartnerGroups(grps as AirlinePartnerGroup[]);
+        if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
+        setGroupsLoading(false);
+      }
+
+      // Mark initial load complete AFTER all state is set so the reactive
+      // useEffect below doesn't fire an unnecessary second fetch.
+      setInitialLoadDone(true);
     } catch (e: any) {
       setLoadError(e?.message ?? 'Failed to load service data.');
     } finally {
@@ -280,6 +313,42 @@ export default function EditServicePage() {
   }, [serviceId]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  /**
+   * Re-fetch partner groups whenever the user manually changes catId or
+   * airlineType on the edit page (the category is locked in the UI, but
+   * airlineType could theoretically be changed — kept for safety).
+   *
+   * Skipped on the first render cycle (initialLoadDone === false) to avoid
+   * overwriting the correctly-filtered groups that loadAll() already fetched.
+   */
+  useEffect(() => {
+    if (!initialLoadDone) return;  // loadAll handles the first fetch
+    if (!catId) return;
+
+    const currentCatName = categories.find(c => c.id === catId)?.name;
+    const isAirlineCat   = currentCatName === 'Airline';
+
+    // Don't fetch airline groups until type is known
+    if (isAirlineCat && !airlineType) {
+      setPartnerGroups([]);
+      setPartnerGrpId('');
+      return;
+    }
+
+    setGroupsLoading(true);
+    servicePartnerGroupApi
+      .listByCat(catId, isAirlineCat ? airlineType : null)
+      .then(data => {
+        setPartnerGroups(data as AirlinePartnerGroup[]);
+        setPartnerGrpId(prev => {
+          const stillThere = (data as AirlinePartnerGroup[]).some(g => g.id === prev);
+          return stillThere ? prev : '';
+        });
+      })
+      .catch(() => setPartnerGroups([]))
+      .finally(() => setGroupsLoading(false));
+  }, [catId, airlineType, initialLoadDone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const canNext = () => step === 1 ? !!catId && !!partnerGrpId : true;
 
@@ -299,15 +368,21 @@ export default function EditServicePage() {
     setSaving(true); setError(null);
     try {
       if (isAirline) {
-        const validSectors = airlineSectors.filter(s => s.fuelSurchargeId && s.airportTaxId);
+        const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) {
-          setError('Please add at least one sector with fuel surcharge and airport tax.');
-          setSaving(false); return;
+          setError('Please add at least one sector.'); setSaving(false); return;
         }
         await serviceApi.update(serviceId, buildAirlineV2ServicePayload({
-          catId, partnerGroupId: partnerGrpId, partnerGroupName: selectedGroup?.name ?? '',
-          serviceName: selectedGroup?.name ?? 'Airline Service', serviceType: airlineServiceType,
-          sectors: airlineSectors, vatRate: vatRate ?? 13, usdRate,
+          catId,
+          partnerGroupId:   partnerGrpId,
+          partnerGroupName: selectedGroup?.name ?? '',
+          serviceName:      selectedGroup?.name ?? 'Airline Service',
+          airlineType:      airlineType!,
+          serviceType:      airlineServiceType,
+          sectors:          airlineSectors,
+          vatRate:          vatRate ?? 13,
+          markupPct,
+          usdRate,
         }) as any);
       } else if (isTransport) {
         await serviceApi.update(serviceId, buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates }));
@@ -350,12 +425,10 @@ export default function EditServicePage() {
             <p className="text-sm font-semibold text-stone-900 mb-1">Failed to load</p>
             <p className="text-xs text-stone-500">{loadError}</p>
           </div>
-          <button
-            onClick={() => router.back()}
+          <button onClick={() => router.back()}
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Go back
+            <ArrowLeft className="w-4 h-4" />Go back
           </button>
         </div>
       </div>
@@ -366,14 +439,9 @@ export default function EditServicePage() {
 
   return (
     <div className="min-h-screen bg-stone-50">
-      {/* Top bar */}
       <div className="bg-white border-b border-stone-200 px-6 py-3 flex items-center gap-4 sticky top-0 z-10">
-        <button
-          onClick={() => router.back()}
-          className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back
+        <button onClick={() => router.back()} className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium">
+          <ArrowLeft className="w-4 h-4" />Back
         </button>
         <div className="w-px h-5 bg-stone-200" />
         <div>
@@ -390,7 +458,12 @@ export default function EditServicePage() {
           </div>
         )}
         {catName && meta && (
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            {isAirline && airlineType && (
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+                {airlineType === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+              </span>
+            )}
             <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border', meta.badge)}>
               {catName}
             </span>
@@ -411,21 +484,24 @@ export default function EditServicePage() {
         {step === 1 && (
           <ClassificationReview
             catName={catName}
+            airlineType={airlineType}
             partnerGroups={partnerGroups}
             partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
             isAirline={isAirline}
+            groupsLoading={groupsLoading}
           />
         )}
 
         {step === 2 && isAirline && (
           <AirlineV2Step
+            airlineType={airlineType!}
             serviceType={airlineServiceType}
             vatRate={vatRate}
             usdRate={usdRate}
+            markupPct={markupPct}
             sectors={airlineSectors}
-            fuelSurcharges={fuelSurcharges}
-            airportTaxes={airportTaxes}
+            inventorySectors={inventorySectors}
             onChange={setAirlineSectors}
           />
         )}
@@ -450,34 +526,23 @@ export default function EditServicePage() {
           <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} />
         )}
 
-        {/* Navigation */}
         <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">
           {step > 1 ? (
-            <button
-              type="button"
-              onClick={goBack}
+            <button type="button" onClick={goBack}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-stone-200 text-sm font-medium text-stone-700 hover:bg-stone-50 transition-colors"
             >
-              <ChevronLeft className="w-4 h-4" />
-              Back
+              <ChevronLeft className="w-4 h-4" />Back
             </button>
           ) : <div />}
 
           {step < 2 ? (
-            <button
-              type="button"
-              onClick={goNext}
-              disabled={!canNext()}
+            <button type="button" onClick={goNext} disabled={!canNext()}
               className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-stone-900 text-white text-sm font-medium hover:bg-stone-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             >
-              Continue
-              <ChevronRight className="w-4 h-4" />
+              Continue<ChevronRight className="w-4 h-4" />
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={saving}
+            <button type="button" onClick={handleSubmit} disabled={saving}
               className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-40 transition-colors"
             >
               {saving ? (

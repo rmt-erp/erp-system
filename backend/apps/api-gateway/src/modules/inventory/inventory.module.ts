@@ -23,8 +23,7 @@ import {
     GuideRole,
     GuideStaffMember,
     Activity,
-    AirportTax,
-    FuelSurcharge,
+    AirportSector,
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
@@ -51,8 +50,7 @@ import { UploadController } from './controllers/upload.controller';
             GuideRole,
             GuideStaffMember,
             Activity,
-            AirportTax,
-            FuelSurcharge,
+            AirportSector
         ]),
     ],
     controllers: [InventoryController, UploadController],

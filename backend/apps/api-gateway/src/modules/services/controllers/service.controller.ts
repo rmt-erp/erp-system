@@ -33,21 +33,4 @@ export class ServiceController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
-  @Post('recalculate-airline/all')
-  @ApiOperation({ summary: 'Recalculate airline selling prices for ALL partner groups' })
-  async recalculateAllAirline(
-    @Body() body: { vatRate?: number },
-  ) {
-    let vatRate = body.vatRate ? Number(body.vatRate) : 13;
-    try {
-      const rows = await this.svc['repo'].manager.query<{ vat_rate: string }[]>(
-        `SELECT vat_rate FROM auth_schema.financial_policies
-        WHERE is_active = true
-        ORDER BY updated_at DESC LIMIT 1`,
-      );
-      if (rows?.[0]?.vat_rate) vatRate = Number(rows[0].vat_rate);
-    } catch { /* fall back to body/default */ }
-
-    return this.svc.recalculateAllAirlineServices(vatRate);
-  }
 }

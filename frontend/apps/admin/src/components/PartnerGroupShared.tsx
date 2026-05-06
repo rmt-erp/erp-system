@@ -5,6 +5,8 @@ import { cn } from '@/lib/utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
+export type AirlineType = 'local' | 'foreigner';
+
 export interface PartnerGroup {
   id:               string;
   categoryId:       string;
@@ -18,7 +20,8 @@ export interface PartnerGroup {
   code:             string;
   partnerType?:     string | null;
   markupPercentage?: number | null;
-  serviceType?:     'international' | 'national' | null;
+  serviceType?: 'commission' | 'non-commission' | null;
+  airlineType?: AirlineType | null;  // ← new
 }
 
 // ── Category sets ──────────────────────────────────────────────────────────────
@@ -69,6 +72,12 @@ export const PREFIXES: Record<string, string> = {
   'Miscellaneous':   'MSC',
 };
 
+// Airline-type-specific prefixes
+export const AIRLINE_PREFIXES: Record<AirlineType, string> = {
+  local:     'AIR-L',
+  foreigner: 'AIR-F',
+};
+
 export const GROUP_COLORS = [
   '#6366f1', '#10b981', '#f59e0b', '#ef4444',
   '#8b5cf6', '#06b6d4', '#f97316', '#84cc16',
@@ -107,6 +116,58 @@ export function PercentInput({
   );
 }
 
+// ── Airline sub-tabs ───────────────────────────────────────────────────────────
+
+export function AirlineSubTabs({
+  active,
+  onChange,
+  localCount,
+  foreignerCount,
+}: {
+  active:         AirlineType;
+  onChange:       (t: AirlineType) => void;
+  localCount:     number;
+  foreignerCount: number;
+}) {
+  const tabs: { key: AirlineType; label: string; count: number }[] = [
+    { key: 'local',     label: 'Local Airline',     count: localCount },
+    { key: 'foreigner', label: 'Foreigner Airline',  count: foreignerCount },
+  ];
+
+  
+
+  return (
+    <div className="flex items-center gap-1 mb-4">
+      {tabs.map(tab => (
+        <button
+          key={tab.key}
+          type="button"
+          onClick={() => onChange(tab.key)}
+          className={cn(
+            'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all',
+            active === tab.key
+              ? 'bg-stone-900 text-white border-stone-900'
+              : 'bg-white text-stone-500 border-stone-200 hover:border-stone-300 hover:text-stone-700',
+          )}
+        >
+          <Plane className="w-3 h-3" />
+          {tab.label}
+          {tab.count > 0 && (
+            <span className={cn(
+              'text-[10px] font-semibold px-1.5 py-px rounded tabular-nums',
+              active === tab.key
+                ? 'bg-white/20 text-white'
+                : 'bg-stone-100 text-stone-500',
+            )}>
+              {tab.count}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // ── Column header row ──────────────────────────────────────────────────────────
 
 export function GroupTableHeader({ catName }: { catName: string }) {
@@ -136,7 +197,10 @@ export function GroupTableHeader({ catName }: { catName: string }) {
         </>
       )}
       {isAirline && (
-        <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Service</span>
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Type</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Commission</span>
+        </>
       )}
       <span /> {/* delete col */}
     </div>
@@ -144,7 +208,7 @@ export function GroupTableHeader({ catName }: { catName: string }) {
 }
 
 function getGridTemplate(catName: string): string {
-  if (catName === 'Airline')        return '180px 1fr 140px 28px';
+  if (catName === 'Airline')        return '180px 1fr 220px 80px 28px';
   if (catName === 'Transport')      return '180px 1fr 150px 80px 28px';
   if (catName === 'Guide / Staff')  return '180px 1fr 80px 28px';
   if (catName === 'Permit')         return '180px 1fr 80px 28px';
@@ -163,27 +227,35 @@ function CategoryCells({
 }) {
   if (catName === 'Airline') {
     return (
-      <div className="flex items-center gap-1.5">
-        {(['international', 'national'] as const).map(t => {
-          const selected = group.serviceType === t;
-          return (
-            <button
-              key={t}
-              type="button"
-              onClick={() => onUpdate('serviceType', t)}
-              className={cn(
-                'flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-all',
-                selected
-                  ? 'bg-stone-900 text-white border-stone-900'
-                  : 'bg-white text-stone-500 border-stone-200 hover:border-stone-300 hover:text-stone-700',
-              )}
-            >
-              {t === 'international' ? <Globe className="w-3 h-3" /> : <MapPin className="w-3 h-3" />}
-              {t === 'international' ? 'Intl' : 'Natl'}
-            </button>
-          );
-        })}
-      </div>
+      <>
+        <div className="flex items-center gap-1.5">
+          {(['commission', 'non-commission'] as const).map(t => {
+            const selected = group.serviceType === t;
+            return (
+              <button
+                key={t}
+                type="button"
+                onClick={() => onUpdate('serviceType', t)}
+                className={cn(
+                  'flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-all whitespace-nowrap',
+                  selected
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-white text-stone-500 border-stone-200 hover:border-stone-300 hover:text-stone-700',
+                )}
+              >
+                {t === 'commission' ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                {t === 'commission' ? 'Commission' : 'Non-Commission'}
+              </button>
+            );
+          })}
+        </div>
+        {group.serviceType === 'commission' && (
+          <PercentInput
+            value={group.markupPercentage ?? 0}
+            onChange={v => onUpdate('markupPercentage', v)}
+          />
+        )}
+      </>
     );
   }
 
