@@ -198,34 +198,4 @@ export class UploadController {
     if (!file) throw new BadRequestException('No file uploaded');
     return { url: `${this.baseUrl(req)}/static/guide-licenses/${file.filename}` };
   }
-
-  @Post('airport-taxes/import')
-  @RequirePermission('settings.manage')
-  @HttpCode(HttpStatus.OK)
-  @UseInterceptors(FileInterceptor('file', {
-    storage: memoryStorage(), // keep in buffer — no disk write needed for import
-    fileFilter: spreadsheetFilter,
-    limits: { fileSize: 10 * 1024 * 1024 },
-  }))
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
-  async importAirportTaxes(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('No file uploaded.');
-    return this.inventoryService.importAirportTaxes(file.buffer);
-  }
-
-  @Post('fuel-surcharges/import')
-  @RequirePermission('settings.manage')
-  @HttpCode(HttpStatus.OK)
-  @UseInterceptors(FileInterceptor('file', {
-    storage: memoryStorage(),
-    fileFilter: spreadsheetFilter,
-    limits: { fileSize: 10 * 1024 * 1024 },
-  }))
-  @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', properties: { file: { type: 'string', format: 'binary' } } } })
-  async importFuelSurcharges(@UploadedFile() file: Express.Multer.File) {
-    if (!file) throw new BadRequestException('No file uploaded.');
-    return this.inventoryService.importFuelSurcharges(file.buffer);
-  }
 }

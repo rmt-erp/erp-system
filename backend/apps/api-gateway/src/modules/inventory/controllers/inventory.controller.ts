@@ -23,10 +23,8 @@ import {
     UpdateGuideStaffMemberDto,
     CreateActivityDto,
     UpdateActivityDto,
-    UpdateFuelSurchargeDto,
-    CreateFuelSurchargeDto,
-    CreateAirportTaxDto,
-    UpdateAirportTaxDto,
+    CreateAirportSectorDto,
+    UpdateAirportSectorDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -281,44 +279,27 @@ export class InventoryController {
     @Delete('activities/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
     deleteActivity(@Param('id', UUID) id: string) { return this.svc.deleteActivity(id); }
 
-    @Get('airport-taxes')
+    @Get('airport-sectors')
     @RequirePermission('settings.view')
-    getAirportTaxes() { return this.svc.getAirportTaxes(); }
+    getAirportSectors() { return this.svc.getAirportSectors(); }
     
-    @Post('airport-taxes')
+    @Post('airport-sectors')
     @RequirePermission('settings.manage')
-    createAirportTax(@Body() dto: CreateAirportTaxDto) { return this.svc.createAirportTax(dto); }
-    
-    @Patch('airport-taxes/:id')
-    @RequirePermission('settings.manage')
-    updateAirportTax(@Param('id', UUID) id: string, @Body() dto: UpdateAirportTaxDto) {
-        return this.svc.updateAirportTax(id, dto);
+    createAirportSector(@Body() dto: CreateAirportSectorDto) {
+        return this.svc.createAirportSector(dto);
     }
     
-    @Delete('airport-taxes/:id')
-    @HttpCode(HttpStatus.NO_CONTENT)
+    @Patch('airport-sectors/:id')
     @RequirePermission('settings.manage')
-    deleteAirportTax(@Param('id', UUID) id: string) { return this.svc.deleteAirportTax(id); }
-    
-    // ── Fuel Surcharges ─────────────────────────────────────────────────────────
-    
-    @Get('fuel-surcharges')
-    @RequirePermission('settings.view')
-    getFuelSurcharges() { return this.svc.getFuelSurcharges(); }
-    
-    @Post('fuel-surcharges')
-    @RequirePermission('settings.manage')
-    createFuelSurcharge(@Body() dto: CreateFuelSurchargeDto) { return this.svc.createFuelSurcharge(dto); }
-    
-    @Patch('fuel-surcharges/:id')
-    @RequirePermission('settings.manage')
-    updateFuelSurcharge(@Param('id', UUID) id: string, @Body() dto: UpdateFuelSurchargeDto) {
-        return this.svc.updateFuelSurcharge(id, dto);
+    updateAirportSector(@Param('id', UUID) id: string, @Body() dto: UpdateAirportSectorDto) {
+        return this.svc.updateAirportSector(id, dto);
     }
     
-    @Delete('fuel-surcharges/:id')
+    @Delete('airport-sectors/:id')
     @HttpCode(HttpStatus.NO_CONTENT)
     @RequirePermission('settings.manage')
-    deleteFuelSurcharge(@Param('id', UUID) id: string) { return this.svc.deleteFuelSurcharge(id); }
+    deleteAirportSector(@Param('id', UUID) id: string) {
+        return this.svc.deleteAirportSector(id);
+    }
     
 }

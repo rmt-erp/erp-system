@@ -9,8 +9,6 @@ import { VendorPartnerGroup } from '../entities/vendor.entity';
 import { CreatePartnerGroupDto, UpdatePartnerGroupDto } from '../dto/partner-group.dto';
 import { RequirePermission } from '@app/auth';
 
-// All fields that a PATCH is allowed to mutate.
-// Add new columns here — they'll be picked up automatically.
 const PATCHABLE_FIELDS: (keyof VendorPartnerGroup)[] = [
   'name',
   'color',
@@ -20,10 +18,11 @@ const PATCHABLE_FIELDS: (keyof VendorPartnerGroup)[] = [
   'gitMargin',
   'commissionMargin',
   'code',
-  'partnerType',        // ← was missing
-  'markupPercentage',   // ← was missing
-  'serviceType',      // ← add
-  'fuelSurcharge',    // ← add
+  'partnerType',
+  'markupPercentage',
+  'serviceType',
+  'airlineType',
+  'fuelSurcharge',
   'airportTax',
 ];
 
@@ -36,26 +35,47 @@ export class PartnerGroupController {
     private readonly repo: Repository<VendorPartnerGroup>,
   ) {}
 
-  // ── GET /vendor-partner-groups[?categoryId=<uuid>] ──────────────────────────
   @Get()
   @RequirePermission('vendors.view')
-  async findAll(@Query('categoryId') categoryId?: string) {
-    const where = categoryId ? { categoryId } : {};
-    return this.repo.find({ where, order: { sortOrder: 'ASC' } });
+  async findAll(
+    @Query('categoryId') categoryId?: string,
+    @Query('airlineType') airlineType?: string,
+    @Query('strict') strict?: string,   // ← add this
+  ) {
+    const qb = this.repo
+      .createQueryBuilder('g')
+      .orderBy('g.sort_order', 'ASC');
+
+    if (categoryId) {
+      qb.andWhere('g.category_id = :categoryId', { categoryId });
+    }
+
+    if (airlineType) {
+      if (strict === 'true') {
+        // Service form: only show correctly-tagged groups
+        qb.andWhere('g.airline_type = :airlineType', { airlineType });
+      } else {
+        // Groups modal (listAll): include legacy null-typed groups too
+        qb.andWhere(
+          '(g.airline_type = :airlineType OR g.airline_type IS NULL)',
+          { airlineType },
+        );
+      }
+    }
+
+    return qb.getMany();
   }
 
-  // ── POST /vendor-partner-groups ─────────────────────────────────────────────
+  // ── POST ─────────────────────────────────────────────────────────────────────
   @Post()
-  // @RequirePermission('vendors.manage')
   async create(@Body() dto: CreatePartnerGroupDto) {
-    const count = await this.repo.count({ where: { categoryId: dto.categoryId } });
+    const count  = await this.repo.count({ where: { categoryId: dto.categoryId } });
     const entity = this.repo.create({ ...dto, sortOrder: count });
     return this.repo.save(entity);
   }
 
-  // ── PATCH /vendor-partner-groups/:id ────────────────────────────────────────
+  // ── PATCH ────────────────────────────────────────────────────────────────────
   @Patch(':id')
-  // @RequirePermission('vendors.manage')
   async update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdatePartnerGroupDto,
@@ -63,9 +83,6 @@ export class PartnerGroupController {
     const item = await this.repo.findOne({ where: { id } });
     if (!item) throw new NotFoundException('Partner group not found');
 
-    // Build only the fields that were explicitly sent (skip undefined).
-    // categoryId is intentionally excluded — a PATCH must never move a
-    // group to a different category.
     const fieldsToSet: Partial<VendorPartnerGroup> = {};
     for (const field of PATCHABLE_FIELDS) {
       if ((dto as any)[field] !== undefined) {
@@ -73,10 +90,7 @@ export class PartnerGroupController {
       }
     }
 
-    if (Object.keys(fieldsToSet).length === 0) {
-      // Nothing to update — return the existing record as-is
-      return item;
-    }
+    if (Object.keys(fieldsToSet).length === 0) return item;
 
     await this.repo
       .createQueryBuilder()
@@ -85,14 +99,12 @@ export class PartnerGroupController {
       .where('id = :id', { id })
       .execute();
 
-    // Return the freshly loaded record
     return this.repo.findOne({ where: { id } });
   }
 
-  // ── DELETE /vendor-partner-groups/:id ───────────────────────────────────────
+  // ── DELETE ───────────────────────────────────────────────────────────────────
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  // @RequirePermission('vendors.manage')
   async remove(@Param('id', new ParseUUIDPipe()) id: string) {
     const item = await this.repo.findOne({ where: { id } });
     if (!item) throw new NotFoundException('Partner group not found');

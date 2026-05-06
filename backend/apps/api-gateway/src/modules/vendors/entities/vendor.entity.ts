@@ -110,7 +110,9 @@ export interface PartnerGroup {
 }
 
 // ── Airline group service type ────────────────────────────────────────────────
-export type AirlineGroupServiceType = 'international' | 'national';
+export type AirlineGroupServiceType = 'commission' | 'non-commission';
+
+export type AirlineType = 'local' | 'foreigner';
 
 @Entity({ schema: 'auth_schema', name: 'vendors' })
 export class Vendor {
@@ -357,6 +359,9 @@ export class VendorPartnerGroup {
   /** 'international' | 'national' — only relevant when this group covers airline partners */
   @Column({ name: 'service_type', type: 'varchar', length: 20, nullable: true })
   serviceType: AirlineGroupServiceType | null;
+
+  @Column({ name: 'airline_type', type: 'varchar', length: 20, nullable: true })
+  airlineType: AirlineType | null;
 
   /** Fuel surcharge amount (NPR for national, USD for international) */
   @Column({ name: 'fuel_surcharge', type: 'decimal', precision: 10, scale: 2, default: 0 })
