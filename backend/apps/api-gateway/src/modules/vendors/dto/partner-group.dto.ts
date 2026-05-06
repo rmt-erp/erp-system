@@ -67,11 +67,15 @@ export class CreatePartnerGroupDto {
   code?: string;
 
   // ── Airline-specific ─────────────────────────────────────────────────────────
-  /** Only relevant for airline partner groups */
-  @ApiPropertyOptional({ enum: ['international', 'national'] })
+  @ApiPropertyOptional({ enum: ['commission', 'non-commission'] })
   @IsOptional()
-  @IsEnum(['international', 'national'])
+  @IsEnum(['commission', 'non-commission'])
   serviceType?: AirlineGroupServiceType;
+
+  @ApiPropertyOptional({ enum: ['local', 'foreigner'] })
+  @IsOptional()
+  @IsEnum(['local', 'foreigner'])
+  airlineType?: 'local' | 'foreigner';
 
   /** Fuel surcharge amount — NPR for national routes, USD for international */
   @ApiPropertyOptional()

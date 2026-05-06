@@ -1,8 +1,5 @@
-import {
-  Controller, Get, Post, Patch, Delete,
-  Body, Param, Query, ParseUUIDPipe, HttpCode, HttpStatus,
-} from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ServiceService } from '../services/service.service';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
 
@@ -34,20 +31,39 @@ export class ServiceController {
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
   @Post('recalculate-airline/all')
-  @ApiOperation({ summary: 'Recalculate airline selling prices for ALL partner groups' })
-  async recalculateAllAirline(
-    @Body() body: { vatRate?: number },
-  ) {
-    let vatRate = body.vatRate ? Number(body.vatRate) : 13;
-    try {
-      const rows = await this.svc['repo'].manager.query<{ vat_rate: string }[]>(
-        `SELECT vat_rate FROM auth_schema.financial_policies
-        WHERE is_active = true
-        ORDER BY updated_at DESC LIMIT 1`,
-      );
-      if (rows?.[0]?.vat_rate) vatRate = Number(rows[0].vat_rate);
-    } catch { /* fall back to body/default */ }
+  recalculateAllAirline(@Body() body: { vatRate: number; usdRate?: number | null }) {
+    return this.svc.recalculateAllAirline(body);
+  }
 
-    return this.svc.recalculateAllAirlineServices(vatRate);
+  // Must come AFTER the /all route so 'all' isn't caught as a UUID
+  @Post('recalculate-airline/:partnerGroupId')
+  recalculateAirline(
+    @Param('partnerGroupId') partnerGroupId: string,
+    @Body() body: { vatRate: number },
+  ) {
+    return this.svc.recalculateAllAirline(body);
+  }
+
+  @Post('recalculate-by-sector/:inventorySectorId')
+  recalculateBySector(
+    @Param('inventorySectorId') inventorySectorId: string,
+    @Body() body: {
+      baseFareRate:      number;
+      fuelSurchargeRate: number;
+      airportRate:       number;
+      vatRate:           number;
+      usdRate?:          number | null;
+    },
+  ) {
+    return this.svc.recalculateByInventorySectorWithUsd(
+      inventorySectorId,
+      {
+        baseFareRate:      body.baseFareRate,
+        fuelSurchargeRate: body.fuelSurchargeRate,
+        airportRate:       body.airportRate,
+      },
+      body.vatRate,
+      body.usdRate ?? null,
+    );
   }
 }

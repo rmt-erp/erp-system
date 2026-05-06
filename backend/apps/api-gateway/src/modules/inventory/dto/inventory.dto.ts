@@ -404,80 +404,70 @@ export class UpdateActivityDto {
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
- 
-// ── Airport Tax ─────────────────────────────────────────────────────────────── 
-export class CreateAirportTaxDto {
-  @ApiProperty({ example: 'Tribhuvan International Airport' })
-  @IsString()
-  @Length(1, 255)
-  airportName: string;
- 
-  @ApiProperty({ example: 18 })
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  taxMarkup: number;
-}
- 
-export class UpdateAirportTaxDto {
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @Length(1, 255)
-  airportName?: string;
- 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  taxMarkup?: number;
- 
-  @IsOptional() @IsBoolean() isActive?: boolean;
- 
-  @IsOptional()
-  @Transform(toNum)
-  @IsInt()
-  @Min(0)
-  sortOrder?: number;
-}
- 
-// ── Fuel Surcharge ────────────────────────────────────────────────────────────
- 
-export class CreateFuelSurchargeDto {
+
+// ── Airport Sector (replaces CreateAirportTaxDto, UpdateAirportTaxDto,
+//                              CreateFuelSurchargeDto, UpdateFuelSurchargeDto) ──
+
+export class CreateAirportSectorDto {
   @ApiProperty({ example: 'KTM–DEL' })
   @IsString()
   @Length(1, 255)
   sectorName: string;
- 
-  @ApiProperty({ example: 5.5 })
+
+  @ApiProperty({ example: 25.00, description: 'Absolute fuel surcharge rate (not a percentage)' })
   @Transform(toNum)
   @IsNumber()
   @Min(0)
-  surchargeMarkup: number;
+  fuelSurchargeRate: number;
+
+  @ApiProperty({ example: 18.00, description: 'Absolute airport rate / charge (not a percentage)' })
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  airportRate: number;
+
+  @ApiProperty({ example: 150.00, description: 'Absolute base fare rate (not a percentage)' })
+  @Transform(toNum) 
+  @IsNumber()
+  @Min(0)
+  baseFareRate: number;
 }
- 
-export class UpdateFuelSurchargeDto {
+
+export class UpdateAirportSectorDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @Length(1, 255)
   sectorName?: string;
- 
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(toNum)
   @IsNumber()
   @Min(0)
-  surchargeMarkup?: number;
- 
+  fuelSurchargeRate?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  airportRate?: number;
+
   @IsOptional() @IsBoolean() isActive?: boolean;
- 
+
   @IsOptional()
   @Transform(toNum)
   @IsInt()
   @Min(0)
   sortOrder?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(toNum)
+  @IsNumber()
+  @Min(0)
+  baseFareRate?: number;
 }
 
 // ── Transport Partners ────────────────────────────────────────────────────────

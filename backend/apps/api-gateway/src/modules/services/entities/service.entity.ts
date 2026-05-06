@@ -71,36 +71,44 @@ export interface PermitRate {
 
 // ── Airline V2 — new dedicated structure ──────────────────────────────────────
 
-export type AirlineServiceType = 'international' | 'national';
-
+export type AirlineServiceType = 'commission' | 'non-commission';
+export type AirlineRouteType   = 'national' | 'international';
+export type AirlineType        = 'local' | 'foreigner';
 export interface AirlineSectorV2 {
-  id:             string;
-  from:           string;
-  to:             string;
-  airlineName:    string;
-  sectorName:            string;   // e.g. "BRT-KTM"
-  airportName:           string;
-  // Economy
-  economyNett:    number;
-  economyVat:     number;      // derived from financial policy at save time
-  economySelling: number;      // calculated: nett + vat + fuelSurcharge + airportTax (ceil to USD if intl)
-  // Business
-  businessNett:    number;
-  businessVat:     number;
-  businessSelling: number;
-  // Snapshot of partner group charges at save time (for audit / display)
-  fuelSurchargeSnapshot: number;
-  airportTaxSnapshot:    number;
-  vatRateSnapshot:       number;   // the VAT% used
-  currency:              string;   // 'USD' for international, 'NPR' for national
+  id:                string;
+  inventorySectorId: string;
+  sectorName:        string;
+  baseFareRate:      number;
+  fuelSurchargeRate: number;
+  airportTaxRate:    number;
+  vatRateSnapshot:   number;
+  routeType:         AirlineRouteType;
+  economySellingNPR:    number;
+  economySellingUSD:    number;
+  businessSellingNPR:   number;
+  businessSellingUSD:   number;
+  commissionSellingNPR: number;
+  commissionSellingUSD: number;
+  currency:          string;
+  // legacy fields — kept for backward compat
+  fuelSurchargeId?:     string;
+  airportTaxId?:        string;
+  fuelSurchargeMarkup?: number;
+  airportTaxMarkup?:    number;
+  economyNett?:         number;
+  businessNett?:        number;
+  economyVat?:          number;
+  economySelling?:      number;
+  businessVat?:         number;
+  businessSelling?:     number;
 }
 
 export interface AirlineV2 {
+  airlineType:  AirlineType;
   serviceType:  AirlineServiceType;
   sectors:      AirlineSectorV2[];
-  partnerGroupFuelSurcharge: number;  // snapshot at save time
-  partnerGroupAirportTax:    number;  // snapshot at save time
-  vatRate:                   number;  // snapshot from financial policy
+  vatRate:      number;
+  markupPct?:   number;
 }
 
 export type ServiceStatus = 'active' | 'inactive' | 'pending';

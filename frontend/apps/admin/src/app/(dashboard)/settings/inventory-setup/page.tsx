@@ -15,7 +15,7 @@ import {
   type InventoryAgent, type RoadCaptain, type VehicleConsultant, type NamedItem,
 } from "@/lib/api/inventory";
 import { toast } from "sonner";
-import { Bed, Compass, Package, LayoutGrid, Ruler, BookOpen, Tag } from "lucide-react";
+import { Bed, Compass, LayoutGrid, Ruler } from "lucide-react";
 
 // Sub-components
 import { VendorCategoriesTab } from "./components/VendorCategoriesTab";
@@ -25,7 +25,7 @@ import { AgentsTab } from "./components/AgentsTab";
 import { AgentFormDrawer } from "./components/AgentFormDrawer";
 import { RoadCaptainsTab, VehicleConsultantsTab, PersonFormDrawer } from "./components/PersonTabs";
 import { GuideStaffInventoryTab } from "./components/GuideStaffInvetoryTab";
-import { AirportTaxTab, FuelSurchargeTab } from "./components/AirportTaxAndFuelSurchargeTab";
+import { AirportSectorTab } from "./components/AirportSectorTab";
 import { DraggableSimpleList, TabPage } from "./components/UIPrimitives";
 
 import { TABS, type TabId } from "./types/types";
@@ -42,7 +42,7 @@ const TAB_GROUPS = [
   },
   {
     label: "Airline",
-    ids: ["airport-taxes", "fuel-surcharges"],
+    ids: ["airport-sectors"],
   },
 ] as const;
 
@@ -178,8 +178,7 @@ export default function InventorySetupPage() {
       case "agents": return <AgentsTab onAdd={openCreate} onEdit={openEdit} />;
       case "road-captains": return <RoadCaptainsTab onAdd={openCreateRC} onEdit={openEditRC} />;
       case "vehicle-consultants": return <VehicleConsultantsTab onAdd={openCreateVC} onEdit={openEditVC} />;
-      case "airport-taxes": return <AirportTaxTab />;
-      case "fuel-surcharges": return <FuelSurchargeTab />;
+      case "airport-sectors": return <AirportSectorTab />;
       default: return null;
     }
   };

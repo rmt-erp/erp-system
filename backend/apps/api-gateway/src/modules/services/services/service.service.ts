@@ -8,7 +8,6 @@ import {
   AirlineV2, AirlineSectorV2,
 } from '../entities/service.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
-import { AirportTax, FuelSurcharge } from '../../inventory/entities/inventory.entity';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
 
 @Injectable()
@@ -20,11 +19,6 @@ export class ServiceService {
     @InjectRepository(VendorCategory)
     private readonly categoryRepo: Repository<VendorCategory>,
 
-    @InjectRepository(AirportTax)
-    private readonly airportTaxRepo: Repository<AirportTax>,
-
-    @InjectRepository(FuelSurcharge)
-    private readonly fuelSurchargeRepo: Repository<FuelSurcharge>,
   ) {}
 
   // ── List ──────────────────────────────────────────────────────────────────────
@@ -101,172 +95,6 @@ export class ServiceService {
     await this.repo.softRemove(existing);
   }
 
-  async recalculateAirlineServicesForGroup(
-    partnerGroupId: string,
-    vatRate:        number,  // percentage e.g. 10 means 10%
-  ): Promise<{ updated: number }> {
-
-    // Load all airline services for this partner group
-    const services = await this.repo.find({
-      where:     { partnerGroupId },
-      relations: ['category'],
-    });
-
-    const airlineServices = services.filter(
-      s => s.category?.name === 'Airline' && s.airlineV2 != null,
-    );
-
-    if (airlineServices.length === 0) return { updated: 0 };
-
-    // Load all fuel surcharges and airport taxes from inventory
-    const [allFuelSurcharges, allAirportTaxes] = await Promise.all([
-      this.fuelSurchargeRepo.find({ where: { isActive: true } }),
-      this.airportTaxRepo.find({ where: { isActive: true } }),
-    ]);
-
-    // Helpers: normalise strings for fuzzy matching
-    const norm = (s: string | null | undefined) =>
-      (s ?? '').toLowerCase().replace(/[\s\-–—]/g, '');
-
-    const getFuelSurcharge = (sector: AirlineSectorV2): number => {
-  // Sector stores sectorName e.g. "BRT-KTM", not separate from/to fields
-    const sectorKey = norm(sector.sectorName ?? `${sector.from ?? ''}${sector.to ?? ''}`);
-    const match = allFuelSurcharges.find(fs => norm(fs.sectorName) === sectorKey)
-      ?? allFuelSurcharges.find(fs => sectorKey.includes(norm(fs.sectorName)))
-      ?? allFuelSurcharges[0];
-    const pct = match?.surchargeMarkup ?? 0;
-    console.log(
-      `[recalcAirline] Fuel surcharge for ${sector.sectorName}: ${pct}% (matched: "${match?.sectorName ?? 'none'}")`,
-    );
-    return pct;
-  };
-
-  const getAirportTax = (sector: AirlineSectorV2): number => {
-    // Sector stores airportName directly
-    const airportKey = norm(sector.airportName ?? sector.to ?? '');
-    const match = allAirportTaxes.find(at => norm(at.airportName) === airportKey)
-      ?? allAirportTaxes.find(at => norm(at.airportName).includes(airportKey) || airportKey.includes(norm(at.airportName)))
-      ?? allAirportTaxes[0];
-    const pct = match?.taxMarkup ?? 0;
-    console.log(
-      `[recalcAirline] Airport tax for ${sector.airportName}: ${pct}% (matched: "${match?.airportName ?? 'none'}")`,
-    );
-    return pct;
-  };
-
-    // Fetch USD exchange rate
-    let usdRate: number | undefined;
-    try {
-      const rows = await this.repo.manager.query<{ rate_to_npr: string }[]>(
-        `SELECT er.rate_to_npr
-        FROM setting_schema.exchange_rate er
-        INNER JOIN setting_schema.currency c
-          ON c.id = er.currency_id
-        INNER JOIN setting_schema.fiscal_years fy
-          ON fy.id = er.fiscal_year_id
-        WHERE UPPER(c.code) = 'USD'
-          AND fy.is_active = true
-          AND fy.is_closed = false
-        ORDER BY er.updated_at DESC
-        LIMIT 1`,
-      );
-      const raw = rows?.[0]?.rate_to_npr;
-      usdRate = raw ? Number(raw) : undefined;
-      console.log('[recalcAirline] usdRate from DB:', usdRate);
-    } catch (err) {
-      console.error('[recalcAirline] Failed to fetch USD rate:', err);
-    }
-
-    let updated = 0;
-
-    for (const svc of airlineServices) {
-      const v2     = svc.airlineV2!;
-      const isIntl = v2.serviceType === 'international';
-
-      if (isIntl && (!usdRate || usdRate <= 0)) {
-        console.warn(`[recalcAirline] Skipping international svc=${svc.id} — no valid USD rate`);
-        continue;
-      }
-
-      svc.airlineV2 = {
-        ...v2,
-        vatRate,
-        sectors: v2.sectors.map(sector => {
-          // Look up the actual rates from inventory for this specific sector
-          const fuelSurcharge = getFuelSurcharge(sector);
-          const airportTax    = getAirportTax(sector);
-
-          // ── Economy ───────────────────────────────────────────────────────────
-          // Base price = sector.economyNett (stored on the service itself)
-          const ecoVatAmt     = roundTwo(sector.economyNett * vatRate      / 100);
-          const ecoFuelAmt    = roundTwo(sector.economyNett * fuelSurcharge / 100);
-          const ecoAirportAmt = roundTwo(sector.economyNett * airportTax   / 100);
-          const ecoTotalNpr   = sector.economyNett + ecoVatAmt + ecoFuelAmt + ecoAirportAmt;
-
-          // ── Business ──────────────────────────────────────────────────────────
-          const bizVatAmt     = roundTwo(sector.businessNett * vatRate      / 100);
-          const bizFuelAmt    = roundTwo(sector.businessNett * fuelSurcharge / 100);
-          const bizAirportAmt = roundTwo(sector.businessNett * airportTax   / 100);
-          const bizTotalNpr   = sector.businessNett + bizVatAmt + bizFuelAmt + bizAirportAmt;
-
-          // Convert to USD for international, keep NPR for national
-          const ecoVat     = isIntl ? Math.ceil(ecoVatAmt   / usdRate!) : ecoVatAmt;
-          const bizVat     = isIntl ? Math.ceil(bizVatAmt   / usdRate!) : bizVatAmt;
-          const ecoSelling = isIntl ? Math.ceil(ecoTotalNpr / usdRate!) : roundTwo(ecoTotalNpr);
-          const bizSelling = isIntl ? Math.ceil(bizTotalNpr / usdRate!) : roundTwo(bizTotalNpr);
-
-          console.log(
-            `[recalcAirline] ${sector.from}-${sector.to}`,
-            `| eco nett=${sector.economyNett} vat=${ecoVatAmt} fuel=${ecoFuelAmt} airport=${ecoAirportAmt} total_npr=${ecoTotalNpr} → selling=${ecoSelling}`,
-            `| biz nett=${sector.businessNett} vat=${bizVatAmt} fuel=${bizFuelAmt} airport=${bizAirportAmt} total_npr=${bizTotalNpr} → selling=${bizSelling}`,
-          );
-
-          return {
-            ...sector,
-            currency:              isIntl ? 'USD' : 'NPR',
-            economyVat:            ecoVat,
-            economySelling:        ecoSelling,
-            businessVat:           bizVat,
-            businessSelling:       bizSelling,
-            fuelSurchargeMarkup:   fuelSurcharge,   // ← add this
-            airportTaxMarkup:      airportTax, 
-            // Snapshot the actual values used so UI can display what was applied
-            fuelSurchargeSnapshot: fuelSurcharge,
-            airportTaxSnapshot:    airportTax,
-            vatRateSnapshot:       vatRate,
-          };
-        }),
-        // Store snapshots at v2 level too (aggregated from sectors — use first sector as representative)
-        partnerGroupFuelSurcharge: v2.sectors.length > 0 ? getFuelSurcharge(v2.sectors[0]) : 0,
-        partnerGroupAirportTax:    v2.sectors.length > 0 ? getAirportTax(v2.sectors[0])    : 0,
-      };
-
-      await this.repo.save(svc);
-      updated++;
-    }
-
-    return { updated };
-  }
-
-  async recalculateAllAirlineServices(vatRate: number): Promise<{ updated: number }> {
-    const rows = await this.repo
-      .createQueryBuilder('s')
-      .leftJoin('s.category', 'cat')
-      .select('DISTINCT s.partner_group_id', 'partnerGroupId')
-      .where('s.deleted_at IS NULL')
-      .andWhere('cat.name = :name', { name: 'Airline' })
-      .andWhere('s.airline_v2 IS NOT NULL')
-      .andWhere('s.partner_group_id IS NOT NULL')
-      .getRawMany<{ partnerGroupId: string }>();
-
-    let total = 0;
-    for (const row of rows) {
-      const result = await this.recalculateAirlineServicesForGroup(row.partnerGroupId, vatRate);
-      total += result.updated;
-    }
-    return { updated: total };
-  }
-
   // ── Code generator ────────────────────────────────────────────────────────────
 
   private async generateCode(categoryName: string): Promise<string> {
@@ -291,9 +119,221 @@ export class ServiceService {
 
     return `${prefix}-${Date.now()}`;
   }
+
+  async recalculateByInventorySector(
+    inventorySectorId: string,
+    updatedRates: {
+      baseFareRate:      number;
+      fuelSurchargeRate: number;
+      airportRate:       number;
+    },
+    vatRate: number,
+  ): Promise<{ updated: number }> {
+    // Find all active airline services
+    const allAirline = await this.repo
+      .createQueryBuilder('s')
+      .leftJoin('s.category', 'cat')
+      .where('s.deleted_at IS NULL')
+      .andWhere("cat.name = 'Airline'")
+      .getMany();
+
+    // Filter to those that contain this inventorySectorId in their airlineV2.sectors
+    const affected = allAirline.filter(svc => {
+      const av2 = (svc as any).airlineV2 as AirlineV2 | null;
+      return av2?.sectors?.some(sec => sec.inventorySectorId === inventorySectorId);
+    });
+
+    if (affected.length === 0) return { updated: 0 };
+
+    let updated = 0;
+
+    for (const svc of affected) {
+      const av2 = (svc as any).airlineV2 as AirlineV2;
+      const markupPct = av2.markupPct ?? 0;
+
+      const newSectors: AirlineSectorV2[] = av2.sectors.map(sec => {
+        if (sec.inventorySectorId !== inventorySectorId) return sec;
+
+        // Update rate snapshots from inventory
+        const base     = updatedRates.baseFareRate;
+        const fuel     = updatedRates.fuelSurchargeRate;
+        const airport  = updatedRates.airportRate;
+        const isIntl   = sec.routeType === 'international';
+
+        const vatOnBase = r2(base * vatRate / 100);
+        const vatOnFuel = r2(fuel * vatRate / 100);
+
+        const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
+        const usdRate    = sec.vatRateSnapshot > 0 ? null : null; // usdRate not stored on sector
+        // We use existing selling USD ratio if available, or skip USD recalc without usdRate
+        // USD rate must come from caller — see recalculateAllAirline pattern
+        const sellingUSD = 0; // caller should pass usdRate; see recalculateBySector endpoint
+
+        const commissionDeduction  = r2(base * markupPct / 100);
+        const commissionSellingNPR = r2(sellingNPR - commissionDeduction);
+
+        return {
+          ...sec,
+          baseFareRate:         base,
+          fuelSurchargeRate:    fuel,
+          airportTaxRate:       airport,
+          vatRateSnapshot:      vatRate,
+          economySellingNPR:    sellingNPR,
+          businessSellingNPR:   sellingNPR,
+          commissionSellingNPR,
+        };
+      });
+
+      (svc as any).airlineV2 = { ...av2, sectors: newSectors };
+      await this.repo.save(svc);
+      updated++;
+    }
+
+    return { updated };
+  }
+
+  async recalculateByInventorySectorWithUsd(
+    inventorySectorId: string,
+    updatedRates: {
+      baseFareRate:      number;
+      fuelSurchargeRate: number;
+      airportRate:       number;
+    },
+    vatRate: number,
+    usdRate: number | null,
+  ): Promise<{ updated: number }> {
+    const effectiveVat = vatRate > 0 ? vatRate : 13;
+
+    const allAirline = await this.repo
+      .createQueryBuilder('s')
+      .leftJoin('s.category', 'cat')
+      .where('s.deleted_at IS NULL')
+      .andWhere("cat.name = 'Airline'")
+      .getMany();
+
+    const affected = allAirline.filter(svc =>
+      svc.airlineV2?.sectors?.some(sec => sec.inventorySectorId === inventorySectorId),
+    );
+
+    if (affected.length === 0) return { updated: 0 };
+
+    for (const svc of affected) {
+      const av2       = svc.airlineV2!;
+      const markupPct = av2.markupPct ?? 0;
+
+      const newSectors: AirlineSectorV2[] = av2.sectors.map(sec => {
+        if (sec.inventorySectorId !== inventorySectorId) return sec;
+
+        const base    = updatedRates.baseFareRate;
+        const fuel    = updatedRates.fuelSurchargeRate;
+        const airport = updatedRates.airportRate;
+
+        // base + vat(base) + fuel + vat(fuel) + airport
+        const vatOnBase  = r2(base * effectiveVat / 100);
+        const vatOnFuel  = r2(fuel * effectiveVat / 100);
+        const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
+
+        // Always convert to USD with math.ceil regardless of route type
+        const sellingUSD = usdRate && usdRate > 0
+          ? Math.ceil(sellingNPR / usdRate)
+          : 0;
+
+        const commissionDeduction  = r2(base * markupPct / 100);
+        const commissionSellingNPR = r2(sellingNPR - commissionDeduction);
+        const commissionSellingUSD = usdRate && usdRate > 0
+          ? Math.ceil(commissionSellingNPR / usdRate)
+          : 0;
+
+        return {
+          ...sec,
+          baseFareRate:         base,
+          fuelSurchargeRate:    fuel,
+          airportTaxRate:       airport,
+          vatRateSnapshot:      effectiveVat,
+          currency:             'USD',
+          economySellingNPR:    sellingNPR,
+          economySellingUSD:    sellingUSD,
+          businessSellingNPR:   sellingNPR,
+          businessSellingUSD:   sellingUSD,
+          commissionSellingNPR,
+          commissionSellingUSD,
+        };
+      });
+
+      svc.airlineV2 = { ...av2, sectors: newSectors };
+      await this.repo.save(svc);
+    }
+
+    return { updated: affected.length };
+  }
+
+  async recalculateAllAirline(
+    payload: { vatRate: number; usdRate?: number | null },
+  ): Promise<{ updated: number }> {
+    const effectiveVat = payload.vatRate > 0 ? payload.vatRate : 13;
+    const usdRate      = payload.usdRate ?? null;
+
+    const allAirline = await this.repo
+      .createQueryBuilder('s')
+      .leftJoin('s.category', 'cat')
+      .where('s.deleted_at IS NULL')
+      .andWhere("cat.name = 'Airline'")
+      .getMany();
+
+    const withV2 = allAirline.filter(svc => svc.airlineV2?.sectors?.length);
+    if (withV2.length === 0) return { updated: 0 };
+
+    for (const svc of withV2) {
+      const av2       = svc.airlineV2!;
+      const markupPct = av2.markupPct ?? 0;
+
+      const newSectors: AirlineSectorV2[] = av2.sectors.map(sec => {
+        const base    = sec.baseFareRate;
+        const fuel    = sec.fuelSurchargeRate;
+        const airport = sec.airportTaxRate;
+
+        // base + vat(base) + fuel + vat(fuel) + airport
+        const vatOnBase  = r2(base * effectiveVat / 100);
+        const vatOnFuel  = r2(fuel * effectiveVat / 100);
+        const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
+
+        // Always convert to USD with math.ceil regardless of route type
+        const sellingUSD = usdRate && usdRate > 0
+          ? Math.ceil(sellingNPR / usdRate)
+          : 0;
+
+        const commissionDeduction  = r2(base * markupPct / 100);
+        const commissionSellingNPR = r2(sellingNPR - commissionDeduction);
+        const commissionSellingUSD = usdRate && usdRate > 0
+          ? Math.ceil(commissionSellingNPR / usdRate)
+          : 0;
+
+        return {
+          ...sec,
+          vatRateSnapshot:      effectiveVat,
+          currency:             'USD',
+          economySellingNPR:    sellingNPR,
+          economySellingUSD:    sellingUSD,
+          businessSellingNPR:   sellingNPR,
+          businessSellingUSD:   sellingUSD,
+          commissionSellingNPR,
+          commissionSellingUSD,
+        };
+      });
+
+      svc.airlineV2 = { ...av2, sectors: newSectors, vatRate: effectiveVat };
+      await this.repo.save(svc);
+    }
+
+    return { updated: withV2.length };
+  }
+
+  
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
+
+function r2(n: number): number { return Math.round(n * 100) / 100; }
 
 function roundTwo(n: number): number {
   return Math.round(n * 100) / 100;

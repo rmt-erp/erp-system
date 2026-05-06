@@ -194,50 +194,25 @@ export class VehicleConsultant {
 export class Agent {
     @PrimaryGeneratedColumn('uuid') id: string;
 
-    // Core identity
     @Column({ type: 'varchar', length: 255 }) name: string;
     @Column({ name: 'agency_address', type: 'text', nullable: true }) agencyAddress: string | null;
-
-    // Contact
     @Column({ name: 'contact_person', type: 'varchar', length: 255, nullable: true }) contactPerson: string | null;
     @Column({ name: 'contact_number', type: 'varchar', length: 50, nullable: true }) contactNumber: string | null;
     @Column({ name: 'email_id', type: 'varchar', length: 255, nullable: true }) emailId: string | null;
     @Column({ name: 'invoicing_email_id', type: 'varchar', length: 255, nullable: true }) invoicingEmailId: string | null;
-
-    // Financial
     @Column({ name: 'invoicing_currency', type: 'varchar', length: 10, default: 'USD' }) invoicingCurrency: string;
     @Column({ name: 'markup_pct', type: 'decimal', precision: 6, scale: 2, default: 0 }) markupPct: number;
-
-    // ── NEW: pricing mode ──────────────────────────────────────────────────────
-    /** 'default' = use standard system rates; 'agent' = apply markupPct */
-    @Column({ name: 'pricing_type', type: 'varchar', length: 20, default: 'default' })
-    pricingType: 'default' | 'agent';
-
+    @Column({ name: 'pricing_type', type: 'varchar', length: 20, default: 'default' }) pricingType: 'default' | 'agent';
     @Column({ name: 'credit_facility', type: 'boolean', default: false }) creditFacility: boolean;
     @Column({ name: 'credit_terms', type: 'varchar', length: 500, nullable: true }) creditTerms: string | null;
-
-    // Terms
     @Column({ name: 'invoicing_terms', type: 'text', nullable: true }) invoicingTerms: string | null;
     @Column({ name: 'payment_terms', type: 'text', nullable: true }) paymentTerms: string | null;
-
-    // Company & Sales
     @Column({ name: 'invoicing_company', type: 'varchar', length: 255, nullable: true }) invoicingCompany: string | null;
-
-    /** Legacy single sales person — kept for backward compatibility */
     @Column({ name: 'sales_person_id', type: 'uuid', nullable: true }) salesPersonId: string | null;
-
-    // ── NEW: multiple sales persons ────────────────────────────────────────────
-    /** All assigned sales persons (UUIDs). First element is treated as primary. */
-    @Column({ name: 'sales_person_ids', type: 'text', array: true, default: [] })
-    salesPersonIds: string[];
-
-    // Legacy / ordering
+    @Column({ name: 'sales_person_ids', type: 'text', array: true, default: [] }) salesPersonIds: string[];
     /** @deprecated use invoicingCurrency */
     @Column({ type: 'varchar', length: 10, default: 'USD' }) currency: string;
-
-    // Branding
     @Column({ name: 'logo_url', type: 'varchar', length: 1000, nullable: true }) logoUrl: string | null;
-
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
@@ -270,7 +245,6 @@ export class GuideRole {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-// ── Guide Statuses ────────────────────────────────────────────────────────────
 // ── Guide Staff Member ────────────────────────────────────────────────────────
 @Entity({ schema: 'inventory_schema', name: 'guide_staff_members' })
 export class GuideStaffMember {
@@ -307,43 +281,37 @@ export class Activity {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-@Entity({ schema: 'inventory_schema', name: 'airport_taxes' })
-export class AirportTax {
-  @PrimaryGeneratedColumn('uuid') id: string;
- 
-  /** Airport name — used as the unique upsert key during import */
-  @Column({ name: 'airport_name', type: 'varchar', length: 255, unique: true })
-  airportName: string;
- 
-  /** Tax markup percentage (e.g. 18 = 18 %) */
-  @Column({ name: 'tax_markup', type: 'decimal', precision: 8, scale: 2, default: 0 })
-  taxMarkup: number;
- 
-  @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
-  @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
-  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
-  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
-  @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
-}
- 
-// ── Fuel Surcharge ────────────────────────────────────────────────────────────
-@Entity({ schema: 'inventory_schema', name: 'fuel_surcharges' })
-export class FuelSurcharge {
-  @PrimaryGeneratedColumn('uuid') id: string;
- 
-  /** Sector name — used as the unique upsert key during import */
-  @Column({ name: 'sector_name', type: 'varchar', length: 255, unique: true })
-  sectorName: string;
- 
-  /** Surcharge markup percentage (e.g. 5.5 = 5.5 %) */
-  @Column({ name: 'surcharge_markup', type: 'decimal', precision: 8, scale: 2, default: 0 })
-  surchargeMarkup: number;
- 
-  @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
-  @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
-  @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
-  @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
-  @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+// ── Airport Sector (replaces AirportTax + FuelSurcharge) ─────────────────────
+/**
+ * A single row covers one flight sector.
+ * fuelSurchargeRate  — absolute rate (USD or local currency), NOT a percentage markup
+ * airportRate        — absolute rate (USD or local currency), NOT a percentage markup
+ */
+@Entity({ schema: 'inventory_schema', name: 'airport_sectors' })
+export class AirportSector {
+    @PrimaryGeneratedColumn('uuid') id: string;
+
+    /** e.g. "KTM–DEL", "KTM–DOH" — used as the unique upsert key during import */
+    @Column({ name: 'sector_name', type: 'varchar', length: 255, unique: true })
+    sectorName: string;
+
+    /** Absolute fuel surcharge rate (e.g. 25.00 USD) */
+    @Column({ name: 'fuel_surcharge_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
+    fuelSurchargeRate: number;
+
+    /** Absolute airport rate / charge (e.g. 18.00 USD) */
+    @Column({ name: 'airport_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
+    airportRate: number;
+
+    /** Absolute base fare rate (e.g. 150.00 USD) */
+    @Column({ name: 'base_fare_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
+    baseFareRate: number;
+
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
 // ── Transport Partner Types ────────────────────────────────────────────────────
