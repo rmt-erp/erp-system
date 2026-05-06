@@ -473,12 +473,12 @@ export function AirportSectorTab() {
         automatically when building itineraries that include air segments.
       </p>
 
-      <ColumnHintBox columns={[
+      {/* <ColumnHintBox columns={[
         { label: "Sector Name",         values: ["Sector Name", "Sector"] },
         { label: "Base Fare Rate",      values: ["Base Fare Rate", "Base Fare", "Fare"] },
         { label: "Fuel Surcharge Rate", values: ["Fuel Surcharge Rate", "Fuel Surcharge", "Fuel Rate"] },
         { label: "Airport Rate",        values: ["Airport Rate", "Airport", "Airport Charge"] },
-      ]} />
+      ]} /> */}
 
       {/* Uncomment to enable import:
       <ImportZone
