@@ -578,11 +578,30 @@ async createAirportSector(dto: CreateAirportSectorDto): Promise<AirportSector> {
         where: { sectorName: dto.sectorName },
         withDeleted: true,
     });
+
+    // already exists and active
     if (existing && !existing.deletedAt) {
-        throw new ConflictException(`Airport sector "${dto.sectorName}" already exists.`);
+        throw new ConflictException(
+            `Airport sector "${dto.sectorName}" already exists.`,
+        );
     }
-    const count  = await this.airportSectorRepo.count();
-    const entity = this.airportSectorRepo.create({ ...dto, sortOrder: count });
+
+    // restore soft deleted
+    if (existing && existing.deletedAt) {
+        await this.airportSectorRepo.restore(existing.id);
+        existing.deletedAt = null;
+        existing.isActive = true;
+
+        return this.airportSectorRepo.save(existing);
+    }
+
+    const count = await this.airportSectorRepo.count();
+
+    const entity = this.airportSectorRepo.create({
+        ...dto,
+        sortOrder: count,
+    });
+
     return this.airportSectorRepo.save(entity);
 }
  
@@ -597,70 +616,5 @@ async deleteAirportSector(id: string): Promise<void> {
     const entity = await this.airportSectorRepo.findOne({ where: { id } });
     if (!entity) throw new NotFoundException(`Airport sector ${id} not found`);
     await this.airportSectorRepo.softDelete(id);
-}
- 
-async importAirportSectors(buffer: Buffer): Promise<ImportResult> {
-    const rows   = parseSpreadsheet(buffer);
-    const result: ImportResult = { created: 0, updated: 0, skipped: 0, errors: [] };
- 
-    for (let i = 0; i < rows.length; i++) {
-        const row    = rows[i];
-        const lineNo = i + 2;
- 
-        const sectorName        = findCol(row, ['sector name', 'sector']);
-        const fuelSurchargeRaw  = findCol(row, ['fuel surcharge rate', 'fuel surcharge', 'fuel rate']);
-        const airportRateRaw    = findCol(row, ['airport rate', 'airport', 'airport charge']);
- 
-        if (!sectorName) {
-            result.errors.push(`Row ${lineNo}: "Sector Name" column not found or empty.`);
-            result.skipped++;
-            continue;
-        }
- 
-        const fuelSurchargeRate = parseFloat(fuelSurchargeRaw ?? '');
-        if (isNaN(fuelSurchargeRate)) {
-            result.errors.push(
-                `Row ${lineNo} (${sectorName}): Fuel surcharge rate "${fuelSurchargeRaw}" is not a valid number.`,
-            );
-            result.skipped++;
-            continue;
-        }
- 
-        const airportRate = parseFloat(airportRateRaw ?? '');
-        if (isNaN(airportRate)) {
-            result.errors.push(
-                `Row ${lineNo} (${sectorName}): Airport rate "${airportRateRaw}" is not a valid number.`,
-            );
-            result.skipped++;
-            continue;
-        }
- 
-        const existing = await this.airportSectorRepo
-            .createQueryBuilder('as')
-            .where('LOWER(as.sector_name) = LOWER(:name)', { name: sectorName.trim() })
-            .withDeleted()
-            .getOne();
- 
-        if (existing) {
-            existing.fuelSurchargeRate = fuelSurchargeRate;
-            existing.airportRate       = airportRate;
-            existing.deletedAt         = null as any;
-            existing.isActive          = true;
-            await this.airportSectorRepo.save(existing);
-            result.updated++;
-        } else {
-            const count  = await this.airportSectorRepo.count();
-            const entity = this.airportSectorRepo.create({
-                sectorName: sectorName.trim(),
-                fuelSurchargeRate,
-                airportRate,
-                sortOrder: count,
-            });
-            await this.airportSectorRepo.save(entity);
-            result.created++;
-        }
-    }
- 
-    return result;
 }
 }

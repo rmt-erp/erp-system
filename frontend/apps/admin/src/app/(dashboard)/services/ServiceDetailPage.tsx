@@ -536,7 +536,7 @@ export default function ServiceDetailPage({
 
         {activeTab === 'airline_v2_rates' && (
           airlineV2
-            ? <AirlineV2RatesTab airlineV2={airlineV2} />
+            ? <AirlineV2RatesTab airlineV2={airlineV2} usdRate={usdRate} />
             : (
               <div className="flex flex-col items-center justify-center py-16 border border-dashed border-stone-200 rounded-xl">
                 <div className="w-10 h-10 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-center mb-3">

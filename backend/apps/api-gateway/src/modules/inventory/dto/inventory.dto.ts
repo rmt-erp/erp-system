@@ -406,31 +406,12 @@ export class UpdateActivityDto {
 }
 
 // ── Airport Sector (replaces CreateAirportTaxDto, UpdateAirportTaxDto,
-//                              CreateFuelSurchargeDto, UpdateFuelSurchargeDto) ──
-
 export class CreateAirportSectorDto {
   @ApiProperty({ example: 'KTM–DEL' })
   @IsString()
   @Length(1, 255)
   sectorName: string;
 
-  @ApiProperty({ example: 25.00, description: 'Absolute fuel surcharge rate (not a percentage)' })
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  fuelSurchargeRate: number;
-
-  @ApiProperty({ example: 18.00, description: 'Absolute airport rate / charge (not a percentage)' })
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  airportRate: number;
-
-  @ApiProperty({ example: 150.00, description: 'Absolute base fare rate (not a percentage)' })
-  @Transform(toNum) 
-  @IsNumber()
-  @Min(0)
-  baseFareRate: number;
 }
 
 export class UpdateAirportSectorDto {
@@ -440,19 +421,6 @@ export class UpdateAirportSectorDto {
   @Length(1, 255)
   sectorName?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  fuelSurchargeRate?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  airportRate?: number;
 
   @IsOptional() @IsBoolean() isActive?: boolean;
 
@@ -461,13 +429,6 @@ export class UpdateAirportSectorDto {
   @IsInt()
   @Min(0)
   sortOrder?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Transform(toNum)
-  @IsNumber()
-  @Min(0)
-  baseFareRate?: number;
 }
 
 // ── Transport Partners ────────────────────────────────────────────────────────

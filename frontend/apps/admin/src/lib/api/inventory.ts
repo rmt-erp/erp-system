@@ -276,7 +276,7 @@ export const useAirportSectors = () =>
 export const useCreateAirportSector = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (dto: { sectorName: string; fuelSurchargeRate: number; airportRate: number, baseFareRate: number }) =>
+    mutationFn: (dto: { sectorName: string; }) =>
       post<AirportSector>(`${BASE}/airport-sectors`, dto),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['airport-sectors'] }),
   });
