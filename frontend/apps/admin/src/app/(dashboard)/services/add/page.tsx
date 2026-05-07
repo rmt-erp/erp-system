@@ -117,7 +117,7 @@ function AirlineTypeSelector({ value, onChange }: {
                 {t === 'local' ? 'Domestic Fare Base' : 'Foreigner Fare Base'}
               </p>
               <p className="text-[10px] text-stone-500 leading-relaxed">
-                {t === 'local' ? 'Domestic carriers — pricing groups for local routes.' : 'International carriers — pricing groups for foreign routes.'}
+                {t === 'local' ? 'Domestic Fare Base — Fare for Nepalese & Indian Citizen.' : 'Foreigner Fare Base — Fare for Foreign Nationals.'}
               </p>
               {selected && (
                 <div className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-stone-900 flex items-center justify-center">
