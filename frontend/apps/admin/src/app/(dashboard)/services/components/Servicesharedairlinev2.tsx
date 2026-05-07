@@ -1,75 +1,49 @@
+// Servicesharedairlinev2.ts  (frontend shared file)
 'use client';
 
-// ── Airline type (local / foreigner) ─────────────────────────────────────────
 export type AirlineType        = 'local' | 'foreigner';
 export type AirlineServiceType = 'commission' | 'non-commission';
 export type AirlineRouteType   = 'national' | 'international';
 
-// ── Inventory items ───────────────────────────────────────────────────────────
-
-/**
- * Frontend shape for a sector pulled from /inventory/airport-sectors.
- *
- * Backend AirportSector entity  →  frontend field
- *   sector_name (sectorName)   →  name
- *   base_fare_rate              →  baseFareRate   (absolute amount, NPR/USD)
- *   fuel_surcharge_rate         →  fuelSurchargeRate (absolute amount, NOT %)
- *   airport_rate                →  airportTaxRate (absolute amount, NOT %)
- *
- * Always run raw API rows through normalizeInventorySector() before storing.
- */
+// ── Inventory sector — NOW only id + name (rates live on the service sector) ──
 export interface InventoryAirlineSector {
-  id:                string;
-  name:              string;   // backend: sectorName e.g. "KTM-DEL"
-  baseFareRate:      number;   // absolute NPR amount
-  fuelSurchargeRate: number;   // absolute NPR amount (NOT a percentage)
-  airportTaxRate:    number;   // absolute NPR amount (NOT a %) — backend: airportRate
+  id:   string;
+  name: string;   // e.g. "KTM-DEL"
 }
 
-/**
- * Map a raw backend AirportSector row into the InventoryAirlineSector shape.
- * Idempotent — safe to call on already-normalised rows.
- */
 export function normalizeInventorySector(raw: any): InventoryAirlineSector {
   return {
-    id:                raw.id ?? '',
-    name:              raw.sectorName  ?? raw.name              ?? '',
-    baseFareRate:      Number(raw.baseFareRate      ?? 0),
-    fuelSurchargeRate: Number(raw.fuelSurchargeRate ?? 0),
-    airportTaxRate:    Number(raw.airportRate       ?? raw.airportTaxRate ?? 0),
+    id:   raw.id   ?? '',
+    name: raw.sectorName ?? raw.name ?? '',
   };
 }
 
-// ── Per-sector pricing row (state + saved) ────────────────────────────────────
-
+// ── Per-sector pricing row ────────────────────────────────────────────────────
 export interface AirlineSectorV2 {
   id:                string;
-
   inventorySectorId: string;
-  sectorName:        string;   // snapshot of InventoryAirlineSector.name
+  sectorName:        string;
 
-  // Absolute rate snapshots copied from inventory at save time
+  // Editable rates stored on the service itself
   baseFareRate:      number;
   fuelSurchargeRate: number;
   airportTaxRate:    number;
+  validFrom?:        string | null;
+  validUntil?:       string | null;
 
-  vatRateSnapshot:   number;   // % from financial policy
-
+  vatRateSnapshot:   number;
   routeType:         AirlineRouteType;
 
-  // Non-commission selling prices
-  economySellingNPR:  number;
-  economySellingUSD:  number;
-  businessSellingNPR: number;
-  businessSellingUSD: number;
-
-  // Commission selling prices
+  economySellingNPR:    number;
+  economySellingUSD:    number;
+  businessSellingNPR:   number;
+  businessSellingUSD:   number;
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 
-  currency: string;  // 'USD' | 'NPR'
+  currency: string;
 
-  // Legacy fields kept for backward compat
+  // legacy
   fuelSurchargeId?:     string;
   airportTaxId?:        string;
   fuelSurchargeMarkup?: number;
@@ -82,8 +56,6 @@ export interface AirlineSectorV2 {
   businessSelling?:     number;
 }
 
-// ── Top-level AirlineV2 saved shape ──────────────────────────────────────────
-
 export interface AirlineV2 {
   airlineType:  AirlineType;
   serviceType:  AirlineServiceType;
@@ -93,24 +65,20 @@ export interface AirlineV2 {
 }
 
 // ── Price calculation ─────────────────────────────────────────────────────────
-
-/**
- * IMPORTANT: fuelSurchargeRate and airportTaxRate are ABSOLUTE amounts (NPR),
- * NOT percentages — confirmed by the backend entity comment:
- *   "fuelSurchargeRate — absolute rate, NOT a percentage markup"
- *   "airportRate       — absolute rate, NOT a percentage markup"
- *
- * Non-commission formula:
- *   vatOnBase    = baseFareRate × vatPct / 100
- *   vatOnFuel    = fuelSurchargeRate × vatPct / 100
- *   sellingNPR   = baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate
- *   sellingUSD   = ceil(sellingNPR ÷ usdRate)  [international only]
- *
- * Commission formula:
- *   commissionDeduction  = baseFareRate × markupPct / 100
- *   commissionSellingNPR = sellingNPR − commissionDeduction
- *   commissionSellingUSD = ceil(commissionSellingNPR ÷ usdRate)  [international only]
- */
+//
+//  LOCAL airline  → rates in NPR, selling price in NPR
+//  FOREIGNER airline → rates in USD, selling price in USD directly
+//                      (no NPR conversion at all)
+//
+//  Non-commission:
+//    vatOnBase  = baseFare × vat%
+//    vatOnFuel  = fuelSurcharge × vat%
+//    selling    = base + vatOnBase + fuel + vatOnFuel + airport
+//
+//  Commission:
+//    commissionDeduction = base × markup%
+//    commissionSelling   = selling − commissionDeduction
+//
 export function calcAirlineSectorPrices(opts: {
   baseFareRate:      number;
   fuelSurchargeRate: number;
@@ -118,7 +86,7 @@ export function calcAirlineSectorPrices(opts: {
   vatPct:            number;
   markupPct:         number;
   usdRate:           number | null;
-  routeType:         AirlineRouteType;
+  airlineType:       AirlineType;
 }): {
   vatOnBase:            number;
   vatOnFuel:            number;
@@ -128,28 +96,50 @@ export function calcAirlineSectorPrices(opts: {
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 } {
-  const { baseFareRate, fuelSurchargeRate, airportTaxRate, vatPct, markupPct, usdRate, routeType } = opts;
-  const isIntl = routeType === 'international';
+  const {
+    baseFareRate, fuelSurchargeRate, airportTaxRate,
+    vatPct, markupPct, usdRate, airlineType,
+  } = opts;
 
   const vatOnBase = r2(baseFareRate      * vatPct / 100);
   const vatOnFuel = r2(fuelSurchargeRate * vatPct / 100);
+  const rawTotal  = baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate;
 
-  const sellingNPR = r2(baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate);
-  const sellingUSD = isIntl && usdRate && usdRate > 0 ? Math.ceil(sellingNPR / usdRate) : 0;
+  const commissionDeduction = r2(baseFareRate * markupPct / 100);
 
-  const commissionDeduction  = r2(baseFareRate * markupPct / 100);
-  const commissionSellingNPR = r2(sellingNPR - commissionDeduction);
-  const commissionSellingUSD = isIntl && usdRate && usdRate > 0
-    ? Math.ceil(commissionSellingNPR / usdRate)
+  if (airlineType === 'foreigner') {
+    // All in USD — math.ceil the final selling price
+    const sellingUSD           = Math.ceil(rawTotal);
+    const commissionSellingUSD = Math.ceil(rawTotal - commissionDeduction);
+    return {
+      vatOnBase, vatOnFuel,
+      sellingNPR: 0, sellingUSD,
+      commissionDeduction,
+      commissionSellingNPR: 0, commissionSellingUSD,
+    };
+  }
+
+  // Local — all in NPR, math.ceil on NPR; USD equivalent also ceiled
+  const sellingNPR           = Math.ceil(rawTotal);
+  const sellingUSD           = usdRate && usdRate > 0
+    ? Math.ceil(rawTotal / usdRate)
+    : 0;
+  const commissionSellingNPR = Math.ceil(rawTotal - commissionDeduction);
+  const commissionSellingUSD = usdRate && usdRate > 0
+    ? Math.ceil((rawTotal - commissionDeduction) / usdRate)
     : 0;
 
-  return { vatOnBase, vatOnFuel, sellingNPR, sellingUSD, commissionDeduction, commissionSellingNPR, commissionSellingUSD };
+  return {
+    vatOnBase, vatOnFuel,
+    sellingNPR, sellingUSD,
+    commissionDeduction,
+    commissionSellingNPR, commissionSellingUSD,
+  };
 }
 
 function r2(n: number): number { return Math.round(n * 100) / 100; }
 
 // ── Payload builder ───────────────────────────────────────────────────────────
-
 export function buildAirlineV2ServicePayload(opts: {
   catId:            string;
   partnerGroupId:   string;
@@ -162,7 +152,8 @@ export function buildAirlineV2ServicePayload(opts: {
   markupPct:        number;
   usdRate:          number | null;
 }) {
-  const { catId, partnerGroupId, partnerGroupName, serviceName, airlineType, serviceType, sectors, vatRate, markupPct, usdRate } = opts;
+  const { catId, partnerGroupId, partnerGroupName, serviceName,
+          airlineType, serviceType, sectors, vatRate, markupPct, usdRate } = opts;
 
   const processedSectors: AirlineSectorV2[] = sectors
     .filter(s => s.inventorySectorId)
@@ -174,13 +165,12 @@ export function buildAirlineV2ServicePayload(opts: {
         vatPct:            vatRate,
         markupPct,
         usdRate,
-        routeType:         s.routeType,
+        airlineType,
       });
-      const isIntl = s.routeType === 'international';
       return {
         ...s,
         vatRateSnapshot:      vatRate,
-        currency:             isIntl ? 'USD' : 'NPR',
+        currency:             airlineType === 'foreigner' ? 'USD' : 'NPR',
         economySellingNPR:    calc.sellingNPR,
         economySellingUSD:    calc.sellingUSD,
         businessSellingNPR:   calc.sellingNPR,
@@ -200,21 +190,20 @@ export function buildAirlineV2ServicePayload(opts: {
   };
 }
 
-// ── Hydrate ───────────────────────────────────────────────────────────────────
-
 export function hydrateAirlineV2Sectors(airlineV2: AirlineV2 | null | undefined): AirlineSectorV2[] {
   if (!airlineV2?.sectors?.length) return [];
   return airlineV2.sectors.map(s => ({ ...s }));
 }
 
-// ── Backward compat ───────────────────────────────────────────────────────────
-
+// legacy compat
 export function calcAirlineSellingPrice(opts: {
   nett: number; vatRatePct: number; fuelSurchargePct: number;
   airportTaxPct: number; isInternational: boolean; usdRate: number | null;
 }): { vat: number; fuel: number; airport: number; selling: number } {
   const { nett, vatRatePct, fuelSurchargePct, airportTaxPct, isInternational, usdRate } = opts;
-  const vat = r2(nett * vatRatePct / 100), fuel = r2(nett * fuelSurchargePct / 100), airport = r2(nett * airportTaxPct / 100);
+  const vat = r2(nett * vatRatePct / 100), fuel = r2(nett * fuelSurchargePct / 100),
+        airport = r2(nett * airportTaxPct / 100);
   const total = nett + vat + fuel + airport;
-  return { vat, fuel, airport, selling: isInternational && usdRate && usdRate > 0 ? Math.ceil(total / usdRate) : r2(total) };
+  return { vat, fuel, airport,
+    selling: isInternational && usdRate && usdRate > 0 ? Math.ceil(total / usdRate) : r2(total) };
 }

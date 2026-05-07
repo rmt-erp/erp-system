@@ -281,12 +281,6 @@ export class Activity {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
-// ── Airport Sector (replaces AirportTax + FuelSurcharge) ─────────────────────
-/**
- * A single row covers one flight sector.
- * fuelSurchargeRate  — absolute rate (USD or local currency), NOT a percentage markup
- * airportRate        — absolute rate (USD or local currency), NOT a percentage markup
- */
 @Entity({ schema: 'inventory_schema', name: 'airport_sectors' })
 export class AirportSector {
     @PrimaryGeneratedColumn('uuid') id: string;
@@ -295,23 +289,11 @@ export class AirportSector {
     @Column({ name: 'sector_name', type: 'varchar', length: 255, unique: true })
     sectorName: string;
 
-    /** Absolute fuel surcharge rate (e.g. 25.00 USD) */
-    @Column({ name: 'fuel_surcharge_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
-    fuelSurchargeRate: number;
-
-    /** Absolute airport rate / charge (e.g. 18.00 USD) */
-    @Column({ name: 'airport_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
-    airportRate: number;
-
-    /** Absolute base fare rate (e.g. 150.00 USD) */
-    @Column({ name: 'base_fare_rate', type: 'decimal', precision: 10, scale: 2, default: 0 })
-    baseFareRate: number;
-
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
     @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
-    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date | null;
 }
 
 // ── Transport Partner Types ────────────────────────────────────────────────────

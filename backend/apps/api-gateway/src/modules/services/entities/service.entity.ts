@@ -78,19 +78,30 @@ export interface AirlineSectorV2 {
   id:                string;
   inventorySectorId: string;
   sectorName:        string;
+
+  // ── Editable rate fields (no longer pulled from inventory) ───────────────
   baseFareRate:      number;
-  fuelSurchargeRate: number;
-  airportTaxRate:    number;
+  fuelSurchargeRate: number;  // absolute amount
+  airportTaxRate:    number;  // absolute amount
+  validFrom?:        string | null;   // ISO date string
+  validUntil?:       string | null;   // ISO date string
+
   vatRateSnapshot:   number;
   routeType:         AirlineRouteType;
+
+  // Local airline (NPR)
   economySellingNPR:    number;
   economySellingUSD:    number;
   businessSellingNPR:   number;
   businessSellingUSD:   number;
+
+  // Commission
   commissionSellingNPR: number;
   commissionSellingUSD: number;
-  currency:          string;
-  // legacy fields — kept for backward compat
+
+  currency: string;
+
+  // legacy
   fuelSurchargeId?:     string;
   airportTaxId?:        string;
   fuelSurchargeMarkup?: number;
@@ -102,7 +113,6 @@ export interface AirlineSectorV2 {
   businessVat?:         number;
   businessSelling?:     number;
 }
-
 export interface AirlineV2 {
   airlineType:  AirlineType;
   serviceType:  AirlineServiceType;

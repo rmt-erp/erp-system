@@ -79,7 +79,9 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
   );
 }
 
-// ── Classification review — category locked, group editable ──────────────────
+// ── Classification review ─────────────────────────────────────────────────────
+// partnerGroups is already filtered by the parent before being passed in,
+// but we also filter client-side here as a safety net.
 
 function ClassificationReview({
   catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect, isAirline, groupsLoading,
@@ -95,6 +97,13 @@ function ClassificationReview({
   const meta = CAT_META[catName];
   const Icon = meta?.icon ?? Truck;
 
+  // Safety-net client-side filter: for airline, only show groups matching the
+  // locked airlineType. The parent already fetches filtered groups, but if a
+  // race condition slips through this ensures the UI is always correct.
+  const visibleGroups = isAirline && airlineType
+    ? partnerGroups.filter(g => g.airlineType === airlineType)
+    : partnerGroups;
+
   return (
     <div className="space-y-8">
       {/* Locked category */}
@@ -108,11 +117,8 @@ function ClassificationReview({
           <div className="flex-1">
             <span className="text-sm font-medium text-stone-700">{catName}</span>
             {isAirline && airlineType && (
-              <span className={cn(
-                'ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded border',
-                'bg-indigo-50 text-indigo-700 border-indigo-200',
-              )}>
-                {airlineType === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+              <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
+                {airlineType === 'local' ? 'Domestic Fare Base' : 'Foreigner Fare Base'}
               </span>
             )}
           </div>
@@ -127,20 +133,25 @@ function ClassificationReview({
         <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
         <p className="text-xs text-stone-500 mb-4">
           {isAirline
-            ? `Change the ${airlineType} airline pricing group.`
-            : 'Change the pricing group to update margins and markup.'}
+            ? `Select a ${airlineType === 'local' ? 'domestic' : 'foreigner'} airline pricing group.`
+            : 'Change the pricing group to update margins and markup.'
+          }
         </p>
+
         {groupsLoading ? (
           <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
             Loading groups…
           </div>
-        ) : partnerGroups.length === 0 ? (
+        ) : visibleGroups.length === 0 ? (
           <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
-            No partner groups available for this category.
+            {isAirline
+              ? `No ${airlineType} airline partner groups found.`
+              : 'No partner groups available for this category.'
+            }
           </div>
         ) : (
           <div className="space-y-2">
-            {partnerGroups.map(grp => {
+            {visibleGroups.map(grp => {
               const selected = partnerGrpId === grp.id;
               return (
                 <button
@@ -229,12 +240,9 @@ export default function EditServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
 
-  /**
-   * Set to true once loadAll() has finished populating catId, airlineType,
-   * and partnerGroups. The reactive useEffect below is skipped until this
-   * flag is true so it doesn't overwrite the already-correct initial fetch
-   * with a second (possibly unfiltered) request.
-   */
+  // Tracks whether loadAll() has fully completed — suppresses the reactive
+  // partner-group refetch that would otherwise fire immediately after load
+  // and potentially overwrite the correctly-filtered result.
   const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const selectedCat   = categories.find(c => c.id === catId);
@@ -245,10 +253,11 @@ export default function EditServicePage() {
   const isPermit      = selectedCat?.name === 'Permit';
   const markupPct     = selectedGroup?.markupPercentage ?? 0;
   const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
-  const airlineServiceType: AirlineServiceType = (selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission';
+  const airlineServiceType: AirlineServiceType =
+    (selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission';
   const catName = selectedCat?.name ?? '';
 
-  // ── Initial data load ────────────────────────────────────────────────────────
+  // ── Initial load ─────────────────────────────────────────────────────────────
   const loadAll = useCallback(async () => {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
@@ -268,7 +277,6 @@ export default function EditServicePage() {
       setUsdRate(usd as number | null);
       setInventoryVehicleTypes((vts as any[]).filter((x: any) => x.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((x: any) => x.isActive !== false));
-      // airSectors already normalised by serviceInventoryApi.getAirlineSectors()
       setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
 
@@ -277,7 +285,6 @@ export default function EditServicePage() {
       if (catObj) setCatId(catObj.id);
       setServiceCode(svc.code ?? '');
 
-      // Hydrate airline type from saved airlineV2 BEFORE fetching groups
       let resolvedAirlineType: AirlineType | null = null;
       if (svcCatName === 'Airline') {
         const av2 = (svc as any).airlineV2 as AirlineV2 | null;
@@ -290,11 +297,9 @@ export default function EditServicePage() {
       if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
       if (svcCatName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
 
-      // Fetch partner groups with the correct airlineType filter from the start.
-      // For airline: pass the resolved type so only matching groups are returned.
-      // For non-airline: pass null so all groups for that category come back.
       if (catObj) {
         setGroupsLoading(true);
+        // Always pass the resolved airlineType so the API filters server-side
         const typeParam = svcCatName === 'Airline' ? resolvedAirlineType : null;
         const grps = await servicePartnerGroupApi.listByCat(catObj.id, typeParam).catch(() => []);
         setPartnerGroups(grps as AirlinePartnerGroup[]);
@@ -302,8 +307,6 @@ export default function EditServicePage() {
         setGroupsLoading(false);
       }
 
-      // Mark initial load complete AFTER all state is set so the reactive
-      // useEffect below doesn't fire an unnecessary second fetch.
       setInitialLoadDone(true);
     } catch (e: any) {
       setLoadError(e?.message ?? 'Failed to load service data.');
@@ -314,33 +317,37 @@ export default function EditServicePage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  /**
-   * Re-fetch partner groups whenever the user manually changes catId or
-   * airlineType on the edit page (the category is locked in the UI, but
-   * airlineType could theoretically be changed — kept for safety).
-   *
-   * Skipped on the first render cycle (initialLoadDone === false) to avoid
-   * overwriting the correctly-filtered groups that loadAll() already fetched.
-   */
+  // ── Reactive partner-group refetch ───────────────────────────────────────────
+  // Only runs after the initial load is done AND only when the user actually
+  // changes something (catId or airlineType changing post-load).
+  // The key guard: we track the "last fetched" combination so we don't
+  // re-fetch the same (catId, airlineType) that loadAll() already fetched.
+  const [lastFetchedKey, setLastFetchedKey] = useState<string>('');
+
   useEffect(() => {
-    if (!initialLoadDone) return;  // loadAll handles the first fetch
+    if (!initialLoadDone) return;
     if (!catId) return;
 
     const currentCatName = categories.find(c => c.id === catId)?.name;
     const isAirlineCat   = currentCatName === 'Airline';
 
-    // Don't fetch airline groups until type is known
     if (isAirlineCat && !airlineType) {
       setPartnerGroups([]);
       setPartnerGrpId('');
       return;
     }
 
+    // Build a stable key for this (catId, airlineType) combination.
+    // If loadAll() already fetched this exact combination, skip.
+    const fetchKey = `${catId}::${isAirlineCat ? (airlineType ?? '') : 'all'}`;
+    if (fetchKey === lastFetchedKey) return;
+
     setGroupsLoading(true);
     servicePartnerGroupApi
       .listByCat(catId, isAirlineCat ? airlineType : null)
       .then(data => {
         setPartnerGroups(data as AirlinePartnerGroup[]);
+        setLastFetchedKey(fetchKey);
         setPartnerGrpId(prev => {
           const stillThere = (data as AirlinePartnerGroup[]).some(g => g.id === prev);
           return stillThere ? prev : '';
@@ -348,7 +355,19 @@ export default function EditServicePage() {
       })
       .catch(() => setPartnerGroups([]))
       .finally(() => setGroupsLoading(false));
-  }, [catId, airlineType, initialLoadDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catId, airlineType, initialLoadDone]);
+
+  // Set the lastFetchedKey after loadAll completes so the reactive effect
+  // above knows not to re-fetch the same combination.
+  useEffect(() => {
+    if (!initialLoadDone || !catId) return;
+    const currentCatName = categories.find(c => c.id === catId)?.name;
+    const isAirlineCat   = currentCatName === 'Airline';
+    const fetchKey = `${catId}::${isAirlineCat ? (airlineType ?? '') : 'all'}`;
+    setLastFetchedKey(fetchKey);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialLoadDone]);
 
   const canNext = () => step === 1 ? !!catId && !!partnerGrpId : true;
 
@@ -385,17 +404,23 @@ export default function EditServicePage() {
           usdRate,
         }) as any);
       } else if (isTransport) {
-        await serviceApi.update(serviceId, buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates }));
+        await serviceApi.update(serviceId, buildTransportServicePayload({
+          catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates,
+        }));
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) {
           setError('Please add at least one guide role.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }));
+        await serviceApi.update(serviceId, buildGuideStaffServicePayload({
+          catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0,
+        }));
       } else if (isPermit) {
         if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) {
           setError('Please add at least one permit entry.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }));
+        await serviceApi.update(serviceId, buildPermitServicePayload({
+          catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0,
+        }));
       }
       router.push('/services');
     } catch (e: any) {
@@ -440,14 +465,18 @@ export default function EditServicePage() {
   return (
     <div className="min-h-screen bg-stone-50">
       <div className="bg-white border-b border-stone-200 px-6 py-3 flex items-center gap-4 sticky top-0 z-10">
-        <button onClick={() => router.back()} className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium">
+        <button onClick={() => router.back()}
+          className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium"
+        >
           <ArrowLeft className="w-4 h-4" />Back
         </button>
         <div className="w-px h-5 bg-stone-200" />
         <div>
           <h1 className="text-sm font-semibold text-stone-900">Edit service</h1>
           <p className="text-[11px] text-stone-400">
-            {serviceCode && <span className="font-mono font-semibold text-stone-600 mr-1">{serviceCode} ·</span>}
+            {serviceCode && (
+              <span className="font-mono font-semibold text-stone-600 mr-1">{serviceCode} ·</span>
+            )}
             Step {step} of 2
           </p>
         </div>
@@ -461,7 +490,7 @@ export default function EditServicePage() {
           <div className="ml-auto flex items-center gap-2">
             {isAirline && airlineType && (
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                {airlineType === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+                {airlineType === 'local' ? 'Domestic Fare Base' : 'Foreigner Fare Base'}
               </span>
             )}
             <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border', meta.badge)}>
@@ -519,11 +548,21 @@ export default function EditServicePage() {
         )}
 
         {step === 2 && isGuideStaff && (
-          <GuideStaffStep data={s4Guide} onChange={setS4Guide} markupPercentage={markupPct} usdRate={usdRate} />
+          <GuideStaffStep
+            data={s4Guide}
+            onChange={setS4Guide}
+            markupPercentage={markupPct}
+            usdRate={usdRate}
+          />
         )}
 
         {step === 2 && isPermit && (
-          <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} />
+          <PermitStep
+            data={s4Permit}
+            onChange={setS4Permit}
+            markupPercentage={markupPct}
+            usdRate={usdRate}
+          />
         )}
 
         <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">
@@ -546,9 +585,12 @@ export default function EditServicePage() {
               className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-40 transition-colors"
             >
               {saving ? (
-                <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
+                <>
+                  <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Saving…
+                </>
               ) : (
-                <><Check className="w-4 h-4" /> Save changes</>
+                <><Check className="w-4 h-4" />Save changes</>
               )}
             </button>
           )}

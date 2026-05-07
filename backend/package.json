@@ -8,7 +8,7 @@
         "build:libs": "npx tsc --project tsconfig.libs.json && tsc-alias -p tsconfig.libs.json",
         "build": "nest build && tsc-alias -p apps/api-gateway/tsconfig.app.json",
         "build:scripts": "tsc --project tsconfig.scripts.json && tsc-alias -p tsconfig.scripts.json",
-        "build:prod": "npm run build:libs && npm run build && npm run build:scripts",
+        "build:prod": "npm run build:libs && npm run build:scripts && npm run build",
         "format": "prettier --write \"apps/**/*.ts\" \"libs/**/*.ts\"",
         "clean": "rm -rf dist node_modules .cache",
         "start": "nest start",
