@@ -38,7 +38,6 @@ function NumInput({ label, value, onChange, prefix, placeholder }: {
   prefix?:      string;
   placeholder?: string;
 }) {
-  // "NPR" is 3 chars and needs more room than "$"
   const isNPR     = prefix === 'NPR';
   const padLeft   = isNPR ? 'pl-12' : prefix ? 'pl-7' : 'px-3';
   const prefixCls = isNPR
@@ -203,15 +202,17 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   const isForeigner  = airlineType === 'foreigner';
   const isCommission = serviceType === 'commission';
 
-  // For display: always ceil
-  const sellingNPR = isCommission ? calc.commissionSellingNPR : calc.sellingNPR;
-  const sellingUSD = isCommission ? calc.commissionSellingUSD : calc.sellingUSD;
+  // Selling price — always the full price regardless of commission
+  const sellingNPR = calc.sellingNPR;
+  const sellingUSD = calc.sellingUSD;
 
-  // Foreigner uses USD as primary; local uses NPR as primary
+  // Agent price — selling minus commission (commission = markupPct% of selling)
+  const agentNPR = calc.agentPriceNPR;
+  const agentUSD = calc.agentPriceUSD;
+
   const primaryFmt   = isForeigner ? fmtUSD : fmtNPR;
   const primaryValue = isForeigner ? sellingUSD : sellingNPR;
-  const primaryColor = isForeigner ? 'text-emerald-700' : 'text-sky-700';
-  const primaryLabel = isForeigner ? 'Selling (USD)' : 'Selling (NPR)';
+  const agentValue   = isForeigner ? agentUSD : agentNPR;
 
   return (
     <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 space-y-0.5">
@@ -248,32 +249,30 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
         value={`+ ${primaryFmt(sector.airportTaxRate)}`}
         color="text-sky-600"
       />
-      {isCommission && (
-        <BLine
-          label="Commission deduction"
-          sub={`(${markupPct}% of base)`}
-          value={`− ${primaryFmt(calc.commissionDeduction)}`}
-          color="text-rose-500"
-        />
-      )}
 
-      {/* Selling price totals */}
+      {/* ── Selling price (always shown, no deduction) ── */}
       <div className="pt-2 mt-1 border-t border-stone-200 space-y-1.5">
-        {/* Primary total */}
+        {/* Primary selling price total */}
         <div className="flex items-center justify-between">
-          <span className={cn('text-[11px] font-semibold', primaryColor)}>
-            {primaryLabel}
+          <span className={cn(
+            'text-[11px] font-semibold',
+            isForeigner ? 'text-emerald-700' : 'text-sky-700',
+          )}>
+            Selling price {isForeigner ? '(USD)' : '(NPR)'}
           </span>
-          <span className={cn('text-base font-semibold font-mono tabular-nums', primaryColor)}>
+          <span className={cn(
+            'text-base font-semibold font-mono tabular-nums',
+            isForeigner ? 'text-emerald-700' : 'text-sky-700',
+          )}>
             {primaryFmt(primaryValue)}
           </span>
         </div>
 
-        {/* Local airline: also show USD equivalent */}
-        {!isForeigner && usdRate && usdRate > 0 && (
+        {/* Local airline: also show USD equivalent for selling price */}
+        {!isForeigner && usdRate && usdRate > 0 && sellingUSD > 0 && (
           <div className="flex items-center justify-between">
             <span className="text-[10px] text-stone-400">
-              ≈ USD (ceil at 1 USD = NPR {Number(usdRate).toLocaleString()})
+              ≈ USD (1 USD = NPR {Number(usdRate).toLocaleString()})
             </span>
             <span className="text-sm font-semibold font-mono tabular-nums text-emerald-600">
               {fmtUSD(sellingUSD)}
@@ -284,6 +283,47 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
           <p className="text-[10px] text-amber-500">
             USD rate not configured — USD equivalent unavailable.
           </p>
+        )}
+
+        {/* ── Agent price block (only for commission type) ── */}
+        {isCommission && (
+          <div className="mt-2 pt-2 border-t border-dashed border-stone-200 space-y-1.5">
+            {/* Commission deduction line */}
+            <div className="flex items-start justify-between">
+              <div>
+                <span className="text-[11px] text-rose-500">Commission deduction</span>
+                <span className="ml-1 text-[10px] text-stone-400">
+                  ({markupPct}% of selling {isForeigner ? 'USD' : 'NPR'})
+                </span>
+              </div>
+              <span className="text-[11px] font-mono font-semibold tabular-nums text-rose-500">
+                − {primaryFmt(calc.commissionAmount)}
+              </span>
+            </div>
+
+            {/* Agent price */}
+            <div className="flex items-center justify-between bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              <div>
+                <span className="text-[11px] font-semibold text-rose-700">Agent price</span>
+                <span className="ml-1.5 text-[9px] text-rose-400 uppercase tracking-wide font-semibold">
+                  {isForeigner ? 'USD' : 'NPR'}
+                </span>
+              </div>
+              <span className="text-base font-semibold font-mono tabular-nums text-rose-700">
+                {primaryFmt(agentValue)}
+              </span>
+            </div>
+
+            {/* Agent price USD equivalent for local airline */}
+            {!isForeigner && usdRate && usdRate > 0 && agentUSD > 0 && (
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[10px] text-stone-400">≈ Agent price USD</span>
+                <span className="text-sm font-semibold font-mono tabular-nums text-rose-400">
+                  {fmtUSD(agentUSD)}
+                </span>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -483,7 +523,7 @@ export function AirlineV2Step({
           </p>
           <p className="text-[11px] text-stone-500 leading-relaxed">
             {isCommission
-              ? `Formula: (Base + VAT(Base) + Fuel + VAT(Fuel) + Airport) − (${markupPct}% of Base)`
+              ? `Selling = Base + VAT(Base) + Fuel + VAT(Fuel) + Airport · Agent price = Selling − (${markupPct}% of Selling)`
               : 'Formula: Base + VAT(Base) + Fuel + VAT(Fuel) + Airport'
             }
             {' — '}

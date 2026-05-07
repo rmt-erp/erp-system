@@ -38,6 +38,8 @@ export interface AirlineSectorV2 {
   economySellingUSD:    number;
   businessSellingNPR:   number;
   businessSellingUSD:   number;
+  // NOTE: commissionSelling* now stores the AGENT price
+  // (selling price minus commission deducted from selling price)
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 
@@ -76,8 +78,9 @@ export interface AirlineV2 {
 //    selling    = base + vatOnBase + fuel + vatOnFuel + airport
 //
 //  Commission:
-//    commissionDeduction = base × markup%
-//    commissionSelling   = selling − commissionDeduction
+//    selling price is UNCHANGED — same formula as non-commission
+//    commissionAmount  = sellingPrice × markup%      ← commission on TOTAL selling
+//    agentPrice        = sellingPrice − commissionAmount
 //
 export function calcAirlineSectorPrices(opts: {
   baseFareRate:      number;
@@ -92,7 +95,10 @@ export function calcAirlineSectorPrices(opts: {
   vatOnFuel:            number;
   sellingNPR:           number;
   sellingUSD:           number;
-  commissionDeduction:  number;
+  commissionAmount:     number;   // commission deducted from selling price (markupPct% of selling)
+  agentPriceNPR:        number;   // selling − commission (NPR)
+  agentPriceUSD:        number;   // selling − commission (USD)
+  // kept for backward compat — same as agentPrice*
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 } {
@@ -105,35 +111,42 @@ export function calcAirlineSectorPrices(opts: {
   const vatOnFuel = r2(fuelSurchargeRate * vatPct / 100);
   const rawTotal  = baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate;
 
-  const commissionDeduction = r2(baseFareRate * markupPct / 100);
-
   if (airlineType === 'foreigner') {
-    // All in USD — math.ceil the final selling price
-    const sellingUSD           = Math.ceil(rawTotal);
-    const commissionSellingUSD = Math.ceil(rawTotal - commissionDeduction);
+    // All in USD — math.ceil the final prices
+    const sellingUSD       = Math.ceil(rawTotal);
+    // Commission is markupPct% of the selling price
+    const commissionAmount = r2(sellingUSD * markupPct / 100);
+    const agentPriceUSD    = Math.ceil(sellingUSD - commissionAmount);
     return {
       vatOnBase, vatOnFuel,
       sellingNPR: 0, sellingUSD,
-      commissionDeduction,
-      commissionSellingNPR: 0, commissionSellingUSD,
+      commissionAmount,
+      agentPriceNPR: 0, agentPriceUSD,
+      commissionSellingNPR: 0,
+      commissionSellingUSD: agentPriceUSD,
     };
   }
 
   // Local — all in NPR, math.ceil on NPR; USD equivalent also ceiled
-  const sellingNPR           = Math.ceil(rawTotal);
-  const sellingUSD           = usdRate && usdRate > 0
+  const sellingNPR = Math.ceil(rawTotal);
+  const sellingUSD = usdRate && usdRate > 0
     ? Math.ceil(rawTotal / usdRate)
     : 0;
-  const commissionSellingNPR = Math.ceil(rawTotal - commissionDeduction);
-  const commissionSellingUSD = usdRate && usdRate > 0
-    ? Math.ceil((rawTotal - commissionDeduction) / usdRate)
+
+  // Commission is markupPct% of the NPR selling price
+  const commissionAmount = r2(sellingNPR * markupPct / 100);
+  const agentPriceNPR    = Math.ceil(sellingNPR - commissionAmount);
+  const agentPriceUSD    = usdRate && usdRate > 0
+    ? Math.ceil((sellingNPR - commissionAmount) / usdRate)
     : 0;
 
   return {
     vatOnBase, vatOnFuel,
     sellingNPR, sellingUSD,
-    commissionDeduction,
-    commissionSellingNPR, commissionSellingUSD,
+    commissionAmount,
+    agentPriceNPR, agentPriceUSD,
+    commissionSellingNPR: agentPriceNPR,
+    commissionSellingUSD: agentPriceUSD,
   };
 }
 
@@ -171,12 +184,14 @@ export function buildAirlineV2ServicePayload(opts: {
         ...s,
         vatRateSnapshot:      vatRate,
         currency:             airlineType === 'foreigner' ? 'USD' : 'NPR',
+        // economy/business store the full selling price
         economySellingNPR:    calc.sellingNPR,
         economySellingUSD:    calc.sellingUSD,
         businessSellingNPR:   calc.sellingNPR,
         businessSellingUSD:   calc.sellingUSD,
-        commissionSellingNPR: calc.commissionSellingNPR,
-        commissionSellingUSD: calc.commissionSellingUSD,
+        // commission* stores agent price (selling − commission)
+        commissionSellingNPR: calc.agentPriceNPR,
+        commissionSellingUSD: calc.agentPriceUSD,
       };
     });
 
