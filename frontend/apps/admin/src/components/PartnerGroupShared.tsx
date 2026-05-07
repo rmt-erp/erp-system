@@ -130,8 +130,8 @@ export function AirlineSubTabs({
   foreignerCount: number;
 }) {
   const tabs: { key: AirlineType; label: string; count: number }[] = [
-    { key: 'local',     label: 'Local Airline',     count: localCount },
-    { key: 'foreigner', label: 'Foreigner Airline',  count: foreignerCount },
+    { key: 'local',     label: 'Domestic Fare Base',     count: localCount },
+    { key: 'foreigner', label: 'Foreigner Fare Base',  count: foreignerCount },
   ];
 
   
