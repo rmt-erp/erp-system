@@ -114,7 +114,7 @@ function AirlineTypeSelector({ value, onChange }: {
                 <Plane className={cn('w-4 h-4', selected ? 'text-indigo-600' : 'text-stone-400')} />
               </div>
               <p className="text-xs font-semibold text-stone-900 mb-1">
-                {t === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+                {t === 'local' ? 'Domestic Fare Base' : 'Foreigner Fare Base'}
               </p>
               <p className="text-[10px] text-stone-500 leading-relaxed">
                 {t === 'local' ? 'Domestic carriers — pricing groups for local routes.' : 'International carriers — pricing groups for foreign routes.'}
