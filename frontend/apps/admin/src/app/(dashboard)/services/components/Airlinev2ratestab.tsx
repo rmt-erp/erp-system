@@ -149,7 +149,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Airline type</p>
           <div className="flex items-center gap-1.5 mt-0.5">
             <Plane className="w-3.5 h-3.5 text-indigo-500" />
-            <p className="text-sm font-semibold text-indigo-700 capitalize">{airlineType ?? '—'}</p>
+            <p className="text-sm font-semibold text-indigo-700">
+              {isForeigner ? 'Foreigner' : airlineType ? 'Domestic' : '—'}
+            </p>
           </div>
           <p className="text-[10px] text-stone-400 mt-1">
             {sectors.length} sector{sectors.length !== 1 ? 's' : ''} · {currencyLabel}
