@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Plane, Info } from 'lucide-react';
+import { Plane, Info, AlertTriangle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AirlineV2 } from './Servicesharedairlinev2';
 import { calcAirlineSectorPrices } from './Servicesharedairlinev2';
@@ -13,6 +13,27 @@ interface Props {
 
 function fmtNPR(n: number) { return `NPR ${Math.ceil(n).toLocaleString('en-NP')}`; }
 function fmtUSD(n: number) { return `$${Math.ceil(n).toLocaleString('en-US')}`; }
+
+/** Returns 'expired' | 'expiring-soon' | 'valid' | 'no-date' */
+function getValidityStatus(validUntil: string | null | undefined): 'expired' | 'expiring-soon' | 'valid' | 'no-date' {
+  if (!validUntil) return 'no-date';
+  const end  = new Date(validUntil);
+  const now  = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  const msIn14Days = 14 * 24 * 60 * 60 * 1000;
+  if (end.getTime() - now.getTime() <= msIn14Days) return 'expiring-soon';
+  return 'valid';
+}
+
+function fmtValidUntil(validUntil: string | null | undefined): string {
+  if (!validUntil) return '—';
+  try {
+    return new Date(validUntil).toLocaleDateString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+  } catch { return validUntil; }
+}
 
 function PricePill({ value, fmt, variant }: {
   value:   number;
@@ -39,7 +60,6 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const isForeigner  = airlineType === 'foreigner';
   const vat          = vatRate ?? 13;
   const fmt          = isForeigner ? fmtUSD : fmtNPR;
-  // Resolve usdRate to a number — null/undefined both become null
   const resolvedUsdRate = usdRate ?? null;
 
   if (!sectors?.length) {
@@ -52,8 +72,6 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
     );
   }
 
-  // Always recompute from stored rates so the tab is consistent with the edit step.
-  // For local airline this also produces sellingUSD via math.ceil(sellingNPR / usdRate).
   const enriched = useMemo(() => sectors.map(s => {
     const calc = calcAirlineSectorPrices({
       baseFareRate:      s.baseFareRate,
@@ -61,16 +79,20 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
       airportTaxRate:    s.airportTaxRate,
       vatPct:            s.vatRateSnapshot ?? vat,
       markupPct:         markupPct ?? 0,
-      usdRate:           resolvedUsdRate,   // ← always pass live usdRate
+      usdRate:           resolvedUsdRate,
       airlineType,
     });
     return {
       ...s,
-      sellingNPR:  isCommission ? calc.commissionSellingNPR : calc.sellingNPR,
-      sellingUSD:  isCommission ? calc.commissionSellingUSD : calc.sellingUSD,
+      sellingNPR:      isCommission ? calc.commissionSellingNPR : calc.sellingNPR,
+      sellingUSD:      isCommission ? calc.commissionSellingUSD : calc.sellingUSD,
+      validityStatus:  getValidityStatus(s.validUntil),
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [sectors, isCommission, vat, markupPct, resolvedUsdRate, airlineType]);
+
+  const expiredSectors      = enriched.filter(s => s.validityStatus === 'expired');
+  const expiringSoonSectors = enriched.filter(s => s.validityStatus === 'expiring-soon');
 
   const totalNPR = enriched.reduce((acc, r) => acc + r.sellingNPR, 0);
   const totalUSD = enriched.reduce((acc, r) => acc + r.sellingUSD, 0);
@@ -79,6 +101,47 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
 
   return (
     <div className="space-y-4">
+
+      {/* ── Expiry banners ─────────────────────────────────────────────── */}
+
+      {expiredSectors.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-red-50 border border-red-200 rounded-xl">
+          <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-red-700 mb-1">
+              {expiredSectors.length === 1
+                ? '1 sector fare has expired'
+                : `${expiredSectors.length} sector fares have expired`}
+            </p>
+            <p className="text-[11px] text-red-500 leading-relaxed">
+              The following sector{expiredSectors.length !== 1 ? 's are' : ' is'} past their validity date and{' '}
+              <span className="font-semibold">should not be used for new bookings</span> until updated:{' '}
+              <span className="font-mono font-semibold">
+                {expiredSectors.map(s => s.sectorName || 'Unnamed').join(', ')}
+              </span>
+            </p>
+          </div>
+        </div>
+      )}
+
+      {expiringSoonSectors.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Clock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-amber-700 mb-1">
+              {expiringSoonSectors.length === 1
+                ? '1 sector fare expires within 14 days'
+                : `${expiringSoonSectors.length} sector fares expire within 14 days`}
+            </p>
+            <p className="text-[11px] text-amber-600 leading-relaxed">
+              <span className="font-mono font-semibold">
+                {expiringSoonSectors.map(s => s.sectorName || 'Unnamed').join(', ')}
+              </span>
+              {' — '}consider updating these fares before they lapse.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-3 gap-3">
@@ -136,7 +199,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
               ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
               : 'bg-sky-50 text-sky-700 border-sky-200',
           )}>
-            {isForeigner ? 'Foreigner · USD' : 'Local · NPR'}
+            {isForeigner ? 'Foreigner Fare Base · USD' : 'Domestic Fare Base · NPR'}
           </span>
         </div>
 
@@ -165,76 +228,150 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
               </tr>
             </thead>
             <tbody>
-              {enriched.map((s, idx) => (
-                <tr
-                  key={s.id ?? idx}
-                  className="border-b border-stone-50 last:border-0 hover:bg-stone-50/50 transition-colors"
-                >
-                  {/* Sector name + validity */}
-                  <td className="px-4 py-3">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-mono font-semibold text-stone-800 text-xs">
-                        {s.sectorName || '—'}
-                      </span>
-                      {(s.validFrom || s.validUntil) && (
-                        <span className="text-[9px] text-stone-400">
-                          {s.validFrom ?? '?'} → {s.validUntil ?? '?'}
-                        </span>
-                      )}
-                    </div>
-                  </td>
+              {enriched.map((s, idx) => {
+                const isExpired      = s.validityStatus === 'expired';
+                const isExpiringSoon = s.validityStatus === 'expiring-soon';
 
-                  {/* Rate columns — use currency matching airlineType */}
-                  <td className="px-3 py-3 text-right">
-                    <span className="text-xs text-stone-600 font-mono tabular-nums">
-                      {fmt(s.baseFareRate)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-right">
-                    <span className="text-xs text-amber-600 font-mono tabular-nums">
-                      {fmt(s.fuelSurchargeRate)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-right">
-                    <span className="text-xs text-sky-600 font-mono tabular-nums">
-                      {fmt(s.airportTaxRate)}
-                    </span>
-                  </td>
-                  <td className="px-3 py-3 text-right">
-                    <span className="text-xs text-stone-400 font-mono">
-                      {s.vatRateSnapshot ?? vat}%
-                    </span>
-                  </td>
-
-                  {/* Selling price cell */}
-                  <td className="px-3 py-3 text-right">
-                    {isForeigner ? (
-                      // Foreigner — USD only
-                      <PricePill
-                        value={s.sellingUSD}
-                        fmt={fmtUSD}
-                        variant={isCommission ? 'rose' : 'emerald'}
-                      />
-                    ) : (
-                      // Local — NPR primary + USD secondary (math.ceil)
-                      <div className="flex flex-col items-end gap-1">
-                        <PricePill
-                          value={s.sellingNPR}
-                          fmt={fmtNPR}
-                          variant={isCommission ? 'rose' : 'sky'}
-                        />
-                        {hasUsdRate && s.sellingUSD > 0 ? (
-                          <span className="text-[10px] font-semibold font-mono tabular-nums text-emerald-600">
-                            {fmtUSD(s.sellingUSD)}
-                          </span>
-                        ) : !hasUsdRate ? (
-                          <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
-                        ) : null}
-                      </div>
+                return (
+                  <tr
+                    key={s.id ?? idx}
+                    className={cn(
+                      'border-b border-stone-50 last:border-0 transition-colors',
+                      isExpired
+                        ? 'bg-red-50/60 hover:bg-red-50'
+                        : isExpiringSoon
+                          ? 'bg-amber-50/40 hover:bg-amber-50/60'
+                          : 'hover:bg-stone-50/50',
                     )}
-                  </td>
-                </tr>
-              ))}
+                  >
+                    {/* Sector name + validity */}
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className={cn(
+                            'font-mono font-semibold text-xs',
+                            isExpired ? 'text-red-700' : 'text-stone-800',
+                          )}>
+                            {s.sectorName || '—'}
+                          </span>
+
+                          {/* Validity badge */}
+                          {isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase tracking-wide">
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Expired
+                            </span>
+                          )}
+                          {isExpiringSoon && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase tracking-wide">
+                              <Clock className="w-2.5 h-2.5" />
+                              Expiring soon
+                            </span>
+                          )}
+                        </div>
+
+                        {(s.validFrom || s.validUntil) && (
+                          <span className={cn(
+                            'text-[9px]',
+                            isExpired      ? 'text-red-400'
+                            : isExpiringSoon ? 'text-amber-500'
+                            : 'text-stone-400',
+                          )}>
+                            {s.validFrom ?? '?'} → {fmtValidUntil(s.validUntil)}
+                            {isExpired && (
+                              <span className="ml-1 font-semibold text-red-500">· expired</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {/* Rate columns */}
+                    <td className="px-3 py-3 text-right">
+                      <span className={cn(
+                        'text-xs font-mono tabular-nums',
+                        isExpired ? 'text-red-400' : 'text-stone-600',
+                      )}>
+                        {fmt(s.baseFareRate)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <span className={cn(
+                        'text-xs font-mono tabular-nums',
+                        isExpired ? 'text-red-300' : 'text-amber-600',
+                      )}>
+                        {fmt(s.fuelSurchargeRate)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <span className={cn(
+                        'text-xs font-mono tabular-nums',
+                        isExpired ? 'text-red-300' : 'text-sky-600',
+                      )}>
+                        {fmt(s.airportTaxRate)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <span className="text-xs text-stone-400 font-mono">
+                        {s.vatRateSnapshot ?? vat}%
+                      </span>
+                    </td>
+
+                    {/* Selling price cell */}
+                    <td className="px-3 py-3 text-right">
+                      {/* Expired: show price struck-through with a warning overlay */}
+                      {isExpired ? (
+                        <div className="flex flex-col items-end gap-0.5">
+                          <span className="text-[9px] font-semibold text-red-400 uppercase tracking-wide">
+                            Do not use
+                          </span>
+                          {isForeigner ? (
+                            <span className="text-xs font-mono text-red-300 line-through tabular-nums">
+                              {fmtUSD(s.sellingUSD)}
+                            </span>
+                          ) : (
+                            <>
+                              {hasUsdRate && s.sellingUSD > 0 && (
+                                <span className="text-xs font-mono text-red-300 line-through tabular-nums">
+                                  {fmtUSD(s.sellingUSD)}
+                                </span>
+                              )}
+                              {s.sellingNPR > 0 && (
+                                <span className="text-[9px] font-mono text-red-300/70 line-through tabular-nums">
+                                  {fmtNPR(s.sellingNPR)}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      ) : isForeigner ? (
+                        <PricePill
+                          value={s.sellingUSD}
+                          fmt={fmtUSD}
+                          variant={isCommission ? 'rose' : 'emerald'}
+                        />
+                      ) : (
+                        <div className="flex flex-col items-end gap-1">
+                          {hasUsdRate && s.sellingUSD > 0 ? (
+                            <PricePill
+                              value={s.sellingUSD}
+                              fmt={fmtUSD}
+                              variant={isCommission ? 'rose' : 'sky'}
+                            />
+                          ) : !hasUsdRate ? (
+                            <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
+                          ) : null}
+                          {s.sellingNPR > 0 && (
+                            <span className="text-[9px] font-mono text-stone-400 tabular-nums">
+                              {fmtNPR(s.sellingNPR)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -242,14 +379,24 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
 
       {/* Footer totals */}
       {enriched.length > 0 && (
-        <div className="flex items-center justify-between px-5 py-3.5 bg-stone-900 rounded-xl text-white">
-          <span className="text-xs font-semibold text-stone-400 uppercase tracking-wider">
-            Total · {enriched.length} sector{enriched.length !== 1 ? 's' : ''}
-          </span>
+        <div className={cn(
+          'flex items-center justify-between px-5 py-3.5 rounded-xl text-white',
+          expiredSectors.length > 0 ? 'bg-red-900' : 'bg-stone-900',
+        )}>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-semibold text-stone-400 uppercase tracking-wider">
+              Total · {enriched.length} sector{enriched.length !== 1 ? 's' : ''}
+            </span>
+            {expiredSectors.length > 0 && (
+              <span className="text-[10px] text-red-400 flex items-center gap-1">
+                <AlertTriangle className="w-2.5 h-2.5" />
+                {expiredSectors.length} expired sector{expiredSectors.length !== 1 ? 's' : ''} included in total
+              </span>
+            )}
+          </div>
 
           <div className="flex items-center gap-8">
             {isForeigner ? (
-              // Foreigner: USD total only
               <div className="text-right">
                 <p className="text-[10px] text-stone-400 mb-0.5">Total selling (USD)</p>
                 <p className="text-sm font-semibold tabular-nums text-emerald-300 font-mono">
@@ -257,7 +404,6 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                 </p>
               </div>
             ) : (
-              // Local: NPR total + USD total side by side
               <>
                 <div className="text-right">
                   <p className="text-[10px] text-stone-400 mb-0.5">Total selling (NPR)</p>
