@@ -115,7 +115,7 @@ export function calcAirlineSectorPrices(opts: {
     // All in USD — math.ceil the final prices
     const sellingUSD       = Math.ceil(rawTotal);
     // Commission is markupPct% of the selling price
-    const commissionAmount = r2(sellingUSD * markupPct / 100);
+    const commissionAmount = r2((sellingUSD * markupPct / 100) / 2);
     const agentPriceUSD    = Math.ceil(sellingUSD - commissionAmount);
     return {
       vatOnBase, vatOnFuel,
@@ -134,7 +134,7 @@ export function calcAirlineSectorPrices(opts: {
     : 0;
 
   // Commission is markupPct% of the NPR selling price
-  const commissionAmount = r2(sellingNPR * markupPct / 100);
+  const commissionAmount = r2((sellingNPR * markupPct / 100) / 2);
   const agentPriceNPR    = Math.ceil(sellingNPR - commissionAmount);
   const agentPriceUSD    = usdRate && usdRate > 0
     ? Math.ceil((sellingNPR - commissionAmount) / usdRate)
