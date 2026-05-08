@@ -59,6 +59,15 @@ interface AirlinePartnerGroup extends ServicePartnerGroup {
   markupPercentage?: number;
 }
 
+// ── Sort partner groups by code (e.g. AIR-F-G1 < AIR-F-G2 < AIR-F-G10) ──────
+function sortByCode<T extends { code?: string; name: string }>(arr: T[]): T[] {
+  return [...arr].sort((a, b) =>
+    (a.code ?? a.name).localeCompare(b.code ?? b.name, undefined, {
+      numeric: true, sensitivity: 'base',
+    })
+  );
+}
+
 // ── Step indicator ────────────────────────────────────────────────────────────
 
 function StepIndicator({ step, labels }: { step: number; labels: string[] }) {
@@ -154,10 +163,11 @@ function ClassificationStep({
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
   const showGroupSection = catId && (!isAirline || airlineType !== null);
 
-  // Already correct — just make sure it's a strict match now that normalization runs:
-  const visibleGroups = isAirline && airlineType
-    ? partnerGroups.filter(g => g.airlineType === airlineType)
-    : partnerGroups;
+  const visibleGroups = sortByCode(
+    isAirline && airlineType
+      ? partnerGroups.filter(g => g.airlineType === airlineType)
+      : partnerGroups
+  );
 
   return (
     <div className="space-y-8">
@@ -331,7 +341,6 @@ export default function AddServicePage() {
       serviceInventoryApi.getUSDRate().catch(() => null),
       serviceInventoryApi.getVehicleTypes().catch(() => []),
       serviceInventoryApi.getTransportServices().catch(() => []),
-      // getAirlineSectors() now normalises field names automatically
       serviceInventoryApi.getAirlineSectors().catch(() => []),
       fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
     ]).then(([cats, usd, vts, tsvcs, airSectors, fp]) => {
@@ -345,9 +354,6 @@ export default function AddServicePage() {
   }, []);
 
   // ── Fetch partner groups ──────────────────────────────────────────────────────
-  // For airline category: pass airlineType so the backend can filter (OR null check).
-  // For non-airline: no airlineType param — returns all groups for that category.
-  // We wait until airlineType is selected before fetching airline groups.
   useEffect(() => {
     if (!catId) {
       setPartnerGroups([]);
@@ -358,7 +364,6 @@ export default function AddServicePage() {
     const currentCatName = categories.find(c => c.id === catId)?.name;
     const isAirlineCat   = currentCatName === 'Airline';
 
-    // Don't fetch airline groups until type is chosen — avoids showing all groups
     if (isAirlineCat && !airlineType) {
       setPartnerGroups([]);
       setPartnerGrpId('');
@@ -370,7 +375,6 @@ export default function AddServicePage() {
       .listByCat(catId, isAirlineCat ? airlineType : null)
       .then(data => {
         setPartnerGroups(data as AirlinePartnerGroup[]);
-        // Clear selected group if it's no longer in the list
         setPartnerGrpId(prev => {
           const stillThere = (data as AirlinePartnerGroup[]).some(g => g.id === prev);
           return stillThere ? prev : '';
@@ -425,7 +429,10 @@ export default function AddServicePage() {
         if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
         await serviceApi.create(buildAirlineV2ServicePayload({
           catId, partnerGroupId: partnerGrpId, partnerGroupName: selectedGroup?.name ?? '',
-          serviceName: selectedGroup?.name ?? 'Airline Service',
+          serviceName:
+            airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
+            || selectedGroup?.name
+            || 'Airline Service',
           airlineType: airlineType!, serviceType: airlineServiceType,
           sectors: airlineSectors, vatRate: vatRate ?? 13, markupPct, usdRate,
         }) as any);
