@@ -46,6 +46,15 @@ const CAT_META: Record<string, { icon: React.ElementType; badge: string; border:
   Permit:          { icon: FileText, badge: 'bg-rose-50 text-rose-700 border-rose-200',       border: 'border-rose-200'   },
 };
 
+// ── Sort partner groups by code (e.g. AIR-F-G1 < AIR-F-G2 < AIR-F-G10) ──────
+function sortByCode<T extends { code?: string; name: string }>(arr: T[]): T[] {
+  return [...arr].sort((a, b) =>
+    (a.code ?? a.name).localeCompare(b.code ?? b.name, undefined, {
+      numeric: true, sensitivity: 'base',
+    })
+  );
+}
+
 function StepIndicator({ step, catName }: { step: number; catName: string }) {
   const labels = [
     'Classification',
@@ -80,8 +89,6 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
 }
 
 // ── Classification review ─────────────────────────────────────────────────────
-// partnerGroups is already filtered by the parent before being passed in,
-// but we also filter client-side here as a safety net.
 
 function ClassificationReview({
   catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect, isAirline, groupsLoading,
@@ -97,12 +104,11 @@ function ClassificationReview({
   const meta = CAT_META[catName];
   const Icon = meta?.icon ?? Truck;
 
-  // Safety-net client-side filter: for airline, only show groups matching the
-  // locked airlineType. The parent already fetches filtered groups, but if a
-  // race condition slips through this ensures the UI is always correct.
-  const visibleGroups = isAirline && airlineType
-    ? partnerGroups.filter(g => g.airlineType === airlineType)
-    : partnerGroups;
+  const visibleGroups = sortByCode(
+    isAirline && airlineType
+      ? partnerGroups.filter(g => g.airlineType === airlineType)
+      : partnerGroups
+  );
 
   return (
     <div className="space-y-8">
@@ -240,9 +246,6 @@ export default function EditServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
 
-  // Tracks whether loadAll() has fully completed — suppresses the reactive
-  // partner-group refetch that would otherwise fire immediately after load
-  // and potentially overwrite the correctly-filtered result.
   const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const selectedCat   = categories.find(c => c.id === catId);
@@ -299,7 +302,6 @@ export default function EditServicePage() {
 
       if (catObj) {
         setGroupsLoading(true);
-        // Always pass the resolved airlineType so the API filters server-side
         const typeParam = svcCatName === 'Airline' ? resolvedAirlineType : null;
         const grps = await servicePartnerGroupApi.listByCat(catObj.id, typeParam).catch(() => []);
         setPartnerGroups(grps as AirlinePartnerGroup[]);
@@ -318,10 +320,6 @@ export default function EditServicePage() {
   useEffect(() => { loadAll(); }, [loadAll]);
 
   // ── Reactive partner-group refetch ───────────────────────────────────────────
-  // Only runs after the initial load is done AND only when the user actually
-  // changes something (catId or airlineType changing post-load).
-  // The key guard: we track the "last fetched" combination so we don't
-  // re-fetch the same (catId, airlineType) that loadAll() already fetched.
   const [lastFetchedKey, setLastFetchedKey] = useState<string>('');
 
   useEffect(() => {
@@ -337,8 +335,6 @@ export default function EditServicePage() {
       return;
     }
 
-    // Build a stable key for this (catId, airlineType) combination.
-    // If loadAll() already fetched this exact combination, skip.
     const fetchKey = `${catId}::${isAirlineCat ? (airlineType ?? '') : 'all'}`;
     if (fetchKey === lastFetchedKey) return;
 
@@ -358,8 +354,6 @@ export default function EditServicePage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catId, airlineType, initialLoadDone]);
 
-  // Set the lastFetchedKey after loadAll completes so the reactive effect
-  // above knows not to re-fetch the same combination.
   useEffect(() => {
     if (!initialLoadDone || !catId) return;
     const currentCatName = categories.find(c => c.id === catId)?.name;
@@ -395,7 +389,10 @@ export default function EditServicePage() {
           catId,
           partnerGroupId:   partnerGrpId,
           partnerGroupName: selectedGroup?.name ?? '',
-          serviceName:      selectedGroup?.name ?? 'Airline Service',
+          serviceName:
+            airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
+            || selectedGroup?.name
+            || 'Airline Service',
           airlineType:      airlineType!,
           serviceType:      airlineServiceType,
           sectors:          airlineSectors,
