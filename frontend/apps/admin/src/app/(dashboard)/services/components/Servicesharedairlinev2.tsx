@@ -38,8 +38,8 @@ export interface AirlineSectorV2 {
   economySellingUSD:    number;
   businessSellingNPR:   number;
   businessSellingUSD:   number;
-  // NOTE: commissionSelling* now stores the AGENT price
-  // (selling price minus commission deducted from selling price)
+  // NOTE: commissionSelling* stores the AGENT price
+  // (selling price minus half-commission deducted from base fare)
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 
@@ -68,19 +68,20 @@ export interface AirlineV2 {
 
 // ── Price calculation ─────────────────────────────────────────────────────────
 //
-//  LOCAL airline  → rates in NPR, selling price in NPR
-//  FOREIGNER airline → rates in USD, selling price in USD directly
-//                      (no NPR conversion at all)
+//  SELLING PRICE (unchanged for both local & foreigner):
+//    vatOnBase  = baseFare × vat%          ← no intermediate rounding
+//    vatOnFuel  = fuelSurcharge × vat%     ← no intermediate rounding
+//    selling    = Math.ceil(base + vatOnBase + fuel + vatOnFuel + airport)
 //
-//  Non-commission:
-//    vatOnBase  = baseFare × vat%
-//    vatOnFuel  = fuelSurcharge × vat%
-//    selling    = base + vatOnBase + fuel + vatOnFuel + airport
+//  AGENT PRICE (commission mode only):
+//    commissionAmount = (baseFare × markupPct / 100) / 2   ← half of commission on base fare
+//    reducedBase      = baseFare − commissionAmount
+//    agentVatOnBase   = reducedBase × vat%                 ← no intermediate rounding
+//    agentVatOnFuel   = fuelSurcharge × vat%               ← unchanged
+//    agentPrice       = Math.ceil(reducedBase + agentVatOnBase + fuel + agentVatOnFuel + airport)
 //
-//  Commission:
-//    selling price is UNCHANGED — same formula as non-commission
-//    commissionAmount  = sellingPrice × markup%      ← commission on TOTAL selling
-//    agentPrice        = sellingPrice − commissionAmount
+//  LOCAL airline  → rates in NPR, Math.ceil on NPR total; USD = Math.ceil(total / usdRate)
+//  FOREIGNER      → rates in USD, Math.ceil on USD total; NPR = 0
 //
 export function calcAirlineSectorPrices(opts: {
   baseFareRate:      number;
@@ -95,10 +96,12 @@ export function calcAirlineSectorPrices(opts: {
   vatOnFuel:            number;
   sellingNPR:           number;
   sellingUSD:           number;
-  commissionAmount:     number;   // commission deducted from selling price (markupPct% of selling)
-  agentPriceNPR:        number;   // selling − commission (NPR)
-  agentPriceUSD:        number;   // selling − commission (USD)
-  // kept for backward compat — same as agentPrice*
+  commissionAmount:     number;   // half of (markupPct% of base fare)
+  reducedBaseFare:      number;   // baseFare − commissionAmount
+  agentVatOnBase:       number;   // VAT on reducedBase
+  agentPriceNPR:        number;
+  agentPriceUSD:        number;
+  // kept for backward compat
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 } {
@@ -107,50 +110,47 @@ export function calcAirlineSectorPrices(opts: {
     vatPct, markupPct, usdRate, airlineType,
   } = opts;
 
-  const vatOnBase = r2(baseFareRate      * vatPct / 100);
-  const vatOnFuel = r2(fuelSurchargeRate * vatPct / 100);
-  const rawTotal  = baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate;
+  // ── Selling price — no intermediate rounding ──────────────────────────────
+  const vatOnBase  = baseFareRate      * vatPct / 100;
+  const vatOnFuel  = fuelSurchargeRate * vatPct / 100;
+  const rawSelling = baseFareRate + vatOnBase + fuelSurchargeRate + vatOnFuel + airportTaxRate;
+
+  // ── Agent price — reduced base fare ───────────────────────────────────────
+  // commissionAmount = half of (markupPct% of base fare)
+  const commissionAmount = (baseFareRate * markupPct / 100) / 2;
+  const reducedBaseFare  = baseFareRate - commissionAmount;
+  const agentVatOnBase   = reducedBaseFare  * vatPct / 100;   // VAT on reduced base
+  const agentVatOnFuel   = fuelSurchargeRate * vatPct / 100;  // fuel VAT unchanged
+  const rawAgent         = reducedBaseFare + agentVatOnBase + fuelSurchargeRate + agentVatOnFuel + airportTaxRate;
 
   if (airlineType === 'foreigner') {
-    // All in USD — math.ceil the final prices
-    const sellingUSD       = Math.ceil(rawTotal);
-    // Commission is markupPct% of the selling price
-    const commissionAmount = r2((sellingUSD * markupPct / 100) / 2);
-    const agentPriceUSD    = Math.ceil(sellingUSD - commissionAmount);
+    const sellingUSD    = Math.ceil(rawSelling);
+    const agentPriceUSD = Math.ceil(rawAgent);
     return {
       vatOnBase, vatOnFuel,
       sellingNPR: 0, sellingUSD,
-      commissionAmount,
+      commissionAmount, reducedBaseFare, agentVatOnBase,
       agentPriceNPR: 0, agentPriceUSD,
       commissionSellingNPR: 0,
       commissionSellingUSD: agentPriceUSD,
     };
   }
 
-  // Local — all in NPR, math.ceil on NPR; USD equivalent also ceiled
-  const sellingNPR = Math.ceil(rawTotal);
-  const sellingUSD = usdRate && usdRate > 0
-    ? Math.ceil(rawTotal / usdRate)
-    : 0;
-
-  // Commission is markupPct% of the NPR selling price
-  const commissionAmount = r2((sellingNPR * markupPct / 100) / 2);
-  const agentPriceNPR    = Math.ceil(sellingNPR - commissionAmount);
-  const agentPriceUSD    = usdRate && usdRate > 0
-    ? Math.ceil((sellingNPR - commissionAmount) / usdRate)
-    : 0;
+  // Local — NPR with optional USD equivalent
+  const sellingNPR    = Math.ceil(rawSelling);
+  const sellingUSD    = usdRate && usdRate > 0 ? Math.ceil(rawSelling / usdRate) : 0;
+  const agentPriceNPR = Math.ceil(rawAgent);
+  const agentPriceUSD = usdRate && usdRate > 0 ? Math.ceil(rawAgent   / usdRate) : 0;
 
   return {
     vatOnBase, vatOnFuel,
     sellingNPR, sellingUSD,
-    commissionAmount,
+    commissionAmount, reducedBaseFare, agentVatOnBase,
     agentPriceNPR, agentPriceUSD,
     commissionSellingNPR: agentPriceNPR,
     commissionSellingUSD: agentPriceUSD,
   };
 }
-
-function r2(n: number): number { return Math.round(n * 100) / 100; }
 
 // ── Payload builder ───────────────────────────────────────────────────────────
 export function buildAirlineV2ServicePayload(opts: {
@@ -184,12 +184,10 @@ export function buildAirlineV2ServicePayload(opts: {
         ...s,
         vatRateSnapshot:      vatRate,
         currency:             airlineType === 'foreigner' ? 'USD' : 'NPR',
-        // economy/business store the full selling price
         economySellingNPR:    calc.sellingNPR,
         economySellingUSD:    calc.sellingUSD,
         businessSellingNPR:   calc.sellingNPR,
         businessSellingUSD:   calc.sellingUSD,
-        // commission* stores agent price (selling − commission)
         commissionSellingNPR: calc.agentPriceNPR,
         commissionSellingUSD: calc.agentPriceUSD,
       };
@@ -216,9 +214,10 @@ export function calcAirlineSellingPrice(opts: {
   airportTaxPct: number; isInternational: boolean; usdRate: number | null;
 }): { vat: number; fuel: number; airport: number; selling: number } {
   const { nett, vatRatePct, fuelSurchargePct, airportTaxPct, isInternational, usdRate } = opts;
-  const vat = r2(nett * vatRatePct / 100), fuel = r2(nett * fuelSurchargePct / 100),
-        airport = r2(nett * airportTaxPct / 100);
-  const total = nett + vat + fuel + airport;
+  const vat     = nett * vatRatePct     / 100;
+  const fuel    = nett * fuelSurchargePct / 100;
+  const airport = nett * airportTaxPct  / 100;
+  const total   = nett + vat + fuel + airport;
   return { vat, fuel, airport,
-    selling: isInternational && usdRate && usdRate > 0 ? Math.ceil(total / usdRate) : r2(total) };
+    selling: isInternational && usdRate && usdRate > 0 ? Math.ceil(total / usdRate) : Math.ceil(total) };
 }

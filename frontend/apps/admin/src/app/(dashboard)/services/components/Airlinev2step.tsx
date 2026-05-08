@@ -22,6 +22,14 @@ interface AirlineV2StepProps {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
+/** Display a raw (unrounded) number to 2 decimal places, no Math.ceil */
+function fmtRaw(n: number, prefix: string) {
+  if (!n || n === 0) return `${prefix} 0`;
+  // Show up to 2 decimal places, trim trailing zeros
+  const fixed = n.toFixed(2).replace(/\.?0+$/, '');
+  return `${prefix} ${parseFloat(fixed).toLocaleString('en-NP')}`;
+}
+
 function fmtNPR(n: number) {
   return `NPR ${Math.ceil(n).toLocaleString('en-NP')}`;
 }
@@ -29,7 +37,7 @@ function fmtUSD(n: number) {
   return `$${Math.ceil(n).toLocaleString('en-US')}`;
 }
 
-// ── Number input — fixed prefix width ────────────────────────────────────────
+// ── Number input ──────────────────────────────────────────────────────────────
 
 function NumInput({ label, value, onChange, prefix, placeholder }: {
   label:        string;
@@ -160,16 +168,24 @@ function SectorDropdown({ items, selectedId, onSelect }: {
 
 // ── Breakdown line ────────────────────────────────────────────────────────────
 
-function BLine({ label, value, sub, color = 'text-stone-500' }: {
-  label: string; value: string; sub?: string; color?: string;
+function BLine({ label, value, sub, color = 'text-stone-500', indent }: {
+  label:   string;
+  value:   string;
+  sub?:    string;
+  color?:  string;
+  indent?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between py-1.5 border-b border-stone-50 last:border-0">
-      <div>
+    <div className={cn(
+      'flex items-start justify-between py-1.5 border-b border-stone-50 last:border-0',
+      indent && 'pl-3',
+    )}>
+      <div className="flex items-baseline gap-1 flex-wrap">
+        {indent && <span className="text-stone-300 text-[10px] select-none mr-0.5">└</span>}
         <span className={cn('text-[11px]', color)}>{label}</span>
-        {sub && <span className="ml-1 text-[10px] text-stone-400">{sub}</span>}
+        {sub && <span className="text-[10px] text-stone-400">{sub}</span>}
       </div>
-      <span className={cn('text-[11px] font-mono font-semibold tabular-nums', color)}>{value}</span>
+      <span className={cn('text-[11px] font-mono font-semibold tabular-nums shrink-0 ml-3', color)}>{value}</span>
     </div>
   );
 }
@@ -201,131 +217,177 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
 
   const isForeigner  = airlineType === 'foreigner';
   const isCommission = serviceType === 'commission';
+  const prefix       = isForeigner ? '$' : 'NPR';
 
-  // Selling price — always the full price regardless of commission
-  const sellingNPR = calc.sellingNPR;
-  const sellingUSD = calc.sellingUSD;
-
-  // Agent price — selling minus commission (commission = markupPct% of selling)
-  const agentNPR = calc.agentPriceNPR;
-  const agentUSD = calc.agentPriceUSD;
-
-  const primaryFmt   = isForeigner ? fmtUSD : fmtNPR;
-  const primaryValue = isForeigner ? sellingUSD : sellingNPR;
-  const agentValue   = isForeigner ? agentUSD : agentNPR;
+  const sellingFinal = isForeigner ? calc.sellingUSD    : calc.sellingNPR;
+  const agentFinal   = isForeigner ? calc.agentPriceUSD : calc.agentPriceNPR;
+  const fmtFinal     = isForeigner ? fmtUSD             : fmtNPR;
 
   return (
-    <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 space-y-0.5">
-      <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
-        Price breakdown
-      </p>
+    <div className="space-y-3">
 
-      <BLine
-        label="Base fare"
-        value={primaryFmt(sector.baseFareRate)}
-        color="text-stone-700"
-      />
-      <BLine
-        label="VAT on base"
-        sub={`(${vatPct}%)`}
-        value={`+ ${primaryFmt(calc.vatOnBase)}`}
-        color="text-stone-500"
-      />
-      <BLine
-        label="Fuel surcharge"
-        sub="(absolute)"
-        value={`+ ${primaryFmt(sector.fuelSurchargeRate)}`}
-        color="text-amber-600"
-      />
-      <BLine
-        label="VAT on fuel"
-        sub={`(${vatPct}%)`}
-        value={`+ ${primaryFmt(calc.vatOnFuel)}`}
-        color="text-stone-400"
-      />
-      <BLine
-        label="Airport charge"
-        sub="(absolute)"
-        value={`+ ${primaryFmt(sector.airportTaxRate)}`}
-        color="text-sky-600"
-      />
+      {/* ── SELLING PRICE BREAKDOWN ── */}
+      <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 space-y-0.5">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
+          Selling price breakdown
+        </p>
 
-      {/* ── Selling price (always shown, no deduction) ── */}
-      <div className="pt-2 mt-1 border-t border-stone-200 space-y-1.5">
-        {/* Primary selling price total */}
-        <div className="flex items-center justify-between">
-          <span className={cn(
-            'text-[11px] font-semibold',
-            isForeigner ? 'text-emerald-700' : 'text-sky-700',
-          )}>
-            Selling price {isForeigner ? '(USD)' : '(NPR)'}
-          </span>
-          <span className={cn(
-            'text-base font-semibold font-mono tabular-nums',
-            isForeigner ? 'text-emerald-700' : 'text-sky-700',
-          )}>
-            {primaryFmt(primaryValue)}
-          </span>
-        </div>
+        <BLine
+          label="Base fare"
+          value={fmtRaw(sector.baseFareRate, prefix)}
+          color="text-stone-700"
+        />
+        <BLine
+          label="VAT on base"
+          sub={`(${vatPct}% × ${fmtRaw(sector.baseFareRate, prefix)})`}
+          value={`+ ${fmtRaw(calc.vatOnBase, prefix)}`}
+          color="text-stone-500"
+          indent
+        />
+        <BLine
+          label="Fuel surcharge"
+          value={`+ ${fmtRaw(sector.fuelSurchargeRate, prefix)}`}
+          color="text-amber-600"
+        />
+        <BLine
+          label="VAT on fuel"
+          sub={`(${vatPct}% × ${fmtRaw(sector.fuelSurchargeRate, prefix)})`}
+          value={`+ ${fmtRaw(calc.vatOnFuel, prefix)}`}
+          color="text-stone-400"
+          indent
+        />
+        <BLine
+          label="Airport charge"
+          value={`+ ${fmtRaw(sector.airportTaxRate, prefix)}`}
+          color="text-sky-600"
+        />
 
-        {/* Local airline: also show USD equivalent for selling price */}
-        {!isForeigner && usdRate && usdRate > 0 && sellingUSD > 0 && (
+        {/* Selling total */}
+        <div className="pt-2 mt-1 border-t border-stone-200 space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] text-stone-400">
-              ≈ USD (1 USD = NPR {Number(usdRate).toLocaleString()})
+            <span className={cn(
+              'text-[11px] font-semibold',
+              isForeigner ? 'text-emerald-700' : 'text-sky-700',
+            )}>
+              Selling price {isForeigner ? '(USD)' : '(NPR)'} <span className="font-normal text-stone-400 text-[10px]">math.ceil applied</span>
             </span>
-            <span className="text-sm font-semibold font-mono tabular-nums text-emerald-600">
-              {fmtUSD(sellingUSD)}
+            <span className={cn(
+              'text-base font-semibold font-mono tabular-nums',
+              isForeigner ? 'text-emerald-700' : 'text-sky-700',
+            )}>
+              {fmtFinal(sellingFinal)}
             </span>
           </div>
-        )}
-        {!isForeigner && (!usdRate || usdRate <= 0) && (
-          <p className="text-[10px] text-amber-500">
-            USD rate not configured — USD equivalent unavailable.
-          </p>
-        )}
+          {!isForeigner && usdRate && usdRate > 0 && calc.sellingUSD > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-stone-400">≈ USD (1 USD = NPR {Number(usdRate).toLocaleString()})</span>
+              <span className="text-sm font-semibold font-mono tabular-nums text-emerald-600">{fmtUSD(calc.sellingUSD)}</span>
+            </div>
+          )}
+          {!isForeigner && (!usdRate || usdRate <= 0) && (
+            <p className="text-[10px] text-amber-500">USD rate not configured — USD equivalent unavailable.</p>
+          )}
+        </div>
+      </div>
 
-        {/* ── Agent price block (only for commission type) ── */}
-        {isCommission && (
-          <div className="mt-2 pt-2 border-t border-dashed border-stone-200 space-y-1.5">
-            {/* Commission deduction line */}
-            <div className="flex items-start justify-between">
+      {/* ── AGENT PRICE BREAKDOWN (commission only) ── */}
+      {isCommission && (
+        <div className="bg-rose-50 rounded-xl border border-rose-200 p-4 space-y-0.5">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-rose-400 mb-2">
+            Agent price breakdown
+          </p>
+
+          {/* Base fare */}
+          <BLine
+            label="Base fare"
+            value={fmtRaw(sector.baseFareRate, prefix)}
+            color="text-stone-700"
+          />
+
+          {/* Commission deduction — immediately below base fare */}
+          <div className="my-1 rounded-lg border border-rose-200 bg-white px-3 py-2 space-y-1">
+            <div className="flex items-center justify-between">
               <div>
-                <span className="text-[11px] text-rose-500">Commission deduction</span>
-                <span className="ml-1 text-[10px] text-stone-400">
-                  ({markupPct}% of selling {isForeigner ? 'USD' : 'NPR'})
+                <span className="text-[11px] font-semibold text-rose-600">Commission deduction</span>
+                <span className="ml-1.5 text-[10px] text-rose-400">
+                  (½ × {markupPct}% of base fare)
                 </span>
               </div>
-              <span className="text-[11px] font-mono font-semibold tabular-nums text-rose-500">
-                − {primaryFmt(calc.commissionAmount)}
+              <span className="text-[11px] font-mono font-semibold tabular-nums text-rose-600">
+                − {fmtRaw(calc.commissionAmount, prefix)}
               </span>
             </div>
+            <div className="text-[10px] text-rose-400 leading-relaxed">
+              {markupPct}% × {fmtRaw(sector.baseFareRate, prefix)} = {fmtRaw(sector.baseFareRate * markupPct / 100, prefix)}
+              {' → '} ÷ 2 = {fmtRaw(calc.commissionAmount, prefix)}
+            </div>
+          </div>
 
-            {/* Agent price */}
-            <div className="flex items-center justify-between bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+          {/* Reduced base fare */}
+          <div className="flex items-center justify-between py-1.5 border-b border-rose-100">
+            <span className="text-[11px] font-semibold text-rose-700">Reduced base fare</span>
+            <span className="text-[11px] font-mono font-semibold tabular-nums text-rose-700">
+              = {fmtRaw(calc.reducedBaseFare, prefix)}
+            </span>
+          </div>
+
+          {/* VAT on reduced base */}
+          <BLine
+            label="VAT on reduced base"
+            sub={`(${vatPct}% × ${fmtRaw(calc.reducedBaseFare, prefix)})`}
+            value={`+ ${fmtRaw(calc.agentVatOnBase, prefix)}`}
+            color="text-stone-500"
+            indent
+          />
+
+          {/* Fuel surcharge */}
+          <BLine
+            label="Fuel surcharge"
+            value={`+ ${fmtRaw(sector.fuelSurchargeRate, prefix)}`}
+            color="text-amber-600"
+          />
+
+          {/* VAT on fuel */}
+          <BLine
+            label="VAT on fuel"
+            sub={`(${vatPct}% × ${fmtRaw(sector.fuelSurchargeRate, prefix)})`}
+            value={`+ ${fmtRaw(calc.vatOnFuel, prefix)}`}
+            color="text-stone-400"
+            indent
+          />
+
+          {/* Airport charge */}
+          <BLine
+            label="Airport charge"
+            value={`+ ${fmtRaw(sector.airportTaxRate, prefix)}`}
+            color="text-sky-600"
+          />
+
+          {/* Agent price total */}
+          <div className="pt-2 mt-1 border-t border-rose-200 space-y-1.5">
+            <div className="flex items-center justify-between bg-rose-100 border border-rose-200 rounded-lg px-3 py-2">
               <div>
                 <span className="text-[11px] font-semibold text-rose-700">Agent price</span>
                 <span className="ml-1.5 text-[9px] text-rose-400 uppercase tracking-wide font-semibold">
-                  {isForeigner ? 'USD' : 'NPR'}
+                  {isForeigner ? 'USD' : 'NPR'} · math.ceil applied
                 </span>
               </div>
               <span className="text-base font-semibold font-mono tabular-nums text-rose-700">
-                {primaryFmt(agentValue)}
+                {fmtFinal(agentFinal)}
               </span>
             </div>
 
-            {/* Agent price USD equivalent for local airline */}
-            {!isForeigner && usdRate && usdRate > 0 && agentUSD > 0 && (
+            {!isForeigner && usdRate && usdRate > 0 && calc.agentPriceUSD > 0 && (
               <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] text-stone-400">≈ Agent price USD</span>
-                <span className="text-sm font-semibold font-mono tabular-nums text-rose-400">
-                  {fmtUSD(agentUSD)}
+                <span className="text-[10px] text-rose-400">≈ Agent price USD</span>
+                <span className="text-sm font-semibold font-mono tabular-nums text-rose-500">
+                  {fmtUSD(calc.agentPriceUSD)}
                 </span>
               </div>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -522,14 +584,20 @@ export function AirlineV2Step({
             </span>
           </p>
           <p className="text-[11px] text-stone-500 leading-relaxed">
-            {isCommission
-              ? `Selling = Base + VAT(Base) + Fuel + VAT(Fuel) + Airport · Agent price = Selling − (${markupPct}% of Selling)`
-              : 'Formula: Base + VAT(Base) + Fuel + VAT(Fuel) + Airport'
-            }
+            <span className="font-medium text-stone-600">Selling:</span>{' '}
+            Base + VAT(Base) + Fuel + VAT(Fuel) + Airport → math.ceil
+            {isCommission && (
+              <>
+                {' · '}
+                <span className="font-medium text-stone-600">Agent price:</span>{' '}
+                Commission = ½ × ({markupPct}% of Base fare) · Reduced base = Base − Commission
+                · Recalculate: ReducedBase + VAT(ReducedBase) + Fuel + VAT(Fuel) + Airport → math.ceil
+              </>
+            )}
             {' — '}
             {isForeigner
-              ? 'All rates in USD · Selling price in USD (math.ceil applied).'
-              : 'All rates in NPR · Selling in NPR (math.ceil) + USD equivalent (math.ceil).'
+              ? 'All rates in USD.'
+              : 'All rates in NPR · USD equivalent via configured rate.'
             }
           </p>
           {vatRate === null && (
