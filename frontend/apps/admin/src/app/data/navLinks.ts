@@ -1,9 +1,11 @@
+// app/data/navLinks.ts
+// UPDATED: Removed Finance, added Itinerary with sub-navigation
 import { NavLink } from "../types/types";
 
 export const navLinks: NavLink[] = [
   { id: "dashboard", name: "Dashboard", href: "/dashboard" },
 
-  // 🔹 VENDORS / INVENTORY
+  // ── VENDORS / INVENTORY ──────────────────────────────────────────────────
   {
     id: "vendors",
     name: "Vendors",
@@ -49,14 +51,28 @@ export const navLinks: NavLink[] = [
     ],
   },
 
+  { id: "services", name: "Services", href: "/services" },
+
+  // ── ITINERARY (replaces Finance in navigation) ────────────────────────────
   {
-    id: "services",
-    name: "Services",
-    href: "/services",
-    // requiredPermission: "vendors.view",
+    id: "itinerary",
+    name: "Itinerary",
+    href: "/itinerary",
+    subLinks: [
+      {
+        id: "itinerary-new",
+        name: "Plan a Trip",
+        href: "/itinerary",
+      },
+      {
+        id: "itinerary-all",
+        name: "All Itineraries",
+        href: "/itinerary/all",
+      },
+    ],
   },
 
-  // 🔹 SALES / CRM
+  // ── SALES / CRM ─────────────────────────────────────────────────────────
   {
     id: "sales",
     name: "Sales",
@@ -102,7 +118,7 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  // 🔹 BOOKINGS
+  // ── BOOKINGS ─────────────────────────────────────────────────────────────
   {
     id: "bookings",
     name: "Bookings",
@@ -142,59 +158,7 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  // 🔹 FINANCE
-  {
-    id: "finance",
-    name: "Finance",
-    href: "/finance/trip-budgets",
-    requiredPermission: "finance.view",
-    subLinks: [
-      {
-        id: "trip-budgets",
-        name: "Trip Budgets",
-        href: "/finance/trip-budgets",
-        requiredPermission: "budgets.manage",
-      },
-      {
-        id: "extra-sales",
-        name: "Extra Sales",
-        href: "/finance/extra-sales",
-        requiredPermission: "finance.view",
-      },
-      {
-        id: "budget-summary",
-        name: "Budget Summary",
-        href: "/finance/budget-summary",
-        requiredPermission: "finance.view",
-      },
-      {
-        id: "accounts-receivable",
-        name: "Accounts Receivable",
-        href: "/finance/accounts-receivable",
-        requiredPermission: "accounts.receivable",
-      },
-      {
-        id: "accounts-payable",
-        name: "Accounts Payable",
-        href: "/finance/accounts-payable",
-        requiredPermission: "accounts.payable",
-      },
-      {
-        id: "tds-certificates",
-        name: "TDS & Certificates",
-        href: "/finance/tds-certificates",
-        requiredPermission: "tds.manage",
-      },
-      {
-        id: "bank-reconciliation",
-        name: "Bank Reconciliation",
-        href: "/finance/bank-reconciliation",
-        requiredPermission: "reconciliation.perform",
-      },
-    ],
-  },
-
-  // 🔹 STAFF / GUIDES
+  // ── STAFF / GUIDES ───────────────────────────────────────────────────────
   {
     id: "staff",
     name: "Staff",
@@ -234,7 +198,7 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  // 🔹 DOCUMENTS / REPORTS / ANALYTICS
+  // ── DOCUMENTS / REPORTS / ANALYTICS ─────────────────────────────────────
   {
     id: "documents",
     name: "Documents",
@@ -254,7 +218,7 @@ export const navLinks: NavLink[] = [
         requiredPermission: "documents.view",
       },
       {
-        id: "itineraries",
+        id: "itineraries-doc",
         name: "Itineraries",
         href: "/documents/itineraries",
         requiredPermission: "documents.generate",
@@ -274,7 +238,7 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  // 🔹 SETTINGS
+  // ── SETTINGS ─────────────────────────────────────────────────────────────
   {
     id: "settings",
     name: "Settings",
