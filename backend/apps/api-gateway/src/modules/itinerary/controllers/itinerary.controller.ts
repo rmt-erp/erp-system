@@ -1,0 +1,46 @@
+import {
+  Controller, Get, Post, Patch, Delete, Body, Param, Query,
+  HttpCode, HttpStatus, ParseUUIDPipe,
+} from '@nestjs/common';
+import { ItineraryService } from '../services/itinerary.service';
+import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+
+@Controller('itineraries')
+export class ItineraryController {
+  constructor(private readonly itineraryService: ItineraryService) {}
+
+  @Post()
+  @HttpCode(HttpStatus.CREATED)
+  create(@Body() dto: CreateItineraryDto) {
+    return this.itineraryService.create(dto);
+  }
+
+  @Get()
+  findAll(@Query() query: ItineraryQueryDto) {
+    return this.itineraryService.findAll(query);
+  }
+
+  @Get('stats')
+  stats() {
+    return this.itineraryService.stats();
+  }
+
+  @Get(':id')
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.findOne(id);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateItineraryDto,
+  ) {
+    return this.itineraryService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.remove(id);
+  }
+}
