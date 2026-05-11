@@ -4,10 +4,11 @@ import { AirportSector, GuideRole, VendorCategory } from '../inventory/entities/
 import { Service } from './entities/service.entity';
 import { ServiceController } from './controllers/service.controller';
 import { ServiceService } from './services/service.service';
+import { ServiceHistory } from './entities/service-history.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Service, VendorCategory, GuideRole, AirportSector]),
+    TypeOrmModule.forFeature([Service,  ServiceHistory, VendorCategory, GuideRole, AirportSector]),
   ],
   controllers: [ServiceController],
   providers:   [ServiceService],
