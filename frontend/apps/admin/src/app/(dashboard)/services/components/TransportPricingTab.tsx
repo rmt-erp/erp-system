@@ -60,9 +60,9 @@ function stickyBg(idx: number) {
 
 function DescriptionNote({ text }: { text: string }) {
   return (
-    <div className="flex items-start gap-1 mt-1.5">
+    <div className="flex items-start gap-1 mt-1.5 max-w-[180px]">
       <AlignLeft className="w-3 h-3 text-stone-300 shrink-0 mt-px" />
-      <p className="text-[10px] text-stone-400 leading-relaxed">{text}</p>
+      <p className="text-[10px] text-stone-400 leading-relaxed break-words">{text}</p>
     </div>
   );
 }
@@ -153,7 +153,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 mt-1" />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-stone-800 leading-tight">{serviceName}</p>
+                        <p className="text-sm font-medium text-stone-800 leading-tight break-words max-w-[180px]">{serviceName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', PT_BADGE['LOCAL_VEHICLE'])}>
                             {PT_LABELS['LOCAL_VEHICLE']}
@@ -356,7 +356,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1" />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-stone-800 leading-tight">{serviceName}</p>
+                        <p className="text-sm font-medium text-stone-800 leading-tight break-words max-w-[180px]">{serviceName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200')}>
                             {PT_LABELS[pType] ?? pType}

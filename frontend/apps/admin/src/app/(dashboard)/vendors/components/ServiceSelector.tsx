@@ -91,8 +91,8 @@ function LocalVehicleMatrix({ rates }: { rates: any[] }) {
           <tbody>
             {serviceList.map(([serviceName, row], sIdx) => (
               <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20')}>
-                <td className="px-4 py-2.5 sticky left-0 bg-inherit border-r border-stone-100 z-10">
-                  <p className="text-xs font-semibold text-stone-800">{serviceName}</p>
+                <td className="px-4 py-2.5 sticky left-0 border-r border-stone-100 z-10" style={{ background: sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}>
+                  <p className="text-xs font-semibold text-stone-800 break-words max-w-[160px]">{serviceName}</p>
                   {Number(row.partnerMargin ?? 0) > 0 && (
                     <span className="text-[9px] text-stone-400">+{row.partnerMargin}%</span>
                   )}
@@ -230,8 +230,8 @@ function StandardMatrix({ rates }: { rates: any[] }) {
               const margin   = firstRow?.partnerMargin ?? 0;
               return (
                 <tr key={serviceName} className={cn('border-b border-stone-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-stone-50/20')}>
-                  <td className="px-4 py-2.5 sticky left-0 bg-inherit border-r border-stone-100 z-10">
-                    <p className="text-xs font-semibold text-stone-800">{serviceName}</p>
+                  <td className="px-4 py-2.5 sticky left-0 border-r border-stone-100 z-10" style={{ background: sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}>
+                    <p className="text-xs font-semibold text-stone-800 break-words max-w-[160px]">{serviceName}</p>
                     <div className="flex flex-wrap items-center gap-1 mt-0.5">
                       <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200')}>
                         {PT_LABELS[pType] ?? pType}

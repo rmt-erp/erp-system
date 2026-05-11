@@ -1,4 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body, Controller, Delete, Get, HttpCode, HttpStatus,
+  Param, ParseUUIDPipe, Patch, Post, Query,
+} from '@nestjs/common';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ServiceService } from '../services/service.service';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
@@ -15,14 +18,26 @@ export class ServiceController {
   @Get('stats')
   stats() { return this.svc.stats(); }
 
+  // ── History — must come BEFORE :id so 'history' is not treated as a UUID ──
+  // NOTE: per-service history is at /services/:id/history (nested under :id),
+  // so there is no route conflict with /services/stats or /services/:id.
+
   @Get(':id')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.findOne(id); }
+
+  @Get(':id/history')
+  history(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.svc.listHistory(id);
+  }
 
   @Post()
   create(@Body() dto: CreateServiceDto) { return this.svc.create(dto); }
 
   @Patch(':id')
-  update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateServiceDto) {
+  update(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateServiceDto,
+  ) {
     return this.svc.update(id, dto);
   }
 
