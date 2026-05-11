@@ -401,8 +401,11 @@ export default function EditServicePage() {
           usdRate,
         }) as any);
       } else if (isTransport) {
+        const transportServiceName = transportRates.length > 0
+          ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
+          : 'Transport Service';
         await serviceApi.update(serviceId, buildTransportServicePayload({
-          catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates,
+          catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName,
         }));
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) {

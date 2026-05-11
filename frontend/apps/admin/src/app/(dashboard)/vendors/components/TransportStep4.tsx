@@ -23,7 +23,7 @@ export interface TransportServiceOption {
 export interface ServiceEntry {
   id: string;
   serviceName: string;
-  description: string;  // ← NEW
+  description: string;
   baseRate: string;
   km: string;
 }
@@ -32,7 +32,7 @@ export interface ServiceEntry {
 export interface LocalVehicleServiceEntry {
   id: string;
   serviceName: string;
-  description: string;  // ← NEW
+  description: string;
   // Per-person
   perPersonBaseRate: string;
   perPersonVehicleDetail: string;
@@ -48,7 +48,7 @@ export interface TransportRateRow {
   vehicleMarkup: number;
   serviceId: string;
   serviceName: string;
-  description?: string | null;  // ← NEW
+  description?: string | null;
   partnerType: TransportPartnerType;
   baseRate: number;
   partnerMargin: number;
@@ -206,12 +206,29 @@ export function Step4Transport({
     setDisabledVehicleIds(new Set());
   }, [partnerType]);
 
+  // ── FIX 1: toggleVehicleColumn now also purges rows when disabling ──────────
+  // NOTE: onChange (parent setState) must be called OUTSIDE the setDisabledVehicleIds
+  // updater to avoid "setState during render" React errors.
   const toggleVehicleColumn = (vehicleTypeId: string) => {
-    setDisabledVehicleIds(prev => {
-      const next = new Set(prev);
-      next.has(vehicleTypeId) ? next.delete(vehicleTypeId) : next.add(vehicleTypeId);
-      return next;
-    });
+    const isCurrentlyDisabled = disabledVehicleIds.has(vehicleTypeId);
+    if (isCurrentlyDisabled) {
+      // Re-enabling — just show again, no row changes
+      setDisabledVehicleIds(prev => {
+        const next = new Set(prev);
+        next.delete(vehicleTypeId);
+        return next;
+      });
+    } else {
+      // Disabling — remove its rows first, then hide
+      onChange({
+        rates: data.rates.filter(r => r.vehicleTypeId !== vehicleTypeId),
+      });
+      setDisabledVehicleIds(prev => {
+        const next = new Set(prev);
+        next.add(vehicleTypeId);
+        return next;
+      });
+    }
   };
 
   // ── Standard form helpers ──────────────────────────────────────────────────
@@ -252,8 +269,8 @@ export function Step4Transport({
     return hasPP || hasRes;
   });
 
-  // ── Validate standard entries ──────────────────────────────────────────────
-  const activeVehicleTypes = is4WD
+  // ── FIX 2: activeVehicleTypes — filter disabled for ALL non-local types ─────
+  const activeVehicleTypes = !isLocalVehicle
     ? vehicleTypes.filter(vt => !disabledVehicleIds.has(vt.id))
     : vehicleTypes;
 
@@ -284,7 +301,7 @@ export function Step4Transport({
           vehicleMarkup:   1,
           serviceId:       `custom_${suid()}`,
           serviceName:     svc.serviceName.trim(),
-          description:     svc.description.trim() || null,  // ← NEW
+          description:     svc.description.trim() || null,
           partnerType:     'LOCAL_VEHICLE',
           baseRate:        ppRate,
           partnerMargin:   marginNum,
@@ -322,7 +339,7 @@ export function Step4Transport({
             vehicleMarkup:   vt.markupPercentage,
             serviceId:       `custom_${suid()}`,
             serviceName:     svc.serviceName.trim(),
-            description:     svc.description.trim() || null,  // ← NEW
+            description:     svc.description.trim() || null,
             partnerType,
             baseRate,
             partnerMargin:   marginNum,
@@ -370,9 +387,8 @@ export function Step4Transport({
     return Array.from(seen.values());
   }, [data.rates]);
 
-  const visibleVehicleColumns = is4WD
-    ? vehicleColumns.filter(vc => !disabledVehicleIds.has(vc.id))
-    : vehicleColumns;
+  // ── FIX 4: visibleVehicleColumns — always filter by disabled set ────────────
+  const visibleVehicleColumns = vehicleColumns.filter(vc => !disabledVehicleIds.has(vc.id));
 
   const getCell = (serviceName: string, vehicleTypeId: string) =>
     data.rates.find(r => r.serviceName === serviceName && r.vehicleTypeId === vehicleTypeId);
@@ -394,10 +410,13 @@ export function Step4Transport({
     [data.rates],
   );
 
-  const previewSvc          = validServices[0];
-  const previewVehicleTypes = is4WD
+  const previewSvc = validServices[0];
+
+  // ── FIX 3: previewVehicleTypes — filter disabled for ALL non-local types ────
+  const previewVehicleTypes = !isLocalVehicle
     ? vehicleTypes.filter(vt => !disabledVehicleIds.has(vt.id))
     : vehicleTypes;
+
   const previewLocalSvc = validLocalServices[0];
 
   return (
@@ -411,15 +430,15 @@ export function Step4Transport({
         <span className="text-xs text-stone-400">Pricing model active</span>
       </div>
 
-      {/* ── 4WD Vehicle Type Selector ────────────────────────────────────────── */}
-      {is4WD && vehicleTypes.length > 0 && (
-        <div className="p-4 bg-orange-50 border border-orange-200 rounded-2xl">
+      {/* ── Vehicle Type Selector — shown for ALL non-local partner types ─────── */}
+      {vehicleTypes.length > 0 && !isLocalVehicle && (
+        <div className="p-4 bg-stone-50 border border-stone-200 rounded-2xl">
           <div className="flex items-center gap-2 mb-3">
-            <Truck className="w-3.5 h-3.5 text-orange-600" />
-            <p className="text-xs font-semibold text-orange-700">
-              Select applicable vehicle types for this 4WD partner
+            <Truck className="w-3.5 h-3.5 text-stone-600" />
+            <p className="text-xs font-semibold text-stone-700">
+              Select applicable vehicle types
             </p>
-            <span className="ml-auto text-[10px] text-orange-500">
+            <span className="ml-auto text-[10px] text-stone-500">
               {activeVehicleTypes.length} of {vehicleTypes.length} active
             </span>
           </div>
@@ -434,13 +453,13 @@ export function Step4Transport({
                   className={cn(
                     'flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all',
                     isActive
-                      ? 'bg-orange-600 text-white border-orange-600 shadow-sm'
+                      ? 'bg-stone-800 text-white border-stone-800 shadow-sm'
                       : 'bg-white text-stone-400 border-stone-200 hover:border-stone-300',
                   )}
                 >
                   {isActive ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                   {vt.name}
-                  <span className={cn('text-[9px] font-normal ml-0.5', isActive ? 'text-orange-200' : 'text-stone-300')}>
+                  <span className={cn('text-[9px] font-normal ml-0.5', isActive ? 'text-stone-300' : 'text-stone-300')}>
                     ×{vt.markupPercentage}
                   </span>
                 </button>
@@ -448,7 +467,7 @@ export function Step4Transport({
             })}
           </div>
           {activeVehicleTypes.length === 0 && (
-            <p className="mt-2 text-[10px] text-orange-500 font-medium">
+            <p className="mt-2 text-[10px] text-red-500 font-medium">
               ⚠ No vehicle types selected — enable at least one to add pricing entries.
             </p>
           )}
@@ -499,7 +518,7 @@ export function Step4Transport({
                     )}
                   </div>
 
-                  {/* ── Description ── */}
+                  {/* Description */}
                   <DescriptionInput
                     value={svc.description}
                     onChange={v => updateLocalService(svc.id, 'description', v)}
@@ -708,7 +727,7 @@ export function Step4Transport({
                         )}
                       </div>
 
-                      {/* ── Description ── */}
+                      {/* Description */}
                       <DescriptionInput
                         value={svc.description}
                         onChange={v => updateService(svc.id, 'description', v)}
@@ -737,14 +756,11 @@ export function Step4Transport({
 
             {activeVehicleTypes.length > 0 ? (
               <p className="mt-1.5 text-[10px] text-stone-400">
-                Each service will create {activeVehicleTypes.length} row{activeVehicleTypes.length !== 1 ? 's' : ''} — one per
-                {is4WD ? ' selected' : ''} vehicle type{is4WD ? ' above' : ' from inventory'}.
+                Each service will create {activeVehicleTypes.length} row{activeVehicleTypes.length !== 1 ? 's' : ''} — one per selected vehicle type above.
               </p>
             ) : (
               <p className="mt-1.5 text-[10px] text-amber-500">
-                {is4WD
-                  ? 'No vehicle types selected. Enable at least one vehicle type above.'
-                  : 'No vehicle types found in inventory. Please add vehicle types first.'}
+                No vehicle types selected. Enable at least one vehicle type above.
               </p>
             )}
           </div>
@@ -973,10 +989,11 @@ export function Step4Transport({
             </div>
           ) : (
             <div className="border border-stone-200 rounded-xl overflow-hidden">
-              {is4WD && disabledVehicleIds.size > 0 && (
-                <div className="px-4 py-2 bg-orange-50 border-b border-orange-100 flex items-center gap-2">
-                  <EyeOff className="w-3 h-3 text-orange-500 shrink-0" />
-                  <p className="text-[10px] text-orange-600">
+              {/* ── FIX 5: hidden-count banner — no longer gated behind is4WD ── */}
+              {disabledVehicleIds.size > 0 && (
+                <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex items-center gap-2">
+                  <EyeOff className="w-3 h-3 text-stone-400 shrink-0" />
+                  <p className="text-[10px] text-stone-500">
                     {disabledVehicleIds.size} vehicle type{disabledVehicleIds.size !== 1 ? 's' : ''} hidden.
                   </p>
                 </div>
@@ -995,12 +1012,15 @@ export function Step4Transport({
                         <th key={vc.id} className="px-3 py-2 text-center text-[10px] font-bold tracking-widest text-stone-600 uppercase min-w-[130px]">
                           <div className="flex items-center justify-center gap-1.5">
                             <span>{vc.name}</span>
-                            {is4WD && (
-                              <button type="button" onClick={() => toggleVehicleColumn(vc.id)} title={`Hide ${vc.name}`}
-                                className="p-0.5 text-stone-300 hover:text-orange-500 hover:bg-orange-50 rounded transition-colors">
-                                <EyeOff className="w-3 h-3" />
-                              </button>
-                            )}
+                            {/* ── FIX 6: hide button shown for ALL partner types ── */}
+                            <button
+                              type="button"
+                              onClick={() => toggleVehicleColumn(vc.id)}
+                              title={`Hide ${vc.name}`}
+                              className="p-0.5 text-stone-300 hover:text-stone-600 hover:bg-stone-100 rounded transition-colors"
+                            >
+                              <EyeOff className="w-3 h-3" />
+                            </button>
                           </div>
                           <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">
                             ×{vc.markup} multiplier
@@ -1022,7 +1042,6 @@ export function Step4Transport({
                   </thead>
                   <tbody>
                     {standardServiceNames.map((serviceName, idx) => {
-                      // Get description from any row for this service (they all share the same description)
                       const anyRow = data.rates.find(r => r.serviceName === serviceName);
                       return (
                         <tr

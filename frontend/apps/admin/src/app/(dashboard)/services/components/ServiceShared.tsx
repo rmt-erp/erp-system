@@ -153,15 +153,16 @@ export function buildTransportServicePayload(opts: {
   partnerGroups:  ServicePartnerGroup[];
   partnerGrpId:   string;
   transportRates?: any[];
+  serviceName?:   string;
 }) {
-  const { catId, partnerGroups, partnerGrpId, transportRates } = opts;
+  const { catId, partnerGroups, partnerGrpId, transportRates, serviceName } = opts;
   const grp = partnerGroups.find(g => g.id === partnerGrpId);
   return {
     status:               'active' as const,
     categoryId:           catId,
     partnerGroupId:       partnerGrpId || undefined,
     partnerGroupName:     grp?.name || undefined,
-    name:                 grp?.name ? `${grp.name} Transport` : 'Transport Service',
+    name:                 serviceName || 'Transport Service',
     transportVendorRates: transportRates && transportRates.length ? transportRates : undefined,
   };
 }
