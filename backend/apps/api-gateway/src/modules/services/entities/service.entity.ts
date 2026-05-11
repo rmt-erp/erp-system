@@ -57,6 +57,8 @@ export interface GuideStaffRate {
   totalUsd:         number;
   roleId?:          string | null;
   roleName?:        string | null;
+  validFrom?:         string | null;   // ISO date string  ← NEW
+  validUntil?:        string | null; 
 }
 
 export interface PermitRate {

@@ -47,9 +47,9 @@ export interface PermitRow {
   name:             string;
   shortDescription: string;
   basePrice:        number;
-  markupPercentage: number;   // pulled from partner group, editable override
-  totalNpr:         number;   // basePrice + (basePrice * markupPercentage / 100)
-  totalUsd:         number;   // Math.ceil(totalNpr / usdRate)
+  markupPercentage: number;
+  totalNpr:         number;
+  totalUsd:         number;
 }
 
 export interface S4Permit {
@@ -73,12 +73,14 @@ export interface S4Transport {
   additionalProducts: TransportAdditionalProduct[];
 }
 
-// ── Guide / Staff — role + paymentPerDay only ─────────────────────────────────
+// ── Guide / Staff ─────────────────────────────────────────────────────────────
 export interface GuideStaffRow {
   id:            string;
   roleId:        string;
   roleName:      string;
   paymentPerDay: number;
+  validFrom?:    string | null;   // ← NEW
+  validUntil?:   string | null;   // ← NEW
 }
 
 export interface S4GuideStaff {
@@ -86,8 +88,6 @@ export interface S4GuideStaff {
 }
 
 export const EMPTY_S4_GUIDE_STAFF: S4GuideStaff = { rows: [] };
-
-// ── Empty defaults ─────────────────────────────────────────────────────────────
 
 export const EMPTY_S4_AIRLINE: S4Airline = {
   sectors:            [],
@@ -102,7 +102,6 @@ export const EMPTY_S4_TRANSPORT: S4Transport = {
 };
 
 export const EMPTY_S4_PERMIT: S4Permit = { rows: [] };
-
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -146,6 +145,28 @@ export function calcGuideRate(opts: {
   return { baseRateWithMarkup, totalNpr, totalUsd };
 }
 
+/** Returns validity status identical to the airline tab logic */
+export type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
+
+export function getGuideRowValidityStatus(validUntil: string | null | undefined): ValidityStatus {
+  if (!validUntil) return 'no-date';
+  const end = new Date(validUntil);
+  const now = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+  return 'valid';
+}
+
+export function fmtDateDisplay(d: string | null | undefined): string {
+  if (!d) return '—';
+  try {
+    return new Date(d).toLocaleDateString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+  } catch { return d ?? '—'; }
+}
+
 // ── Payload builders ──────────────────────────────────────────────────────────
 
 export function buildTransportServicePayload(opts: {
@@ -163,7 +184,7 @@ export function buildTransportServicePayload(opts: {
     partnerGroupId:       partnerGrpId || undefined,
     partnerGroupName:     grp?.name || undefined,
     name:                 serviceName || 'Transport Service',
-    transportVendorRates: transportRates && transportRates.length ? transportRates : undefined,
+    transportVendorRates: transportRates?.length ? transportRates : undefined,
   };
 }
 
@@ -185,26 +206,8 @@ export function buildAirlineServicePayload(opts: {
       baggageAllowance: s4Airline.baggageAllowance,
       commissionPct:    s4Airline.commissionPct,
     };
-    airlineRows.push({
-      ...base,
-      name:       `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`,
-      sectorType: 'economy',
-      sectorFrom: s.from.toUpperCase(),
-      sectorTo:   s.to.toUpperCase(),
-      nettRate:   s.economyNett,
-      fitRate:    s.economyFIT,
-      gitRate:    s.economyGIT,
-    });
-    airlineRows.push({
-      ...base,
-      name:       `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`,
-      sectorType: 'business',
-      sectorFrom: s.from.toUpperCase(),
-      sectorTo:   s.to.toUpperCase(),
-      nettRate:   s.businessNett,
-      fitRate:    s.businessFIT,
-      gitRate:    s.businessGIT,
-    });
+    airlineRows.push({ ...base, name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Economy`,  sectorType: 'economy',  sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), nettRate: s.economyNett,  fitRate: s.economyFIT,  gitRate: s.economyGIT  });
+    airlineRows.push({ ...base, name: `${s.from.toUpperCase()}-${s.to.toUpperCase()} / Business`, sectorType: 'business', sectorFrom: s.from.toUpperCase(), sectorTo: s.to.toUpperCase(), nettRate: s.businessNett, fitRate: s.businessFIT, gitRate: s.businessGIT });
   }
 
   const additionalProducts = s4Airline.additionalProducts
@@ -222,10 +225,6 @@ export function buildAirlineServicePayload(opts: {
   };
 }
 
-/**
- * Build payload for Guide / Staff services.
- * Service name = comma-separated role names from selected rows.
- */
 export function buildGuideStaffServicePayload(opts: {
   catId:         string;
   partnerGroups: ServicePartnerGroup[];
@@ -242,7 +241,7 @@ export function buildGuideStaffServicePayload(opts: {
     .map(r => {
       const { baseRateWithMarkup, totalNpr, totalUsd } = calcGuideRate({
         paymentPerDay:    r.paymentPerDay,
-        numberOfDays:     1,       // always 1 — no numberOfDays field anymore
+        numberOfDays:     1,
         markupPercentage,
         usdRate,
       });
@@ -254,10 +253,11 @@ export function buildGuideStaffServicePayload(opts: {
         baseRateWithMarkup,
         totalNpr,
         totalUsd,
+        validFrom:  r.validFrom  ?? null,   // ← NEW
+        validUntil: r.validUntil ?? null,   // ← NEW
       };
     });
 
-  // Service name = comma-joined role names
   const roleNames   = guideStaffRates.map(r => r.roleName).filter(Boolean).join(', ');
   const serviceName = roleNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
 
@@ -271,9 +271,6 @@ export function buildGuideStaffServicePayload(opts: {
   };
 }
 
-/**
- * Hydrate airline sectors from the flat airlineServices rows stored in the DB.
- */
 export function hydrateAirlineSectors(airlineServices: any[]): AirlineSector[] {
   if (!Array.isArray(airlineServices)) return [];
   const map: Record<string, AirlineSector> = {};
@@ -283,11 +280,7 @@ export function hydrateAirlineSectors(airlineServices: any[]): AirlineSector[] {
     const [, from, to, cls] = match;
     const key = `${from}-${to}`;
     if (!map[key]) {
-      map[key] = {
-        id: uid(), from, to,
-        economyNett: 0, economyFIT: 0, economyGIT: 0,
-        businessNett: 0, businessFIT: 0, businessGIT: 0,
-      };
+      map[key] = { id: uid(), from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
     }
     if (cls.toLowerCase() === 'economy') {
       map[key].economyNett = Number(row.nettRate ?? 0);
@@ -302,17 +295,15 @@ export function hydrateAirlineSectors(airlineServices: any[]): AirlineSector[] {
   return Object.values(map);
 }
 
-/**
- * Hydrate guide staff rows from DB records.
- * Only maps roleId, roleName, paymentPerDay — all other fields dropped.
- */
 export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
   if (!Array.isArray(guideStaffRates)) return [];
   return guideStaffRates.map(r => ({
     id:            uid(),
-    roleId:        r.roleId   ?? '',
-    roleName:      r.roleName ?? '',
+    roleId:        r.roleId        ?? '',
+    roleName:      r.roleName      ?? '',
     paymentPerDay: Number(r.paymentPerDay ?? 0),
+    validFrom:     r.validFrom     ?? null,   // ← NEW
+    validUntil:    r.validUntil    ?? null,   // ← NEW
   }));
 }
 
@@ -349,12 +340,12 @@ export function buildPermitServicePayload(opts: {
   const serviceNames = permitRates.map(r => r.name).filter(Boolean).join(', ');
 
   return {
-    status:       'active' as const,
-    categoryId:   catId,
+    status:           'active' as const,
+    categoryId:       catId,
     partnerGroupId:   partnerGrpId || undefined,
     partnerGroupName: grp?.name || undefined,
-    name:         serviceNames || (grp?.name ? `${grp.name} Permit` : 'Permit Service'),
-    permitRates:  permitRates.length ? permitRates : undefined,
+    name:             serviceNames || (grp?.name ? `${grp.name} Permit` : 'Permit Service'),
+    permitRates:      permitRates.length ? permitRates : undefined,
   };
 }
 
