@@ -222,8 +222,8 @@ function TransportRows({ rates }: { rates: any[] }) {
   );
 }
 
-// ── Guide / Staff rows ────────────────────────────────────────────────────────
 
+// ── Guide / Staff rows ────────────────────────────────────────────────────────
 function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdRate: number | null }) {
   if (!rates?.length) return (
     <p className="text-xs text-stone-400 italic">No guide/staff rates in this snapshot.</p>
@@ -244,7 +244,8 @@ function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usd
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-stone-100 bg-white">
-            <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
+            <th className="text-left  px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
+            <th className="text-center px-3 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
             <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
             <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
             <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Rate w/ markup</th>
@@ -252,30 +253,109 @@ function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usd
           </tr>
         </thead>
         <tbody>
-          {rates.map((r, idx) => (
-            <tr key={idx} className={cn(
-              'border-b border-stone-50 last:border-0',
-              idx % 2 ? 'bg-stone-50/40' : 'bg-white',
-            )}>
-              <td className="px-4 py-2.5 font-medium text-stone-800">{(r as any).roleName ?? '—'}</td>
-              <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-500">
-                NPR {Number(r.paymentPerDay).toLocaleString()}
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                  {r.markupPercentage ?? 0}%
-                </span>
-              </td>
-              <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-600">
-                NPR {Math.round(r.baseRateWithMarkup ?? 0).toLocaleString()}
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <span className="font-semibold text-emerald-700 tabular-nums">
-                  ${(r.totalUsd ?? 0).toLocaleString()}
-                </span>
-              </td>
-            </tr>
-          ))}
+          {rates.map((r, idx) => {
+            const validFrom  = (r as any).validFrom  as string | null | undefined;
+            const validUntil = (r as any).validUntil as string | null | undefined;
+            const hasDate    = !!(validFrom || validUntil);
+
+            // Determine validity status at the time the snapshot was taken
+            const vs = (() => {
+              if (!validUntil) return 'no-date';
+              const end = new Date(validUntil);
+              const now = new Date();
+              if (isNaN(end.getTime())) return 'no-date';
+              if (end < now) return 'expired';
+              if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+              return 'valid';
+            })();
+
+            const isExpired      = vs === 'expired';
+            const isExpiringSoon = vs === 'expiring-soon';
+
+            return (
+              <tr
+                key={idx}
+                className={cn(
+                  'border-b border-stone-50 last:border-0',
+                  isExpired      ? 'bg-red-50/50'    :
+                  isExpiringSoon ? 'bg-amber-50/40'  :
+                  idx % 2        ? 'bg-stone-50/40'  : 'bg-white',
+                )}
+              >
+                {/* Role */}
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn(
+                      'font-medium',
+                      isExpired ? 'text-red-700' : 'text-stone-800',
+                    )}>
+                      {(r as any).roleName ?? '—'}
+                    </span>
+                    {isExpired && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                        <AlertCircle className="w-2.5 h-2.5" />Expired
+                      </span>
+                    )}
+                    {isExpiringSoon && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                        <Clock className="w-2.5 h-2.5" />Expiring soon
+                      </span>
+                    )}
+                  </div>
+                </td>
+
+                {/* Validity */}
+                <td className="px-3 py-2.5 text-center">
+                  {hasDate ? (
+                    <div className="flex flex-col items-center gap-0.5">
+                      {validFrom && (
+                        <span className={cn(
+                          'text-[10px]',
+                          isExpired ? 'text-red-400' : isExpiringSoon ? 'text-amber-500' : 'text-stone-500',
+                        )}>
+                          {fmtDate(validFrom)}
+                        </span>
+                      )}
+                      {validUntil && (
+                        <span className={cn(
+                          'text-[10px]',
+                          isExpired ? 'text-red-400' : isExpiringSoon ? 'text-amber-500' : 'text-stone-400',
+                        )}>
+                          → {fmtDate(validUntil)}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-[10px] text-stone-300">—</span>
+                  )}
+                </td>
+
+                {/* Rates */}
+                <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-500">
+                  NPR {Number(r.paymentPerDay).toLocaleString()}
+                </td>
+                <td className="px-4 py-2.5 text-right">
+                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                    {r.markupPercentage ?? 0}%
+                  </span>
+                </td>
+                <td className={cn(
+                  'px-4 py-2.5 text-right tabular-nums font-mono',
+                  isExpired ? 'text-red-400 line-through' : 'text-stone-600',
+                )}>
+                  NPR {Math.round(r.baseRateWithMarkup ?? 0).toLocaleString()}
+                </td>
+                <td className="px-4 py-2.5 text-right">
+                  <span className={cn(
+                    'font-semibold tabular-nums',
+                    isExpired ? 'text-red-400 line-through' : 'text-emerald-700',
+                  )}>
+                    ${(r.totalUsd ?? 0).toLocaleString()}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -365,6 +445,17 @@ function HistoryCard({
     return { from: sorted[0], to: sorted[sorted.length - 1] };
   })();
 
+  // Guide/Staff: show validity date range across all roles
+  const guideStaffDateRange = (() => {
+    if (catName !== 'Guide / Staff' || !snap.guideStaffRates?.length) return null;
+    const dates = (snap.guideStaffRates as any[])
+      .flatMap(r => [r.validFrom, r.validUntil])
+      .filter(Boolean) as string[];
+    if (!dates.length) return null;
+    const sorted = [...dates].sort();
+    return { from: sorted[0], to: sorted[sorted.length - 1] };
+  })();
+
   return (
     <div className={cn(
       'border rounded-xl overflow-hidden transition-all',
@@ -408,6 +499,16 @@ function HistoryCard({
                 {fmtDate(sectorDateRange.from)}
                 {sectorDateRange.to !== sectorDateRange.from && (
                   <> → {fmtDate(sectorDateRange.to)}</>
+                )}
+              </span>
+            )}
+
+            {guideStaffDateRange && (
+              <span className="flex items-center gap-1 text-[10px] text-amber-600">
+                <Calendar className="w-3 h-3" />
+                {fmtDate(guideStaffDateRange.from)}
+                {guideStaffDateRange.to !== guideStaffDateRange.from && (
+                  <> → {fmtDate(guideStaffDateRange.to)}</>
                 )}
               </span>
             )}

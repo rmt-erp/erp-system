@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import {
   Pencil, Trash2, AlertCircle,
   BarChart2, Plane, Truck, Users, FileText, Loader2, History,
+  AlertTriangle,
+  Clock,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -19,6 +21,7 @@ import { TransportPricingTab } from './components/TransportPricingTab';
 import type { AirlineV2 } from './components/Servicesharedairlinev2';
 import { AirlineV2RatesTab } from './components/Airlinev2ratestab';
 import { ServiceHistoryTab } from './components/ServiceHistoryTab';
+import { fmtDateDisplay, getGuideRowValidityStatus } from './components/ServiceShared';
 
 interface PartnerGroup {
   id:               string;
@@ -107,11 +110,61 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
     );
   }
 
+  const enriched = rates.map(r => ({
+    ...r,
+    validityStatus: getGuideRowValidityStatus((r as any).validUntil),
+  }));
+
+  const expiredRows      = enriched.filter(r => r.validityStatus === 'expired');
+  const expiringSoonRows = enriched.filter(r => r.validityStatus === 'expiring-soon');
+
   const totalNpr = rates.reduce((s, r) => s + (r.totalNpr ?? 0), 0);
   const totalUsd = rates.reduce((s, r) => s + (r.totalUsd ?? 0), 0);
 
   return (
     <div className="space-y-5">
+
+      {/* Expiry banners — mirrors the airline tab */}
+      {expiredRows.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-red-50 border border-red-200 rounded-xl">
+          <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-red-700 mb-1">
+              {expiredRows.length === 1
+                ? '1 staff rate has expired'
+                : `${expiredRows.length} staff rates have expired`}
+            </p>
+            <p className="text-[11px] text-red-500 leading-relaxed">
+              The following role{expiredRows.length !== 1 ? 's are' : ' is'} past their validity date and{' '}
+              <span className="font-semibold">should not be used for new bookings</span> until updated:{' '}
+              <span className="font-mono font-semibold">
+                {expiredRows.map(r => (r as any).roleName || 'Unnamed').join(', ')}
+              </span>
+            </p>
+          </div>
+        </div>
+      )}
+
+      {expiringSoonRows.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Clock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-amber-700 mb-1">
+              {expiringSoonRows.length === 1
+                ? '1 staff rate expires within 14 days'
+                : `${expiringSoonRows.length} staff rates expire within 14 days`}
+            </p>
+            <p className="text-[11px] text-amber-600 leading-relaxed">
+              <span className="font-mono font-semibold">
+                {expiringSoonRows.map(r => (r as any).roleName || 'Unnamed').join(', ')}
+              </span>
+              {' — '}consider updating these rates before they lapse.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Stat cards */}
       <div className="grid grid-cols-3 gap-3">
         <StatCard label="Roles" value={rates.length} sub="Configured" />
         <StatCard label="Total NPR" value={`NPR ${Math.round(totalNpr).toLocaleString()}`} />
@@ -122,6 +175,7 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
         />
       </div>
 
+      {/* Rate table */}
       <div className="border border-stone-200 rounded-xl overflow-hidden">
         <div className="flex items-center px-4 py-3 bg-stone-50 border-b border-stone-200">
           <span className="text-xs font-semibold text-stone-600 uppercase tracking-wider">Rate table</span>
@@ -134,7 +188,8 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-stone-100 bg-white">
-              <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
+              <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
+              <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Rate w/ markup</th>
@@ -142,29 +197,83 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
             </tr>
           </thead>
           <tbody>
-            {rates.map((row, idx) => (
-              <tr key={idx} className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}>
-                <td className="px-4 py-3 text-sm font-medium text-stone-800">
-                  {(row as any).roleName || <span className="text-stone-300">—</span>}
-                </td>
-                <td className="px-4 py-3 text-right text-xs text-stone-500 tabular-nums font-mono">
-                  NPR {Number(row.paymentPerDay).toLocaleString()}
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
-                    {row.markupPercentage ?? 0}%
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-right text-xs font-medium text-stone-700 tabular-nums font-mono">
-                  NPR {Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}
-                </td>
-                <td className="px-4 py-3 text-right">
-                  <span className="text-xs font-semibold text-emerald-700 tabular-nums">
-                    ${(row.totalUsd ?? 0).toLocaleString()}
-                  </span>
-                </td>
-              </tr>
-            ))}
+            {enriched.map((row, idx) => {
+              const isExpired      = row.validityStatus === 'expired';
+              const isExpiringSoon = row.validityStatus === 'expiring-soon';
+              const hasDate        = !!(row as any).validFrom || !!(row as any).validUntil;
+              return (
+                <tr
+                  key={idx}
+                  className={cn(
+                    'border-b border-stone-50 last:border-0 transition-colors',
+                    isExpired      ? 'bg-red-50/60 hover:bg-red-50'       :
+                    isExpiringSoon ? 'bg-amber-50/40 hover:bg-amber-50/60' :
+                    idx % 2        ? 'bg-stone-50/40'                      : 'bg-white',
+                  )}
+                >
+                  {/* Role */}
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-1.5">
+                      <span className={cn('text-sm font-medium', isExpired ? 'text-red-700' : 'text-stone-800')}>
+                        {(row as any).roleName || <span className="text-stone-300">—</span>}
+                      </span>
+                      {isExpired && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                          <AlertTriangle className="w-2.5 h-2.5" />Expired
+                        </span>
+                      )}
+                      {isExpiringSoon && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                          <Clock className="w-2.5 h-2.5" />Expiring soon
+                        </span>
+                      )}
+                    </div>
+                  </td>
+
+                  {/* Validity dates */}
+                  <td className="px-4 py-3">
+                    {hasDate ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className={cn(
+                          'text-[11px] font-mono',
+                          isExpired ? 'text-red-400' : isExpiringSoon ? 'text-amber-500' : 'text-stone-400',
+                        )}>
+                          {fmtDateDisplay((row as any).validFrom)} → {fmtDateDisplay((row as any).validUntil)}
+                        </span>
+                        {isExpired && (
+                          <span className="text-[9px] font-semibold text-red-500 uppercase">· expired</span>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-stone-300 text-[11px]">—</span>
+                    )}
+                  </td>
+
+                  {/* Rates */}
+                  <td className="px-4 py-3 text-right text-xs text-stone-500 tabular-nums font-mono">
+                    NPR {Number(row.paymentPerDay).toLocaleString()}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
+                      {row.markupPercentage ?? 0}%
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right text-xs font-medium text-stone-700 tabular-nums font-mono">
+                    <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
+                      NPR {Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <span className={cn(
+                      'text-xs font-semibold tabular-nums',
+                      isExpired ? 'text-red-400 line-through' : 'text-emerald-700',
+                    )}>
+                      ${(row.totalUsd ?? 0).toLocaleString()}
+                    </span>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

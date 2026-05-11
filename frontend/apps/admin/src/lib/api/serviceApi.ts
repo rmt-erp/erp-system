@@ -11,6 +11,8 @@ export interface GuideStaffRateRecord {
   totalUsd:           number;
   roleId?:            string | null;
   roleName?:          string | null;
+  validFrom?:         string | null;   // ← NEW
+  validUntil?:        string | null;   // ← NEW
 }
 
 export interface PermitRateRecord {
