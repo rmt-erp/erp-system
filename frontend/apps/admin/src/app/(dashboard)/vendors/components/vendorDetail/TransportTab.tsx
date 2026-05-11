@@ -95,7 +95,7 @@ export function TransportPricingTab({ rates, linkedServiceVendor }: TransportPri
             <table className="w-full text-xs min-w-max border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200">
-                  <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase sticky left-0 bg-slate-50 min-w-[180px] border-r border-slate-200 z-10">
+                  <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase sticky left-0 bg-slate-50 min-w-[180px] border-r border-slate-200 z-20">
                     Service / Route
                   </th>
                   {vehicleCols.map(([id, name]) => (
@@ -110,8 +110,8 @@ export function TransportPricingTab({ rates, linkedServiceVendor }: TransportPri
                   const firstRow = standardRates.find(r => r.serviceName === serviceName);
                   return (
                     <tr key={serviceName} className={cn('border-b border-slate-100 last:border-0', sIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30')}>
-                      <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-slate-100 z-10">
-                        <p className="text-sm font-medium text-slate-800">{serviceName}</p>
+                      <td className="px-4 py-3 sticky left-0 border-r border-slate-100 z-10" style={{ background: sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}>
+                        <p className="text-sm font-medium text-slate-800 break-words max-w-[160px]">{serviceName}</p>
                         <div className="flex flex-wrap gap-1.5 mt-0.5">
                           {firstRow?.partnerType && (
                             <span className="text-[9px] font-semibold text-slate-400 uppercase tracking-wider">

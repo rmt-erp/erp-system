@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Pencil, Trash2, AlertCircle,
-  BarChart2, Plane, Truck, Users, FileText, Loader2,
+  BarChart2, Plane, Truck, Users, FileText, Loader2, History,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -18,6 +18,7 @@ import {
 import { TransportPricingTab } from './components/TransportPricingTab';
 import type { AirlineV2 } from './components/Servicesharedairlinev2';
 import { AirlineV2RatesTab } from './components/Airlinev2ratestab';
+import { ServiceHistoryTab } from './components/ServiceHistoryTab';
 
 interface PartnerGroup {
   id:               string;
@@ -244,15 +245,6 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
   );
 }
 
-/**
- * MarginTab — shows partner group info and relevant margins.
- *
- * Airline: shows service type (international / national) only.
- *          Fuel surcharge and airport tax are per-sector inventory values,
- *          not partner group properties — so they are NOT shown here.
- *
- * Guide / Staff, Permit, Transport: shows markup percentage.
- */
 function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: string }) {
   if (!group) {
     return (
@@ -271,7 +263,6 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
 
   return (
     <div className="space-y-5">
-      {/* Group identity card */}
       <div className="flex items-center gap-3 p-4 bg-white border border-stone-200 rounded-xl">
         <div
           className="w-9 h-9 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
@@ -285,7 +276,6 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
         </div>
       </div>
 
-      {/* Airline: service type only */}
       {isAirline && (
         <div className="grid grid-cols-1 gap-3">
           <StatCard
@@ -301,7 +291,6 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
         </div>
       )}
 
-      {/* Markup-based types */}
       {isMarkupType && (
         <div className="grid grid-cols-1 gap-3">
           <StatCard
@@ -312,7 +301,6 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
         </div>
       )}
 
-      {/* Other types (legacy FIT/GIT) */}
       {!isAirline && !isMarkupType && (
         <div className="grid grid-cols-2 gap-3">
           <StatCard label="FIT margin" value={`${group.fitMargin}%`} sub="Individual traveller" />
@@ -323,24 +311,30 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
   );
 }
 
-type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'margin';
+type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'margin' | 'history';
 
 function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: React.ElementType }[] {
+  const historyTab = { id: 'history' as const, label: 'History', icon: History };
+
   if (name === 'Airline') return [
-    { id: 'airline_v2_rates', label: 'Sector fares',       icon: Plane    },
-    { id: 'margin',           label: 'Partner & margins',  icon: BarChart2 },
+    { id: 'airline_v2_rates', label: 'Sector fares',      icon: Plane    },
+    { id: 'margin',           label: 'Partner & margins', icon: BarChart2 },
+    historyTab,
   ];
   if (name === 'Guide / Staff') return [
-    { id: 'guide_staff', label: 'Staff rates',        icon: Users    },
-    { id: 'margin',      label: 'Partner & margins',  icon: BarChart2 },
+    { id: 'guide_staff', label: 'Staff rates',       icon: Users    },
+    { id: 'margin',      label: 'Partner & margins', icon: BarChart2 },
+    historyTab,
   ];
   if (name === 'Permit') return [
-    { id: 'permit_rates', label: 'Permit rates',       icon: FileText  },
-    { id: 'margin',       label: 'Partner & margins',  icon: BarChart2 },
+    { id: 'permit_rates', label: 'Permit rates',      icon: FileText  },
+    { id: 'margin',       label: 'Partner & margins', icon: BarChart2 },
+    historyTab,
   ];
   return [
-    { id: 'transport_pricing', label: 'Pricing matrix',    icon: Truck    },
-    { id: 'margin',            label: 'Partner & margins',  icon: BarChart2 },
+    { id: 'transport_pricing', label: 'Pricing matrix',   icon: Truck    },
+    { id: 'margin',            label: 'Partner & margins', icon: BarChart2 },
+    historyTab,
   ];
 }
 
@@ -390,10 +384,10 @@ export default function ServiceDetailPage({
   useEffect(() => {
     if (!service) return;
     const name = service.category?.name ?? '';
-    if (name === 'Airline')        setActiveTab('airline_v2_rates');
+    if (name === 'Airline')            setActiveTab('airline_v2_rates');
     else if (name === 'Guide / Staff') setActiveTab('guide_staff');
-    else if (name === 'Permit')    setActiveTab('permit_rates');
-    else                           setActiveTab('transport_pricing');
+    else if (name === 'Permit')        setActiveTab('permit_rates');
+    else                               setActiveTab('transport_pricing');
   }, [service?.id]);
 
   const handleDelete = async () => {
@@ -429,9 +423,9 @@ export default function ServiceDetailPage({
     );
   }
 
-  const catName  = service.category?.name ?? '';
-  const CatIcon  = CAT_ICON[catName] ?? Truck;
-  const tabs     = getTabsForCategory(catName);
+  const catName   = service.category?.name ?? '';
+  const CatIcon   = CAT_ICON[catName] ?? Truck;
+  const tabs      = getTabsForCategory(catName);
   const airlineV2 = (service as any).airlineV2 as AirlineV2 | null | undefined;
 
   return (
@@ -564,6 +558,14 @@ export default function ServiceDetailPage({
 
         {activeTab === 'margin' && (
           <MarginTab group={group} catName={catName} />
+        )}
+
+        {activeTab === 'history' && (
+          <ServiceHistoryTab
+            serviceId={serviceId}
+            catName={catName}
+            usdRate={usdRate}
+          />
         )}
 
         <div className="flex items-center justify-between text-[10px] text-stone-300 mt-8 pt-4 border-t border-stone-100">

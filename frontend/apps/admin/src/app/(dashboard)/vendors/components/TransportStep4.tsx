@@ -859,7 +859,7 @@ export function Step4Transport({
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
-                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200"
+                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200 z-10"
                         rowSpan={2}
                       >
                         Service
@@ -905,13 +905,14 @@ export function Step4Transport({
                             idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30',
                           )}
                         >
-                          <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100">
+                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
+
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
-                              <span className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</span>
+                              <span className="text-sm font-semibold text-stone-800 leading-tight break-words max-w-[180px] block">{serviceName}</span>
                             </div>
                             {/* Description inline edit */}
-                            <div className="mt-2 pl-3.5">
+                            <div className="mt-2 pl-3.5 max-w-[180px]">
                               <textarea
                                 rows={2}
                                 value={row.description ?? ''}
@@ -1048,10 +1049,10 @@ export function Step4Transport({
                           key={serviceName}
                           className={cn('border-b border-stone-100 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}
                         >
-                          <td className="px-4 py-3 sticky left-0 bg-inherit border-r border-stone-100">
+                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                              <span className="text-sm font-semibold text-stone-800 leading-tight">{serviceName}</span>
+                              <span className="text-sm font-semibold text-stone-800 leading-tight break-words max-w-[180px] block">{serviceName}</span>
                             </div>
                             {anyRow?.partnerType === 'RATE_WITH_KM' && anyRow.km && (
                               <p className="text-[10px] text-stone-400 mt-0.5 pl-3.5">{anyRow.km} km</p>

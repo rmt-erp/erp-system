@@ -7,6 +7,7 @@ import {
   Service, ServiceStatus, SERVICE_CODE_PREFIXES,
   AirlineV2, AirlineSectorV2,
 } from '../entities/service.entity';
+import { ServiceHistory } from '../entities/service-history.entity';
 import { VendorCategory } from '../../inventory/entities/inventory.entity';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
 
@@ -19,6 +20,8 @@ export class ServiceService {
     @InjectRepository(VendorCategory)
     private readonly categoryRepo: Repository<VendorCategory>,
 
+    @InjectRepository(ServiceHistory)
+    private readonly historyRepo: Repository<ServiceHistory>,
   ) {}
 
   // ── List ──────────────────────────────────────────────────────────────────────
@@ -83,6 +86,35 @@ export class ServiceService {
 
   async update(id: string, dto: UpdateServiceDto): Promise<Service> {
     const existing = await this.findOne(id);
+
+    // ── Capture snapshot BEFORE applying the incoming changes ─────────────────
+    // The snapshot records what the service looked like immediately before
+    // this update. The frontend history tab displays these oldest-to-newest.
+    await this.historyRepo.save(
+      this.historyRepo.create({
+        serviceId: id,
+        snapshot: {
+          name:                 existing.name,
+          categoryId:           existing.categoryId,
+          categoryName:         existing.category?.name ?? null,
+          partnerGroupId:       existing.partnerGroupId,
+          partnerGroupName:     existing.partnerGroupName,
+          status:               existing.status,
+          transportVendorRates: existing.transportVendorRates ?? null,
+          airlineServices:      existing.AirlineServices ?? null,
+          additionalProducts:   existing.additionalProducts ?? null,
+          guideStaffRates:      existing.guideStaffRates ?? null,
+          permitRates:          existing.permitRates ?? null,
+          airlineV2:            existing.airlineV2 ?? null,
+          notes:                existing.notes ?? null,
+          // Record the DB updatedAt so the frontend can display
+          // "was previously updated at …"
+          updatedAt:            existing.updatedAt,
+        },
+        changedBy: null, // populate from request context / JWT later if needed
+      }),
+    );
+
     Object.assign(existing, dto);
     const saved = await this.repo.save(existing);
     return this.findOne(saved.id);
@@ -93,6 +125,24 @@ export class ServiceService {
   async remove(id: string): Promise<void> {
     const existing = await this.findOne(id);
     await this.repo.softRemove(existing);
+  }
+
+  // ── History ───────────────────────────────────────────────────────────────────
+
+  /**
+   * Returns all history snapshots for a service, newest-first.
+   * Each row represents the state BEFORE one update was applied.
+   */
+  async listHistory(serviceId: string): Promise<ServiceHistory[]> {
+    // Verify the service exists to return a proper 404 instead of empty array
+    await this.findOne(serviceId);
+
+    return this.historyRepo.find({
+      where:  { serviceId },
+      order:  { createdAt: 'DESC' },
+      // Omit the full service relation — we only need the flat snapshot
+      select: ['id', 'serviceId', 'snapshot', 'changedBy', 'createdAt'],
+    });
   }
 
   // ── Code generator ────────────────────────────────────────────────────────────
@@ -120,6 +170,8 @@ export class ServiceService {
     return `${prefix}-${Date.now()}`;
   }
 
+  // ── Recalculate helpers (unchanged) ───────────────────────────────────────────
+
   async recalculateByInventorySector(
     inventorySectorId: string,
     updatedRates: {
@@ -129,7 +181,6 @@ export class ServiceService {
     },
     vatRate: number,
   ): Promise<{ updated: number }> {
-    // Find all active airline services
     const allAirline = await this.repo
       .createQueryBuilder('s')
       .leftJoin('s.category', 'cat')
@@ -137,7 +188,6 @@ export class ServiceService {
       .andWhere("cat.name = 'Airline'")
       .getMany();
 
-    // Filter to those that contain this inventorySectorId in their airlineV2.sectors
     const affected = allAirline.filter(svc => {
       const av2 = (svc as any).airlineV2 as AirlineV2 | null;
       return av2?.sectors?.some(sec => sec.inventorySectorId === inventorySectorId);
@@ -148,27 +198,20 @@ export class ServiceService {
     let updated = 0;
 
     for (const svc of affected) {
-      const av2 = (svc as any).airlineV2 as AirlineV2;
+      const av2       = (svc as any).airlineV2 as AirlineV2;
       const markupPct = av2.markupPct ?? 0;
 
       const newSectors: AirlineSectorV2[] = av2.sectors.map(sec => {
         if (sec.inventorySectorId !== inventorySectorId) return sec;
 
-        // Update rate snapshots from inventory
-        const base     = updatedRates.baseFareRate;
-        const fuel     = updatedRates.fuelSurchargeRate;
-        const airport  = updatedRates.airportRate;
-        const isIntl   = sec.routeType === 'international';
+        const base    = updatedRates.baseFareRate;
+        const fuel    = updatedRates.fuelSurchargeRate;
+        const airport = updatedRates.airportRate;
 
         const vatOnBase = r2(base * vatRate / 100);
         const vatOnFuel = r2(fuel * vatRate / 100);
 
-        const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
-        const usdRate    = sec.vatRateSnapshot > 0 ? null : null; // usdRate not stored on sector
-        // We use existing selling USD ratio if available, or skip USD recalc without usdRate
-        // USD rate must come from caller — see recalculateAllAirline pattern
-        const sellingUSD = 0; // caller should pass usdRate; see recalculateBySector endpoint
-
+        const sellingNPR           = r2(base + vatOnBase + fuel + vatOnFuel + airport);
         const commissionDeduction  = r2(base * markupPct / 100);
         const commissionSellingNPR = r2(sellingNPR - commissionDeduction);
 
@@ -228,12 +271,10 @@ export class ServiceService {
         const fuel    = updatedRates.fuelSurchargeRate;
         const airport = updatedRates.airportRate;
 
-        // base + vat(base) + fuel + vat(fuel) + airport
         const vatOnBase  = r2(base * effectiveVat / 100);
         const vatOnFuel  = r2(fuel * effectiveVat / 100);
         const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
 
-        // Always convert to USD with math.ceil regardless of route type
         const sellingUSD = usdRate && usdRate > 0
           ? Math.ceil(sellingNPR / usdRate)
           : 0;
@@ -292,12 +333,10 @@ export class ServiceService {
         const fuel    = sec.fuelSurchargeRate;
         const airport = sec.airportTaxRate;
 
-        // base + vat(base) + fuel + vat(fuel) + airport
         const vatOnBase  = r2(base * effectiveVat / 100);
         const vatOnFuel  = r2(fuel * effectiveVat / 100);
         const sellingNPR = r2(base + vatOnBase + fuel + vatOnFuel + airport);
 
-        // Always convert to USD with math.ceil regardless of route type
         const sellingUSD = usdRate && usdRate > 0
           ? Math.ceil(sellingNPR / usdRate)
           : 0;
@@ -327,17 +366,13 @@ export class ServiceService {
 
     return { updated: withV2.length };
   }
-
-  
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
 
 function r2(n: number): number { return Math.round(n * 100) / 100; }
 
-function roundTwo(n: number): number {
-  return Math.round(n * 100) / 100;
-}
+function roundTwo(n: number): number { return Math.round(n * 100) / 100; }
 
 export function calcSellingPrice(
   nett:             number,
