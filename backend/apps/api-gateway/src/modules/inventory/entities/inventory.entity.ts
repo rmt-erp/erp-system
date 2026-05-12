@@ -21,6 +21,7 @@ export class VendorCategory {
 export class RoomType {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ type: 'varchar', length: 255 }) name: string;
+    @Column({ type: 'int', nullable: true }) capacity: number | null;
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
     @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
