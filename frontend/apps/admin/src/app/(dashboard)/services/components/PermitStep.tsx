@@ -1,9 +1,16 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Plus, X, FileText } from 'lucide-react';
+import { Plus, X, FileText, AlertCircle, Clock, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { type S4Permit, type PermitRow, calcPermitTotals, uid } from './ServiceShared';
+import {
+  type S4Permit,
+  type PermitRow,
+  calcPermitTotals,
+  getValidityStatus,
+  fmtDateDisplay,
+  uid,
+} from './ServiceShared';
 
 interface PermitStepProps {
   data:             S4Permit;
@@ -12,14 +19,13 @@ interface PermitStepProps {
   usdRate:          number | null;
 }
 
-const EMPTY_ROW = (): PermitRow => ({
-  id:               uid(),
+const EMPTY_ROW = (): Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'> => ({
   name:             '',
   shortDescription: '',
   basePrice:        0,
   markupPercentage: 0,
-  totalNpr:         0,
-  totalUsd:         0,
+  validFrom:        null,
+  validUntil:       null,
 });
 
 const inputCls = cn(
@@ -29,12 +35,32 @@ const inputCls = cn(
 
 const labelCls = 'block text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1.5';
 
+// ── Validity badge ────────────────────────────────────────────────────────────
+
+function ValidityBadge({ validUntil }: { validUntil: string | null | undefined }) {
+  const vs = getValidityStatus(validUntil);
+  if (vs === 'no-date') return null;
+  if (vs === 'expired') return (
+    <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+      <AlertCircle className="w-2.5 h-2.5" />Expired
+    </span>
+  );
+  if (vs === 'expiring-soon') return (
+    <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+      <Clock className="w-2.5 h-2.5" />Expiring soon
+    </span>
+  );
+  return (
+    <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-200 text-emerald-700 uppercase">
+      Valid
+    </span>
+  );
+}
+
 export function PermitStep({ data, onChange, markupPercentage, usdRate }: PermitStepProps) {
   const [form, setForm] = useState<Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'>>({
-    name:             '',
-    shortDescription: '',
-    basePrice:        0,
-    markupPercentage: markupPercentage,
+    ...EMPTY_ROW(),
+    markupPercentage,
   });
 
   const updateForm = (key: string, value: any) =>
@@ -49,18 +75,22 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
   const addRow = () => {
     if (!form.name.trim() || form.basePrice <= 0) return;
     const newRow: PermitRow = {
-      id:               uid(),
+      id: uid(),
       ...form,
       name:             form.name.trim(),
       shortDescription: form.shortDescription.trim(),
       ...derived,
     };
     onChange({ rows: [...data.rows, newRow] });
-    setForm({ name: '', shortDescription: '', basePrice: 0, markupPercentage: markupPercentage });
+    setForm({ ...EMPTY_ROW(), markupPercentage });
   };
 
   const removeRow = (id: string) =>
     onChange({ rows: data.rows.filter(r => r.id !== id) });
+
+  // Count expiry statuses for summary
+  const expiredCount      = data.rows.filter(r => getValidityStatus(r.validUntil) === 'expired').length;
+  const expiringSoonCount = data.rows.filter(r => getValidityStatus(r.validUntil) === 'expiring-soon').length;
 
   return (
     <div className="space-y-5">
@@ -69,9 +99,29 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
       <div>
         <h2 className="text-sm font-semibold text-stone-900">Permit pricing</h2>
         <p className="text-xs text-stone-500 mt-0.5">
-          Add permits with base price and markup. Selling price = base + markup%, converted to USD.
+          Add permits with base price, markup, and optional validity window. Selling price = base + markup%, converted to USD.
         </p>
       </div>
+
+      {/* Expiry alerts */}
+      {expiredCount > 0 && (
+        <div className="flex items-center gap-2 px-3 py-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+          <span>
+            <span className="font-semibold">{expiredCount} permit{expiredCount !== 1 ? 's' : ''}</span>
+            {' '}with expired validity dates. Please review and update.
+          </span>
+        </div>
+      )}
+      {expiringSoonCount > 0 && (
+        <div className="flex items-center gap-2 px-3 py-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-700">
+          <Clock className="w-4 h-4 shrink-0 text-amber-500" />
+          <span>
+            <span className="font-semibold">{expiringSoonCount} permit{expiringSoonCount !== 1 ? 's' : ''}</span>
+            {' '}expiring within 14 days.
+          </span>
+        </div>
+      )}
 
       {/* Add form */}
       <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
@@ -83,6 +133,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
 
         <div className="p-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
+            {/* Name */}
             <div className="col-span-2">
               <label className={labelCls}>
                 Permit name <span className="text-red-400 normal-case font-normal">*</span>
@@ -96,6 +147,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
               />
             </div>
 
+            {/* Short description */}
             <div className="col-span-2">
               <label className={labelCls}>Short description</label>
               <input
@@ -107,6 +159,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
               />
             </div>
 
+            {/* Base price */}
             <div>
               <label className={labelCls}>
                 Base price (NPR) <span className="text-red-400 normal-case font-normal">*</span>
@@ -126,6 +179,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
               </div>
             </div>
 
+            {/* Markup % */}
             <div>
               <label className={labelCls}>
                 Markup % <span className="text-stone-300 normal-case font-normal">(from group)</span>
@@ -141,6 +195,36 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
                 />
                 <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-stone-400">%</span>
               </div>
+            </div>
+
+            {/* Valid from */}
+            <div>
+              <label className={labelCls}>
+                <span className="flex items-center gap-1">
+                  <Calendar className="w-3 h-3" />Valid from
+                </span>
+              </label>
+              <input
+                type="date"
+                value={form.validFrom ?? ''}
+                onChange={e => updateForm('validFrom', e.target.value || null)}
+                className={inputCls}
+              />
+            </div>
+
+            {/* Valid until */}
+            <div>
+              <label className={labelCls}>
+                <span className="flex items-center gap-1">
+                  <Calendar className="w-3 h-3" />Valid until
+                </span>
+              </label>
+              <input
+                type="date"
+                value={form.validUntil ?? ''}
+                onChange={e => updateForm('validUntil', e.target.value || null)}
+                className={inputCls}
+              />
             </div>
           </div>
 
@@ -203,7 +287,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[560px]">
+            <table className="w-full text-sm min-w-[700px]">
               <thead>
                 <tr className="border-b border-stone-100 bg-white">
                   <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
@@ -211,48 +295,114 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (NPR)</th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
+                  <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
                   <th className="w-10" />
                 </tr>
               </thead>
               <tbody>
-                {data.rows.map((row, idx) => (
-                  <tr
-                    key={row.id}
-                    className={cn('border-b border-stone-50 last:border-0', idx % 2 ? 'bg-stone-50/40' : 'bg-white')}
-                  >
-                    <td className="px-4 py-2.5">
-                      <span className="text-sm font-medium text-stone-800">{row.name}</span>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span className="text-xs text-stone-400 truncate max-w-[160px] block">
-                        {row.shortDescription || <span className="text-stone-200">—</span>}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <span className="text-xs text-stone-600 tabular-nums font-mono">
-                        {row.basePrice.toLocaleString()}
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
-                        {row.markupPercentage}%
-                      </span>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5 tabular-nums">
-                        ${row.totalUsd.toLocaleString()}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2.5">
-                      <button
-                        onClick={() => removeRow(row.id)}
-                        className="w-6 h-6 flex items-center justify-center rounded-md text-stone-300 hover:text-red-500 hover:bg-red-50 transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {data.rows.map((row, idx) => {
+                  const vs          = getValidityStatus(row.validUntil);
+                  const isExpired   = vs === 'expired';
+                  const isSoon      = vs === 'expiring-soon';
+                  const hasDate     = !!(row.validFrom || row.validUntil);
+
+                  return (
+                    <tr
+                      key={row.id}
+                      className={cn(
+                        'border-b border-stone-50 last:border-0',
+                        isExpired ? 'bg-red-50/50'   :
+                        isSoon    ? 'bg-amber-50/40' :
+                        idx % 2   ? 'bg-stone-50/40' : 'bg-white',
+                      )}
+                    >
+                      {/* Name + badge */}
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={cn(
+                            'text-sm font-medium',
+                            isExpired ? 'text-red-700' : 'text-stone-800',
+                          )}>
+                            {row.name}
+                          </span>
+                          <ValidityBadge validUntil={row.validUntil} />
+                        </div>
+                      </td>
+
+                      {/* Description */}
+                      <td className="px-3 py-2.5">
+                        <span className="text-xs text-stone-400 truncate max-w-[160px] block">
+                          {row.shortDescription || <span className="text-stone-200">—</span>}
+                        </span>
+                      </td>
+
+                      {/* Base price */}
+                      <td className="px-3 py-2.5 text-right">
+                        <span className={cn(
+                          'text-xs tabular-nums font-mono',
+                          isExpired ? 'text-red-400 line-through' : 'text-stone-600',
+                        )}>
+                          {row.basePrice.toLocaleString()}
+                        </span>
+                      </td>
+
+                      {/* Markup */}
+                      <td className="px-3 py-2.5 text-right">
+                        <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
+                          {row.markupPercentage}%
+                        </span>
+                      </td>
+
+                      {/* Selling USD */}
+                      <td className="px-3 py-2.5 text-right">
+                        <span className={cn(
+                          'text-xs font-semibold rounded-md px-2 py-0.5 tabular-nums border',
+                          isExpired
+                            ? 'text-red-400 bg-red-50 border-red-200 line-through'
+                            : 'text-emerald-700 bg-emerald-50 border-emerald-200',
+                        )}>
+                          ${row.totalUsd.toLocaleString()}
+                        </span>
+                      </td>
+
+                      {/* Validity dates */}
+                      <td className="px-3 py-2.5 text-center">
+                        {hasDate ? (
+                          <div className="flex flex-col items-center gap-0.5">
+                            {row.validFrom && (
+                              <span className={cn(
+                                'text-[10px]',
+                                isExpired ? 'text-red-400' : isSoon ? 'text-amber-500' : 'text-stone-500',
+                              )}>
+                                {fmtDateDisplay(row.validFrom)}
+                              </span>
+                            )}
+                            {row.validUntil && (
+                              <span className={cn(
+                                'text-[10px]',
+                                isExpired ? 'text-red-400' : isSoon ? 'text-amber-500' : 'text-stone-400',
+                              )}>
+                                → {fmtDateDisplay(row.validUntil)}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-stone-300">—</span>
+                        )}
+                      </td>
+
+                      {/* Remove */}
+                      <td className="px-2 py-2.5">
+                        <button
+                          onClick={() => removeRow(row.id)}
+                          className="w-6 h-6 flex items-center justify-center rounded-md text-stone-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
