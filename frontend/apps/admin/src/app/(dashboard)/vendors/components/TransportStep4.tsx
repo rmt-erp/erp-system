@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { Plus, Trash2, Truck, Info, X, EyeOff, Eye, Users } from 'lucide-react';
+import { Plus, Trash2, Truck, Info, X, EyeOff, Eye, Users, Calendar, AlertCircle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Sec, Field, inputCls } from './vendorShared';
 
@@ -26,6 +26,8 @@ export interface ServiceEntry {
   description: string;
   baseRate: string;
   km: string;
+  validFrom: string;
+  validUntil: string;
 }
 
 // ── LOCAL_VEHICLE specific entry ───────────────────────────────────────────────
@@ -33,6 +35,8 @@ export interface LocalVehicleServiceEntry {
   id: string;
   serviceName: string;
   description: string;
+  validFrom: string;
+  validUntil: string;
   // Per-person
   perPersonBaseRate: string;
   perPersonVehicleDetail: string;
@@ -54,6 +58,8 @@ export interface TransportRateRow {
   partnerMargin: number;
   km: number | null;
   totalUsd: number;
+  validFrom?: string | null;
+  validUntil?: string | null;
   // LOCAL_VEHICLE extras
   perPersonBaseRate?: number;
   perPersonVehicleDetail?: string;
@@ -71,6 +77,18 @@ export interface TransportStep4Data {
 let _uid = 0;
 const uid  = () => `trow_${++_uid}_${Date.now()}`;
 const suid = () => `svc_${++_uid}_${Date.now()}`;
+
+export type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
+
+export function getValidityStatus(validUntil: string | null | undefined): ValidityStatus {
+  if (!validUntil) return 'no-date';
+  const end = new Date(validUntil);
+  const now = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+  return 'valid';
+}
 
 function calcTotal(
   baseRate: number,
@@ -119,6 +137,84 @@ const PT_COLORS: Record<TransportPartnerType, string> = {
   '4WD_VEHICLE': 'bg-orange-50 text-orange-700 border-orange-200',
 };
 
+// ── Date range picker ─────────────────────────────────────────────────────────
+function DateRangePicker({
+  validFrom,
+  validUntil,
+  onFromChange,
+  onUntilChange,
+}: {
+  validFrom: string;
+  validUntil: string;
+  onFromChange: (v: string) => void;
+  onUntilChange: (v: string) => void;
+}) {
+  return (
+    <div className="col-span-full">
+      <div className="flex items-center gap-1.5 mb-1.5">
+        <Calendar className="w-3 h-3 text-stone-400" />
+        <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-wider">
+          Validity period <span className="font-normal text-stone-400 normal-case">(optional)</span>
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="text-[10px] text-stone-400 mb-1 block">Valid from</label>
+          <input
+            type="date"
+            value={validFrom}
+            onChange={e => onFromChange(e.target.value)}
+            className={cn(inputCls, 'text-xs')}
+          />
+        </div>
+        <div>
+          <label className="text-[10px] text-stone-400 mb-1 block">Valid until</label>
+          <input
+            type="date"
+            value={validUntil}
+            onChange={e => onUntilChange(e.target.value)}
+            className={cn(inputCls, 'text-xs')}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Validity badge ────────────────────────────────────────────────────────────
+function ValidityBadge({ validFrom, validUntil }: { validFrom?: string | null; validUntil?: string | null }) {
+  const status = getValidityStatus(validUntil);
+  if (status === 'no-date' && !validFrom) return null;
+
+  const fmtDate = (d: string) => {
+    try {
+      return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch { return d; }
+  };
+
+  return (
+    <div className={cn(
+      'flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded border',
+      status === 'expired'       ? 'bg-red-50 text-red-600 border-red-200' :
+      status === 'expiring-soon' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                   'bg-emerald-50 text-emerald-700 border-emerald-200',
+    )}>
+      {status === 'expired'       && <AlertCircle className="w-2.5 h-2.5" />}
+      {status === 'expiring-soon' && <Clock className="w-2.5 h-2.5" />}
+      {status === 'no-date' && validFrom && <Calendar className="w-2.5 h-2.5" />}
+      {status === 'valid'         && <Calendar className="w-2.5 h-2.5" />}
+      {validFrom && !validUntil
+        ? `From ${fmtDate(validFrom)}`
+        : validFrom && validUntil
+        ? `${fmtDate(validFrom)} → ${fmtDate(validUntil)}`
+        : validUntil
+        ? (status === 'expired' ? `Expired ${fmtDate(validUntil)}` : `Until ${fmtDate(validUntil)}`)
+        : '—'
+      }
+    </div>
+  );
+}
+
 // ── Shared Description Input ──────────────────────────────────────────────────
 function DescriptionInput({
   value,
@@ -162,13 +258,15 @@ export function Step4Transport({
   usdRate: number | null;
 }) {
   const [services, setServices] = useState<ServiceEntry[]>([
-    { id: suid(), serviceName: '', description: '', baseRate: '', km: '' },
+    { id: suid(), serviceName: '', description: '', baseRate: '', km: '', validFrom: '', validUntil: '' },
   ]);
   const [localServices, setLocalServices] = useState<LocalVehicleServiceEntry[]>([
     {
       id: suid(),
       serviceName: '',
       description: '',
+      validFrom: '',
+      validUntil: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -193,11 +291,13 @@ export function Step4Transport({
 
   useEffect(() => {
     if (isFirstMount.current) { isFirstMount.current = false; return; }
-    setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
+    setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '', validFrom: '', validUntil: '' }]);
     setLocalServices([{
       id: suid(),
       serviceName: '',
       description: '',
+      validFrom: '',
+      validUntil: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -206,20 +306,15 @@ export function Step4Transport({
     setDisabledVehicleIds(new Set());
   }, [partnerType]);
 
-  // ── FIX 1: toggleVehicleColumn now also purges rows when disabling ──────────
-  // NOTE: onChange (parent setState) must be called OUTSIDE the setDisabledVehicleIds
-  // updater to avoid "setState during render" React errors.
   const toggleVehicleColumn = (vehicleTypeId: string) => {
     const isCurrentlyDisabled = disabledVehicleIds.has(vehicleTypeId);
     if (isCurrentlyDisabled) {
-      // Re-enabling — just show again, no row changes
       setDisabledVehicleIds(prev => {
         const next = new Set(prev);
         next.delete(vehicleTypeId);
         return next;
       });
     } else {
-      // Disabling — remove its rows first, then hide
       onChange({
         rates: data.rates.filter(r => r.vehicleTypeId !== vehicleTypeId),
       });
@@ -233,7 +328,7 @@ export function Step4Transport({
 
   // ── Standard form helpers ──────────────────────────────────────────────────
   const addServiceEntry = () =>
-    setServices(s => [...s, { id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
+    setServices(s => [...s, { id: suid(), serviceName: '', description: '', baseRate: '', km: '', validFrom: '', validUntil: '' }]);
 
   const removeServiceEntry = (id: string) =>
     setServices(s => s.length > 1 ? s.filter(e => e.id !== id) : s);
@@ -247,6 +342,8 @@ export function Step4Transport({
       id: suid(),
       serviceName: '',
       description: '',
+      validFrom: '',
+      validUntil: '',
       perPersonBaseRate: '',
       perPersonVehicleDetail: '',
       reservationBaseRate: '',
@@ -261,7 +358,6 @@ export function Step4Transport({
 
   const marginNum = parseFloat(margin) || 0;
 
-  // ── Validate local vehicle entries ─────────────────────────────────────────
   const validLocalServices = localServices.filter(s => {
     if (!s.serviceName.trim()) return false;
     const hasPP  = parseFloat(s.perPersonBaseRate) > 0;
@@ -269,7 +365,6 @@ export function Step4Transport({
     return hasPP || hasRes;
   });
 
-  // ── FIX 2: activeVehicleTypes — filter disabled for ALL non-local types ─────
   const activeVehicleTypes = !isLocalVehicle
     ? vehicleTypes.filter(vt => !disabledVehicleIds.has(vt.id))
     : vehicleTypes;
@@ -307,6 +402,8 @@ export function Step4Transport({
           partnerMargin:   marginNum,
           km:              null,
           totalUsd:        ppTotal,
+          validFrom:       svc.validFrom || null,
+          validUntil:      svc.validUntil || null,
           perPersonBaseRate:        ppRate,
           perPersonVehicleDetail:   svc.perPersonVehicleDetail.trim(),
           perPersonTotalUsd:        ppTotal,
@@ -320,6 +417,8 @@ export function Step4Transport({
         id: suid(),
         serviceName: '',
         description: '',
+        validFrom: '',
+        validUntil: '',
         perPersonBaseRate: '',
         perPersonVehicleDetail: '',
         reservationBaseRate: '',
@@ -345,11 +444,13 @@ export function Step4Transport({
             partnerMargin:   marginNum,
             km:              kmVal,
             totalUsd:        total,
+            validFrom:       svc.validFrom || null,
+            validUntil:      svc.validUntil || null,
           });
         }
       }
       onChange({ rates: [...data.rates, ...newRows] });
-      setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '' }]);
+      setServices([{ id: suid(), serviceName: '', description: '', baseRate: '', km: '', validFrom: '', validUntil: '' }]);
     }
   };
 
@@ -375,6 +476,15 @@ export function Step4Transport({
     });
   };
 
+  // Update all rows for a service name (validFrom/validUntil)
+  const updateServiceDateRows = (serviceName: string, patch: { validFrom?: string | null; validUntil?: string | null }) => {
+    onChange({
+      rates: data.rates.map(r =>
+        r.serviceName === serviceName ? { ...r, ...patch } : r
+      ),
+    });
+  };
+
   // ── Matrix grouping ────────────────────────────────────────────────────────
   const vehicleColumns = useMemo(() => {
     const seen = new Map<string, { id: string; name: string; markup: number }>();
@@ -387,7 +497,6 @@ export function Step4Transport({
     return Array.from(seen.values());
   }, [data.rates]);
 
-  // ── FIX 4: visibleVehicleColumns — always filter by disabled set ────────────
   const visibleVehicleColumns = vehicleColumns.filter(vc => !disabledVehicleIds.has(vc.id));
 
   const getCell = (serviceName: string, vehicleTypeId: string) =>
@@ -411,12 +520,9 @@ export function Step4Transport({
   );
 
   const previewSvc = validServices[0];
-
-  // ── FIX 3: previewVehicleTypes — filter disabled for ALL non-local types ────
   const previewVehicleTypes = !isLocalVehicle
     ? vehicleTypes.filter(vt => !disabledVehicleIds.has(vt.id))
     : vehicleTypes;
-
   const previewLocalSvc = validLocalServices[0];
 
   return (
@@ -430,7 +536,7 @@ export function Step4Transport({
         <span className="text-xs text-stone-400">Pricing model active</span>
       </div>
 
-      {/* ── Vehicle Type Selector — shown for ALL non-local partner types ─────── */}
+      {/* ── Vehicle Type Selector ─────────────────────────────────────────────── */}
       {vehicleTypes.length > 0 && !isLocalVehicle && (
         <div className="p-4 bg-stone-50 border border-stone-200 rounded-2xl">
           <div className="flex items-center gap-2 mb-3">
@@ -522,6 +628,14 @@ export function Step4Transport({
                   <DescriptionInput
                     value={svc.description}
                     onChange={v => updateLocalService(svc.id, 'description', v)}
+                  />
+
+                  {/* Validity dates */}
+                  <DateRangePicker
+                    validFrom={svc.validFrom}
+                    validUntil={svc.validUntil}
+                    onFromChange={v => updateLocalService(svc.id, 'validFrom', v)}
+                    onUntilChange={v => updateLocalService(svc.id, 'validUntil', v)}
                   />
 
                   {/* Per Person */}
@@ -732,6 +846,14 @@ export function Step4Transport({
                         value={svc.description}
                         onChange={v => updateService(svc.id, 'description', v)}
                       />
+
+                      {/* Validity dates */}
+                      <DateRangePicker
+                        validFrom={svc.validFrom}
+                        validUntil={svc.validUntil}
+                        onFromChange={v => updateService(svc.id, 'validFrom', v)}
+                        onUntilChange={v => updateService(svc.id, 'validUntil', v)}
+                      />
                     </div>
 
                     {services.length > 1 && (
@@ -859,7 +981,7 @@ export function Step4Transport({
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
-                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200 z-10"
+                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[220px] border-r border-stone-200 z-10"
                         rowSpan={2}
                       >
                         Service
@@ -871,7 +993,7 @@ export function Step4Transport({
                         </div>
                         <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">individual rate</div>
                       </th>
-                      <th className="px-3 py-2 text-center text-[10px] font-bold tracking-widest text-violet-600 uppercase min-w-[160px]">
+                      <th className="px-3 py-2 text-center text-[10px] font-bold tracking-widets text-violet-600 uppercase min-w-[160px]">
                         <div className="flex items-center justify-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
                           Vehicle Reservation
@@ -897,19 +1019,48 @@ export function Step4Transport({
                     {localRateServiceNames.map((serviceName, idx) => {
                       const row = getLocalRow(serviceName);
                       if (!row) return null;
+                      const vs = getValidityStatus(row.validUntil);
+                      const isExpired = vs === 'expired';
+                      const isExpiringSoon = vs === 'expiring-soon';
                       return (
                         <tr
                           key={serviceName}
                           className={cn(
                             'border-b border-stone-100 last:border-0',
-                            idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30',
+                            isExpired      ? 'bg-red-50/40'   :
+                            isExpiringSoon ? 'bg-amber-50/30' :
+                            idx % 2 === 0  ? 'bg-white'       : 'bg-stone-50/30',
                           )}
                         >
-                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
-
+                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
-                              <span className="text-sm font-semibold text-stone-800 leading-tight break-words max-w-[180px] block">{serviceName}</span>
+                              <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>
+                            </div>
+                            {/* Validity badge */}
+                            {(row.validFrom || row.validUntil) && (
+                              <div className="mt-1.5 pl-3.5">
+                                <ValidityBadge validFrom={row.validFrom} validUntil={row.validUntil} />
+                              </div>
+                            )}
+                            {/* Inline validity date edit */}
+                            <div className="mt-2 pl-3.5 space-y-1">
+                              <div className="grid grid-cols-2 gap-1">
+                                <input
+                                  type="date"
+                                  value={row.validFrom ?? ''}
+                                  onChange={e => updateServiceDateRows(serviceName, { validFrom: e.target.value || null })}
+                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
+                                  title="Valid from"
+                                />
+                                <input
+                                  type="date"
+                                  value={row.validUntil ?? ''}
+                                  onChange={e => updateServiceDateRows(serviceName, { validUntil: e.target.value || null })}
+                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
+                                  title="Valid until"
+                                />
+                              </div>
                             </div>
                             {/* Description inline edit */}
                             <div className="mt-2 pl-3.5 max-w-[180px]">
@@ -930,6 +1081,7 @@ export function Step4Transport({
                               vehicleDetail={row.perPersonVehicleDetail ?? ''}
                               accentColor="sky"
                               usdRate={usdRate}
+                              isExpired={isExpired}
                               onBaseRateChange={v => updateRow(row.id, { perPersonBaseRate: v })}
                               onVehicleDetailChange={v => updateRow(row.id, { perPersonVehicleDetail: v })}
                             />
@@ -942,6 +1094,7 @@ export function Step4Transport({
                               vehicleDetail={row.reservationVehicleDetail ?? ''}
                               accentColor="violet"
                               usdRate={usdRate}
+                              isExpired={isExpired}
                               onBaseRateChange={v => updateRow(row.id, { reservationBaseRate: v })}
                               onVehicleDetailChange={v => updateRow(row.id, { reservationVehicleDetail: v })}
                             />
@@ -990,7 +1143,6 @@ export function Step4Transport({
             </div>
           ) : (
             <div className="border border-stone-200 rounded-xl overflow-hidden">
-              {/* ── FIX 5: hidden-count banner — no longer gated behind is4WD ── */}
               {disabledVehicleIds.size > 0 && (
                 <div className="px-4 py-2 bg-stone-50 border-b border-stone-200 flex items-center gap-2">
                   <EyeOff className="w-3 h-3 text-stone-400 shrink-0" />
@@ -1004,7 +1156,7 @@ export function Step4Transport({
                   <thead>
                     <tr className="bg-stone-50 border-b border-stone-200">
                       <th
-                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[200px] border-r border-stone-200"
+                        className="text-left px-4 py-2.5 text-[10px] font-bold tracking-widest text-stone-500 uppercase sticky left-0 bg-stone-50 min-w-[220px] border-r border-stone-200"
                         rowSpan={2}
                       >
                         Service
@@ -1013,7 +1165,6 @@ export function Step4Transport({
                         <th key={vc.id} className="px-3 py-2 text-center text-[10px] font-bold tracking-widest text-stone-600 uppercase min-w-[130px]">
                           <div className="flex items-center justify-center gap-1.5">
                             <span>{vc.name}</span>
-                            {/* ── FIX 6: hide button shown for ALL partner types ── */}
                             <button
                               type="button"
                               onClick={() => toggleVehicleColumn(vc.id)}
@@ -1044,20 +1195,63 @@ export function Step4Transport({
                   <tbody>
                     {standardServiceNames.map((serviceName, idx) => {
                       const anyRow = data.rates.find(r => r.serviceName === serviceName);
+                      const vs = getValidityStatus(anyRow?.validUntil);
+                      const isExpired = vs === 'expired';
+                      const isExpiringSoon = vs === 'expiring-soon';
                       return (
                         <tr
                           key={serviceName}
-                          className={cn('border-b border-stone-100 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-stone-50/30')}
+                          className={cn(
+                            'border-b border-stone-100 last:border-0',
+                            isExpired      ? 'bg-red-50/40'   :
+                            isExpiringSoon ? 'bg-amber-50/30' :
+                            idx % 2 === 0  ? 'bg-white'       : 'bg-stone-50/30',
+                          )}
                         >
-                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
+                          <td className="px-4 py-3 sticky left-0 border-r border-stone-100" style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : idx % 2 === 0 ? '#ffffff' : '#f9f9f8', zIndex: 10 }}>
                             <div className="flex items-center gap-2">
                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                              <span className="text-sm font-semibold text-stone-800 leading-tight break-words max-w-[180px] block">{serviceName}</span>
+                              <span className={cn('text-sm font-semibold leading-tight break-words max-w-[160px] block', isExpired ? 'text-red-700' : 'text-stone-800')}>{serviceName}</span>
+                              {isExpired && (
+                                <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                                  <AlertCircle className="w-2.5 h-2.5" />Expired
+                                </span>
+                              )}
+                              {isExpiringSoon && !isExpired && (
+                                <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                                  <Clock className="w-2.5 h-2.5" />Expiring soon
+                                </span>
+                              )}
                             </div>
                             {anyRow?.partnerType === 'RATE_WITH_KM' && anyRow.km && (
                               <p className="text-[10px] text-stone-400 mt-0.5 pl-3.5">{anyRow.km} km</p>
                             )}
-                            {/* Description inline edit — updates all rows for this service */}
+                            {/* Validity badge */}
+                            {(anyRow?.validFrom || anyRow?.validUntil) && (
+                              <div className="mt-1.5 pl-3.5">
+                                <ValidityBadge validFrom={anyRow.validFrom} validUntil={anyRow.validUntil} />
+                              </div>
+                            )}
+                            {/* Inline validity date edit */}
+                            <div className="mt-2 pl-3.5 space-y-1">
+                              <div className="grid grid-cols-2 gap-1">
+                                <input
+                                  type="date"
+                                  value={anyRow?.validFrom ?? ''}
+                                  onChange={e => updateServiceDateRows(serviceName, { validFrom: e.target.value || null })}
+                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
+                                  title="Valid from"
+                                />
+                                <input
+                                  type="date"
+                                  value={anyRow?.validUntil ?? ''}
+                                  onChange={e => updateServiceDateRows(serviceName, { validUntil: e.target.value || null })}
+                                  className="w-full text-[9px] border border-stone-100 hover:border-stone-200 focus:border-stone-300 rounded px-1.5 py-1 focus:outline-none bg-transparent transition-all"
+                                  title="Valid until"
+                                />
+                              </div>
+                            </div>
+                            {/* Description inline edit */}
                             <div className="mt-2 pl-3.5">
                               <textarea
                                 rows={2}
@@ -1081,7 +1275,7 @@ export function Step4Transport({
                             return (
                               <td key={vc.id} className="px-3 py-2.5">
                                 {row ? (
-                                  <MatrixCell row={row} usdRate={usdRate} onBaseRateChange={v => updateRow(row.id, { baseRate: v })} />
+                                  <MatrixCell row={row} usdRate={usdRate} isExpired={isExpired} onBaseRateChange={v => updateRow(row.id, { baseRate: v })} />
                                 ) : (
                                   <div className="text-center text-stone-300 text-[10px] py-2">—</div>
                                 )}
@@ -1126,6 +1320,7 @@ function LocalVehicleCell({
   vehicleDetail,
   accentColor,
   usdRate,
+  isExpired,
   onBaseRateChange,
   onVehicleDetailChange,
 }: {
@@ -1134,6 +1329,7 @@ function LocalVehicleCell({
   vehicleDetail: string;
   accentColor: 'sky' | 'violet';
   usdRate: number | null;
+  isExpired?: boolean;
   onBaseRateChange: (v: number) => void;
   onVehicleDetailChange: (v: string) => void;
 }) {
@@ -1163,8 +1359,8 @@ function LocalVehicleCell({
         />
       </div>
       {totalUsd > 0 ? (
-        <div className={cn('text-center border rounded-lg px-2 py-1', usdCls)}>
-          <span className="text-xs font-bold">${totalUsd.toLocaleString()}</span>
+        <div className={cn('text-center border rounded-lg px-2 py-1', isExpired ? 'bg-red-50 border-red-200' : usdCls)}>
+          <span className={cn('text-xs font-bold', isExpired ? 'text-red-400 line-through' : '')}>${totalUsd.toLocaleString()}</span>
         </div>
       ) : (
         <div className={cn('text-center border rounded-lg px-2 py-1', emptyUsd)}>
@@ -1179,10 +1375,12 @@ function LocalVehicleCell({
 function MatrixCell({
   row,
   usdRate,
+  isExpired,
   onBaseRateChange,
 }: {
   row: TransportRateRow;
   usdRate: number | null;
+  isExpired?: boolean;
   onBaseRateChange: (v: number) => void;
 }) {
   return (
@@ -1201,8 +1399,8 @@ function MatrixCell({
         />
       </div>
       {row.totalUsd > 0 ? (
-        <div className="text-center bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1">
-          <span className="text-xs font-bold text-emerald-700">${row.totalUsd.toLocaleString()}</span>
+        <div className={cn('text-center border rounded-lg px-2 py-1', isExpired ? 'bg-red-50 border-red-200' : 'bg-emerald-50 border-emerald-200')}>
+          <span className={cn('text-xs font-bold', isExpired ? 'text-red-400 line-through' : 'text-emerald-700')}>${row.totalUsd.toLocaleString()}</span>
         </div>
       ) : (
         <div className="text-center bg-stone-50 border border-stone-100 rounded-lg px-2 py-1">
