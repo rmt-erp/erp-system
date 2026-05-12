@@ -7,7 +7,6 @@ import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
 import { Info } from "lucide-react";
 import {
-  useRoomTypes, useCreateRoomType, useDeleteRoomType, useUpdateRoomType,
   useProductTypes, useCreateProductType, useDeleteProductType, useUpdateProductType,
   useUnits, useCreateUnit, useDeleteUnit, useUpdateUnit,
   useGuideRoles, useCreateGuideRole, useDeleteGuideRole, useUpdateGuideRole,
@@ -15,7 +14,7 @@ import {
   type InventoryAgent, type RoadCaptain, type VehicleConsultant, type NamedItem,
 } from "@/lib/api/inventory";
 import { toast } from "sonner";
-import { Bed, Compass, LayoutGrid, Ruler } from "lucide-react";
+import { Compass, LayoutGrid, Ruler } from "lucide-react";
 
 // Sub-components
 import { VendorCategoriesTab } from "./components/VendorCategoriesTab";
@@ -26,6 +25,7 @@ import { AgentFormDrawer } from "./components/AgentFormDrawer";
 import { RoadCaptainsTab, VehicleConsultantsTab, PersonFormDrawer } from "./components/PersonTabs";
 import { GuideStaffInventoryTab } from "./components/GuideStaffInvetoryTab";
 import { AirportSectorTab } from "./components/AirportSectorTab";
+import { RoomTypesTab } from "./components/RoomTypes";
 import { DraggableSimpleList, TabPage } from "./components/UIPrimitives";
 
 import { TABS, type TabId } from "./types/types";
@@ -73,12 +73,7 @@ export default function InventorySetupPage() {
   const openEditVC = useCallback((vc: VehicleConsultant) => { setEditVC(vc); setVcDrawerOpen(true); }, []);
   const closeVcDrawer = useCallback(() => { setVcDrawerOpen(false); setEditVC(null); }, []);
 
-  // Simple-list data hooks
-  const roomTypes = useRoomTypes();
-  const createRT = useCreateRoomType();
-  const deleteRT = useDeleteRoomType();
-  const updateRT = useUpdateRoomType();
-
+  // Simple-list data hooks (room-types removed — handled inside RoomTypesTab)
   const productTypes = useProductTypes();
   const createProd = useCreateProductType();
   const deleteProd = useDeleteProductType();
@@ -94,30 +89,14 @@ export default function InventorySetupPage() {
   const deleteGR = useDeleteGuideRole();
   const updateGR = useUpdateGuideRole();
 
-  const makeReorder = (updateFn: typeof updateRT) => async (ids: string[]) => {
+  const makeReorder = (updateFn: typeof updateProd) => async (ids: string[]) => {
     await Promise.all(ids.map((id, idx) => updateFn.mutateAsync({ id, sortOrder: idx })));
   };
 
   const renderTab = () => {
     switch (activeTab) {
       case "vendor-categories": return <VendorCategoriesTab />;
-
-      case "room-types":
-        return (
-          <TabPage title="Room Types" description="Define room configurations used across accommodation services.">
-            <DraggableSimpleList
-              title="Room Types"
-              items={roomTypes.data ?? []}
-              isLoading={roomTypes.isLoading}
-              emptyIcon={Bed}
-              onCreate={async (n) => { if (!canManage) return; await createRT.mutateAsync(n); toast.success("Added"); }}
-              onDelete={async (id) => { if (!canManage) return; await deleteRT.mutateAsync(id); toast.success("Deleted"); }}
-              onReorder={makeReorder(updateRT)}
-              addPlaceholder="e.g. Deluxe Double, Twin Sharing…"
-            />
-          </TabPage>
-        );
-
+      case "room-types": return <RoomTypesTab />;
       case "vehicle-types": return <VehicleTypesTab />;
 
       case "product-types":
@@ -194,8 +173,6 @@ export default function InventorySetupPage() {
     >
       <div className="min-h-screen">
         <div className="mx-auto py-8">
-
-          {/* Page header */}
           <div className="mb-6">
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
               Inventory & Vendor Setup
@@ -205,7 +182,6 @@ export default function InventorySetupPage() {
             </p>
           </div>
 
-          {/* Info banner */}
           <div className="flex items-start gap-3 bg-white border border-slate-200 rounded-xl px-4 py-3.5 mb-5">
             <Info className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" strokeWidth={1.75} />
             <p className="text-sm text-slate-500 leading-relaxed">
@@ -214,20 +190,15 @@ export default function InventorySetupPage() {
             </p>
           </div>
 
-          {/* Main card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-
-            {/* Tab navigation */}
             <div className="border-b border-slate-200">
               {TAB_GROUPS.map((group, gi) => (
                 <div key={group.label}>
-                  {/* Group label */}
                   <div className="px-5 pt-3 pb-1">
                     <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
                       {group.label}
                     </span>
                   </div>
-                  {/* Tabs row */}
                   <div className="flex overflow-x-auto px-3 pb-0" style={{ scrollbarWidth: "none" }}>
                     {TABS.filter((t) => (group.ids as readonly string[]).includes(t.id)).map((tab) => (
                       <button
@@ -249,7 +220,6 @@ export default function InventorySetupPage() {
               ))}
             </div>
 
-            {/* Tab content */}
             <div className="p-6">
               {renderTab()}
             </div>
@@ -257,25 +227,9 @@ export default function InventorySetupPage() {
         </div>
       </div>
 
-      {/* Drawers */}
-      <AgentFormDrawer
-        open={drawerOpen}
-        onClose={closeDrawer}
-        initial={editAgent}
-        salesPersons={salesPersons}
-      />
-      <PersonFormDrawer
-        open={rcDrawerOpen}
-        onClose={closeRcDrawer}
-        type="road-captain"
-        initial={editRC}
-      />
-      <PersonFormDrawer
-        open={vcDrawerOpen}
-        onClose={closeVcDrawer}
-        type="vehicle-consultant"
-        initial={editVC}
-      />
+      <AgentFormDrawer open={drawerOpen} onClose={closeDrawer} initial={editAgent} salesPersons={salesPersons} />
+      <PersonFormDrawer open={rcDrawerOpen} onClose={closeRcDrawer} type="road-captain" initial={editRC} />
+      <PersonFormDrawer open={vcDrawerOpen} onClose={closeVcDrawer} type="vehicle-consultant" initial={editVC} />
     </Can>
   );
 }
