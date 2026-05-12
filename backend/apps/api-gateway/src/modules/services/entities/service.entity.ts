@@ -39,6 +39,8 @@ export interface TransportVendorRate {
   reservationBaseRate?:      number | null;
   reservationVehicleDetail?: string | null;
   reservationTotalUsd?:      number | null;
+  validFrom?:         string | null;   // ISO date string  ← NEW
+  validUntil?:        string | null; 
 }
 
 export interface AdditionalProduct {
@@ -69,6 +71,8 @@ export interface PermitRate {
   markupPercentage: number;
   totalNpr:         number;
   totalUsd:         number;
+  validFrom?:         string | null;   // ISO date string  ← NEW
+  validUntil?:        string | null; 
 }
 
 // ── Airline V2 — new dedicated structure ──────────────────────────────────────

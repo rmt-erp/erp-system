@@ -71,11 +71,62 @@ function timeAgo(d: string): string {
   return `${Math.floor(mos / 12)}y ago`;
 }
 
-// ── Airline sector row ────────────────────────────────────────────────────────
+type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
+
+function getValidityStatus(validUntil: string | null | undefined): ValidityStatus {
+  if (!validUntil) return 'no-date';
+  const end = new Date(validUntil);
+  const now = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+  return 'valid';
+}
+
+// ── Shared validity date cell ─────────────────────────────────────────────────
+
+function ValidityDateCell({
+  validFrom,
+  validUntil,
+  status,
+}: {
+  validFrom:  string | null | undefined;
+  validUntil: string | null | undefined;
+  status:     ValidityStatus;
+}) {
+  if (!validFrom && !validUntil) {
+    return <span className="text-[10px] text-stone-300">—</span>;
+  }
+  const isExpired = status === 'expired';
+  const isSoon    = status === 'expiring-soon';
+  return (
+    <div className="flex flex-col items-center gap-0.5">
+      {validFrom && (
+        <span className={cn(
+          'text-[10px]',
+          isExpired ? 'text-red-400' : isSoon ? 'text-amber-500' : 'text-stone-500',
+        )}>
+          {fmtDate(validFrom)}
+        </span>
+      )}
+      {validUntil && (
+        <span className={cn(
+          'text-[10px]',
+          isExpired ? 'text-red-400' : isSoon ? 'text-amber-500' : 'text-stone-400',
+        )}>
+          → {fmtDate(validUntil)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ── Airline sector rows ───────────────────────────────────────────────────────
+
 function AirlineSectorRows({
   sectors, serviceType, airlineType,
 }: {
-  sectors: AirlineSectorV2[];
+  sectors:     AirlineSectorV2[];
   serviceType: string;
   airlineType: string;
 }) {
@@ -114,11 +165,9 @@ function AirlineSectorRows({
         <tbody>
           {sorted.map((sec, idx) => {
             const hasValidDate = sec.validFrom || sec.validUntil;
-
             const sellingAmt = isForeigner
               ? `$${(sec.economySellingUSD ?? 0).toLocaleString()}`
               : `NPR ${Math.round(sec.economySellingNPR ?? 0).toLocaleString()}`;
-
             const agentAmt = isForeigner
               ? `$${(sec.commissionSellingUSD ?? 0).toLocaleString()}`
               : `NPR ${Math.round(sec.commissionSellingNPR ?? 0).toLocaleString()}`;
@@ -152,14 +201,10 @@ function AirlineSectorRows({
                   {hasValidDate ? (
                     <div className="flex flex-col items-center gap-0.5">
                       {sec.validFrom && (
-                        <span className="text-[10px] text-stone-500">
-                          {fmtDate(sec.validFrom)}
-                        </span>
+                        <span className="text-[10px] text-stone-500">{fmtDate(sec.validFrom)}</span>
                       )}
                       {sec.validUntil && (
-                        <span className="text-[10px] text-stone-400">
-                          → {fmtDate(sec.validUntil)}
-                        </span>
+                        <span className="text-[10px] text-stone-400">→ {fmtDate(sec.validUntil)}</span>
                       )}
                     </div>
                   ) : (
@@ -181,6 +226,17 @@ function TransportRows({ rates }: { rates: any[] }) {
   if (!rates?.length) return (
     <p className="text-xs text-stone-400 italic">No transport rates in this snapshot.</p>
   );
+
+  // Compute overall date range for header summary
+  const dateRange = (() => {
+    const dates = rates
+      .flatMap((r: any) => [r.validFrom, r.validUntil])
+      .filter(Boolean) as string[];
+    if (!dates.length) return null;
+    const sorted = [...dates].sort();
+    return { from: sorted[0], to: sorted[sorted.length - 1] };
+  })();
+
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
       <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
@@ -188,6 +244,13 @@ function TransportRows({ rates }: { rates: any[] }) {
         <span className="text-[10px] font-semibold text-stone-600 uppercase tracking-wider">
           Transport rates · {rates.length} {rates.length === 1 ? 'entry' : 'entries'}
         </span>
+        {dateRange && (
+          <span className="ml-auto flex items-center gap-1 text-[10px] text-teal-600">
+            <Calendar className="w-3 h-3" />
+            {fmtDate(dateRange.from)}
+            {dateRange.to !== dateRange.from && <> → {fmtDate(dateRange.to)}</>}
+          </span>
+        )}
       </div>
       <table className="w-full text-xs">
         <thead>
@@ -195,35 +258,95 @@ function TransportRows({ rates }: { rates: any[] }) {
             <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Vehicle</th>
             <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Service</th>
             <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base rate</th>
-            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Total USD</th>
+            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
+            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Total USD</th>
+            <th className="text-center px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
           </tr>
         </thead>
         <tbody>
-          {rates.map((r, idx) => (
-            <tr key={idx} className={cn(
-              'border-b border-stone-50 last:border-0',
-              idx % 2 ? 'bg-stone-50/40' : 'bg-white',
-            )}>
-              <td className="px-4 py-2.5 font-medium text-stone-800">{r.vehicleTypeName ?? '—'}</td>
-              <td className="px-4 py-2.5 text-stone-500">{r.serviceName ?? '—'}</td>
-              <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-600">
-                {Number(r.baseRate ?? 0).toLocaleString()}
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <span className="font-semibold text-emerald-700 tabular-nums">
-                  ${Number(r.totalUsd ?? 0).toLocaleString()}
-                </span>
-              </td>
-            </tr>
-          ))}
+          {rates.map((r: any, idx: number) => {
+            const validFrom  = r.validFrom  as string | null | undefined;
+            const validUntil = r.validUntil as string | null | undefined;
+            const vs         = getValidityStatus(validUntil);
+            const isExpired  = vs === 'expired';
+            const isSoon     = vs === 'expiring-soon';
+
+            return (
+              <tr
+                key={idx}
+                className={cn(
+                  'border-b border-stone-50 last:border-0',
+                  isExpired ? 'bg-red-50/50'   :
+                  isSoon    ? 'bg-amber-50/40' :
+                  idx % 2   ? 'bg-stone-50/40' : 'bg-white',
+                )}
+              >
+                {/* Vehicle + badge */}
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={cn(
+                      'font-medium',
+                      isExpired ? 'text-red-700' : 'text-stone-800',
+                    )}>
+                      {r.vehicleTypeName ?? '—'}
+                    </span>
+                    {isExpired && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                        <AlertCircle className="w-2.5 h-2.5" />Expired
+                      </span>
+                    )}
+                    {isSoon && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                        <Clock className="w-2.5 h-2.5" />Expiring soon
+                      </span>
+                    )}
+                  </div>
+                </td>
+
+                {/* Service */}
+                <td className="px-4 py-2.5 text-stone-500">{r.serviceName ?? '—'}</td>
+
+                {/* Base rate */}
+                <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-600">
+                  {Number(r.baseRate ?? 0).toLocaleString()}
+                </td>
+
+                {/* Markup */}
+                <td className="px-4 py-2.5 text-right">
+                  {r.markupPercentage != null ? (
+                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                      {r.markupPercentage}%
+                    </span>
+                  ) : (
+                    <span className="text-stone-300 text-[10px]">—</span>
+                  )}
+                </td>
+
+                {/* Total USD */}
+                <td className="px-4 py-2.5 text-right">
+                  <span className={cn(
+                    'font-semibold tabular-nums',
+                    isExpired ? 'text-red-400 line-through' : 'text-emerald-700',
+                  )}>
+                    ${Number(r.totalUsd ?? 0).toLocaleString()}
+                  </span>
+                </td>
+
+                {/* Validity dates */}
+                <td className="px-4 py-2.5 text-center">
+                  <ValidityDateCell validFrom={validFrom} validUntil={validUntil} status={vs} />
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
   );
 }
 
-
 // ── Guide / Staff rows ────────────────────────────────────────────────────────
+
 function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdRate: number | null }) {
   if (!rates?.length) return (
     <p className="text-xs text-stone-400 italic">No guide/staff rates in this snapshot.</p>
@@ -256,39 +379,23 @@ function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usd
           {rates.map((r, idx) => {
             const validFrom  = (r as any).validFrom  as string | null | undefined;
             const validUntil = (r as any).validUntil as string | null | undefined;
-            const hasDate    = !!(validFrom || validUntil);
-
-            // Determine validity status at the time the snapshot was taken
-            const vs = (() => {
-              if (!validUntil) return 'no-date';
-              const end = new Date(validUntil);
-              const now = new Date();
-              if (isNaN(end.getTime())) return 'no-date';
-              if (end < now) return 'expired';
-              if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
-              return 'valid';
-            })();
-
-            const isExpired      = vs === 'expired';
-            const isExpiringSoon = vs === 'expiring-soon';
+            const vs         = getValidityStatus(validUntil);
+            const isExpired  = vs === 'expired';
+            const isSoon     = vs === 'expiring-soon';
 
             return (
               <tr
                 key={idx}
                 className={cn(
                   'border-b border-stone-50 last:border-0',
-                  isExpired      ? 'bg-red-50/50'    :
-                  isExpiringSoon ? 'bg-amber-50/40'  :
-                  idx % 2        ? 'bg-stone-50/40'  : 'bg-white',
+                  isExpired ? 'bg-red-50/50'   :
+                  isSoon    ? 'bg-amber-50/40' :
+                  idx % 2   ? 'bg-stone-50/40' : 'bg-white',
                 )}
               >
-                {/* Role */}
                 <td className="px-4 py-2.5">
                   <div className="flex items-center gap-1.5">
-                    <span className={cn(
-                      'font-medium',
-                      isExpired ? 'text-red-700' : 'text-stone-800',
-                    )}>
+                    <span className={cn('font-medium', isExpired ? 'text-red-700' : 'text-stone-800')}>
                       {(r as any).roleName ?? '—'}
                     </span>
                     {isExpired && (
@@ -296,41 +403,16 @@ function GuideStaffRows({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usd
                         <AlertCircle className="w-2.5 h-2.5" />Expired
                       </span>
                     )}
-                    {isExpiringSoon && (
+                    {isSoon && (
                       <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
                         <Clock className="w-2.5 h-2.5" />Expiring soon
                       </span>
                     )}
                   </div>
                 </td>
-
-                {/* Validity */}
                 <td className="px-3 py-2.5 text-center">
-                  {hasDate ? (
-                    <div className="flex flex-col items-center gap-0.5">
-                      {validFrom && (
-                        <span className={cn(
-                          'text-[10px]',
-                          isExpired ? 'text-red-400' : isExpiringSoon ? 'text-amber-500' : 'text-stone-500',
-                        )}>
-                          {fmtDate(validFrom)}
-                        </span>
-                      )}
-                      {validUntil && (
-                        <span className={cn(
-                          'text-[10px]',
-                          isExpired ? 'text-red-400' : isExpiringSoon ? 'text-amber-500' : 'text-stone-400',
-                        )}>
-                          → {fmtDate(validUntil)}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <span className="text-[10px] text-stone-300">—</span>
-                  )}
+                  <ValidityDateCell validFrom={validFrom} validUntil={validUntil} status={vs} />
                 </td>
-
-                {/* Rates */}
                 <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-500">
                   NPR {Number(r.paymentPerDay).toLocaleString()}
                 </td>
@@ -368,6 +450,17 @@ function PermitRows({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate: nu
   if (!rates?.length) return (
     <p className="text-xs text-stone-400 italic">No permit rates in this snapshot.</p>
   );
+
+  // Compute overall date range for header summary
+  const dateRange = (() => {
+    const dates = (rates as any[])
+      .flatMap(r => [r.validFrom, r.validUntil])
+      .filter(Boolean) as string[];
+    if (!dates.length) return null;
+    const sorted = [...dates].sort();
+    return { from: sorted[0], to: sorted[sorted.length - 1] };
+  })();
+
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
       <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
@@ -375,11 +468,17 @@ function PermitRows({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate: nu
         <span className="text-[10px] font-semibold text-stone-600 uppercase tracking-wider">
           Permit rates · {rates.length} {rates.length === 1 ? 'entry' : 'entries'}
         </span>
-        {usdRate && (
+        {dateRange ? (
+          <span className="ml-auto flex items-center gap-1 text-[10px] text-rose-500">
+            <Calendar className="w-3 h-3" />
+            {fmtDate(dateRange.from)}
+            {dateRange.to !== dateRange.from && <> → {fmtDate(dateRange.to)}</>}
+          </span>
+        ) : usdRate ? (
           <span className="ml-auto text-[10px] text-stone-400 font-mono">
             1 USD = NPR {usdRate.toLocaleString()}
           </span>
-        )}
+        ) : null}
       </div>
       <table className="w-full text-xs">
         <thead>
@@ -387,33 +486,80 @@ function PermitRows({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate: nu
             <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
             <th className="text-left px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
             <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (NPR)</th>
-            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
-            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Selling (USD)</th>
+            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
+            <th className="text-right px-4 py-2 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
+            <th className="text-center px-4 py-2 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
           </tr>
         </thead>
         <tbody>
-          {rates.map((r, idx) => (
-            <tr key={idx} className={cn(
-              'border-b border-stone-50 last:border-0',
-              idx % 2 ? 'bg-stone-50/40' : 'bg-white',
-            )}>
-              <td className="px-4 py-2.5 font-medium text-stone-800">{r.name}</td>
-              <td className="px-4 py-2.5 text-stone-400">{r.shortDescription ?? '—'}</td>
-              <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-600">
-                {Number(r.basePrice).toLocaleString()}
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                  {r.markupPercentage}%
-                </span>
-              </td>
-              <td className="px-4 py-2.5 text-right">
-                <span className="font-semibold text-emerald-700 tabular-nums">
-                  ${(r.totalUsd ?? 0).toLocaleString()}
-                </span>
-              </td>
-            </tr>
-          ))}
+          {rates.map((r, idx) => {
+            const validFrom  = (r as any).validFrom  as string | null | undefined;
+            const validUntil = (r as any).validUntil as string | null | undefined;
+            const vs         = getValidityStatus(validUntil);
+            const isExpired  = vs === 'expired';
+            const isSoon     = vs === 'expiring-soon';
+
+            return (
+              <tr
+                key={idx}
+                className={cn(
+                  'border-b border-stone-50 last:border-0',
+                  isExpired ? 'bg-red-50/50'   :
+                  isSoon    ? 'bg-amber-50/40' :
+                  idx % 2   ? 'bg-stone-50/40' : 'bg-white',
+                )}
+              >
+                {/* Name + badge */}
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={cn('font-medium', isExpired ? 'text-red-700' : 'text-stone-800')}>
+                      {r.name}
+                    </span>
+                    {isExpired && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                        <AlertCircle className="w-2.5 h-2.5" />Expired
+                      </span>
+                    )}
+                    {isSoon && (
+                      <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                        <Clock className="w-2.5 h-2.5" />Expiring soon
+                      </span>
+                    )}
+                  </div>
+                </td>
+
+                {/* Description */}
+                <td className="px-4 py-2.5 text-stone-400">{r.shortDescription ?? '—'}</td>
+
+                {/* Base price */}
+                <td className="px-4 py-2.5 text-right tabular-nums font-mono text-stone-600">
+                  {Number(r.basePrice).toLocaleString()}
+                </td>
+
+                {/* Markup */}
+                <td className="px-4 py-2.5 text-right">
+                  <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                    {r.markupPercentage}%
+                  </span>
+                </td>
+
+                {/* Selling USD */}
+                <td className="px-4 py-2.5 text-right">
+                  <span className={cn(
+                    'font-semibold tabular-nums',
+                    isExpired ? 'text-red-400 line-through' : 'text-emerald-700',
+                  )}>
+                    ${(r.totalUsd ?? 0).toLocaleString()}
+                  </span>
+                </td>
+
+                {/* Validity dates */}
+                <td className="px-4 py-2.5 text-center">
+                  <ValidityDateCell validFrom={validFrom} validUntil={validUntil} status={vs} />
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -429,12 +575,12 @@ function HistoryCard({
   index:   number;
   usdRate: number | null;
 }) {
-  const [expanded, setExpanded] = useState(index === 0); // first open by default
+  const [expanded, setExpanded] = useState(index === 0);
   const snap    = entry.snapshot;
   const catName = snap.categoryName ?? '';
   const av2     = snap.airlineV2;
 
-  // Airline sector date range summary for the card header
+  // Airline sector date range summary
   const sectorDateRange = (() => {
     if (catName !== 'Airline' || !av2?.sectors?.length) return null;
     const dates = av2.sectors
@@ -445,10 +591,32 @@ function HistoryCard({
     return { from: sorted[0], to: sorted[sorted.length - 1] };
   })();
 
-  // Guide/Staff: show validity date range across all roles
+  // Guide/Staff date range
   const guideStaffDateRange = (() => {
     if (catName !== 'Guide / Staff' || !snap.guideStaffRates?.length) return null;
     const dates = (snap.guideStaffRates as any[])
+      .flatMap(r => [r.validFrom, r.validUntil])
+      .filter(Boolean) as string[];
+    if (!dates.length) return null;
+    const sorted = [...dates].sort();
+    return { from: sorted[0], to: sorted[sorted.length - 1] };
+  })();
+
+  // Transport date range — NEW
+  const transportDateRange = (() => {
+    if (catName !== 'Transport' || !snap.transportVendorRates?.length) return null;
+    const dates = (snap.transportVendorRates as any[])
+      .flatMap(r => [r.validFrom, r.validUntil])
+      .filter(Boolean) as string[];
+    if (!dates.length) return null;
+    const sorted = [...dates].sort();
+    return { from: sorted[0], to: sorted[sorted.length - 1] };
+  })();
+
+  // Permit date range — NEW
+  const permitDateRange = (() => {
+    if (catName !== 'Permit' || !snap.permitRates?.length) return null;
+    const dates = (snap.permitRates as any[])
       .flatMap(r => [r.validFrom, r.validUntil])
       .filter(Boolean) as string[];
     if (!dates.length) return null;
@@ -492,32 +660,48 @@ function HistoryCard({
             )}
           </div>
           <div className="flex items-center gap-3 mt-0.5 flex-wrap">
-            {/* Airline: show sector date range */}
+
+            {/* Airline date range */}
             {sectorDateRange && (
               <span className="flex items-center gap-1 text-[10px] text-indigo-600">
                 <Calendar className="w-3 h-3" />
                 {fmtDate(sectorDateRange.from)}
-                {sectorDateRange.to !== sectorDateRange.from && (
-                  <> → {fmtDate(sectorDateRange.to)}</>
-                )}
+                {sectorDateRange.to !== sectorDateRange.from && <> → {fmtDate(sectorDateRange.to)}</>}
               </span>
             )}
 
+            {/* Guide/Staff date range */}
             {guideStaffDateRange && (
               <span className="flex items-center gap-1 text-[10px] text-amber-600">
                 <Calendar className="w-3 h-3" />
                 {fmtDate(guideStaffDateRange.from)}
-                {guideStaffDateRange.to !== guideStaffDateRange.from && (
-                  <> → {fmtDate(guideStaffDateRange.to)}</>
-                )}
+                {guideStaffDateRange.to !== guideStaffDateRange.from && <> → {fmtDate(guideStaffDateRange.to)}</>}
               </span>
             )}
+
+            {/* Transport date range — NEW */}
+            {transportDateRange && (
+              <span className="flex items-center gap-1 text-[10px] text-teal-600">
+                <Calendar className="w-3 h-3" />
+                {fmtDate(transportDateRange.from)}
+                {transportDateRange.to !== transportDateRange.from && <> → {fmtDate(transportDateRange.to)}</>}
+              </span>
+            )}
+
+            {/* Permit date range — NEW */}
+            {permitDateRange && (
+              <span className="flex items-center gap-1 text-[10px] text-rose-500">
+                <Calendar className="w-3 h-3" />
+                {fmtDate(permitDateRange.from)}
+                {permitDateRange.to !== permitDateRange.from && <> → {fmtDate(permitDateRange.to)}</>}
+              </span>
+            )}
+
             {/* Saved at */}
             <span className="flex items-center gap-1 text-[10px] text-stone-400">
               <Clock className="w-3 h-3" />
               Saved {timeAgo(entry.createdAt)} · {fmtDateTime(entry.createdAt)}
             </span>
-            {/* Previous updatedAt */}
             {snap.updatedAt && (
               <span className="text-[10px] text-stone-300">
                 (was updated {fmtDateTime(snap.updatedAt)})
@@ -537,7 +721,6 @@ function HistoryCard({
         <div className="border-t border-stone-100 px-4 py-4 bg-white space-y-4">
           {catName === 'Airline' && av2 && (
             <>
-              {/* Sort sectors within airline snapshot by validFrom desc */}
               {(() => {
                 const sortedSectors = [...(av2.sectors ?? [])].sort((a, b) => {
                   if (!a.validFrom && !b.validFrom) return 0;
@@ -574,7 +757,6 @@ function HistoryCard({
             />
           )}
 
-          {/* Notes if any */}
           {snap.notes && (
             <div className="text-xs text-stone-500 bg-stone-50 border border-stone-200 rounded-lg px-3 py-2">
               <span className="font-semibold text-stone-600">Notes: </span>
@@ -606,7 +788,6 @@ export function ServiceHistoryTab({
     setLoading(true); setError(null);
     try {
       const res = await apiClient.get<HistoryEntry[]>(`/services/${serviceId}/history`);
-      // Already DESC from backend; sort again client-side to be sure
       const sorted = [...res.data].sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
@@ -659,7 +840,6 @@ export function ServiceHistoryTab({
 
   return (
     <div className="space-y-3">
-      {/* Summary bar */}
       <div className="flex items-center gap-2 px-1">
         <History className="w-3.5 h-3.5 text-stone-400" />
         <span className="text-xs text-stone-500">
@@ -668,7 +848,6 @@ export function ServiceHistoryTab({
         </span>
       </div>
 
-      {/* Entry cards (newest = index 0 = v1 in display, oldest = last) */}
       {entries.map((entry, idx) => (
         <HistoryCard
           key={entry.id}

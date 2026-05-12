@@ -1,6 +1,6 @@
 'use client';
 
-import { Truck, Users, AlignLeft } from 'lucide-react';
+import { Truck, Users, AlignLeft, AlertCircle, Clock, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const PT_LABELS: Record<string, string> = {
@@ -29,12 +29,67 @@ interface RateRow {
   partnerMargin?: number;
   km?: number | null;
   totalUsd?: number;
+  validFrom?: string | null;
+  validUntil?: string | null;
   perPersonBaseRate?: number;
   perPersonVehicleDetail?: string;
   perPersonTotalUsd?: number;
   reservationBaseRate?: number;
   reservationVehicleDetail?: string;
   reservationTotalUsd?: number;
+}
+
+// ── Validity helpers ──────────────────────────────────────────────────────────
+
+type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
+
+function getValidityStatus(validUntil: string | null | undefined): ValidityStatus {
+  if (!validUntil) return 'no-date';
+  const end = new Date(validUntil);
+  const now = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+  return 'valid';
+}
+
+function fmtDate(d: string | null | undefined): string {
+  if (!d) return '—';
+  try {
+    return new Date(d).toLocaleDateString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+  } catch { return d; }
+}
+
+// ── Validity date display badge ───────────────────────────────────────────────
+function ValidityDateBadge({
+  validFrom,
+  validUntil,
+}: {
+  validFrom?: string | null;
+  validUntil?: string | null;
+}) {
+  const status = getValidityStatus(validUntil);
+  if (!validFrom && !validUntil) return null;
+
+  return (
+    <div className={cn(
+      'inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded border mt-1',
+      status === 'expired'       ? 'bg-red-50 text-red-600 border-red-200' :
+      status === 'expiring-soon' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+      status === 'valid'         ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                   'bg-stone-50 text-stone-500 border-stone-200',
+    )}>
+      <Calendar className="w-2.5 h-2.5 shrink-0" />
+      {validFrom && validUntil
+        ? `${fmtDate(validFrom)} → ${fmtDate(validUntil)}`
+        : validFrom
+        ? `From ${fmtDate(validFrom)}`
+        : `Until ${fmtDate(validUntil)}`
+      }
+    </div>
+  );
 }
 
 const COL_PALETTES = [
@@ -67,6 +122,31 @@ function DescriptionNote({ text }: { text: string }) {
   );
 }
 
+// ── Top-level alert banner ────────────────────────────────────────────────────
+function ValidityAlert({ expiredCount, expiringSoonCount }: { expiredCount: number; expiringSoonCount: number }) {
+  if (expiredCount === 0 && expiringSoonCount === 0) return null;
+  return (
+    <div className="space-y-2 mb-2">
+      {expiredCount > 0 && (
+        <div className="flex items-center gap-2 px-4 py-2.5 bg-red-50 border border-red-200 rounded-xl">
+          <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+          <p className="text-xs font-medium text-red-700">
+            {expiredCount} service{expiredCount !== 1 ? 's have' : ' has'} expired pricing — update validity dates.
+          </p>
+        </div>
+      )}
+      {expiringSoonCount > 0 && (
+        <div className="flex items-center gap-2 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Clock className="w-4 h-4 text-amber-500 shrink-0" />
+          <p className="text-xs font-medium text-amber-700">
+            {expiringSoonCount} service{expiringSoonCount !== 1 ? 's are' : ' is'} expiring within 14 days.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
   if (!rates || rates.length === 0) {
     return (
@@ -83,8 +163,22 @@ export function TransportPricingTab({ rates }: { rates: RateRow[] }) {
   const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
   const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
 
+  // Compute expiry counts across all rates (one count per unique service name)
+  const seenServices = new Set<string>();
+  let expiredCount = 0;
+  let expiringSoonCount = 0;
+  for (const r of rates) {
+    const key = r.serviceName ?? '';
+    if (seenServices.has(key)) continue;
+    seenServices.add(key);
+    const st = getValidityStatus(r.validUntil);
+    if (st === 'expired') expiredCount++;
+    else if (st === 'expiring-soon') expiringSoonCount++;
+  }
+
   return (
     <div className="space-y-5">
+      <ValidityAlert expiredCount={expiredCount} expiringSoonCount={expiringSoonCount} />
       {localRates.length > 0 && <LocalVehicleMatrix rates={localRates} />}
       {standardRates.length > 0 && <StandardMatrix rates={standardRates} />}
     </div>
@@ -117,7 +211,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
             <tr className="bg-stone-50 border-b border-stone-200">
               <th
                 rowSpan={2}
-                className="text-left px-4 py-3 text-[10px] font-semibold tracking-widest text-stone-400 uppercase sticky left-0 min-w-[200px] border-r border-stone-200 z-10"
+                className="text-left px-4 py-3 text-[10px] font-semibold tracking-widest text-stone-400 uppercase sticky left-0 min-w-[220px] border-r border-stone-200 z-10"
                 style={{ background: '#f8f7f6' }}
               >
                 Service
@@ -126,7 +220,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                 Per person
                 <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">individual rate</div>
               </th>
-              <th className="px-4 py-2 text-center text-[10px] font-semibold tracking-widests text-violet-600 uppercase min-w-[160px]">
+              <th className="px-4 py-2 text-center text-[10px] font-semibold tracking-widets text-violet-600 uppercase min-w-[160px]">
                 Vehicle reservation
                 <div className="text-[9px] font-normal text-stone-400 mt-0.5 normal-case tracking-normal">full vehicle hire</div>
               </th>
@@ -142,18 +236,36 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
           </thead>
           <tbody>
             {serviceList.map(([serviceName, row], sIdx) => {
-              const bg = stickyBg(sIdx);
+              const vs = getValidityStatus(row.validUntil);
+              const isExpired      = vs === 'expired';
+              const isExpiringSoon = vs === 'expiring-soon';
+              const bg = isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : stickyBg(sIdx);
+
               return (
                 <tr
                   key={serviceName}
-                  style={{ background: sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
+                  style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
                   className="border-b border-stone-100 last:border-0"
                 >
                   <td className="px-4 py-3 sticky left-0 border-r border-stone-100 z-10" style={{ background: bg }}>
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0 mt-1" />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-stone-800 leading-tight break-words max-w-[180px]">{serviceName}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className={cn('text-sm font-medium leading-tight break-words max-w-[180px]', isExpired ? 'text-red-700' : 'text-stone-800')}>
+                            {serviceName}
+                          </p>
+                          {isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                              <AlertCircle className="w-2.5 h-2.5" />Expired
+                            </span>
+                          )}
+                          {isExpiringSoon && !isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                              <Clock className="w-2.5 h-2.5" />Expiring soon
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', PT_BADGE['LOCAL_VEHICLE'])}>
                             {PT_LABELS['LOCAL_VEHICLE']}
@@ -162,6 +274,9 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{row.partnerMargin}% markup</span>
                           )}
                         </div>
+                        {(row.validFrom || row.validUntil) && (
+                          <ValidityDateBadge validFrom={row.validFrom} validUntil={row.validUntil} />
+                        )}
                         {row.description && <DescriptionNote text={row.description} />}
                       </div>
                     </div>
@@ -172,6 +287,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                       totalUsd={Math.ceil(Number(row.perPersonTotalUsd ?? row.totalUsd ?? 0))}
                       vehicleDetail={row.perPersonVehicleDetail ?? ''}
                       accentColor="sky"
+                      isExpired={isExpired}
                     />
                   </td>
                   <td className="px-3 py-2.5">
@@ -180,6 +296,7 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
                       totalUsd={Math.ceil(Number(row.reservationTotalUsd ?? 0))}
                       vehicleDetail={row.reservationVehicleDetail ?? ''}
                       accentColor="violet"
+                      isExpired={isExpired}
                     />
                   </td>
                 </tr>
@@ -193,14 +310,17 @@ function LocalVehicleMatrix({ rates }: { rates: RateRow[] }) {
 }
 
 function LocalDisplayCell({
-  baseRate, totalUsd, vehicleDetail, accentColor,
+  baseRate, totalUsd, vehicleDetail, accentColor, isExpired,
 }: {
   baseRate: number;
   totalUsd: number;
   vehicleDetail: string;
   accentColor: 'sky' | 'violet';
+  isExpired?: boolean;
 }) {
-  const usdCls = accentColor === 'sky'
+  const usdCls = isExpired
+    ? 'bg-red-50 border-red-200 text-red-400'
+    : accentColor === 'sky'
     ? 'bg-sky-50 border-sky-200 text-sky-700'
     : 'bg-violet-50 border-violet-200 text-violet-700';
   const tagCls = accentColor === 'sky'
@@ -216,14 +336,16 @@ function LocalDisplayCell({
       )}
       <div className="flex items-center justify-between bg-stone-50 border border-stone-200 rounded-lg px-2.5 py-1.5">
         <span className="text-[10px] font-semibold text-stone-400">NPR</span>
-        <span className="text-xs font-medium text-stone-600 tabular-nums">
+        <span className={cn('text-xs font-medium tabular-nums', isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
           {baseRate > 0 ? baseRate.toLocaleString() : <span className="text-stone-300">—</span>}
         </span>
       </div>
       {totalUsd > 0 ? (
         <div className={cn('flex items-center justify-between border rounded-lg px-2.5 py-1.5', usdCls)}>
           <span className="text-[10px] font-semibold opacity-60">USD</span>
-          <span className="text-sm font-semibold tabular-nums">${totalUsd.toLocaleString()}</span>
+          <span className={cn('text-sm font-semibold tabular-nums', isExpired && 'line-through')}>
+            ${totalUsd.toLocaleString()}
+          </span>
         </div>
       ) : (
         <div className="flex items-center justify-center bg-stone-50 border border-stone-100 rounded-lg px-2.5 py-1.5">
@@ -265,6 +387,11 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
       (r.vehicleTypeId === vehicleId || r.vehicleTypeName === vehicleId),
     );
 
+  const getServiceValidity = (serviceName: string) => {
+    const rows = serviceGroups.get(serviceName) ?? [];
+    return { validFrom: rows[0]?.validFrom, validUntil: rows[0]?.validUntil };
+  };
+
   const serviceList = Array.from(serviceGroups.keys());
   const types = Array.from(new Set(rates.map(r => r.partnerType ?? 'FLAT_RATE')));
 
@@ -301,7 +428,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
             <tr className="bg-stone-50 border-b border-stone-200">
               <th
                 rowSpan={2}
-                className="text-left px-4 py-3 text-[10px] font-semibold tracking-widest text-stone-400 uppercase sticky left-0 min-w-[200px] border-r border-stone-200 z-10"
+                className="text-left px-4 py-3 text-[10px] font-semibold tracking-widest text-stone-400 uppercase sticky left-0 min-w-[220px] border-r border-stone-200 z-10"
                 style={{ background: '#f8f7f6' }}
               >
                 Service
@@ -344,19 +471,37 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
               const km       = firstRow?.km;
               const margin   = firstRow?.partnerMargin ?? 0;
               const desc     = serviceDescriptions.get(serviceName);
-              const bg       = stickyBg(sIdx);
+              const { validFrom, validUntil } = getServiceValidity(serviceName);
+              const vs = getValidityStatus(validUntil);
+              const isExpired      = vs === 'expired';
+              const isExpiringSoon = vs === 'expiring-soon';
+              const bg = isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : stickyBg(sIdx);
 
               return (
                 <tr
                   key={serviceName}
-                  style={{ background: sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
+                  style={{ background: isExpired ? '#fef2f2' : isExpiringSoon ? '#fffbeb' : sIdx % 2 === 0 ? '#ffffff' : '#f9f9f8' }}
                   className="border-b border-stone-100 last:border-0"
                 >
                   <td className="px-4 py-3 sticky left-0 border-r border-stone-100 z-10" style={{ background: bg }}>
                     <div className="flex items-start gap-2">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 mt-1" />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-stone-800 leading-tight break-words max-w-[180px]">{serviceName}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className={cn('text-sm font-medium leading-tight break-words max-w-[180px]', isExpired ? 'text-red-700' : 'text-stone-800')}>
+                            {serviceName}
+                          </p>
+                          {isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                              <AlertCircle className="w-2.5 h-2.5" />Expired
+                            </span>
+                          )}
+                          {isExpiringSoon && !isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                              <Clock className="w-2.5 h-2.5" />Expiring soon
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-1">
                           <span className={cn('text-[9px] font-semibold px-1.5 py-0.5 rounded border', PT_BADGE[pType] ?? 'bg-stone-50 text-stone-500 border-stone-200')}>
                             {PT_LABELS[pType] ?? pType}
@@ -370,6 +515,9 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                             <span className="text-[9px] text-stone-400">+{margin}% markup</span>
                           )}
                         </div>
+                        {(validFrom || validUntil) && (
+                          <ValidityDateBadge validFrom={validFrom} validUntil={validUntil} />
+                        )}
                         {desc && <DescriptionNote text={desc} />}
                       </div>
                     </div>
@@ -380,7 +528,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
                     return (
                       <td key={vc.id} className="px-3 py-2.5 border-r border-stone-100 last:border-r-0">
                         {row
-                          ? <StandardPricingCell row={row} palette={pal} />
+                          ? <StandardPricingCell row={row} palette={pal} isExpired={isExpired} />
                           : <div className="text-center text-stone-300 text-[10px] py-3">—</div>
                         }
                       </td>
@@ -396,7 +544,7 @@ function StandardMatrix({ rates }: { rates: RateRow[] }) {
   );
 }
 
-function StandardPricingCell({ row, palette }: { row: RateRow; palette: ColPalette }) {
+function StandardPricingCell({ row, palette, isExpired }: { row: RateRow; palette: ColPalette; isExpired?: boolean }) {
   const base  = Number(row.baseRate ?? 0);
   const total = Math.ceil(Number(row.totalUsd ?? 0));
 
@@ -408,7 +556,9 @@ function StandardPricingCell({ row, palette }: { row: RateRow; palette: ColPalet
           style={{ background: palette.nprBg, borderColor: palette.nprBorder }}
         >
           <span className="text-[10px] font-semibold text-stone-400">NPR</span>
-          <span className="text-xs font-medium text-stone-600 tabular-nums">{base.toLocaleString()}</span>
+          <span className={cn('text-xs font-medium tabular-nums', isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
+            {base.toLocaleString()}
+          </span>
         </div>
       ) : (
         <div className="flex items-center justify-center bg-stone-50 border border-stone-100 rounded-lg px-2.5 py-1.5">
@@ -418,10 +568,15 @@ function StandardPricingCell({ row, palette }: { row: RateRow; palette: ColPalet
       {total > 0 ? (
         <div
           className="flex items-center justify-between rounded-lg px-2.5 py-1.5 border"
-          style={{ background: palette.usdBg, borderColor: palette.usdBorder, color: palette.usdText }}
+          style={isExpired
+            ? { background: '#fef2f2', borderColor: '#fecaca' }
+            : { background: palette.usdBg, borderColor: palette.usdBorder, color: palette.usdText }
+          }
         >
           <span className="text-[10px] font-semibold opacity-60">USD</span>
-          <span className="text-sm font-semibold tabular-nums">${total.toLocaleString()}</span>
+          <span className={cn('text-sm font-semibold tabular-nums', isExpired ? 'text-red-400 line-through' : '')}>
+            ${total.toLocaleString()}
+          </span>
         </div>
       ) : (
         <div className="flex items-center justify-center bg-stone-50 border border-stone-100 rounded-lg px-2.5 py-1.5">

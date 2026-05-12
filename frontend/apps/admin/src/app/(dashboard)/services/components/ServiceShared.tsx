@@ -50,6 +50,8 @@ export interface PermitRow {
   markupPercentage: number;
   totalNpr:         number;
   totalUsd:         number;
+  validFrom?:       string | null;   // ← NEW
+  validUntil?:      string | null;   // ← NEW
 }
 
 export interface S4Permit {
@@ -60,17 +62,32 @@ export interface VehicleRouteRate { nett: number; fit: number; git: number; }
 export type VehicleRateGrid = Record<string, Record<string, VehicleRouteRate>>;
 
 export interface TransportAdditionalProduct {
-  id:       string;
-  name:     string;
-  unit:     string;
-  currency: string;
-  fitRate:  number;
-  gitRate:  number;
+  id:         string;
+  name:       string;
+  unit:       string;
+  currency:   string;
+  fitRate:    number;
+  gitRate:    number;
+}
+
+// ── Transport vendor rate row (used in the step form) ─────────────────────────
+export interface TransportVendorRate {
+  id:              string;
+  vehicleTypeName: string;
+  serviceName:     string;
+  baseRate:        number;
+  markupPercentage: number;
+  totalNpr:        number;
+  totalUsd:        number;
+  validFrom?:      string | null;   // ← NEW
+  validUntil?:     string | null;   // ← NEW
 }
 
 export interface S4Transport {
   vehicleRates:       VehicleRateGrid;
   additionalProducts: TransportAdditionalProduct[];
+  // Flat vendor-rate rows used in step forms (mirrors what the API stores)
+  vendorRates?:       TransportVendorRate[];
 }
 
 // ── Guide / Staff ─────────────────────────────────────────────────────────────
@@ -79,8 +96,8 @@ export interface GuideStaffRow {
   roleId:        string;
   roleName:      string;
   paymentPerDay: number;
-  validFrom?:    string | null;   // ← NEW
-  validUntil?:   string | null;   // ← NEW
+  validFrom?:    string | null;
+  validUntil?:   string | null;
 }
 
 export interface S4GuideStaff {
@@ -99,9 +116,36 @@ export const EMPTY_S4_AIRLINE: S4Airline = {
 export const EMPTY_S4_TRANSPORT: S4Transport = {
   vehicleRates:       {},
   additionalProducts: [],
+  vendorRates:        [],
 };
 
 export const EMPTY_S4_PERMIT: S4Permit = { rows: [] };
+
+// ── Validity helpers ──────────────────────────────────────────────────────────
+
+export type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
+
+export function getValidityStatus(validUntil: string | null | undefined): ValidityStatus {
+  if (!validUntil) return 'no-date';
+  const end = new Date(validUntil);
+  const now = new Date();
+  if (isNaN(end.getTime())) return 'no-date';
+  if (end < now) return 'expired';
+  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+  return 'valid';
+}
+
+/** @deprecated use getValidityStatus instead */
+export const getGuideRowValidityStatus = getValidityStatus;
+
+export function fmtDateDisplay(d: string | null | undefined): string {
+  if (!d) return '—';
+  try {
+    return new Date(d).toLocaleDateString('en-US', {
+      day: 'numeric', month: 'short', year: 'numeric',
+    });
+  } catch { return d ?? '—'; }
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -143,28 +187,6 @@ export function calcGuideRate(opts: {
   const totalNpr           = baseRateWithMarkup * numberOfDays;
   const totalUsd           = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
   return { baseRateWithMarkup, totalNpr, totalUsd };
-}
-
-/** Returns validity status identical to the airline tab logic */
-export type ValidityStatus = 'expired' | 'expiring-soon' | 'valid' | 'no-date';
-
-export function getGuideRowValidityStatus(validUntil: string | null | undefined): ValidityStatus {
-  if (!validUntil) return 'no-date';
-  const end = new Date(validUntil);
-  const now = new Date();
-  if (isNaN(end.getTime())) return 'no-date';
-  if (end < now) return 'expired';
-  if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
-  return 'valid';
-}
-
-export function fmtDateDisplay(d: string | null | undefined): string {
-  if (!d) return '—';
-  try {
-    return new Date(d).toLocaleDateString('en-US', {
-      day: 'numeric', month: 'short', year: 'numeric',
-    });
-  } catch { return d ?? '—'; }
 }
 
 // ── Payload builders ──────────────────────────────────────────────────────────
@@ -253,8 +275,8 @@ export function buildGuideStaffServicePayload(opts: {
         baseRateWithMarkup,
         totalNpr,
         totalUsd,
-        validFrom:  r.validFrom  ?? null,   // ← NEW
-        validUntil: r.validUntil ?? null,   // ← NEW
+        validFrom:  r.validFrom  ?? null,
+        validUntil: r.validUntil ?? null,
       };
     });
 
@@ -302,8 +324,23 @@ export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
     roleId:        r.roleId        ?? '',
     roleName:      r.roleName      ?? '',
     paymentPerDay: Number(r.paymentPerDay ?? 0),
-    validFrom:     r.validFrom     ?? null,   // ← NEW
-    validUntil:    r.validUntil    ?? null,   // ← NEW
+    validFrom:     r.validFrom     ?? null,
+    validUntil:    r.validUntil    ?? null,
+  }));
+}
+
+export function hydrateTransportVendorRates(vendorRates: any[]): TransportVendorRate[] {
+  if (!Array.isArray(vendorRates)) return [];
+  return vendorRates.map(r => ({
+    id:               r.id ?? uid(),
+    vehicleTypeName:  r.vehicleTypeName ?? '',
+    serviceName:      r.serviceName     ?? '',
+    baseRate:         Number(r.baseRate         ?? 0),
+    markupPercentage: Number(r.markupPercentage ?? 0),
+    totalNpr:         Number(r.totalNpr         ?? 0),
+    totalUsd:         Number(r.totalUsd         ?? 0),
+    validFrom:        r.validFrom  ?? null,   // ← NEW
+    validUntil:       r.validUntil ?? null,   // ← NEW
   }));
 }
 
@@ -334,6 +371,8 @@ export function buildPermitServicePayload(opts: {
         markupPercentage: r.markupPercentage,
         totalNpr,
         totalUsd,
+        validFrom:  r.validFrom  ?? null,   // ← NEW
+        validUntil: r.validUntil ?? null,   // ← NEW
       };
     });
 
@@ -359,5 +398,7 @@ export function hydratePermitRows(permitRates: any[]): PermitRow[] {
     markupPercentage: Number(r.markupPercentage ?? 0),
     totalNpr:         Number(r.totalNpr ?? 0),
     totalUsd:         Number(r.totalUsd ?? 0),
+    validFrom:        r.validFrom  ?? null,   // ← NEW
+    validUntil:       r.validUntil ?? null,   // ← NEW
   }));
 }
