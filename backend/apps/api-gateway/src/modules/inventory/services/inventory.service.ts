@@ -35,6 +35,8 @@ import {
     UpdateActivityDto,
     CreateAirportSectorDto,
     UpdateAirportSectorDto,
+    CreateRoomTypeDto,
+    UpdateRoomTypeDto,
 } from '../dto/inventory.dto';
 
 // ── Import result shape ───────────────────────────────────────────────────────
@@ -139,11 +141,38 @@ export class InventoryService {
 
     // ── Simple lists ──────────────────────────────────────────────────────────
     readonly vendorCategories = makeSimpleService(this.vendorCatRepo,   'Vendor category');
-    readonly roomTypes        = makeSimpleService(this.roomTypeRepo,     'Room type');
+    // readonly roomTypes        = makeSimpleService(this.roomTypeRepo,     'Room type');
     readonly productTypes     = makeSimpleService(this.productTypeRepo,  'Product type');
     readonly units            = makeSimpleService(this.unitRepo,         'Unit');
     readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
     readonly guideRoles       = makeSimpleService(this.guideRoleRepo,    'Guide role');
+
+    getRoomTypes() {
+        return this.roomTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createRoomType(dto: CreateRoomTypeDto) {
+        const count = await this.roomTypeRepo.count();
+        const item  = this.roomTypeRepo.create({
+            name:      dto.name,
+            capacity:  dto.capacity ?? null,
+            sortOrder: count,
+        });
+        return this.roomTypeRepo.save(item);
+    }
+
+    async updateRoomType(id: string, dto: UpdateRoomTypeDto) {
+        const item = await this.roomTypeRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Room type not found');
+        Object.assign(item, dto);
+        return this.roomTypeRepo.save(item);
+    }
+
+    async deleteRoomType(id: string) {
+        const item = await this.roomTypeRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Room type not found');
+        await this.roomTypeRepo.softDelete(id);
+    }
 
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
 

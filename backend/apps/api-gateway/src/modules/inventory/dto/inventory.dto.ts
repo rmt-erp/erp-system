@@ -431,5 +431,26 @@ export class UpdateAirportSectorDto {
   sortOrder?: number;
 }
 
+// ── Room Type ─────────────────────────────────────────────────────────────────
+export class CreateRoomTypeDto {
+    @ApiProperty({ example: 'Deluxe Double' })
+    @IsString() @Length(1, 255)
+    name: string;
+
+    @ApiPropertyOptional({ example: 2 })
+    @IsOptional()
+    @Transform(toNum)
+    @IsInt()
+    @Min(1)
+    capacity?: number;
+}
+
+export class UpdateRoomTypeDto {
+    @IsOptional() @IsString() @Length(1, 255) name?: string;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) capacity?: number;
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
 // ── Transport Partners ────────────────────────────────────────────────────────
 const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

@@ -14,6 +14,8 @@ export interface SeasonDefinition   { id: string; name: string; months: string |
 export interface PassengerThreshold { id: string; category: string; minPax: number; maxPax: number | null; description: string | null; }
 export interface Unit               { id: string; name: string; sortOrder: number; isActive: boolean; }
 export interface PackageBasis       { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface RoomType { id: string; name: string; capacity: number | null; sortOrder: number; isActive: boolean; }
+
 
 export type TransportPartnerType = 'FLAT_RATE' | 'RATE_WITH_KM' | 'LOCAL_VEHICLE';
 
@@ -156,9 +158,13 @@ export const useUpdateVendorCategory = () => { const qc = useQueryClient(); retu
 export const useDeleteVendorCategory = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vendor-categories/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vendor-categories'] }) }); };
 
 // ── Room Types ────────────────────────────────────────────────────────────────
-export const useRoomTypes      = () => useQuery<NamedItem[]>({ queryKey: ['room-types'],     queryFn: () => get(`${BASE}/room-types`) });
-export const useCreateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/room-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
-export const useUpdateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/room-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
+// export const useRoomTypes      = () => useQuery<NamedItem[]>({ queryKey: ['room-types'],     queryFn: () => get(`${BASE}/room-types`) });
+// export const useCreateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/room-types`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
+// export const useUpdateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/room-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
+// export const useDeleteRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/room-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
+export const useRoomTypes      = () => useQuery<RoomType[]>({ queryKey: ['room-types'], queryFn: () => get(`${BASE}/room-types`) });
+export const useCreateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; capacity?: number | null }) => post<RoomType>(`${BASE}/room-types`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
+export const useUpdateRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<RoomType>) => patch<RoomType>(`${BASE}/room-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 export const useDeleteRoomType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/room-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['room-types'] }) }); };
 
 // ── Vehicle Types (with markup) ────────────────────────────────────────────────

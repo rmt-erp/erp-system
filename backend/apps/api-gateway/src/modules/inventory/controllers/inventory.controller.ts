@@ -25,6 +25,8 @@ import {
     UpdateActivityDto,
     CreateAirportSectorDto,
     UpdateAirportSectorDto,
+    CreateRoomTypeDto,
+    UpdateRoomTypeDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -51,17 +53,30 @@ export class InventoryController {
     deleteVendorCategory(@Param('id', UUID) id: string) { return this.svc.vendorCategories.remove(id); }
 
     // ── Room Types ────────────────────────────────────────────────────────────
+    // @Get('room-types')    @RequirePermission('settings.view')
+    // getRoomTypes() { return this.svc.roomTypes.findAll(); }
+
+    // @Post('room-types')   @RequirePermission('settings.manage')
+    // createRoomType(@Body() dto: CreateNamedItemDto) { return this.svc.roomTypes.create(dto); }
+
+    // @Patch('room-types/:id') @RequirePermission('settings.manage')
+    // updateRoomType(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.roomTypes.update(id, dto); }
+
+    // @Delete('room-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    // deleteRoomType(@Param('id', UUID) id: string) { return this.svc.roomTypes.remove(id); }
+
+    // ── Room Types ────────────────────────────────────────────────────────────────
     @Get('room-types')    @RequirePermission('settings.view')
-    getRoomTypes() { return this.svc.roomTypes.findAll(); }
+    getRoomTypes() { return this.svc.getRoomTypes(); }
 
     @Post('room-types')   @RequirePermission('settings.manage')
-    createRoomType(@Body() dto: CreateNamedItemDto) { return this.svc.roomTypes.create(dto); }
+    createRoomType(@Body() dto: CreateRoomTypeDto) { return this.svc.createRoomType(dto); }
 
     @Patch('room-types/:id') @RequirePermission('settings.manage')
-    updateRoomType(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.roomTypes.update(id, dto); }
+    updateRoomType(@Param('id', UUID) id: string, @Body() dto: UpdateRoomTypeDto) { return this.svc.updateRoomType(id, dto); }
 
     @Delete('room-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
-    deleteRoomType(@Param('id', UUID) id: string) { return this.svc.roomTypes.remove(id); }
+    deleteRoomType(@Param('id', UUID) id: string) { return this.svc.deleteRoomType(id); }
 
     // ── Vehicle Types ─────────────────────────────────────────────────────────
     @Get('vehicle-types')    @RequirePermission('settings.view')
