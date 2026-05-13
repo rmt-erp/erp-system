@@ -1,326 +1,478 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
-  MapPin, CalendarDays, ArrowRight,
-  Mountain, TreePine, Waves, ChevronLeft, ChevronRight,
-  Clock, Tent, Wind, Compass, Route, BookOpen, Wallet,
+  MapPin, Hash, Users, BarChart2, UserCheck,
+  Loader2, ChevronRight, AlertCircle, Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { itineraryApi } from "@/lib/api/itineraryApi";
-import { format, differenceInCalendarDays, isBefore, isAfter } from "date-fns";
+import { itineraryApi, CreateItineraryPayload } from "@/lib/api/itineraryApi";
 
-const POPULAR_DESTINATIONS = [
-  { name: "Chitwan",           icon: Tent,     tag: "National Park"   },
-  { name: "Pokhara",           icon: Mountain, tag: "Lake City"       },
-  { name: "Mustang",           icon: Wind,     tag: "Desert Kingdom"  },
-  { name: "Everest Base Camp", icon: Mountain, tag: "Trek"            },
-  { name: "Annapurna Circuit", icon: Compass,  tag: "Circuit Trek"    },
-  { name: "Langtang Valley",   icon: TreePine, tag: "Valley Trek"     },
-];
+// ── Types ─────────────────────────────────────────────────────────────────────
 
-const FEATURES = [
-  { icon: Route,    title: "Day-by-day planning",  desc: "Structured daily schedules for every moment of your trip" },
-  { icon: BookOpen, title: "Reservations tracker",  desc: "Hotels, flights, guides and permits in one place"         },
-  { icon: Wallet,   title: "Budget overview",        desc: "Selling and agent pricing with margin summaries"          },
-];
-
-const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-const DAYS   = ["Su","Mo","Tu","We","Th","Fr","Sa"];
-
-interface CalendarProps {
-  startDate: Date | null; endDate: Date | null; hoverDate: Date | null;
-  onHover: (d: Date | null) => void; onSelect: (d: Date) => void;
-  viewYear: number; viewMonth: number; onPrev: () => void; onNext: () => void;
+interface FormValues {
+  title: string;
+  destination: string;
+  numberOfDays: string;
+  groupSize: string;
+  hasGitFitPricing: "yes" | "no" | "";
+  hasAgentPricing: "yes" | "no" | "";
 }
 
-function Calendar({ startDate, endDate, hoverDate, onHover, onSelect, viewYear, viewMonth, onPrev, onNext }: CalendarProps) {
-  const firstDay    = new Date(viewYear, viewMonth, 1).getDay();
-  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-  const today = new Date(); today.setHours(0,0,0,0);
-  const cells: (Date | null)[] = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(new Date(viewYear, viewMonth, d));
-  const rangeEnd = hoverDate && startDate && !endDate ? hoverDate : endDate;
+interface FormErrors {
+  title?: string;
+  numberOfDays?: string;
+  groupSize?: string;
+  hasGitFitPricing?: string;
+  hasAgentPricing?: string;
+}
 
+// ── Validation ────────────────────────────────────────────────────────────────
+
+function validate(values: FormValues): FormErrors {
+  const errors: FormErrors = {};
+
+  if (!values.title.trim()) {
+    errors.title = "Title is required";
+  } else if (values.title.trim().length < 3) {
+    errors.title = "Title must be at least 3 characters";
+  }
+
+  const days = parseInt(values.numberOfDays, 10);
+  if (!values.numberOfDays || isNaN(days)) {
+    errors.numberOfDays = "Number of days is required";
+  } else if (days < 1) {
+    errors.numberOfDays = "Minimum 1 day required";
+  } else if (days > 365) {
+    errors.numberOfDays = "Maximum 365 days";
+  }
+
+  const pax = parseInt(values.groupSize, 10);
+  if (!values.groupSize || isNaN(pax)) {
+    errors.groupSize = "Group size is required";
+  } else if (pax < 1) {
+    errors.groupSize = "Minimum 1 person required";
+  } else if (pax > 999) {
+    errors.groupSize = "Maximum 999 persons";
+  }
+
+  if (!values.hasGitFitPricing) {
+    errors.hasGitFitPricing = "Please select an option";
+  }
+
+  if (!values.hasAgentPricing) {
+    errors.hasAgentPricing = "Please select an option";
+  }
+
+  return errors;
+}
+
+// ── Select Option Component ───────────────────────────────────────────────────
+
+function SelectOption({
+  value,
+  selected,
+  label,
+  description,
+  onClick,
+}: {
+  value: string;
+  selected: boolean;
+  label: string;
+  description?: string;
+  onClick: () => void;
+}) {
   return (
-    <div className="select-none">
-      <div className="flex items-center justify-between mb-5">
-        <button onClick={onPrev} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-stone-100 transition-colors text-stone-400 hover:text-stone-700">
-          <ChevronLeft className="h-4 w-4" />
-        </button>
-        <span className="text-sm font-semibold text-stone-800 tracking-wide">{MONTHS[viewMonth]} {viewYear}</span>
-        <button onClick={onNext} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-stone-100 transition-colors text-stone-400 hover:text-stone-700">
-          <ChevronRight className="h-4 w-4" />
-        </button>
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "relative flex items-center gap-3 w-full px-4 py-3 rounded-xl border-2 text-left transition-all duration-150",
+        selected
+          ? "border-blue-500 bg-blue-50"
+          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+      )}
+    >
+      <div
+        className={cn(
+          "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
+          selected ? "border-blue-500 bg-blue-500" : "border-slate-300"
+        )}
+      >
+        {selected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
       </div>
-      <div className="grid grid-cols-7 mb-2">
-        {DAYS.map(d => (
-          <div key={d} className="h-8 flex items-center justify-center text-[11px] font-semibold text-stone-400 uppercase tracking-wider">{d}</div>
-        ))}
+      <div>
+        <p className={cn("text-[13px] font-semibold", selected ? "text-blue-700" : "text-slate-700")}>
+          {label}
+        </p>
+        {description && (
+          <p className="text-[11px] text-slate-400 mt-0.5">{description}</p>
+        )}
       </div>
-      <div className="grid grid-cols-7 gap-y-0.5">
-        {cells.map((date, i) => {
-          if (!date) return <div key={`e-${i}`} className="h-9" />;
-          const isPast  = isBefore(date, today);
-          const isStart = startDate && date.toDateString() === startDate.toDateString();
-          const isEnd   = endDate && date.toDateString() === endDate.toDateString();
-          const inRange = startDate && rangeEnd
-            && !isBefore(date, startDate) && !isAfter(date, rangeEnd)
-            && !isStart && !isEnd;
-          return (
-            <button
-              key={date.toISOString()}
-              onClick={() => !isPast && onSelect(date)}
-              onMouseEnter={() => !isPast && onHover(date)}
-              onMouseLeave={() => onHover(null)}
-              disabled={isPast}
-              className={cn(
-                "h-9 w-full text-[13px] font-medium transition-all flex items-center justify-center relative",
-                isPast && "text-stone-300 cursor-not-allowed",
-                !isPast && !isStart && !isEnd && !inRange && "hover:bg-amber-50 hover:text-amber-800 rounded-lg text-stone-700",
-                inRange && "bg-amber-50 text-amber-800",
-                (isStart || isEnd) && "bg-amber-600 text-white font-semibold z-10 rounded-lg shadow-sm",
-                inRange && !isStart && !isEnd && "rounded-none",
-                isStart && endDate ? "rounded-l-lg rounded-r-none" : isStart ? "rounded-lg" : "",
-                isEnd && startDate ? "rounded-r-lg rounded-l-none" : isEnd ? "rounded-lg" : "",
-              )}
-            >
-              {date.getDate()}
-            </button>
-          );
-        })}
-      </div>
+    </button>
+  );
+}
+
+// ── Field Wrapper ─────────────────────────────────────────────────────────────
+
+function Field({
+  label,
+  required,
+  icon: Icon,
+  error,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  icon?: React.ElementType;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-600 uppercase tracking-wide">
+        {Icon && <Icon className="w-3.5 h-3.5 text-slate-400" />}
+        {label}
+        {required && <span className="text-red-400 ml-0.5">*</span>}
+      </label>
+      {children}
+      {error && (
+        <div className="flex items-center gap-1.5 text-[12px] text-red-500">
+          <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+          {error}
+        </div>
+      )}
     </div>
   );
 }
 
-export default function ItineraryPage() {
+// ── Main Component ────────────────────────────────────────────────────────────
+
+export default function ItineraryCreatePage() {
   const router = useRouter();
-  const [destination, setDestination] = useState("");
-  const [startDate, setStartDate] = useState<Date | null>(null);
-  const [endDate, setEndDate] = useState<Date | null>(null);
-  const [hoverDate, setHoverDate] = useState<Date | null>(null);
-  const [showCal, setShowCal] = useState(false);
+  const searchParams = useSearchParams();
+  const editId = searchParams.get("edit");
+
+  const [values, setValues] = useState<FormValues>({
+    title: "",
+    destination: "",
+    numberOfDays: "",
+    groupSize: "",
+    hasGitFitPricing: "",
+    hasAgentPricing: "",
+  });
+  const [errors, setErrors] = useState<FormErrors>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [initialLoading, setInitialLoading] = useState(!!editId);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const today = new Date();
-  const [viewYear, setViewYear]   = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth());
+  // Load existing itinerary for edit mode
+  useEffect(() => {
+    if (!editId) return;
+    itineraryApi.get(editId)
+      .then((it) => {
+        setValues({
+          title: it.title,
+          destination: it.destination ?? "",
+          numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
+          groupSize: String(it.groupSize ?? 1),
+          hasGitFitPricing: it.hasGitFitPricing ? "yes" : "no",
+          hasAgentPricing: it.hasAgentPricing ? "yes" : "no",
+        });
+      })
+      .catch(() => setSubmitError("Failed to load itinerary"))
+      .finally(() => setInitialLoading(false));
+  }, [editId]);
 
-  const handleDateSelect = useCallback((date: Date) => {
-    if (!startDate || (startDate && endDate)) {
-      setStartDate(date); setEndDate(null);
-    } else {
-      if (isBefore(date, startDate)) { setStartDate(date); setEndDate(null); }
-      else { setEndDate(date); setShowCal(false); }
-    }
-  }, [startDate, endDate]);
+  // Validate on change (only for touched fields)
+  useEffect(() => {
+    const errs = validate(values);
+    const visibleErrs: FormErrors = {};
+    Object.keys(touched).forEach((k) => {
+      if (errs[k as keyof FormErrors]) {
+        visibleErrs[k as keyof FormErrors] = errs[k as keyof FormErrors];
+      }
+    });
+    setErrors(visibleErrs);
+  }, [values, touched]);
 
-  const nights = startDate && endDate ? differenceInCalendarDays(endDate, startDate) : 0;
-  const days   = nights + 1;
+  const set = (key: keyof FormValues) => (val: string) => {
+    setValues((p) => ({ ...p, [key]: val }));
+    setTouched((p) => ({ ...p, [key]: true }));
+  };
 
-  const handleStart = async () => {
-    if (!destination.trim()) { setError("Please enter a destination."); return; }
-    if (!startDate)           { setError("Please select a start date."); return; }
-    if (!endDate)             { setError("Please select an end date."); return; }
-    setError(null); setLoading(true);
+  const handleInputChange = (key: keyof FormValues) => (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => set(key)(e.target.value);
+
+  const handleSubmit = async () => {
+    // Mark all fields as touched
+    const allTouched = Object.keys(values).reduce(
+      (a, k) => ({ ...a, [k]: true }),
+      {} as Record<string, boolean>
+    );
+    setTouched(allTouched);
+
+    const errs = validate(values);
+    setErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setLoading(true);
+    setSubmitError(null);
+
+    const payload: CreateItineraryPayload = {
+      title: values.title.trim(),
+      destination: values.destination.trim() || undefined,
+      numberOfDays: parseInt(values.numberOfDays, 10),
+      groupSize: parseInt(values.groupSize, 10),
+      hasGitFitPricing: values.hasGitFitPricing === "yes",
+      hasAgentPricing: values.hasAgentPricing === "yes",
+    };
+
     try {
-      const it = await itineraryApi.create({
-        title: destination.trim(), destination: destination.trim(),
-        startDate: format(startDate, "yyyy-MM-dd"), endDate: format(endDate, "yyyy-MM-dd"), status: "draft",
-      });
-      router.push(`/itinerary/plan/${it.id}`);
-    } catch (e: any) {
-      setError(e?.message ?? "Failed to create itinerary."); setLoading(false);
+      if (editId) {
+        await itineraryApi.update(editId, payload);
+        router.push(`/itinerary/plan/${editId}`);
+      } else {
+        const created = await itineraryApi.create(payload);
+        router.push(`/itinerary/plan/${created.id}`);
+      }
+    } catch (err: any) {
+      setSubmitError(err?.message ?? "Something went wrong. Please try again.");
+      setLoading(false);
     }
   };
 
+  // ── Render ─────────────────────────────────────────────────────────────────
+
+  if (initialLoading) {
+    return (
+      <div className="min-h-screen bg-[#f7f8fc] flex items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+      </div>
+    );
+  }
+
+  const isEdit = !!editId;
+  const formIsValid = Object.keys(validate(values)).length === 0;
+
   return (
-    <div className="min-h-screen bg-stone-50 font-sans">
-
-      {/* ── Hero ── */}
-      <div className="pt-4 bg-white border-b border-stone-200">
-        <div className="max-w-6xl mx-auto px-6 py-2">
-          <div className="max-w-2xl">
-            <p className="text-[11px] font-bold text-amber-600 uppercase tracking-[0.15em]">Trip planner</p>
-            <p className="text-stone-500 text-[10px] leading-relaxed max-w-md">
-              Day-by-day itineraries, reservations, and budget tracking — everything in one place for your Nepal adventure.
-            </p>
+    <div className="min-h-screen bg-[#f7f8fc]">
+      {/* Header */}
+      <div className="bg-white border-b border-slate-200">
+        <div className="max-w-2xl mx-auto px-6 py-5">
+          <div className="flex items-center gap-2 text-[12px] text-slate-400 mb-1">
+            <button
+              onClick={() => router.push("/itinerary/all")}
+              className="hover:text-slate-700 transition-colors"
+            >
+              Itineraries
+            </button>
+            <ChevronRight className="w-3.5 h-3.5" />
+            <span className="text-slate-700 font-medium">
+              {isEdit ? "Edit Itinerary" : "New Itinerary"}
+            </span>
           </div>
+          <h1 className="text-[22px] font-bold text-slate-900 tracking-tight">
+            {isEdit ? "Edit Itinerary" : "Create New Itinerary"}
+          </h1>
+          <p className="text-[13px] text-slate-400 mt-0.5">
+            {isEdit
+              ? "Update the itinerary details below"
+              : "Fill in the details to start planning your trip"}
+          </p>
         </div>
       </div>
 
-      {/* ── Main form ── */}
-      <div className="max-w-6xl mx-auto px-6 py-4">
-        <div className="grid grid-cols-5 gap-10">
+      {/* Form */}
+      <div className="max-w-2xl mx-auto px-6 py-8">
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="p-8 space-y-8">
 
-          {/* Left: form */}
-          <div className="col-span-3">
-            <div className="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-sm">
-              <div className="px-8 py-7 border-b border-stone-100">
-                <h2 className="text-[15px] font-semibold text-stone-900 mb-0.5">Start planning</h2>
-                <p className="text-[13px] text-stone-400">Enter your destination and travel window</p>
-              </div>
-
-              <div className="px-8 py-7 space-y-7">
-                {/* Destination */}
-                <div className="space-y-3">
-                  <label className="text-[11px] font-bold text-stone-400 uppercase tracking-[0.12em] block">
-                    Destination
-                  </label>
-                  <div className="relative">
-                    <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
-                    <input
-                      type="text"
-                      value={destination}
-                      onChange={e => setDestination(e.target.value)}
-                      placeholder="Where are you heading?"
-                      className="w-full h-12 pl-11 pr-4 rounded-xl border border-stone-200 bg-stone-50 text-stone-900 text-[14px] placeholder:text-stone-400 focus:outline-none focus:border-amber-500 focus:bg-white transition-all"
-                    />
-                  </div>
-
-                  {/* Destination chips */}
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {POPULAR_DESTINATIONS.map(d => (
-                      <button
-                        key={d.name}
-                        onClick={() => setDestination(d.name)}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-all",
-                          destination === d.name
-                            ? "bg-amber-600 text-white border-amber-600"
-                            : "border-stone-200 text-stone-600 hover:border-amber-400 hover:text-amber-700 hover:bg-amber-50 bg-white"
-                        )}
-                      >
-                        <d.icon className="h-3.5 w-3.5" />
-                        {d.name}
-                        <span className={cn(
-                          "text-[10px] font-normal",
-                          destination === d.name ? "text-amber-100" : "text-stone-400"
-                        )}>
-                          · {d.tag}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Dates */}
-                <div className="space-y-3">
-                  <label className="text-[11px] font-bold text-stone-400 uppercase tracking-[0.12em] block">
-                    Travel dates
-                  </label>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    {[
-                      { label: "Departure", date: startDate },
-                      { label: "Return",    date: endDate   },
-                    ].map((item, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => setShowCal(true)}
-                        className={cn(
-                          "h-16 px-4 rounded-xl border text-left transition-all flex items-center gap-3.5",
-                          item.date
-                            ? "border-amber-400 bg-amber-50"
-                            : "border-stone-200 hover:border-stone-300 bg-stone-50"
-                        )}
-                      >
-                        <CalendarDays className={cn("h-5 w-5 shrink-0", item.date ? "text-amber-600" : "text-stone-400")} />
-                        <div>
-                          <div className="text-[10px] font-bold text-stone-400 uppercase tracking-wider">{item.label}</div>
-                          <div className={cn("text-[14px] font-medium mt-0.5", item.date ? "text-stone-900" : "text-stone-400")}>
-                            {item.date ? format(item.date, "MMM d, yyyy") : "Select date"}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-
-                  {startDate && endDate && (
-                    <div className="flex items-center gap-2 text-[12px] text-stone-500">
-                      <Clock className="h-3.5 w-3.5 text-amber-500" />
-                      <span className="font-semibold text-amber-700">{days} days, {nights} nights</span>
-                      <span>selected</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Error */}
-                {error && (
-                  <div className="text-[13px] text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
-                    {error}
-                  </div>
+            {/* Title */}
+            <Field
+              label="Title"
+              required
+              icon={MapPin}
+              error={errors.title}
+            >
+              <input
+                type="text"
+                value={values.title}
+                onChange={handleInputChange("title")}
+                onBlur={() => setTouched((p) => ({ ...p, title: true }))}
+                placeholder="e.g. Annapurna Base Camp Trek, 12 Days"
+                className={cn(
+                  "w-full h-11 px-4 rounded-xl border text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors",
+                  errors.title
+                    ? "border-red-300 bg-red-50 focus:border-red-400"
+                    : "border-slate-200 bg-slate-50 focus:border-blue-400 focus:bg-white"
                 )}
+              />
+            </Field>
 
-                {/* CTA */}
-                <button
-                  onClick={handleStart}
-                  disabled={loading}
-                  className="w-full h-12 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[14px] font-semibold flex items-center justify-center gap-2.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm shadow-amber-200"
-                >
-                  {loading ? (
-                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" strokeDasharray="31.4" strokeDashoffset="10" />
-                    </svg>
-                  ) : (
-                    <>Create itinerary <ArrowRight className="h-4 w-4" /></>
+            {/* Destination (optional) */}
+            <Field label="Destination" icon={MapPin}>
+              <input
+                type="text"
+                value={values.destination}
+                onChange={handleInputChange("destination")}
+                placeholder="e.g. Kathmandu, Nepal (optional)"
+                className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-slate-50 text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
+              />
+            </Field>
+
+            {/* Number of Days + Group Size (side by side) */}
+            <div className="grid grid-cols-2 gap-4">
+              <Field
+                label="Number of Days"
+                required
+                icon={Hash}
+                error={errors.numberOfDays}
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={values.numberOfDays}
+                  onChange={handleInputChange("numberOfDays")}
+                  onBlur={() => setTouched((p) => ({ ...p, numberOfDays: true }))}
+                  placeholder="e.g. 7"
+                  className={cn(
+                    "w-full h-11 px-4 rounded-xl border text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors",
+                    errors.numberOfDays
+                      ? "border-red-300 bg-red-50 focus:border-red-400"
+                      : "border-slate-200 bg-slate-50 focus:border-blue-400 focus:bg-white"
                   )}
-                </button>
-              </div>
-            </div>
-          </div>
+                />
+              </Field>
 
-          {/* Right: features */}
-          <div className="col-span-2 space-y-4">
-            <p className="text-[11px] font-bold text-stone-400 uppercase tracking-[0.12em] mb-5">What's included</p>
-            {FEATURES.map((f, i) => (
-              <div key={i} className="flex gap-4 p-5 rounded-2xl bg-white border border-stone-200 hover:border-stone-300 transition-colors shadow-sm">
-                <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
-                  <f.icon className="h-5 w-5 text-amber-600" />
-                </div>
-                <div>
-                  <div className="text-[14px] font-semibold text-stone-900 mb-1">{f.title}</div>
-                  <div className="text-[13px] text-stone-500 leading-relaxed">{f.desc}</div>
-                </div>
+              <Field
+                label="Group Size (PAX)"
+                required
+                icon={Users}
+                error={errors.groupSize}
+              >
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={values.groupSize}
+                  onChange={handleInputChange("groupSize")}
+                  onBlur={() => setTouched((p) => ({ ...p, groupSize: true }))}
+                  placeholder="e.g. 10"
+                  className={cn(
+                    "w-full h-11 px-4 rounded-xl border text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors",
+                    errors.groupSize
+                      ? "border-red-300 bg-red-50 focus:border-red-400"
+                      : "border-slate-200 bg-slate-50 focus:border-blue-400 focus:bg-white"
+                  )}
+                />
+              </Field>
+            </div>
+
+            {/* GIT/FIT Pricing */}
+            <Field
+              label="Has GIT/FIT Pricing"
+              required
+              icon={BarChart2}
+              error={errors.hasGitFitPricing}
+            >
+              <div className="grid grid-cols-2 gap-3">
+                <SelectOption
+                  value="yes"
+                  selected={values.hasGitFitPricing === "yes"}
+                  label="Yes"
+                  description="Enable GIT and FIT pricing tiers"
+                  onClick={() => set("hasGitFitPricing")("yes")}
+                />
+                <SelectOption
+                  value="no"
+                  selected={values.hasGitFitPricing === "no"}
+                  label="No"
+                  description="Use standard pricing only"
+                  onClick={() => set("hasGitFitPricing")("no")}
+                />
               </div>
-            ))}
+            </Field>
+
+            {/* Agent Pricing */}
+            <Field
+              label="Has Agent Pricing"
+              required
+              icon={UserCheck}
+              error={errors.hasAgentPricing}
+            >
+              <div className="grid grid-cols-2 gap-3">
+                <SelectOption
+                  value="yes"
+                  selected={values.hasAgentPricing === "yes"}
+                  label="Yes"
+                  description="Enable per-agent price overrides"
+                  onClick={() => set("hasAgentPricing")("yes")}
+                />
+                <SelectOption
+                  value="no"
+                  selected={values.hasAgentPricing === "no"}
+                  label="No"
+                  description="No agent-specific pricing"
+                  onClick={() => set("hasAgentPricing")("no")}
+                />
+              </div>
+            </Field>
+
+            {/* Submit error */}
+            {submitError && (
+              <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200">
+                <AlertCircle className="w-4 h-4 text-red-500 mt-0.5 flex-shrink-0" />
+                <p className="text-[13px] text-red-700">{submitError}</p>
+              </div>
+            )}
+
+            {/* Submit */}
+            <div className="pt-2">
+              <button
+                onClick={handleSubmit}
+                disabled={loading}
+                className={cn(
+                  "w-full h-12 rounded-xl text-[14px] font-bold transition-all flex items-center justify-center gap-2",
+                  formIsValid
+                    ? "bg-blue-600 hover:bg-blue-700 text-white shadow-sm hover:shadow-md"
+                    : "bg-slate-200 text-slate-400 cursor-not-allowed"
+                )}
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    {isEdit ? "Saving…" : "Creating…"}
+                  </>
+                ) : (
+                  <>
+                    {isEdit ? "Save Changes" : "Create & Start Planning"}
+                    <ChevronRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+
+              {isEdit && (
+                <button
+                  onClick={() => router.push(`/itinerary/plan/${editId}`)}
+                  className="w-full mt-3 h-10 rounded-xl text-[13px] font-semibold text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* ── Calendar modal ── */}
-      {showCal && (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[2px]" onClick={() => setShowCal(false)} />
-          <div className="fixed z-50 left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] bg-white rounded-2xl shadow-2xl p-6 border border-stone-200">
-            <div className="text-center mb-5">
-              <p className="text-[12px] font-semibold text-stone-500">
-                {!startDate ? "Select departure date" : !endDate ? "Select return date" : `${format(startDate,"MMM d")} — ${format(endDate,"MMM d")}`}
-              </p>
-            </div>
-            <Calendar
-              startDate={startDate} endDate={endDate}
-              hoverDate={hoverDate} onHover={setHoverDate}
-              onSelect={handleDateSelect}
-              viewYear={viewYear} viewMonth={viewMonth}
-              onPrev={() => { if (viewMonth === 0) { setViewMonth(11); setViewYear(y => y-1); } else setViewMonth(m => m-1); }}
-              onNext={() => { if (viewMonth === 11) { setViewMonth(0); setViewYear(y => y+1); } else setViewMonth(m => m+1); }}
-            />
-            {startDate && endDate && (
-              <button
-                onClick={() => setShowCal(false)}
-                className="mt-5 w-full h-11 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[14px] font-semibold transition-colors"
-              >
-                Confirm dates
-              </button>
-            )}
-          </div>
-        </>
-      )}
+        {/* Helper text */}
+        <p className="text-[12px] text-slate-400 text-center mt-4">
+          You can edit these settings at any time from the plan page.
+        </p>
+      </div>
     </div>
   );
 }

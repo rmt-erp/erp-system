@@ -2,10 +2,9 @@ import {
   Injectable, NotFoundException, BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, ILike, FindOptionsWhere } from 'typeorm';
+import { Repository } from 'typeorm';
 import { Itinerary } from '../entities/itinerary.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
-import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 @Injectable()
 export class ItineraryService {
@@ -14,43 +13,40 @@ export class ItineraryService {
     private readonly repo: Repository<Itinerary>,
   ) {}
 
-  // ── Helpers ────────────────────────────────────────────────────────────────
-
-  private computeDaysNights(startDate: string, endDate: string) {
-    const start = parseISO(startDate);
-    const end   = parseISO(endDate);
-    const nights = differenceInCalendarDays(end, start);
-    if (nights < 0) throw new BadRequestException('endDate must be after startDate');
-    return { totalDays: nights + 1, totalNights: nights };
-  }
-
-  // ── CRUD ──────────────────────────────────────────────────────────────────
+  // ── CRUD ──────────────────────────────────────────────────────────────────────
 
   async create(dto: CreateItineraryDto): Promise<Itinerary> {
-    const { totalDays, totalNights } = this.computeDaysNights(dto.startDate, dto.endDate);
+    // Auto-generate day stubs based on numberOfDays
+    const generatedDays = dto.days ?? Array.from({ length: dto.numberOfDays }, (_, i) => ({
+      dayNumber: i + 1,
+      title: null,
+      activities: [],
+      notes: null,
+      hotelSelections: [],
+      transportSelections: [],
+      airlineSelections: [],
+      guideSelections: [],
+      permitSelections: [],
+      activitySelections: [],
+    }));
 
     const itinerary = this.repo.create({
       ...dto,
-      totalDays:   dto.totalDays   ?? totalDays,
-      totalNights: dto.totalNights ?? totalNights,
+      totalDays:   dto.numberOfDays,
+      totalNights: dto.numberOfDays > 0 ? dto.numberOfDays - 1 : 0,
       status:      dto.status      ?? 'draft',
       currency:    dto.currency    ?? 'NPR',
-      days:        dto.days        ?? [],
+      days:              generatedDays,
       reservations:      dto.reservations      ?? [],
       noteLists:         dto.noteLists         ?? [],
       untitledSections:  dto.untitledSections  ?? [],
+      agentOverride:     dto.agentOverride     ?? null,
     });
 
     return this.repo.save(itinerary);
   }
 
   async findAll(query: ItineraryQueryDto = {}): Promise<Itinerary[]> {
-    const where: FindOptionsWhere<Itinerary> = {};
-
-    if (query.status) {
-      where.status = query.status as any;
-    }
-
     let qb = this.repo.createQueryBuilder('it')
       .where('it.deleted_at IS NULL');
 
@@ -85,26 +81,60 @@ export class ItineraryService {
   async update(id: string, dto: UpdateItineraryDto): Promise<Itinerary> {
     const itinerary = await this.findOne(id);
 
-    // Recompute days/nights if dates changed
-    const startDate = dto.startDate ?? itinerary.startDate;
-    const endDate   = dto.endDate   ?? itinerary.endDate;
+    // If numberOfDays changed, resize the days array
+    if (dto.numberOfDays !== undefined && dto.numberOfDays !== itinerary.numberOfDays) {
+      const existingDays = itinerary.days ?? [];
+      const newCount = dto.numberOfDays;
 
-    if (dto.startDate || dto.endDate) {
-      const computed = this.computeDaysNights(startDate, endDate);
-      dto.totalDays   = dto.totalDays   ?? computed.totalDays;
-      dto.totalNights = dto.totalNights ?? computed.totalNights;
+      if (newCount > existingDays.length) {
+        // Add new empty day stubs
+        for (let i = existingDays.length + 1; i <= newCount; i++) {
+          existingDays.push({
+            dayNumber: i,
+            title: null,
+            activities: [],
+            notes: null,
+            hotelSelections: [],
+            transportSelections: [],
+            airlineSelections: [],
+            guideSelections: [],
+            permitSelections: [],
+            activitySelections: [],
+          });
+        }
+      } else {
+        // Truncate (preserve existing days)
+        existingDays.splice(newCount);
+      }
+
+      dto.days = existingDays;
+      dto.totalDays   = newCount;
+      dto.totalNights = newCount > 0 ? newCount - 1 : 0;
     }
 
     Object.assign(itinerary, dto);
     return this.repo.save(itinerary);
   }
 
-  async remove(id: string): Promise<void> {
+  /**
+   * Dedicated endpoint: save the full plan (days blob) without touching
+   * the itinerary header fields. Avoids overwriting metadata on auto-save.
+   */
+  async savePlan(id: string, days: any[], agentOverride?: any): Promise<Itinerary> {
     const itinerary = await this.findOne(id);
+    itinerary.days = days;
+    if (agentOverride !== undefined) {
+      itinerary.agentOverride = agentOverride;
+    }
+    return this.repo.save(itinerary);
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.findOne(id); // ensure exists
     await this.repo.softDelete(id);
   }
 
-  // ── Stats ──────────────────────────────────────────────────────────────────
+  // ── Stats ─────────────────────────────────────────────────────────────────────
 
   async stats(): Promise<{ status: string; count: number }[]> {
     const rows = await this.repo

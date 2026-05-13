@@ -1,35 +1,143 @@
 import {
   Entity, PrimaryGeneratedColumn, Column,
   CreateDateColumn, UpdateDateColumn, DeleteDateColumn,
-  OneToMany, ManyToOne, JoinColumn,
 } from 'typeorm';
 
-// ── Sub-shapes ──────────────────────────────────────────────────────────────
+// ── Sub-shapes for day activities ────────────────────────────────────────────
 
 export interface ItineraryDayActivity {
-  id: string;                    // uuid generated client-side
-  time?: string | null;          // e.g. "09:00"
+  id: string;
+  time?: string | null;
   title: string;
   description?: string | null;
   type: 'custom' | 'hotel' | 'transport' | 'airline' | 'guide' | 'activity' | 'permit';
-  // Reference to a real vendor/service/activity record (optional)
   refId?: string | null;
   refName?: string | null;
-  // Pricing (optional, mainly for activity)
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string | null;
-  // Duration (for activities)
   durationHours?: number | null;
   notes?: string | null;
 }
 
 export interface ItineraryDay {
-  dayNumber: number;             // 1-based
-  date: string;                  // ISO date string
+  dayNumber: number;
+  title?: string | null;          // editable day title, e.g. "Arrival in Kathmandu"
   activities: ItineraryDayActivity[];
   notes?: string | null;
+
+  // Selections per day (stored as references to be resolved at render time)
+  hotelSelections?: ItineraryHotelSelection[];
+  transportSelections?: ItineraryTransportSelection[];
+  airlineSelections?: ItineraryAirlineSelection[];
+  guideSelections?: ItineraryGuideSelection[];
+  permitSelections?: ItineraryPermitSelection[];
+  activitySelections?: ItineraryActivitySelection[];
 }
+
+// ── Hotel selection for a day ─────────────────────────────────────────────────
+
+export interface ItineraryHotelRoomLine {
+  roomTypeName: string;
+  capacity: number;              // persons per room
+  nettPayable: number;           // per room cost
+  fitPrice: number;              // FIT price per room
+  gitPrice: number;              // GIT price per room
+  agentPriceOverride?: number | null; // manually overridden agent price per room
+}
+
+export interface ItineraryHotelSelection {
+  vendorId: string;
+  vendorName: string;
+  checkIn?: string | null;
+  checkOut?: string | null;
+  rooms: ItineraryHotelRoomLine[];
+  agentId?: string | null;       // selected agent for agent pricing
+  agentName?: string | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Transport selection ───────────────────────────────────────────────────────
+
+export interface ItineraryTransportSelection {
+  vendorId: string;
+  vendorName: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  vehicleTypeId?: string | null;
+  vehicleTypeName?: string | null;
+  capacity?: number | null;
+  isReserved?: boolean;          // if true, don't divide by pax
+  totalPrice: number;
+  perPersonPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Airline selection ─────────────────────────────────────────────────────────
+
+export interface ItineraryAirlineSelection {
+  vendorId: string;
+  vendorName: string;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  flightNumber?: string | null;
+  sellingPrice: number;
+  agentPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Guide selection ───────────────────────────────────────────────────────────
+
+export interface ItineraryGuideSelection {
+  serviceId: string;
+  serviceName: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  paymentPerDay: number;
+  totalPrice: number;
+  perPersonPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Permit selection ──────────────────────────────────────────────────────────
+
+export interface ItineraryPermitSelection {
+  serviceId: string;
+  serviceName: string;
+  permitName?: string | null;
+  totalNpr: number;
+  totalUsd: number;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Activity selection ────────────────────────────────────────────────────────
+
+export interface ItineraryActivitySelection {
+  activityId: string;
+  activityName: string;
+  sellingPrice?: number | null;
+  agentPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// ── Agent pricing override ────────────────────────────────────────────────────
+
+export interface ItineraryAgentOverride {
+  agentId: string;
+  agentName: string;
+  /** markup percentage applied on top of selling price */
+  markupPct?: number | null;
+  /** explicit override map keyed by "type:refId" */
+  overrides?: Record<string, number>;
+}
+
+// ── Legacy reservation (kept for backward compat) ─────────────────────────────
 
 export interface ItineraryReservation {
   type: 'hotel' | 'transport' | 'airline' | 'guide' | 'activity' | 'permit';
@@ -39,44 +147,25 @@ export interface ItineraryReservation {
   agentPrice?: number | null;
   currency?: string | null;
   notes?: string | null;
-  // Hotel specific
   checkIn?: string | null;
   checkOut?: string | null;
   roomType?: string | null;
-  // Transport specific
   vehicleType?: string | null;
-  // Airline specific
   sector?: string | null;
   flightNumber?: string | null;
-  // Guide specific
   roleId?: string | null;
   roleName?: string | null;
   daysAssigned?: number | null;
   paymentPerDay?: number | null;
-  // Permit specific
   permitType?: string | null;
-  // Activity specific (set per itinerary day)
   activityDayRef?: string | null;
 }
 
-export interface ItineraryNoteItem {
-  id: string;
-  content: string;
-}
+export interface ItineraryNoteItem { id: string; content: string; }
+export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
+export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
-export interface ItineraryNoteList {
-  id: string;
-  title: string;
-  items: ItineraryNoteItem[];
-}
-
-export interface ItineraryUntitledSection {
-  id: string;
-  title: string;
-  lists: ItineraryNoteList[];
-}
-
-// ── Main entity ─────────────────────────────────────────────────────────────
+// ── Main entity ───────────────────────────────────────────────────────────────
 
 @Entity({ schema: 'auth_schema', name: 'itineraries' })
 export class Itinerary {
@@ -84,16 +173,36 @@ export class Itinerary {
   id: string;
 
   @Column({ type: 'varchar', length: 255 })
-  title: string;                  // destination / trip name
+  title: string;
 
   @Column({ name: 'destination', type: 'varchar', length: 500, nullable: true })
   destination: string | null;
 
-  @Column({ name: 'start_date', type: 'date' })
-  startDate: string;              // stored as ISO date
+  // ── NEW: PAX / pricing flags ────────────────────────────────────────────────
 
-  @Column({ name: 'end_date', type: 'date' })
-  endDate: string;
+  /** Number of days — replaces the old date-derived calculation as source of truth */
+  @Column({ name: 'number_of_days', type: 'int', default: 1 })
+  numberOfDays: number;
+
+  /** Group size (PAX count) */
+  @Column({ name: 'group_size', type: 'int', default: 1 })
+  groupSize: number;
+
+  /** Whether GIT/FIT pricing is enabled */
+  @Column({ name: 'has_git_fit_pricing', type: 'boolean', default: false })
+  hasGitFitPricing: boolean;
+
+  /** Whether agent pricing is enabled */
+  @Column({ name: 'has_agent_pricing', type: 'boolean', default: false })
+  hasAgentPricing: boolean;
+
+  // ── Dates (optional, for calendar/booking features) ─────────────────────────
+
+  @Column({ name: 'start_date', type: 'date', nullable: true })
+  startDate: string | null;
+
+  @Column({ name: 'end_date', type: 'date', nullable: true })
+  endDate: string | null;
 
   @Column({ name: 'total_days', type: 'int', default: 1 })
   totalDays: number;
@@ -102,12 +211,15 @@ export class Itinerary {
   totalNights: number;
 
   @Column({ type: 'varchar', length: 30, default: 'draft' })
-  status: 'draft' | 'confirmed' | 'cancelled';  // draft | confirmed | cancelled
+  status: 'draft' | 'confirmed' | 'cancelled';
 
-  // ── Structured content ──────────────────────────────────────────────────
+  // ── Structured plan content ──────────────────────────────────────────────────
+
+  /** Each element = one day with its selections */
   @Column({ type: 'jsonb', default: [] })
   days: ItineraryDay[];
 
+  /** Legacy reservations blob (backward compat) */
   @Column({ type: 'jsonb', default: [] })
   reservations: ItineraryReservation[];
 
@@ -117,7 +229,12 @@ export class Itinerary {
   @Column({ type: 'jsonb', default: [] })
   untitledSections: ItineraryUntitledSection[];
 
-  // ── Pricing summary (computed fields, stored for quick retrieval) ────────
+  /** Selected agent overrides for agent-priced itineraries */
+  @Column({ name: 'agent_override', type: 'jsonb', nullable: true })
+  agentOverride: ItineraryAgentOverride | null;
+
+  // ── Pricing summary ──────────────────────────────────────────────────────────
+
   @Column({ name: 'currency', type: 'varchar', length: 10, default: 'NPR' })
   currency: string;
 
