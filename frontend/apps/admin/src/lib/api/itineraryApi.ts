@@ -1,7 +1,7 @@
 // lib/api/itineraryApi.ts
 import { apiClient } from './client';
 
-// ── Types ─────────────────────────────────────────────────────────────────────
+// ── Sub-types ─────────────────────────────────────────────────────────────────
 
 export interface ItineraryDayActivity {
   id: string;
@@ -18,11 +18,114 @@ export interface ItineraryDayActivity {
   notes?: string | null;
 }
 
+export interface ItineraryHotelRoomLine {
+  roomTypeName: string;
+  capacity: number;
+  nettPayable: number;
+  fitPrice: number;
+  gitPrice: number;
+  agentPriceOverride?: number | null;
+}
+
+export interface ItineraryHotelSelection {
+  vendorId: string;
+  vendorName: string;
+  checkIn?: string | null;
+  checkOut?: string | null;
+  rooms: ItineraryHotelRoomLine[];
+  agentId?: string | null;
+  agentName?: string | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+// itineraryApi.ts — lines ~42–55
+export interface ItineraryTransportSelection {
+  vendorId: string;
+  vendorName: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  vehicleTypeId?: string | null;
+  vehicleTypeName?: string | null;
+  capacity?: number | null;
+  isReserved?: boolean;
+  totalPrice: number;
+  perPersonPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+  /** All vehicle-type rates from the service, stored locally for UI vehicle selection */
+  allVehicleRates?: Array<{
+    vehicleTypeId: string;
+    vehicleTypeName: string;
+    serviceId?: string;
+    serviceName?: string;
+    totalUsd: number;
+    pricingType?: string | null;
+    description?: string | null;
+  }> | null;
+}
+
+export interface ItineraryAirlineSelection {
+  vendorId: string;
+  vendorName: string;
+  sectorId?: string | null;
+  sectorName?: string | null;
+  flightNumber?: string | null;
+  sellingPrice: number;
+  agentPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+export interface ItineraryGuideSelection {
+  serviceId: string;
+  serviceName: string;
+  roleId?: string | null;
+  roleName?: string | null;
+  paymentPerDay: number;
+  totalPrice: number;
+  perPersonPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
+export interface ItineraryPermitSelection {
+  serviceId: string;
+  serviceName: string;
+  permitName?: string | null;
+  totalNpr: number;
+  totalUsd: number;
+  currency?: string;
+  notes?: string | null;
+}
+
+export interface ItineraryActivitySelection {
+  activityId: string;
+  activityName: string;
+  sellingPrice?: number | null;
+  agentPrice?: number | null;
+  currency?: string;
+  notes?: string | null;
+}
+
 export interface ItineraryDay {
   dayNumber: number;
-  date: string;
+  title?: string | null;
   activities: ItineraryDayActivity[];
   notes?: string | null;
+  hotelSelections?: ItineraryHotelSelection[];
+  transportSelections?: ItineraryTransportSelection[];
+  airlineSelections?: ItineraryAirlineSelection[];
+  guideSelections?: ItineraryGuideSelection[];
+  permitSelections?: ItineraryPermitSelection[];
+  activitySelections?: ItineraryActivitySelection[];
+}
+
+export interface ItineraryAgentOverride {
+  agentId: string;
+  agentName: string;
+  markupPct?: number | null;
+  overrides?: Record<string, number>;
 }
 
 export interface ItineraryReservation {
@@ -33,49 +136,34 @@ export interface ItineraryReservation {
   agentPrice?: number | null;
   currency?: string | null;
   notes?: string | null;
-  // Hotel
   checkIn?: string | null;
   checkOut?: string | null;
   roomType?: string | null;
-  // Transport
   vehicleType?: string | null;
-  // Airline
   sector?: string | null;
   flightNumber?: string | null;
-  // Guide
   roleId?: string | null;
   roleName?: string | null;
   daysAssigned?: number | null;
   paymentPerDay?: number | null;
-  // Permit
   permitType?: string | null;
-  // Activity
   activityDayRef?: string | null;
 }
 
-export interface ItineraryNoteItem {
-  id: string;
-  content: string;
-}
-
-export interface ItineraryNoteList {
-  id: string;
-  title: string;
-  items: ItineraryNoteItem[];
-}
-
-export interface ItineraryUntitledSection {
-  id: string;
-  title: string;
-  lists: ItineraryNoteList[];
-}
+export interface ItineraryNoteItem { id: string; content: string; }
+export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
+export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
 export interface Itinerary {
   id: string;
   title: string;
   destination: string | null;
-  startDate: string;
-  endDate: string;
+  numberOfDays: number;
+  groupSize: number;
+  hasGitFitPricing: boolean;
+  hasAgentPricing: boolean;
+  startDate: string | null;
+  endDate: string | null;
   totalDays: number;
   totalNights: number;
   status: 'draft' | 'confirmed' | 'cancelled';
@@ -83,6 +171,7 @@ export interface Itinerary {
   reservations: ItineraryReservation[];
   noteLists: ItineraryNoteList[];
   untitledSections: ItineraryUntitledSection[];
+  agentOverride: ItineraryAgentOverride | null;
   currency: string;
   notes: string | null;
   createdBy: string | null;
@@ -93,18 +182,25 @@ export interface Itinerary {
 export interface CreateItineraryPayload {
   title: string;
   destination?: string;
-  startDate: string;
-  endDate: string;
+  numberOfDays: number;
+  groupSize: number;
+  hasGitFitPricing: boolean;
+  hasAgentPricing: boolean;
+  startDate?: string;
+  endDate?: string;
   status?: 'draft' | 'confirmed' | 'cancelled';
   days?: ItineraryDay[];
   reservations?: ItineraryReservation[];
-  noteLists?: ItineraryNoteList[];
-  untitledSections?: ItineraryUntitledSection[];
   currency?: string;
   notes?: string;
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;
+
+export interface SavePlanPayload {
+  days: ItineraryDay[];
+  agentOverride?: ItineraryAgentOverride | null;
+}
 
 export interface ItineraryQuery {
   search?: string;
@@ -130,6 +226,10 @@ export const itineraryApi = {
 
   update: (id: string, payload: UpdateItineraryPayload) =>
     apiClient.patch<Itinerary>(`/itineraries/${id}`, payload).then(r => r.data),
+
+  /** Save only the plan (days + agentOverride) without touching the header. */
+  savePlan: (id: string, payload: SavePlanPayload) =>
+    apiClient.patch<Itinerary>(`/itineraries/${id}/plan`, payload).then(r => r.data),
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),

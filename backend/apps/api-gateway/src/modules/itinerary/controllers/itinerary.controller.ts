@@ -38,6 +38,18 @@ export class ItineraryController {
     return this.itineraryService.update(id, dto);
   }
 
+  /**
+   * Dedicated plan-save endpoint — only writes the days blob and agentOverride.
+   * Used by the Plan Itinerary page auto-save to avoid overwriting header fields.
+   */
+  @Patch(':id/plan')
+  savePlan(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { days: any[]; agentOverride?: any },
+  ) {
+    return this.itineraryService.savePlan(id, body.days, body.agentOverride);
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {

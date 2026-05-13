@@ -1,0 +1,173 @@
+/**
+ * Itinerary pricing calculation utilities.
+ *
+ * Rules:
+ *  Hotel    — per-room price divided by room capacity → per-person price
+ *  Transport— total price divided by vehicle capacity (reserved = fixed)
+ *  Guide    — total pay divided by PAX
+ *  Airline  — fixed per person (no division)
+ *  Permit   — fixed per person (no division)
+ *  Activity — fixed per person (no division)
+ */
+
+import type {
+  ItineraryDay,
+  PricingBreakdown,
+  HotelPricingRow,
+  TransportPricingRow,
+  AirlinePricingRow,
+  GuidePricingRow,
+  PermitPricingRow,
+  ActivityPricingRow,
+} from "./types";
+
+export function computePricingBreakdown(
+  days: ItineraryDay[],
+  groupSize: number,
+  hasGitFit: boolean,
+  hasAgent: boolean,
+): PricingBreakdown {
+  const hotels: HotelPricingRow[]     = [];
+  const transports: TransportPricingRow[] = [];
+  const airlines: AirlinePricingRow[] = [];
+  const guides: GuidePricingRow[]     = [];
+  const permits: PermitPricingRow[]   = [];
+  const activities: ActivityPricingRow[] = [];
+
+  for (const day of days) {
+    // ── Hotels ────────────────────────────────────────────────────────────────
+    for (const hotel of day.hotelSelections ?? []) {
+      for (const room of hotel.rooms) {
+        const cap = Math.max(room.capacity, 1);
+
+        // Choose price tier
+        let totalRoomPrice: number;
+        let pricingType: 'nett' | 'fit' | 'git' | 'agent' = 'nett';
+
+        if (hasAgent && room.agentPriceOverride != null) {
+          totalRoomPrice = room.agentPriceOverride;
+          pricingType = 'agent';
+        } else if (hasGitFit) {
+          // Prefer GIT pricing if group size >= 10, else FIT
+          if (groupSize >= 10 && room.gitPrice > 0) {
+            totalRoomPrice = room.gitPrice;
+            pricingType = 'git';
+          } else if (room.fitPrice > 0) {
+            totalRoomPrice = room.fitPrice;
+            pricingType = 'fit';
+          } else {
+            totalRoomPrice = room.nettPayable;
+          }
+        } else {
+          totalRoomPrice = room.nettPayable;
+        }
+
+        hotels.push({
+          dayNumber: day.dayNumber,
+          vendorName: hotel.vendorName,
+          roomTypeName: room.roomTypeName,
+          capacity: cap,
+          totalRoomPrice,
+          perPersonPrice: totalRoomPrice / cap,
+          pricingType,
+          currency: hotel.currency ?? 'USD',
+        });
+      }
+    }
+
+    // ── Transport ──────────────────────────────────────────────────────────────
+    for (const transport of day.transportSelections ?? []) {
+      const cap = transport.capacity ?? null;
+      const isReserved = transport.isReserved ?? false;
+
+      // Reserved vehicles: price is fixed regardless of pax
+      const perPersonPrice = isReserved
+        ? null
+        : cap && cap > 0
+        ? transport.totalPrice / cap
+        : null;
+
+      transports.push({
+        dayNumber: day.dayNumber,
+        vendorName: transport.vendorName,
+        vehicleType: transport.vehicleTypeName ?? "Vehicle",
+        capacity: cap,
+        isReserved,
+        totalPrice: transport.totalPrice,
+        perPersonPrice,
+        currency: transport.currency ?? 'USD',
+        allVehicleRates: transport.allVehicleRates?.map((r: any) => ({
+          vehicleTypeId: r.vehicleTypeId,
+          vehicleTypeName: r.vehicleTypeName,
+          totalUsd: r.totalUsd ?? 0,
+          pricingType: r.pricingType ?? undefined,
+        })),
+        selectedVehicleTypeId: transport.vehicleTypeId ?? undefined,
+      });
+    }
+
+    // ── Airlines ───────────────────────────────────────────────────────────────
+    for (const airline of day.airlineSelections ?? []) {
+      airlines.push({
+        dayNumber: day.dayNumber,
+        vendorName: airline.vendorName,
+        sectorName: airline.sectorName ?? "—",
+        sellingPrice: airline.sellingPrice,
+        agentPrice: hasAgent ? (airline.agentPrice ?? null) : null,
+        currency: airline.currency ?? 'NPR',
+      });
+    }
+
+    // ── Guides ─────────────────────────────────────────────────────────────────
+    for (const guide of day.guideSelections ?? []) {
+      const pax = Math.max(groupSize, 1);
+      guides.push({
+        dayNumber: day.dayNumber,
+        serviceName: guide.serviceName,
+        roleName: guide.roleName ?? null,
+        paymentPerDay: guide.paymentPerDay,
+        totalPrice: guide.totalPrice,
+        perPersonPrice: guide.totalPrice / pax,
+        currency: guide.currency ?? 'USD',
+      });
+    }
+
+    // ── Permits ────────────────────────────────────────────────────────────────
+    for (const permit of day.permitSelections ?? []) {
+      permits.push({
+        dayNumber: day.dayNumber,
+        serviceName: permit.serviceName,
+        permitName: permit.permitName ?? null,
+        totalNpr: permit.totalNpr,
+        totalUsd: permit.totalUsd,
+        currency: 'USD',
+      });
+    }
+
+    // ── Activities ─────────────────────────────────────────────────────────────
+    for (const activity of day.activitySelections ?? []) {
+      activities.push({
+        dayNumber: day.dayNumber,
+        activityName: activity.activityName,
+        sellingPrice: activity.sellingPrice ?? null,
+        agentPrice: hasAgent ? (activity.agentPrice ?? null) : null,
+        currency: activity.currency ?? 'NPR',
+      });
+    }
+  }
+
+  return { hotels, transports, airlines, guides, permits, activities };
+}
+
+export function fmtCurrency(amount: number, currency = 'NPR'): string {
+  if (currency === 'USD') {
+    return `$${amount.toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  return `${currency} ${amount.toLocaleString('en-IN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
