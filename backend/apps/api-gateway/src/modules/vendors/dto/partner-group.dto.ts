@@ -1,5 +1,6 @@
 import {
   IsString, IsOptional, IsNumber, IsUUID, IsEnum, Min,
+  IsBoolean,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { AirlineGroupServiceType } from '../entities/vendor.entity';
@@ -90,6 +91,11 @@ export class CreatePartnerGroupDto {
   @IsNumber()
   @Min(0)
   airportTax?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isUsd?: boolean;
 }
 
 export class UpdatePartnerGroupDto extends PartialType(CreatePartnerGroupDto) {}

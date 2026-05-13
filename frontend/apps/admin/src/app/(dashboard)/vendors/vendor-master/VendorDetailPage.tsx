@@ -95,11 +95,19 @@ async function resolveLinkedServiceVendor(rawLinkedId: string): Promise<any | nu
     .filter(Boolean);
 
   if (valid.length === 0) return null;
-  if (valid.length === 1) return valid[0];
+  if (valid.length === 1) {
+    return {
+      ...valid[0],
+      mealExtraServices: valid[0].airlineServices ?? valid[0].mealExtraServices ?? [],
+      linkedServices: valid,
+    };
+  }
   return {
     ...valid[0],
     name: valid.map((s: any) => s.name).join(', '),
+    mealExtraServices: valid.flatMap((s: any) => s.airlineServices ?? s.mealExtraServices ?? []),
     transportVendorRates: valid.flatMap((s: any) => s.transportVendorRates ?? []),
+    linkedServices: valid,
   };
 }
 
@@ -287,9 +295,8 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       (vendor as any).roadCaptainName || (vendor as any).vehicleConsultantName
     ) ? 1 : 0,
     airline_rates: linkedServiceVendor
-      ? (linkedServiceVendor.mealExtraServices ?? []).filter((m: any) =>
-          /[A-Z]{3}-[A-Z]{3}/.test(m.name ?? ''),
-        ).length
+      ? (linkedServiceVendor.linkedServices ?? [linkedServiceVendor])
+          .reduce((sum: number, svc: any) => sum + ((svc.airlineV2?.sectors ?? []).length), 0)
       : 0,
     agent:       ((vendor.agentPricing ?? []) as any[]).length,
     'change-logs': 0,

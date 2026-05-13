@@ -513,56 +513,214 @@ export function PackagesTab({
 }
 
 // ── Airline Pricing Tab ───────────────────────────────────────────────────────
+
+interface AirlineSectorRow {
+  sectorName: string;
+  from: string;
+  to: string;
+  validFrom: string | null;
+  validUntil: string | null;
+  sellingNPR: number;
+  sellingUSD: number;
+  agentSellingNPR: number;
+  agentSellingUSD: number;
+}
+
+function buildSectorsFromAirlineV2(sectors: any[]): AirlineSectorRow[] {
+  return sectors.map((s: any) => {
+    const parts = (s.sectorName ?? '').split('-');
+    return {
+      sectorName:     s.sectorName ?? '',
+      from:           parts[0]?.trim() ?? '???',
+      to:             parts[1]?.trim() ?? '???',
+      validFrom:      s.validFrom ?? null,
+      validUntil:     s.validUntil ?? null,
+      sellingNPR:     Number(s.economySellingNPR ?? 0),
+      sellingUSD:     Number(s.economySellingUSD ?? 0),
+      agentSellingNPR: Number(s.commissionSellingNPR ?? 0),
+      agentSellingUSD: Number(s.commissionSellingUSD ?? 0),
+    };
+  });
+}
+
+function ValidityBadgeInline({ validFrom, validUntil }: { validFrom?: string | null; validUntil?: string | null }) {
+  if (!validFrom && !validUntil) return null;
+  const now = new Date();
+  const end = validUntil ? new Date(validUntil) : null;
+  const isExpired = end ? end < now : false;
+  const isExpiringSoon = end && !isExpired
+    ? (end.getTime() - now.getTime()) < 30 * 24 * 60 * 60 * 1000
+    : false;
+
+  const cls = isExpired
+    ? 'bg-red-50 text-red-700 border-red-200'
+    : isExpiringSoon
+    ? 'bg-amber-50 text-amber-700 border-amber-200'
+    : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+
+  const label = validFrom && validUntil
+    ? `${fmtDate(validFrom)} → ${fmtDate(validUntil)}`
+    : validFrom
+    ? `From ${fmtDate(validFrom)}`
+    : validUntil
+    ? (isExpired ? `Expired ${fmtDate(validUntil)}` : `Until ${fmtDate(validUntil)}`)
+    : '';
+
+  return (
+    <span className={cn('inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border', cls)}>
+      <Calendar className="w-2.5 h-2.5" />
+      {label}
+    </span>
+  );
+}
+
+function AirlineAmountCell({ nprAmount, usdAmount, currency }: { nprAmount: number; usdAmount: number; currency: string }) {
+  const getCurrSymbol = (c: string) => c === 'USD' ? '$' : c === 'NPR' ? 'Rs.' : c;
+  if (!nprAmount && !usdAmount) {
+    return <span className="text-slate-300 text-xs">—</span>;
+  }
+  return (
+    <div className="text-right">
+      {usdAmount > 0 && (
+        <p className="text-xs font-semibold text-slate-800 ">${usdAmount.toLocaleString()}</p>
+      )}
+      <p className="text-[10px] text-slate-400 font-mono">
+        {getCurrSymbol(currency)}{nprAmount.toLocaleString()}
+      </p>
+    </div>
+  );
+}
+
+function AirlineServicePricingTable({ svc }: { svc: any }) {
+  const v2: any = svc.airlineV2 ?? null;
+  const v2Sectors: any[] = v2?.sectors ?? [];
+
+  if (v2Sectors.length === 0) return null;
+
+  const sectors = buildSectorsFromAirlineV2(v2Sectors);
+  const isCommission = (v2?.serviceType ?? '') === 'commission';
+  const currency: string = v2Sectors[0]?.currency ?? 'NPR';
+
+  const groupCode = svc.partnerGroupCode ?? '';
+  const airlineType: string | undefined = groupCode.startsWith('AIR-F')
+    ? 'foreigner'
+    : groupCode.startsWith('AIR-L')
+    ? 'local'
+    : (v2?.airlineType ?? undefined);
+
+  const typeBadgeCls = airlineType === 'foreigner'
+    ? 'bg-sky-50 text-sky-700 border-sky-200'
+    : airlineType === 'local'
+    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+    : 'bg-slate-50 text-slate-600 border-slate-200';
+
+  const serviceTypeBadgeCls = isCommission
+    ? 'bg-violet-50 text-violet-700 border-violet-200'
+    : 'bg-slate-50 text-slate-600 border-slate-200';
+
+  return (
+    <div className="border border-slate-200 rounded-xl overflow-hidden">
+      {/* Service header */}
+      <div className="flex items-center gap-3 px-4 py-3 bg-sky-50 border-b border-sky-100">
+        <div className="w-7 h-7 rounded-lg bg-sky-600 flex items-center justify-center shrink-0">
+          <Package className="w-3.5 h-3.5 text-white" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-semibold text-sky-900 truncate">{svc.name}</p>
+          {svc.partnerGroupName && (
+            <p className="text-[10px] text-sky-600 mt-0.5">{svc.partnerGroupName}</p>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          {airlineType && (
+            <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border capitalize', typeBadgeCls)}>
+              {airlineType}
+            </span>
+          )}
+          <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border capitalize', serviceTypeBadgeCls)}>
+            {isCommission ? 'Commission' : 'Non-commission'}
+          </span>
+          <span className="text-[10px] font-mono text-sky-500 bg-sky-100 px-2 py-1 rounded border border-sky-200">
+            {svc.code}
+          </span>
+        </div>
+      </div>
+
+      {/* Pricing table */}
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="bg-white border-b border-slate-100">
+              <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">SECTOR</th>
+              <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">VALIDITY</th>
+              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase">SELLING PRICE</th>
+              {isCommission && (
+                <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-violet-600 uppercase">AGENT PRICE</th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {sectors.map((s, idx) => (
+              <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
+                <td className="px-4 py-3">
+                  <span className="font-semibold font-mono text-slate-800 text-xs">
+                    {s.from} → {s.to}
+                  </span>
+                </td>
+                <td className="px-3 py-3">
+                  <ValidityBadgeInline validFrom={s.validFrom} validUntil={s.validUntil} />
+                </td>
+                <td className="px-4 py-3">
+                  <AirlineAmountCell nprAmount={s.sellingNPR} usdAmount={s.sellingUSD} currency={currency} />
+                </td>
+                {isCommission && (
+                  <td className="px-4 py-3">
+                    <AirlineAmountCell nprAmount={s.agentSellingNPR} usdAmount={s.agentSellingUSD} currency={currency} />
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export function AirlinePricingTab({
-  vendor, linkedServiceVendor, fitMargin, gitMargin, toUsd, currency,
+  vendor, linkedServiceVendor,
 }: {
-  vendor: Vendor; fitMargin: number; gitMargin: number;
+  vendor: Vendor;
+  fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
   linkedServiceVendor?: any | null;
 }) {
-  const sourceMeals: any[] = linkedServiceVendor?.mealExtraServices?.length
-    ? linkedServiceVendor.mealExtraServices
-    : (vendor.mealExtraServices ?? []);
+  const services: any[] = linkedServiceVendor?.linkedServices?.length
+    ? linkedServiceVendor.linkedServices
+    : linkedServiceVendor
+    ? [linkedServiceVendor]
+    : [];
 
-  const sectorMap: Record<string, any> = {};
-  for (const row of sourceMeals) {
-    const match = (row.name ?? '').match(/^([A-Z]{3})-([A-Z]{3})\s*\/\s*(Economy|Business)/i);
-    if (!match) continue;
-    const [, from, to, cls] = match;
-    const key = `${from}-${to}`;
-    if (!sectorMap[key]) sectorMap[key] = { from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
-    if (cls.toLowerCase() === 'economy') {
-      sectorMap[key].economyNett = Number(row.nettRate ?? 0);
-      sectorMap[key].economyFIT  = Number(row.fitRate  ?? 0);
-      sectorMap[key].economyGIT  = Number(row.gitRate  ?? 0);
-    } else {
-      sectorMap[key].businessNett = Number(row.nettRate ?? 0);
-      sectorMap[key].businessFIT  = Number(row.fitRate  ?? 0);
-      sectorMap[key].businessGIT  = Number(row.gitRate  ?? 0);
-    }
-  }
-  const sectors = Object.values(sectorMap);
+  const servicesWithData = services.filter(svc => (svc.airlineV2?.sectors ?? []).length > 0);
 
-  const LinkedBanner = linkedServiceVendor && (
-    <div className="flex items-center gap-3 p-4 bg-sky-50 border border-sky-200 rounded-xl mb-4">
-      <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center shrink-0">
-        <Package className="w-4 h-4 text-white" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-xs font-semibold text-sky-900">Linked Airline Service</p>
-        <p className="text-sm font-medium text-sky-800 truncate">{linkedServiceVendor.name}</p>
-        {linkedServiceVendor.city && <p className="text-[11px] text-sky-600">{linkedServiceVendor.city}</p>}
-      </div>
-      <span className="text-[10px] font-mono text-sky-500 bg-sky-100 px-2 py-1 rounded border border-sky-200 shrink-0">
-        {linkedServiceVendor.code}
-      </span>
-    </div>
-  );
-
-  if (sectors.length === 0) {
+  if (servicesWithData.length === 0) {
     return (
       <div className="space-y-4">
-        {LinkedBanner}
+        {services.length > 0 && (
+          <div className="flex items-center gap-3 p-4 bg-sky-50 border border-sky-200 rounded-xl">
+            <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center shrink-0">
+              <Package className="w-4 h-4 text-white" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-sky-900">
+                {services.length === 1 ? 'Linked Airline Service' : `${services.length} Linked Airline Services`}
+              </p>
+              <p className="text-sm font-medium text-sky-800 truncate">
+                {services.map((s: any) => s.name).join(', ')}
+              </p>
+            </div>
+          </div>
+        )}
         <EmptyState icon={<Package className="w-8 h-8" />} text="No sector fares configured." />
       </div>
     );
@@ -570,58 +728,23 @@ export function AirlinePricingTab({
 
   return (
     <div className="space-y-4">
-      {LinkedBanner}
-      <div className="border border-slate-200 rounded-xl overflow-hidden">
-        <div className="flex items-center gap-2 px-4 py-3 bg-slate-50 border-b border-slate-200">
-          <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider flex-1">
-            Sector × Class Fare Table
-          </span>
-          {linkedServiceVendor?.name && (
-            <span className="text-[10px] text-sky-500 font-medium">from {linkedServiceVendor.name}</span>
-          )}
+      <div className="flex items-center gap-3 p-4 bg-sky-50 border border-sky-200 rounded-xl">
+        <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center shrink-0">
+          <Package className="w-4 h-4 text-white" />
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[580px]">
-            <thead>
-              <tr className="bg-white border-b border-slate-100">
-                <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">FROM</th>
-                <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">TO</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase text-center" colSpan={3}>ECONOMY</th>
-                <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-600 uppercase text-center" colSpan={3}>BUSINESS</th>
-              </tr>
-              <tr className="bg-slate-50/60 border-b border-slate-100">
-                <th colSpan={2} />
-                {['Net', 'FIT', 'GIT', 'Net', 'FIT', 'GIT'].map((h, i) => (
-                  <th key={i} className={cn(
-                    'px-2 py-1.5 text-[10px] font-semibold uppercase text-center min-w-[90px]',
-                    h === 'FIT' ? 'text-amber-500' : h === 'GIT' ? 'text-blue-500' : 'text-slate-400',
-                  )}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {sectors.map((s: any, idx: number) => {
-                const eFIT = Number(s.economyFIT)  || (s.economyNett  ? calcFIT(s.economyNett,  fitMargin) : 0);
-                const eGIT = Number(s.economyGIT)  || (s.economyNett  ? calcGIT(s.economyNett,  gitMargin) : 0);
-                const bFIT = Number(s.businessFIT) || (s.businessNett ? calcFIT(s.businessNett, fitMargin) : 0);
-                const bGIT = Number(s.businessGIT) || (s.businessNett ? calcGIT(s.businessNett, gitMargin) : 0);
-                return (
-                  <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
-                    <td className="px-4 py-2.5 font-semibold font-mono text-slate-800 text-xs">{s.from}</td>
-                    <td className="px-3 py-2.5 font-semibold font-mono text-slate-800 text-xs">{s.to}</td>
-                    <td className="px-2 py-1.5"><NetCell value={s.economyNett || null} currency={currency} /></td>
-                    <td className="px-2 py-1.5"><PriceCell amount={eFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
-                    <td className="px-2 py-1.5"><PriceCell amount={eGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
-                    <td className="px-2 py-1.5"><NetCell value={s.businessNett || null} currency={currency} /></td>
-                    <td className="px-2 py-1.5"><PriceCell amount={bFIT} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" /></td>
-                    <td className="px-2 py-1.5"><PriceCell amount={bGIT} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" /></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="flex-1 min-w-0">
+          <p className="text-xs font-semibold text-sky-900">
+            {services.length === 1 ? 'Linked Airline Service' : `${services.length} Linked Airline Services`}
+          </p>
+          <p className="text-sm font-medium text-sky-800 truncate">
+            {services.map((s: any) => s.name).join(', ')}
+          </p>
         </div>
       </div>
+
+      {servicesWithData.map((svc: any, idx: number) => (
+        <AirlineServicePricingTable key={svc.id ?? idx} svc={svc} />
+      ))}
     </div>
   );
 }

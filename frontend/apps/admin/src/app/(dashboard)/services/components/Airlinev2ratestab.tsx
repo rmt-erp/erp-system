@@ -56,10 +56,11 @@ function PricePill({ value, fmt, variant }: {
 
 export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const { sectors, serviceType, vatRate, markupPct, airlineType } = airlineV2;
-  const isCommission = serviceType === 'commission';
-  const isForeigner  = airlineType === 'foreigner';
-  const vat          = vatRate ?? 13;
-  const fmt          = isForeigner ? fmtUSD : fmtNPR;
+  const isCommission    = serviceType === 'commission';
+  const isForeigner     = airlineType === 'foreigner';
+  const isInternational = airlineType === 'international';
+  const vat             = vatRate ?? 13;
+  const fmt             = isForeigner || isInternational ? fmtUSD : fmtNPR;
   const resolvedUsdRate = usdRate ?? null;
   const hasUsdRate      = !!resolvedUsdRate && resolvedUsdRate > 0;
 
@@ -85,14 +86,12 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
     });
     return {
       ...s,
-      // Always the full selling price
-      sellingNPR:     calc.sellingNPR,
-      sellingUSD:     calc.sellingUSD,
-      // Agent price = selling - (markupPct% of selling)
-      agentPriceNPR:  calc.agentPriceNPR,
-      agentPriceUSD:  calc.agentPriceUSD,
+      sellingNPR:       calc.sellingNPR,
+      sellingUSD:       calc.sellingUSD,
+      agentPriceNPR:    calc.agentPriceNPR,
+      agentPriceUSD:    calc.agentPriceUSD,
       commissionAmount: calc.commissionAmount,
-      validityStatus: getValidityStatus(s.validUntil),
+      validityStatus:   getValidityStatus(s.validUntil),
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [sectors, vat, markupPct, resolvedUsdRate, airlineType]);
@@ -100,11 +99,38 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const expiredSectors      = enriched.filter(s => s.validityStatus === 'expired');
   const expiringSoonSectors = enriched.filter(s => s.validityStatus === 'expiring-soon');
 
-  const totalSellingNPR  = enriched.reduce((acc, r) => acc + r.sellingNPR, 0);
-  const totalSellingUSD  = enriched.reduce((acc, r) => acc + r.sellingUSD, 0);
-  const totalAgentNPR    = enriched.reduce((acc, r) => acc + r.agentPriceNPR, 0);
-  const totalAgentUSD    = enriched.reduce((acc, r) => acc + r.agentPriceUSD, 0);
-  const currencyLabel    = isForeigner ? 'USD' : 'NPR';
+  const totalSellingNPR = enriched.reduce((acc, r) => acc + r.sellingNPR, 0);
+  const totalSellingUSD = enriched.reduce((acc, r) => acc + r.sellingUSD, 0);
+  const totalAgentNPR   = enriched.reduce((acc, r) => acc + r.agentPriceNPR, 0);
+  const totalAgentUSD   = enriched.reduce((acc, r) => acc + r.agentPriceUSD, 0);
+
+  const currencyLabel = isForeigner || isInternational ? 'USD' : 'NPR';
+
+  // ── Airline type display label ──────────────────────────────────────────────
+  const airlineTypeLabel = isInternational
+    ? 'International'
+    : isForeigner
+      ? 'Foreigner'
+      : airlineType
+        ? 'Domestic'
+        : '—';
+
+  const airlineTypeSub = isInternational
+    ? `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · USD (via NPR)`
+    : `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · ${currencyLabel}`;
+
+  // ── Table badge label ───────────────────────────────────────────────────────
+  const tableBadgeLabel = isInternational
+    ? 'International Sector · USD'
+    : isForeigner
+      ? 'Foreigner Fare Base · USD'
+      : 'Domestic Fare Base · NPR';
+
+  const tableBadgeCls = isInternational
+    ? 'bg-sky-50 text-sky-700 border-sky-200'
+    : isForeigner
+      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+      : 'bg-sky-50 text-sky-700 border-sky-200';
 
   return (
     <div className="space-y-4">
@@ -150,19 +176,15 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         </div>
       )}
 
-      {/* Summary cards */}
+      {/* ── Summary cards ──────────────────────────────────────────────── */}
       <div className="grid grid-cols-3 gap-3">
         <div className="bg-stone-50 border border-stone-100 rounded-xl px-4 py-3">
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Airline type</p>
           <div className="flex items-center gap-1.5 mt-0.5">
             <Plane className="w-3.5 h-3.5 text-indigo-500" />
-            <p className="text-sm font-semibold text-indigo-700">
-              {isForeigner ? 'Foreigner' : airlineType ? 'Domestic' : '—'}
-            </p>
+            <p className="text-sm font-semibold text-indigo-700">{airlineTypeLabel}</p>
           </div>
-          <p className="text-[10px] text-stone-400 mt-1">
-            {sectors.length} sector{sectors.length !== 1 ? 's' : ''} · {currencyLabel}
-          </p>
+          <p className="text-[10px] text-stone-400 mt-1">{airlineTypeSub}</p>
         </div>
 
         <div className="bg-stone-50 border border-stone-100 rounded-xl px-4 py-3">
@@ -173,48 +195,65 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
 
         <div className="bg-stone-50 border border-stone-100 rounded-xl px-4 py-3">
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Service type</p>
-          <p className={cn('text-sm font-semibold mt-0.5', isCommission ? 'text-rose-700' : 'text-emerald-700')}>
-            {isCommission ? 'Commission' : 'Non-Commission'}
-          </p>
-          {isCommission && markupPct != null && (
-            <p className="text-[10px] text-stone-400 mt-0.5">{markupPct}% of selling price</p>
+          {isInternational ? (
+            <>
+              <p className="text-sm font-semibold mt-0.5 text-sky-700">International</p>
+              <p className="text-[10px] text-stone-400 mt-0.5">Base + VAT → USD only</p>
+            </>
+          ) : (
+            <>
+              <p className={cn('text-sm font-semibold mt-0.5', isCommission ? 'text-rose-700' : 'text-emerald-700')}>
+                {isCommission ? 'Commission' : 'Non-Commission'}
+              </p>
+              {isCommission && markupPct != null && (
+                <p className="text-[10px] text-stone-400 mt-0.5">{markupPct}% of selling price</p>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {/* Formula note */}
+      {/* ── Formula note ───────────────────────────────────────────────── */}
       <div className="flex items-start gap-2.5 px-4 py-3 bg-stone-50 border border-stone-200 rounded-lg">
         <Info className="w-3.5 h-3.5 text-stone-400 shrink-0 mt-0.5" />
         <p className="text-[11px] text-stone-500 leading-relaxed">
-          <span className="font-semibold text-stone-600">Selling price:</span>{' '}
-          Base + VAT({vat}%) + Fuel + VAT(Fuel) + Airport
-          {isCommission && (
+          {isInternational ? (
             <>
-              {' · '}
-              <span className="font-semibold text-stone-600">Agent price:</span>{' '}
-              Selling − ({markupPct ?? 0}% of Selling)
+              <span className="font-semibold text-stone-600">Selling price (USD):</span>{' '}
+              Base fare (NPR) + VAT({vat}%) = NPR total → math.ceil(NPR total ÷ USD rate) = USD selling price.
+              No fuel surcharge or airport charge applied.
+              {!hasUsdRate && (
+                <span className="ml-1 text-amber-600 font-medium">Configure USD rate to see USD values.</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-stone-600">Selling price:</span>{' '}
+              Base + VAT({vat}%) + Fuel + VAT(Fuel) + Airport
+              {isCommission && (
+                <>
+                  {' · '}
+                  <span className="font-semibold text-stone-600">Agent price:</span>{' '}
+                  Selling − ({markupPct ?? 0}% of Selling)
+                </>
+              )}
+              {' → '}
+              {isForeigner
+                ? 'All amounts in USD · math.ceil applied.'
+                : `Selling in NPR (math.ceil)${hasUsdRate ? ` · USD = ceil(NPR ÷ ${Number(resolvedUsdRate).toLocaleString()})` : ' · configure USD rate for USD equivalent'}.`
+              }
             </>
           )}
-          {' → '}
-          {isForeigner
-            ? 'All amounts in USD · math.ceil applied.'
-            : `Selling in NPR (math.ceil)${hasUsdRate ? ` · USD = ceil(NPR ÷ ${Number(resolvedUsdRate).toLocaleString()})` : ' · configure USD rate for USD equivalent'}.`
-          }
         </p>
       </div>
 
-      {/* Table */}
+      {/* ── Table ──────────────────────────────────────────────────────── */}
       <div className="border border-stone-200 rounded-xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-3 bg-stone-50 border-b border-stone-200">
           <Plane className="w-3.5 h-3.5 text-stone-400" />
           <span className="text-xs font-semibold text-stone-600">Sector fare table</span>
-          <span className={cn(
-            'ml-auto text-[10px] font-semibold px-2 py-0.5 rounded border',
-            isForeigner
-              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-              : 'bg-sky-50 text-sky-700 border-sky-200',
-          )}>
-            {isForeigner ? 'Foreigner Fare Base · USD' : 'Domestic Fare Base · NPR'}
+          <span className={cn('ml-auto text-[10px] font-semibold px-2 py-0.5 rounded border', tableBadgeCls)}>
+            {tableBadgeLabel}
           </span>
         </div>
 
@@ -226,23 +265,27 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                   Sector
                 </th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">
-                  Base ({currencyLabel})
+                  Base ({isInternational ? 'NPR' : currencyLabel})
                 </th>
-                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-500 uppercase">
-                  Fuel ({currencyLabel})
-                </th>
-                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-sky-500 uppercase">
-                  Airport ({currencyLabel})
-                </th>
+                {/* Fuel & airport columns — hidden for international */}
+                {!isInternational && (
+                  <>
+                    <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-500 uppercase">
+                      Fuel ({currencyLabel})
+                    </th>
+                    <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-sky-500 uppercase">
+                      Airport ({currencyLabel})
+                    </th>
+                  </>
+                )}
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
                   VAT%
                 </th>
-                {/* Selling price column — always shown */}
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">
                   Selling price
                 </th>
-                {/* Agent price column — only for commission */}
-                {isCommission && (
+                {/* Agent price column — only for commission (never for international) */}
+                {isCommission && !isInternational && (
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-rose-500 uppercase">
                     Agent price
                   </th>
@@ -292,7 +335,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                         {(s.validFrom || s.validUntil) && (
                           <span className={cn(
                             'text-[9px]',
-                            isExpired      ? 'text-red-400'
+                            isExpired        ? 'text-red-400'
                             : isExpiringSoon ? 'text-amber-500'
                             : 'text-stone-400',
                           )}>
@@ -305,22 +348,35 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       </div>
                     </td>
 
-                    {/* Rate columns */}
+                    {/* Base fare — NPR for international, otherwise currency-based */}
                     <td className="px-3 py-3 text-right">
                       <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-400' : 'text-stone-600')}>
-                        {fmt(s.baseFareRate)}
+                        {isInternational
+                          ? fmtNPR(s.baseFareRate)
+                          : fmt(s.baseFareRate)
+                        }
                       </span>
                     </td>
-                    <td className="px-3 py-3 text-right">
-                      <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-amber-600')}>
-                        {fmt(s.fuelSurchargeRate)}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right">
-                      <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-sky-600')}>
-                        {fmt(s.airportTaxRate)}
-                      </span>
-                    </td>
+
+                    {/* Fuel surcharge — hidden for international */}
+                    {!isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-amber-600')}>
+                          {fmt(s.fuelSurchargeRate)}
+                        </span>
+                      </td>
+                    )}
+
+                    {/* Airport charge — hidden for international */}
+                    {!isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-sky-600')}>
+                          {fmt(s.airportTaxRate)}
+                        </span>
+                      </td>
+                    )}
+
+                    {/* VAT % */}
                     <td className="px-3 py-3 text-right">
                       <span className="text-xs text-stone-400 font-mono">
                         {s.vatRateSnapshot ?? vat}%
@@ -332,17 +388,27 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       {isExpired ? (
                         <div className="flex flex-col items-end gap-0.5">
                           <span className="text-[9px] font-semibold text-red-400 uppercase tracking-wide">Do not use</span>
-                          {isForeigner ? (
-                            <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.sellingUSD)}</span>
-                          ) : (
-                            <>
-                              {hasUsdRate && s.sellingUSD > 0 && (
-                                <span className="text-xs font-mono text-red-300 line-through tabular-nums">{fmtUSD(s.sellingUSD)}</span>
-                              )}
-                              {s.sellingNPR > 0 && (
-                                <span className="text-[9px] font-mono text-red-300/70 line-through tabular-nums">{fmtNPR(s.sellingNPR)}</span>
-                              )}
-                            </>
+                          <span className="text-xs font-mono text-red-300 line-through tabular-nums">
+                            {fmtUSD(s.sellingUSD)}
+                          </span>
+                          {!isForeigner && !isInternational && s.sellingNPR > 0 && (
+                            <span className="text-[9px] font-mono text-red-300/70 line-through tabular-nums">
+                              {fmtNPR(s.sellingNPR)}
+                            </span>
+                          )}
+                        </div>
+                      ) : isInternational ? (
+                        // International: always USD selling price
+                        <div className="flex flex-col items-end gap-1">
+                          {hasUsdRate && s.sellingUSD > 0 ? (
+                            <PricePill value={s.sellingUSD} fmt={fmtUSD} variant="emerald" />
+                          ) : !hasUsdRate ? (
+                            <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
+                          ) : null}
+                          {s.sellingNPR > 0 && (
+                            <span className="text-[9px] font-mono text-stone-400 tabular-nums">
+                              {fmtNPR(s.sellingNPR)} (NPR total)
+                            </span>
                           )}
                         </div>
                       ) : isForeigner ? (
@@ -361,8 +427,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       )}
                     </td>
 
-                    {/* ── Agent price cell (commission only) ── */}
-                    {isCommission && (
+                    {/* ── Agent price cell (commission only, never international) ── */}
+                    {isCommission && !isInternational && (
                       <td className="px-3 py-3 text-right">
                         {isExpired ? (
                           <div className="flex flex-col items-end gap-0.5">
@@ -404,7 +470,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         </div>
       </div>
 
-      {/* Footer totals */}
+      {/* ── Footer totals ───────────────────────────────────────────────── */}
       {enriched.length > 0 && (
         <div className={cn(
           'flex items-center justify-between px-5 py-3.5 rounded-xl text-white',
@@ -423,8 +489,19 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           </div>
 
           <div className="flex items-center gap-8">
-            {/* Selling price totals */}
-            {isForeigner ? (
+            {/* International — always USD selling */}
+            {isInternational ? (
+              <div className="text-right">
+                <p className="text-[10px] text-stone-400 mb-0.5">Total selling (USD)</p>
+                {hasUsdRate ? (
+                  <p className="text-sm font-semibold tabular-nums text-emerald-300 font-mono">
+                    {fmtUSD(totalSellingUSD)}
+                  </p>
+                ) : (
+                  <p className="text-xs text-stone-500 italic">USD rate not configured</p>
+                )}
+              </div>
+            ) : isForeigner ? (
               <div className="text-right">
                 <p className="text-[10px] text-stone-400 mb-0.5">Total selling (USD)</p>
                 <p className="text-sm font-semibold tabular-nums text-emerald-300 font-mono">
@@ -455,8 +532,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
               </>
             )}
 
-            {/* Agent price totals — only for commission */}
-            {isCommission && (
+            {/* Agent price totals — only for commission, never international */}
+            {isCommission && !isInternational && (
               <>
                 <div className="w-px h-8 bg-stone-700" />
                 {isForeigner ? (

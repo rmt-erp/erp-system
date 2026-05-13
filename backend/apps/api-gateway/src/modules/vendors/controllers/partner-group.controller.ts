@@ -24,6 +24,7 @@ const PATCHABLE_FIELDS: (keyof VendorPartnerGroup)[] = [
   'airlineType',
   'fuelSurcharge',
   'airportTax',
+  'isUsd',
 ];
 
 @ApiTags('Vendor Partner Groups')

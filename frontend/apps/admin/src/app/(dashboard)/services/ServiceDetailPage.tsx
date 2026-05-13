@@ -35,6 +35,8 @@ interface PartnerGroup {
   partnerType:      string | null;
   code:             string | null;
   serviceType?:     string | null;
+  /** Permit-specific: price is already in USD, no NPR→USD conversion */
+  isUsd?:           boolean | null;
 }
 
 function fmtDate(d: string | null | undefined) {
@@ -275,7 +277,7 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
 
 // ── Permit rates tab ──────────────────────────────────────────────────────────
 
-function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate: number | null }) {
+function PermitRatesTab({ rates, usdRate, isUsd }: { rates: PermitRateRecord[]; usdRate: number | null; isUsd?: boolean }) {
   if (!rates || rates.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 border border-dashed border-stone-200 rounded-xl">
@@ -291,6 +293,8 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
   const enriched = rates.map(r => ({
     ...r,
     validityStatus: getValidityStatus((r as any).validUntil),
+    // honour isUsd stored on the row itself if present, fallback to group flag
+    rowIsUsd: (r as any).isUsd ?? isUsd ?? false,
   }));
 
   const expiredRows      = enriched.filter(r => r.validityStatus === 'expired');
@@ -346,7 +350,7 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
         <StatCard
           label="Grand total"
           value={`$${grandTotal.toLocaleString()}`}
-          sub={usdRate ? `@ NPR ${usdRate.toLocaleString()} / USD` : undefined}
+          sub={isUsd ? 'Prices in USD · no conversion' : (usdRate ? `@ NPR ${usdRate.toLocaleString()} / USD` : undefined)}
         />
       </div>
 
@@ -354,11 +358,16 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
       <div className="border border-stone-200 rounded-xl overflow-hidden">
         <div className="flex items-center px-4 py-3 bg-stone-50 border-b border-stone-200">
           <span className="text-xs font-semibold text-stone-600 uppercase tracking-wider">Permit rate table</span>
-          {usdRate && (
+          {isUsd ? (
+            <span className="ml-2 inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+              <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              USD group · no conversion
+            </span>
+          ) : usdRate ? (
             <span className="ml-auto text-[10px] text-stone-400 font-mono">
               1 USD = NPR {usdRate.toLocaleString()}
             </span>
-          )}
+          ) : null}
         </div>
         <table className="w-full text-sm">
           <thead>
@@ -366,7 +375,9 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (NPR)</th>
+              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
+                Base ({isUsd ? 'USD' : 'NPR'})
+              </th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
             </tr>
@@ -433,7 +444,7 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
                   {/* Base price */}
                   <td className="px-4 py-3 text-right text-xs font-medium tabular-nums font-mono">
                     <span className={cn(isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
-                      {Number(row.basePrice).toLocaleString()}
+                      {(row as any).rowIsUsd ? '$' : ''}{Number(row.basePrice).toLocaleString()}
                     </span>
                   </td>
 
@@ -771,6 +782,7 @@ export default function ServiceDetailPage({
           <PermitRatesTab
             rates={(service.permitRates ?? []) as PermitRateRecord[]}
             usdRate={usdRate}
+            isUsd={group?.isUsd ?? false}
           />
         )}
 
