@@ -700,7 +700,9 @@ export function Step1({
 // ── STEP 2 ────────────────────────────────────────────────────────────────────
 export interface InventoryServiceItem {
   id: string; name: string; code: string; city?: string;
+  partnerGroupId?: string;
   partnerGroupName?: string;
+  partnerGroupCode?: string;  
   transportVendorRates?: any[];
   mealExtraServices?: any[];
 }
