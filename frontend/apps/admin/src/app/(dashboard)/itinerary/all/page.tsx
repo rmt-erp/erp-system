@@ -174,8 +174,9 @@ function TripCard({
           <div className="flex items-center gap-2 text-[12px] text-slate-500">
             <Calendar className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
             <span>
-              {format(parseISO(it.startDate), "MMM d")} –{" "}
-              {format(parseISO(it.endDate), "MMM d, yyyy")}
+              {it.startDate && it.endDate
+                ? `${format(parseISO(it.startDate), "MMM d")} – ${format(parseISO(it.endDate), "MMM d, yyyy")}`
+                : `${it.numberOfDays ?? it.totalDays ?? 0} day${(it.numberOfDays ?? it.totalDays ?? 0) !== 1 ? "s" : ""}`}
             </span>
           </div>
           <div className="flex items-center gap-2 text-[12px] text-slate-500">

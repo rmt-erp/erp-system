@@ -1,11 +1,12 @@
 import {
-  IsString, IsOptional, IsArray, IsIn, IsInt, IsDateString,
-  Min, ValidateNested, IsUUID,
+  IsString, IsOptional, IsArray, IsIn, IsInt,
+  IsDateString, IsBoolean, Min, IsObject,
 } from 'class-validator';
-import { Type } from 'class-transformer';
 import { PartialType } from '@nestjs/mapped-types';
 import type {
-  ItineraryDay, ItineraryReservation, ItineraryNoteList, ItineraryUntitledSection,
+  ItineraryDay, ItineraryReservation,
+  ItineraryNoteList, ItineraryUntitledSection,
+  ItineraryAgentOverride,
 } from '../entities/itinerary.entity';
 
 export class CreateItineraryDto {
@@ -16,11 +17,31 @@ export class CreateItineraryDto {
   @IsString()
   destination?: string;
 
-  @IsDateString()
-  startDate: string;
+  // ── NEW required fields ─────────────────────────────────────────────────────
 
+  @IsInt()
+  @Min(1)
+  numberOfDays: number;
+
+  @IsInt()
+  @Min(1)
+  groupSize: number;
+
+  @IsBoolean()
+  hasGitFitPricing: boolean;
+
+  @IsBoolean()
+  hasAgentPricing: boolean;
+
+  // ── Optional date-based fields ──────────────────────────────────────────────
+
+  @IsOptional()
   @IsDateString()
-  endDate: string;
+  startDate?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
 
   @IsOptional()
   @IsInt()
@@ -35,6 +56,8 @@ export class CreateItineraryDto {
   @IsOptional()
   @IsIn(['draft', 'confirmed', 'cancelled'])
   status?: 'draft' | 'confirmed' | 'cancelled';
+
+  // ── Plan content ────────────────────────────────────────────────────────────
 
   @IsOptional()
   @IsArray()
@@ -51,6 +74,10 @@ export class CreateItineraryDto {
   @IsOptional()
   @IsArray()
   untitledSections?: ItineraryUntitledSection[];
+
+  @IsOptional()
+  @IsObject()
+  agentOverride?: ItineraryAgentOverride;
 
   @IsOptional()
   @IsString()
