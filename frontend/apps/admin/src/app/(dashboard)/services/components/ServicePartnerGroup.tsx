@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Plus, Loader2, Truck } from 'lucide-react';
+import { X, Plus, Loader2, Truck, DollarSign } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { partnerGroupApi } from '@/lib/api/vendorApi';
 import type { VendorCategory } from '../../../types/vendor';
@@ -64,8 +64,9 @@ export function ServicePartnerGroupsModal({
       .finally(() => setLoading(false));
   }, [open]);
 
-  const activeCat = visibleCats.find(c => c.id === activeCatId);
+  const activeCat    = visibleCats.find(c => c.id === activeCatId);
   const isAirlineCat = activeCat?.name === 'Airline';
+  const isPermitCat  = activeCat?.name === 'Permit';
 
   // All groups for the active category
   const allCatGroups = [...(groups[activeCatId] ?? [])].sort((a, b) => {
@@ -113,6 +114,8 @@ export function ServicePartnerGroupsModal({
       markupPercentage: 0,
       serviceType:      isAirlineCat ? 'non-commission' : null,
       airlineType:      isAirlineCat ? activeAirlineType : null,
+      // Permit-specific: default to false (NPR pricing)
+      isUsd:            isPermitCat ? false : undefined,
     };
 
     setGroups(prev => ({
@@ -248,13 +251,81 @@ export function ServicePartnerGroupsModal({
               {catGroups.length === 0 ? (
                 <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
               ) : (
-                <GroupTable
-                  catName={activeCat?.name ?? ''}
-                  groups={catGroups}
-                  onUpdate={updateGroup}
-                  onRemove={removeGroup}
-                  deletingIds={deletingIds}
-                />
+                <>
+                  <GroupTable
+                    catName={activeCat?.name ?? ''}
+                    groups={catGroups}
+                    onUpdate={updateGroup}
+                    onRemove={removeGroup}
+                    deletingIds={deletingIds}
+                  />
+
+                  {/* ── Permit USD toggles ── */}
+                  {isPermitCat && (
+                    <div className="mt-4 border border-stone-200 rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 bg-stone-50 border-b border-stone-100 flex items-center gap-2">
+                        <DollarSign className="w-3.5 h-3.5 text-stone-400" />
+                        <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">
+                          USD pricing type
+                        </span>
+                        <span className="text-[10px] text-stone-400 ml-1">
+                          · controls whether base prices are in NPR (converted to USD) or already in USD
+                        </span>
+                      </div>
+                      <div className="divide-y divide-stone-100">
+                        {catGroups.map(grp => {
+                          const isUsd = (grp as any).isUsd ?? false;
+                          return (
+                            <div key={grp.id} className="flex items-center justify-between px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                <div
+                                  className="w-6 h-6 rounded-md flex items-center justify-center text-white text-[9px] font-bold shrink-0"
+                                  style={{ background: (grp as any).color || '#78716c' }}
+                                >
+                                  {grp.code?.slice(0, 2) ?? grp.name.slice(0, 2).toUpperCase()}
+                                </div>
+                                <span className="text-xs font-medium text-stone-700">{grp.name || <span className="text-stone-300 italic">Unnamed group</span>}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {isUsd ? (
+                                  <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                                    <DollarSign className="w-2.5 h-2.5" />USD
+                                  </span>
+                                ) : (
+                                  <span className="text-[9px] font-semibold px-2 py-0.5 rounded border bg-stone-50 text-stone-500 border-stone-200">
+                                    NPR
+                                  </span>
+                                )}
+                                {/* Toggle */}
+                                <button
+                                  type="button"
+                                  onClick={() => updateGroup(grp.id, 'isUsd' as keyof PartnerGroup, !isUsd)}
+                                  className={cn(
+                                    'relative w-9 h-5 rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-1',
+                                    isUsd
+                                      ? 'bg-emerald-500 focus:ring-emerald-400'
+                                      : 'bg-stone-300 focus:ring-stone-400',
+                                  )}
+                                  title={isUsd ? 'Switch to NPR pricing' : 'Switch to USD pricing'}
+                                >
+                                  <span
+                                    className={cn(
+                                      'absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform duration-200',
+                                      isUsd ? 'translate-x-4' : 'translate-x-0',
+                                    )}
+                                  />
+                                </button>
+                                <span className="text-[10px] text-stone-400 w-20">
+                                  {isUsd ? 'Already in USD' : 'Convert from NPR'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}

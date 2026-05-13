@@ -371,6 +371,9 @@ export class VendorPartnerGroup {
   @Column({ name: 'airport_tax', type: 'decimal', precision: 10, scale: 2, default: 0 })
   airportTax: number;
 
+  @Column({ name: 'is_usd', type: 'boolean', default: false })
+  isUsd: boolean;
+
   @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
   @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
   @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;

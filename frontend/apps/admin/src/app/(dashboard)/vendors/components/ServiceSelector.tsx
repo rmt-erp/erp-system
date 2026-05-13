@@ -319,7 +319,6 @@ export function ServiceSelectorStep({
   const [expandedService, setExpandedService] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
 
-  const isMulti = mode === 'transport';
   const Icon    = mode === 'transport' ? Truck : Plane;
   const label   = mode === 'transport' ? 'Transport Inventory' : 'Airline Inventory';
   const subtitle = mode === 'transport'
@@ -332,9 +331,8 @@ export function ServiceSelectorStep({
     (s.city ?? '').toLowerCase().includes(search.toLowerCase()),
   );
 
-  // ── Group services by partnerGroup (airline mode only) ─────────────────────
-  const airlineGroups = useMemo<ServiceGroup[]>(() => {
-    if (mode !== 'airline') return [];
+  // ── Group services by partnerGroup (both modes) ────────────────────────────
+  const serviceGroups = useMemo<ServiceGroup[]>(() => {
     const groupMap = new Map<string, ServiceGroup>();
     const UNGROUPED = '__ungrouped__';
 
@@ -342,10 +340,14 @@ export function ServiceSelectorStep({
       const key = svc.partnerGroupId ?? svc.partnerGroupName ?? UNGROUPED;
       if (!groupMap.has(key)) {
         const code = svc.partnerGroupCode ?? '';
-        const airlineType = code.startsWith('AIR-F')
-          ? 'foreigner'
-          : code.startsWith('AIR-L')
-          ? 'local'
+
+        // Derive airlineType for airline mode
+        const airlineType = mode === 'airline'
+          ? code.startsWith('AIR-F')
+            ? 'foreigner'
+            : code.startsWith('AIR-L')
+            ? 'local'
+            : undefined
           : undefined;
 
         groupMap.set(key, {
@@ -369,10 +371,10 @@ export function ServiceSelectorStep({
 
   // All groups start expanded
   useEffect(() => {
-    if (mode === 'airline' && airlineGroups.length > 0) {
-      setExpandedGroups(new Set(airlineGroups.map(g => g.groupName)));
+    if (serviceGroups.length > 0) {
+      setExpandedGroups(new Set(serviceGroups.map(g => g.groupName)));
     }
-  }, [mode, airlineGroups.length]);
+  }, [mode, serviceGroups.length]);
 
   // ── Group selection helpers ────────────────────────────────────────────────
   const allGroupSelected = (group: ServiceGroup) =>
@@ -384,8 +386,10 @@ export function ServiceSelectorStep({
   const toggleGroupSelection = (e: React.MouseEvent, group: ServiceGroup) => {
     e.stopPropagation();
     if (allGroupSelected(group)) {
+      // Deselect all in group
       onSelect(selectedIds.filter(id => !group.services.some(s => s.id === id)));
     } else {
+      // Select all in group (merge, no duplicates)
       const newIds = group.services.map(s => s.id);
       onSelect([...selectedIds.filter(id => !newIds.includes(id)), ...newIds]);
     }
@@ -402,7 +406,7 @@ export function ServiceSelectorStep({
 
   const handleCardClick = (svc: InventoryServiceItem) => {
     const alreadySelected = selectedIds.includes(svc.id);
-    if (isMulti) {
+    if (mode === 'transport' || mode === 'airline') {
       if (alreadySelected) {
         onSelect(selectedIds.filter(x => x !== svc.id));
         if (expandedService === svc.id) setExpandedService(null);
@@ -420,7 +424,7 @@ export function ServiceSelectorStep({
     setExpandedService(prev => (prev === svcId ? null : svcId));
   };
 
-  // ── Airline group type badge ───────────────────────────────────────────────
+  // ── Badge config ───────────────────────────────────────────────────────────
   const AIRLINE_TYPE_BADGE: Record<string, string> = {
     local:     'bg-indigo-50 text-indigo-700 border-indigo-200',
     foreigner: 'bg-sky-50 text-sky-700 border-sky-200',
@@ -428,6 +432,20 @@ export function ServiceSelectorStep({
   const AIRLINE_TYPE_LABEL: Record<string, string> = {
     local:     'Domestic',
     foreigner: 'Foreigner',
+  };
+
+  // Transport partner type badge — mirrors PT_BADGE from TransportRateMatrix
+  const TRANSPORT_TYPE_BADGE: Record<string, string> = {
+    FLAT_RATE:     'bg-violet-50 text-violet-700 border-violet-200',
+    RATE_WITH_KM:  'bg-amber-50 text-amber-700 border-amber-200',
+    LOCAL_VEHICLE: 'bg-sky-50 text-sky-700 border-sky-200',
+    '4WD_VEHICLE': 'bg-orange-50 text-orange-700 border-orange-200',
+  };
+  const TRANSPORT_TYPE_LABEL: Record<string, string> = {
+    FLAT_RATE:     'Flat Rate',
+    RATE_WITH_KM:  'Rate with KM',
+    LOCAL_VEHICLE: 'Local Vehicle',
+    '4WD_VEHICLE': '4WD Vehicle',
   };
 
   // ── Service card ───────────────────────────────────────────────────────────
@@ -440,10 +458,13 @@ export function ServiceSelectorStep({
       : (svc.mealExtraServices?.filter((m: any) => /[A-Z]{3}-[A-Z]{3}/.test(m.name ?? '')).length ?? 0);
 
     return (
-      <div key={svc.id} className={cn(
-        'border-b border-stone-100 last:border-b-0 overflow-hidden transition-all duration-150',
-        selected ? 'bg-slate-900' : 'bg-white hover:bg-stone-50',
-      )}>
+      <div
+        key={svc.id}
+        className={cn(
+          'border-b border-stone-100 last:border-b-0 overflow-hidden transition-all duration-150',
+          selected ? 'bg-slate-900' : 'bg-white hover:bg-stone-50',
+        )}
+      >
         <div
           role="button"
           onClick={() => handleCardClick(svc)}
@@ -475,7 +496,7 @@ export function ServiceSelectorStep({
 
           <div className="flex items-center gap-2 shrink-0 ml-4">
             {/* Checkbox for transport (multi), radio for airline (single) */}
-            {isMulti ? (
+            {mode === 'transport' ? (
               <div className={cn(
                 'w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all',
                 selected ? 'bg-white border-white' : 'border-stone-300 bg-white',
@@ -535,12 +556,159 @@ export function ServiceSelectorStep({
     );
   };
 
+  // ── Shared grouped layout renderer ────────────────────────────────────────
+  const renderGroups = () => {
+    if (serviceGroups.length === 0 && services.length > 0) {
+      return (
+        <div className="flex flex-col items-center justify-center py-8 gap-2">
+          <p className="text-sm text-stone-400">No results for "{search}"</p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-3">
+        {serviceGroups.map(group => {
+          const isOpen             = expandedGroups.has(group.groupName);
+          const groupSelectedCount = group.services.filter(s => selectedIds.includes(s.id)).length;
+          const allSelected        = allGroupSelected(group);
+          const someSelected       = someGroupSelected(group);
+
+          // Derive transport partner type from first service's rates if available
+          const transportPartnerType = mode === 'transport'
+            ? group.services[0]?.transportVendorRates?.[0]?.partnerType ?? null
+            : null;
+
+          return (
+            <div
+              key={group.groupName}
+              className="rounded-xl border border-stone-200 overflow-hidden"
+            >
+              {/* Group header */}
+              <button
+                type="button"
+                onClick={() => toggleGroupExpand(group.groupName)}
+                className="w-full flex items-center gap-2 px-4 py-2.5 bg-stone-50 hover:bg-stone-100/80 transition-colors text-left border-b border-stone-100"
+              >
+                {/* Select-all checkbox */}
+                <div
+                  role="checkbox"
+                  aria-checked={allSelected ? true : someSelected ? 'mixed' : false}
+                  onClick={e => toggleGroupSelection(e, group)}
+                  className={cn(
+                    'w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer',
+                    allSelected
+                      ? 'bg-slate-900 border-slate-900'
+                      : someSelected
+                      ? 'bg-slate-400 border-slate-400'
+                      : 'border-stone-300 bg-white hover:border-stone-400',
+                  )}
+                >
+                  {allSelected  && <Check className="w-2.5 h-2.5 text-white" />}
+                  {someSelected && <div className="w-2 h-0.5 bg-white rounded-full" />}
+                </div>
+
+                {/* Airline type badge */}
+                {mode === 'airline' && group.airlineType && (
+                  <span className={cn(
+                    'text-[9px] font-semibold px-2 py-0.5 rounded border tracking-wide',
+                    AIRLINE_TYPE_BADGE[group.airlineType] ?? 'bg-stone-100 text-stone-600 border-stone-200',
+                  )}>
+                    {AIRLINE_TYPE_LABEL[group.airlineType] ?? group.airlineType}
+                  </span>
+                )}
+
+                {/* Transport partner type badge */}
+                {mode === 'transport' && transportPartnerType && (
+                  <span className={cn(
+                    'text-[9px] font-semibold px-2 py-0.5 rounded border tracking-wide',
+                    TRANSPORT_TYPE_BADGE[transportPartnerType] ?? 'bg-stone-100 text-stone-600 border-stone-200',
+                  )}>
+                    {TRANSPORT_TYPE_LABEL[transportPartnerType] ?? transportPartnerType}
+                  </span>
+                )}
+
+                {/* Group code */}
+                {group.groupCode && (
+                  <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white border border-stone-200 text-stone-500">
+                    {group.groupCode}
+                  </span>
+                )}
+
+                <span className="text-xs font-semibold text-stone-700 flex-1">
+                  {group.groupName}
+                </span>
+
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md border bg-white border-stone-200 text-stone-500">
+                  {group.services.length} service{group.services.length !== 1 ? 's' : ''}
+                </span>
+
+                {groupSelectedCount > 0 && (
+                  <span className={cn(
+                    'text-[10px] font-semibold px-2 py-0.5 rounded-md',
+                    allSelected
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-200 text-slate-700',
+                  )}>
+                    {groupSelectedCount}/{group.services.length}
+                  </span>
+                )}
+
+                {isOpen
+                  ? <ChevronUp className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                  : <ChevronDown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                }
+              </button>
+
+              {/* Collapsed: show selected service names as pills */}
+              {!isOpen && groupSelectedCount > 0 && (
+                <div className="px-4 py-2 flex flex-wrap gap-1.5 bg-white border-b border-stone-100">
+                  {group.services.filter(s => selectedIds.includes(s.id)).map(s => (
+                    <span
+                      key={s.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-[10px] font-medium text-white"
+                    >
+                      {s.name}
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onSelect(selectedIds.filter(x => x !== s.id));
+                        }}
+                        className="text-white/60 hover:text-white transition-colors"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Services list */}
+              {isOpen && (
+                <div className="divide-y divide-stone-100 bg-white">
+                  {group.services.length === 0 ? (
+                    <p className="px-4 py-3 text-xs text-stone-400 text-center">
+                      No services in this group
+                    </p>
+                  ) : (
+                    group.services.map(svc => renderServiceCard(svc))
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <Sec title={label} subtitle={subtitle} icon={<Icon className="w-4 h-4" />}>
 
-        {/* Selected pills (transport multi-select) */}
-        {isMulti && selectedIds.length > 0 && (
+        {/* Selected pills summary (both modes, shown above search) */}
+        {selectedIds.length > 0 && (
           <div className="mb-3 flex items-center gap-2 flex-wrap">
             <span className="text-xs text-stone-500 font-medium">Selected:</span>
             {selectedIds.map(id => {
@@ -589,147 +757,8 @@ export function ServiceSelectorStep({
           </div>
         )}
 
-        {/* ── Airline: grouped layout ────────────────────────────────────────── */}
-        {mode === 'airline' && airlineGroups.length > 0 && (
-          <div className="space-y-3">
-            {airlineGroups.map(group => {
-              const isOpen           = expandedGroups.has(group.groupName);
-              const groupSelectedCount = group.services.filter(s => selectedIds.includes(s.id)).length;
-              const allSelected      = allGroupSelected(group);
-              const someSelected     = someGroupSelected(group);
-
-              return (
-                <div
-                  key={group.groupName}
-                  className="rounded-xl border border-stone-200 overflow-hidden"
-                >
-                  {/* Group header */}
-                  <button
-                    type="button"
-                    onClick={() => toggleGroupExpand(group.groupName)}
-                    className="w-full flex items-center gap-2 px-4 py-2.5 bg-stone-50 hover:bg-stone-100/80 transition-colors text-left border-b border-stone-100"
-                  >
-                    {/* Select-all checkbox */}
-                    <div
-                      role="checkbox"
-                      aria-checked={allSelected ? true : someSelected ? 'mixed' : false}
-                      onClick={e => toggleGroupSelection(e, group)}
-                      className={cn(
-                        'w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-all cursor-pointer',
-                        allSelected
-                          ? 'bg-slate-900 border-slate-900'
-                          : someSelected
-                          ? 'bg-slate-400 border-slate-400'
-                          : 'border-stone-300 bg-white hover:border-stone-400',
-                      )}
-                    >
-                      {allSelected  && <Check className="w-2.5 h-2.5 text-white" />}
-                      {someSelected && <div className="w-2 h-0.5 bg-white rounded-full" />}
-                    </div>
-
-                    {group.airlineType && (
-                      <span className={cn(
-                        'text-[9px] font-semibold px-2 py-0.5 rounded border tracking-wide',
-                        AIRLINE_TYPE_BADGE[group.airlineType] ?? 'bg-stone-100 text-stone-600 border-stone-200',
-                      )}>
-                        {AIRLINE_TYPE_LABEL[group.airlineType] ?? group.airlineType}
-                      </span>
-                    )}
-                    {group.groupCode && (
-                      <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white border border-stone-200 text-stone-500">
-                        {group.groupCode}
-                      </span>
-                    )}
-
-                    <span className="text-xs font-semibold text-stone-700 flex-1">
-                      {group.groupName}
-                    </span>
-
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md border bg-white border-stone-200 text-stone-500">
-                      {group.services.length} service{group.services.length !== 1 ? 's' : ''}
-                    </span>
-
-                    {groupSelectedCount > 0 && (
-                      <span className={cn(
-                        'text-[10px] font-semibold px-2 py-0.5 rounded-md',
-                        allSelected
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-200 text-slate-700',
-                      )}>
-                        {groupSelectedCount}/{group.services.length}
-                      </span>
-                    )}
-
-                    {isOpen
-                      ? <ChevronUp className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                      : <ChevronDown className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                    }
-                  </button>
-
-                  {/* Collapsed: show selected service names as pills */}
-                  {!isOpen && groupSelectedCount > 0 && (
-                    <div className="px-4 py-2 flex flex-wrap gap-1.5 bg-white border-b border-stone-100">
-                      {group.services.filter(s => selectedIds.includes(s.id)).map(s => (
-                        <span
-                          key={s.id}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-[10px] font-medium text-white"
-                        >
-                          {s.name}
-                          <button
-                            type="button"
-                            onClick={e => { e.stopPropagation(); onSelect(selectedIds.filter(x => x !== s.id)); }}
-                            className="text-white/60 hover:text-white transition-colors"
-                          >
-                            <X className="w-2.5 h-2.5" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Services list */}
-                  {isOpen && (
-                    <div className="divide-y divide-stone-100 bg-white">
-                      {group.services.length === 0 ? (
-                        <p className="px-4 py-3 text-xs text-stone-400 text-center">
-                          No services in this group
-                        </p>
-                      ) : (
-                        group.services.map(svc => renderServiceCard(svc))
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {/* ── Transport: flat layout ─────────────────────────────────────────── */}
-        {mode === 'transport' && (
-          <div className="space-y-2">
-            {filtered.length === 0 && services.length > 0 && (
-              <div className="flex flex-col items-center justify-center py-8 gap-2">
-                <p className="text-sm text-stone-400">No results for "{search}"</p>
-              </div>
-            )}
-            {filtered.map(svc => (
-              <div key={svc.id} className={cn(
-                'rounded-lg border overflow-hidden transition-all duration-150',
-                selectedIds.includes(svc.id) ? 'border-slate-900 shadow-sm' : 'border-stone-200',
-              )}>
-                {renderServiceCard(svc)}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Airline: no results */}
-        {mode === 'airline' && filtered.length === 0 && services.length > 0 && (
-          <div className="flex flex-col items-center justify-center py-8 gap-2">
-            <p className="text-sm text-stone-400">No results for "{search}"</p>
-          </div>
-        )}
+        {/* Grouped layout (both transport and airline) */}
+        {services.length > 0 && renderGroups()}
 
       </Sec>
     </div>

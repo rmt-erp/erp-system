@@ -21,7 +21,9 @@ export interface PartnerGroup {
   partnerType?:     string | null;
   markupPercentage?: number | null;
   serviceType?: 'commission' | 'non-commission' | null;
-  airlineType?: AirlineType | null;  // ← new
+  airlineType?: AirlineType | null;
+  /** Permit-specific: when true the base price is already in USD — no NPR→USD conversion applied */
+  isUsd?: boolean | null;
 }
 
 // ── Category sets ──────────────────────────────────────────────────────────────
@@ -130,11 +132,9 @@ export function AirlineSubTabs({
   foreignerCount: number;
 }) {
   const tabs: { key: AirlineType; label: string; count: number }[] = [
-    { key: 'local',     label: 'Domestic Fare Base',     count: localCount },
+    { key: 'local',     label: 'Domestic Fare Base',   count: localCount },
     { key: 'foreigner', label: 'Foreigner Fare Base',  count: foreignerCount },
   ];
-
-  
 
   return (
     <div className="flex items-center gap-1 mb-4">
