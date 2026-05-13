@@ -98,17 +98,34 @@ function StepIndicator({ step, labels }: { step: number; labels: string[] }) {
 }
 
 // ── Airline type selector ─────────────────────────────────────────────────────
-
 function AirlineTypeSelector({ value, onChange }: {
   value: AirlineType | null;
   onChange: (v: AirlineType) => void;
 }) {
+  const types: { type: AirlineType; label: string; desc: string }[] = [
+    {
+      type: 'local',
+      label: 'Domestic Fare Base',
+      desc: 'Domestic Fare Base — Fare for Nepalese & Indian Citizen.',
+    },
+    {
+      type: 'foreigner',
+      label: 'Foreigner Fare Base',
+      desc: 'Foreigner Fare Base — Fare for Foreign Nationals.',
+    },
+    {
+      type: 'international',
+      label: 'International Sector',
+      desc: 'International sector — Base fare + VAT only, priced in USD.',
+    },
+  ];
+
   return (
     <div>
       <h2 className="text-sm font-semibold text-stone-900 mb-1">Airline type</h2>
-      <p className="text-xs text-stone-500 mb-4">Select whether this is a local or foreigner airline service.</p>
-      <div className="grid grid-cols-2 gap-2.5">
-        {(['local', 'foreigner'] as AirlineType[]).map(t => {
+      <p className="text-xs text-stone-500 mb-4">Select whether this is a local, foreigner, or international sector service.</p>
+      <div className="grid grid-cols-3 gap-2.5">
+        {types.map(({ type: t, label, desc }) => {
           const selected = value === t;
           return (
             <button
@@ -122,12 +139,8 @@ function AirlineTypeSelector({ value, onChange }: {
               <div className="w-8 h-8 rounded-lg border border-stone-200 bg-white flex items-center justify-center mb-3">
                 <Plane className={cn('w-4 h-4', selected ? 'text-indigo-600' : 'text-stone-400')} />
               </div>
-              <p className="text-xs font-semibold text-stone-900 mb-1">
-                {t === 'local' ? 'Domestic Fare Base' : 'Foreigner Fare Base'}
-              </p>
-              <p className="text-[10px] text-stone-500 leading-relaxed">
-                {t === 'local' ? 'Domestic Fare Base — Fare for Nepalese & Indian Citizen.' : 'Foreigner Fare Base — Fare for Foreign Nationals.'}
-              </p>
+              <p className="text-xs font-semibold text-stone-900 mb-1">{label}</p>
+              <p className="text-[10px] text-stone-500 leading-relaxed">{desc}</p>
               {selected && (
                 <div className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-stone-900 flex items-center justify-center">
                   <Check className="w-2.5 h-2.5 text-white" />
@@ -147,7 +160,7 @@ function ClassificationStep({
   categories, catId, onCatSelect,
   airlineType, onAirlineTypeSelect,
   partnerGroups, partnerGrpId, onGroupSelect,
-  isAirline, groupsLoading,
+  isAirline, isPermit, groupsLoading,
 }: {
   categories:          { id: string; name: string; isActive: boolean }[];
   catId:               string;
@@ -158,10 +171,11 @@ function ClassificationStep({
   partnerGrpId:        string;
   onGroupSelect:       (id: string) => void;
   isAirline:           boolean;
+  isPermit:            boolean;
   groupsLoading:       boolean;
 }) {
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
-  const showGroupSection = catId && (!isAirline || airlineType !== null);
+  const showGroupSection = catId && (!isAirline || (airlineType !== null && airlineType !== 'international'));
 
   const visibleGroups = sortByCode(
     isAirline && airlineType
@@ -268,6 +282,18 @@ function ClassificationStep({
                             {grp.markupPercentage}% markup
                           </span>
                         )}
+                        {/* USD badge for Permit groups */}
+                        {isPermit && (grp as any).isUsd && (
+                          <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                            USD
+                          </span>
+                        )}
+                        {isPermit && !(grp as any).isUsd && (
+                          <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-stone-50 text-stone-500 border-stone-200">
+                            NPR
+                          </span>
+                        )}
                       </div>
                       {!isAirline && (
                         <p className="text-xs text-stone-400 mt-0.5 truncate">{(grp as any).description}</p>
@@ -325,6 +351,7 @@ export default function AddServicePage() {
   const isGuideStaff         = selectedCat?.name === 'Guide / Staff';
   const isPermit             = selectedCat?.name === 'Permit';
   const markupPct            = selectedGroup?.markupPercentage ?? 0;
+  const isUsdGroup           = isPermit ? ((selectedGroup as any)?.isUsd ?? false) : false;
   const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
   const airlineServiceType: AirlineServiceType = (selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission';
   const catName              = selectedCat?.name ?? '';
@@ -399,18 +426,20 @@ export default function AddServicePage() {
   const canNext = () => {
     if (!catId) return false;
     if (isAirline && !airlineType) return false;
+    if (isAirline && airlineType === 'international') return true; // no partner group needed
     if (!partnerGrpId) return false;
     return true;
   };
 
   const goNext = () => {
     if (!canNext()) {
-      setError(isAirline && !airlineType
-        ? 'Please select an airline type (Local or Foreigner).'
+    setError(
+      isAirline && !airlineType
+        ? 'Please select an airline type.'
         : 'Please select a service type and partner group.'
-      );
-      return;
-    }
+    );
+    return;
+  }
     setError(null);
     if (step < 2) { setStep(s => s + 1); scrollToTop(); }
     else handleSubmit();
@@ -428,15 +457,21 @@ export default function AddServicePage() {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
         await serviceApi.create(buildAirlineV2ServicePayload({
-          catId, partnerGroupId: partnerGrpId, partnerGroupName: selectedGroup?.name ?? '',
+          catId,
+          partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
+          partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
           serviceName:
             airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-            || selectedGroup?.name
+            || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
             || 'Airline Service',
-          airlineType: airlineType!, serviceType: airlineServiceType,
-          sectors: airlineSectors, vatRate: vatRate ?? 13, markupPct, usdRate,
+          airlineType: airlineType!,
+          serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
+          sectors:     airlineSectors,
+          vatRate:     vatRate ?? 13,
+          markupPct:   airlineType === 'international' ? 0 : markupPct,
+          usdRate,
         }) as any);
-      } else if (isTransport) {
+      }else if (isTransport) {
         const transportServiceName = transportRates.length > 0
           ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
           : 'Transport Service';
@@ -478,7 +513,11 @@ export default function AddServicePage() {
           <div className="ml-auto flex items-center gap-2">
             {isAirline && airlineType && (
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
-                {airlineType === 'local' ? 'Local Airline' : 'Foreigner Airline'}
+                {airlineType === 'local'
+                  ? 'Local Airline'
+                  : airlineType === 'foreigner'
+                    ? 'Foreigner Airline'
+                    : 'International Sector'}
               </span>
             )}
             <span className={cn(
@@ -515,6 +554,7 @@ export default function AddServicePage() {
             partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
             isAirline={isAirline}
+            isPermit={isPermit}
             groupsLoading={groupsLoading}
           />
         )}
@@ -549,7 +589,7 @@ export default function AddServicePage() {
         )}
 
         {step === 2 && isPermit && (
-          <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} />
+          <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} isUsd={isUsdGroup} />
         )}
 
         <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">

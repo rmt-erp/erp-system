@@ -649,7 +649,7 @@ export function Step1({
         </div>
       </Sec>
 
-      {partnerGroups.length > 0 && !isTransport && !isAirline && (
+      {partnerGroups.length > 0 && !isTransport && (
         <Sec title="Partner Group" subtitle="Groups define the FIT & GIT margin structure applied to this vendor" icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
@@ -1402,7 +1402,7 @@ export function buildVendorPayload({
     paymentConditions: (s5.paymentConditions ?? []).length
       ? s5.paymentConditions.map(({ id: _, ...r }) => r)
       : undefined,
-    selectedInventoryVendorId: isTransport
+    selectedInventoryVendorId: (isTransport || isAirline)
       ? (selectedInventoryVendorIds && selectedInventoryVendorIds.length > 0 ? JSON.stringify(selectedInventoryVendorIds) : null)
       : (selectedInventoryVendorIds?.[0] ?? null),
     docPanVat:          s5.docs.docPanVat          || undefined,

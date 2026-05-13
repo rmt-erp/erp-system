@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Plus, X, FileText, AlertCircle, Clock, Calendar } from 'lucide-react';
+import { Plus, X, FileText, AlertCircle, Clock, Calendar, DollarSign } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   type S4Permit,
@@ -17,6 +17,8 @@ interface PermitStepProps {
   onChange:         (data: S4Permit) => void;
   markupPercentage: number;
   usdRate:          number | null;
+  /** When true, base price is already in USD — no NPR→USD conversion */
+  isUsd?:           boolean;
 }
 
 const EMPTY_ROW = (): Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'> => ({
@@ -57,7 +59,7 @@ function ValidityBadge({ validUntil }: { validUntil: string | null | undefined }
   );
 }
 
-export function PermitStep({ data, onChange, markupPercentage, usdRate }: PermitStepProps) {
+export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = false }: PermitStepProps) {
   const [form, setForm] = useState<Omit<PermitRow, 'id' | 'totalNpr' | 'totalUsd'>>({
     ...EMPTY_ROW(),
     markupPercentage,
@@ -70,6 +72,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
     basePrice:        form.basePrice,
     markupPercentage: form.markupPercentage,
     usdRate:          usdRate ?? 0,
+    isUsd,
   });
 
   const addRow = () => {
@@ -98,9 +101,19 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
       {/* Header */}
       <div>
         <h2 className="text-sm font-semibold text-stone-900">Permit pricing</h2>
-        <p className="text-xs text-stone-500 mt-0.5">
-          Add permits with base price, markup, and optional validity window. Selling price = base + markup%, converted to USD.
-        </p>
+        <div className="flex items-center gap-2 mt-1">
+          <p className="text-xs text-stone-500">
+            {isUsd
+              ? 'Add permits with base price in USD. Selling price = base × (1 + markup%).'
+              : 'Add permits with base price, markup, and optional validity window. Selling price = base + markup%, converted to USD.'
+            }
+          </p>
+          {isUsd && (
+            <span className="inline-flex items-center gap-1 shrink-0 text-[9px] font-semibold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+              <DollarSign className="w-2.5 h-2.5" />USD group
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Expiry alerts */}
@@ -162,7 +175,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
             {/* Base price */}
             <div>
               <label className={labelCls}>
-                Base price (NPR) <span className="text-red-400 normal-case font-normal">*</span>
+                Base price ({isUsd ? 'USD' : 'NPR'}) <span className="text-red-400 normal-case font-normal">*</span>
               </label>
               <div className="relative">
                 <input
@@ -174,7 +187,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
                   placeholder="0"
                 />
                 <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-stone-400">
-                  NPR
+                  {isUsd ? 'USD' : 'NPR'}
                 </span>
               </div>
             </div>
@@ -230,28 +243,32 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
 
           {/* Live preview */}
           {form.basePrice > 0 && (
-            <div className="grid grid-cols-3 gap-2 pt-1">
+            <div className={cn('pt-1', isUsd ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-3 gap-2')}>
               <div className="bg-stone-50 border border-stone-200 rounded-lg px-3 py-2.5 text-center">
                 <p className="text-[9px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Base</p>
                 <p className="text-sm font-semibold text-stone-700 tabular-nums">
-                  NPR {form.basePrice.toLocaleString()}
+                  {isUsd ? '$' : 'NPR '}{form.basePrice.toLocaleString()}
                 </p>
               </div>
-              <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 text-center">
-                <p className="text-[9px] font-semibold uppercase tracking-widest text-amber-500 mb-1">Total (NPR)</p>
-                <p className="text-sm font-semibold text-amber-700 tabular-nums">
-                  NPR {derived.totalNpr.toLocaleString()}
-                </p>
-                <p className="text-[9px] text-amber-400 mt-0.5">+{form.markupPercentage}% markup</p>
-              </div>
+              {!isUsd && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 text-center">
+                  <p className="text-[9px] font-semibold uppercase tracking-widest text-amber-500 mb-1">Total (NPR)</p>
+                  <p className="text-sm font-semibold text-amber-700 tabular-nums">
+                    NPR {derived.totalNpr.toLocaleString()}
+                  </p>
+                  <p className="text-[9px] text-amber-400 mt-0.5">+{form.markupPercentage}% markup</p>
+                </div>
+              )}
               <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-center">
                 <p className="text-[9px] font-semibold uppercase tracking-widest text-emerald-500 mb-1">Selling (USD)</p>
                 <p className="text-sm font-semibold text-emerald-700 tabular-nums">
                   ${derived.totalUsd.toLocaleString()}
                 </p>
-                {usdRate && (
+                {isUsd ? (
+                  <p className="text-[9px] text-emerald-400 mt-0.5">+{form.markupPercentage}% markup</p>
+                ) : usdRate ? (
                   <p className="text-[9px] text-emerald-400 mt-0.5">@ {usdRate.toLocaleString()}</p>
-                )}
+                ) : null}
               </div>
             </div>
           )}
@@ -281,10 +298,16 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
         <div className="border border-stone-200 rounded-xl overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-3 bg-stone-50 border-b border-stone-200">
             <span className="text-xs font-semibold text-stone-600 uppercase tracking-wider">Permit rate table</span>
-            <span className="ml-auto text-[10px] text-stone-400">
-              {data.rows.length} permit{data.rows.length !== 1 ? 's' : ''}
-              {usdRate && ` · 1 USD = NPR ${usdRate.toLocaleString()}`}
-            </span>
+            {isUsd ? (
+              <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200 ml-1">
+                <DollarSign className="w-2.5 h-2.5" />USD group · no conversion
+              </span>
+            ) : usdRate ? (
+              <span className="ml-auto text-[10px] text-stone-400">
+                {data.rows.length} permit{data.rows.length !== 1 ? 's' : ''}
+                {` · 1 USD = NPR ${usdRate.toLocaleString()}`}
+              </span>
+            ) : null}
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm min-w-[700px]">
@@ -292,7 +315,9 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
                 <tr className="border-b border-stone-100 bg-white">
                   <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
                   <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
-                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (NPR)</th>
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
+                    Base ({isUsd ? 'USD' : 'NPR'})
+                  </th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
                   <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
@@ -342,7 +367,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate }: Permit
                           'text-xs tabular-nums font-mono',
                           isExpired ? 'text-red-400 line-through' : 'text-stone-600',
                         )}>
-                          {row.basePrice.toLocaleString()}
+                          {isUsd ? '$' : ''}{row.basePrice.toLocaleString()}
                         </span>
                       </td>
 

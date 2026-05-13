@@ -416,7 +416,9 @@ export default function EditVendorPage() {
       serviceApi.list({ categoryId: catId }).then(svcs => {
         setInventoryServices(svcs.map(s => ({
           id: s.id, name: s.name, code: s.code,
+          partnerGroupId: (s as any).partnerGroupId ?? undefined,
           partnerGroupName: s.partnerGroupName ?? undefined,
+          partnerGroupCode: (s as any).partnerGroupCode ?? undefined,
           transportVendorRates: s.transportVendorRates ?? [],
           mealExtraServices: (s as any).airlineServices ?? [],
         })));

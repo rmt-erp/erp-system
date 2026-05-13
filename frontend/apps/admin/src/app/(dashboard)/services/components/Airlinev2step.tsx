@@ -223,6 +223,48 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   const agentFinal   = isForeigner ? calc.agentPriceUSD : calc.agentPriceNPR;
   const fmtFinal     = isForeigner ? fmtUSD             : fmtNPR;
 
+  if (airlineType === 'international') {
+    const vatOnBase  = sector.baseFareRate * vatPct / 100;
+    const rawSelling = sector.baseFareRate + vatOnBase;
+    const sellingUSD = usdRate && usdRate > 0
+      ? Math.ceil(rawSelling / usdRate)
+      : Math.ceil(rawSelling);
+
+    return (
+      <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 space-y-0.5">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
+          Selling price breakdown
+        </p>
+        <BLine label="Base fare" value={`NPR ${sector.baseFareRate.toLocaleString()}`} color="text-stone-700" />
+        <BLine
+          label="VAT on base"
+          sub={`(${vatPct}% × NPR ${sector.baseFareRate.toLocaleString()})`}
+          value={`+ NPR ${vatOnBase.toFixed(2)}`}
+          color="text-stone-500"
+          indent
+        />
+        <div className="pt-2 mt-1 border-t border-stone-200 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-emerald-700">
+              Selling price (USD) <span className="font-normal text-stone-400 text-[10px]">math.ceil(NPR total ÷ USD rate)</span>
+            </span>
+            <span className="text-base font-semibold font-mono tabular-nums text-emerald-700">
+              {fmtUSD(sellingUSD)}
+            </span>
+          </div>
+          {usdRate && usdRate > 0 ? (
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-stone-400">≈ NPR total (1 USD = NPR {Number(usdRate).toLocaleString()})</span>
+              <span className="text-sm font-mono tabular-nums text-stone-500">NPR {Math.ceil(rawSelling).toLocaleString()}</span>
+            </div>
+          ) : (
+            <p className="text-[10px] text-amber-500">USD rate not configured — showing NPR total only.</p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
 
@@ -476,31 +518,37 @@ function SectorCard({
         {/* Row 2: Rate inputs */}
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
-            Rates ({isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
+            Rates ({airlineType === 'international' ? 'NPR — enter base fare, VAT applied, result in USD' : isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
           </p>
-          <div className="grid grid-cols-3 gap-3">
+          <div className={cn('grid gap-3', airlineType === 'international' ? 'grid-cols-1 max-w-xs' : 'grid-cols-3')}>
             <NumInput
               label="Base fare"
               value={sector.baseFareRate}
               onChange={v => onUpdate({ ...sector, baseFareRate: v })}
-              prefix={currPrefix}
+              prefix={airlineType === 'international' ? 'NPR' : currPrefix}
             />
-            <NumInput
-              label="Fuel surcharge"
-              value={sector.fuelSurchargeRate}
-              onChange={v => onUpdate({ ...sector, fuelSurchargeRate: v })}
-              prefix={currPrefix}
-            />
-            <NumInput
-              label="Airport charge"
-              value={sector.airportTaxRate}
-              onChange={v => onUpdate({ ...sector, airportTaxRate: v })}
-              prefix={currPrefix}
-            />
+            {airlineType !== 'international' && (
+              <>
+                <NumInput
+                  label="Fuel surcharge"
+                  value={sector.fuelSurchargeRate}
+                  onChange={v => onUpdate({ ...sector, fuelSurchargeRate: v })}
+                  prefix={currPrefix}
+                />
+                <NumInput
+                  label="Airport charge"
+                  value={sector.airportTaxRate}
+                  onChange={v => onUpdate({ ...sector, airportTaxRate: v })}
+                  prefix={currPrefix}
+                />
+              </>
+            )}
           </div>
-          <p className="text-[10px] text-stone-400 mt-1.5">
-            Fuel surcharge and airport charge are <strong>absolute amounts</strong>, not percentages.
-          </p>
+          {airlineType !== 'international' && (
+            <p className="text-[10px] text-stone-400 mt-1.5">
+              Fuel surcharge and airport charge are <strong>absolute amounts</strong>, not percentages.
+            </p>
+          )}
         </div>
 
         {/* VAT badge */}
@@ -555,14 +603,16 @@ export function AirlineV2Step({
       validFrom:            null,
       validUntil:           null,
       vatRateSnapshot:      vat,
-      routeType:            isForeigner ? 'international' : 'national',
+      routeType:            airlineType === 'international'
+        ? 'international'
+        : isForeigner ? 'international' : 'national',
       economySellingNPR:    0,
       economySellingUSD:    0,
       businessSellingNPR:   0,
       businessSellingUSD:   0,
       commissionSellingNPR: 0,
       commissionSellingUSD: 0,
-      currency:             isForeigner ? 'USD' : 'NPR',
+      currency:             airlineType === 'international' || isForeigner ? 'USD' : 'NPR',
     }]);
   };
 
@@ -578,33 +628,44 @@ export function AirlineV2Step({
         <Info className="w-4 h-4 text-stone-400 shrink-0 mt-0.5" />
         <div className="space-y-1">
           <p className="text-[11px] text-stone-600 font-semibold leading-none">
-            {isForeigner ? 'Foreigner Airline' : 'Local Airline'} ·{' '}
-            <span className={isCommission ? 'text-rose-600' : 'text-emerald-600'}>
-              {isCommission ? 'Commission' : 'Non-Commission'}
-            </span>
-          </p>
-          <p className="text-[11px] text-stone-500 leading-relaxed">
-            <span className="font-medium text-stone-600">Selling:</span>{' '}
-            Base + VAT(Base) + Fuel + VAT(Fuel) + Airport → math.ceil
-            {isCommission && (
-              <>
-                {' · '}
-                <span className="font-medium text-stone-600">Agent price:</span>{' '}
-                Commission = ½ × ({markupPct}% of Base fare) · Reduced base = Base − Commission
-                · Recalculate: ReducedBase + VAT(ReducedBase) + Fuel + VAT(Fuel) + Airport → math.ceil
-              </>
-            )}
-            {' — '}
             {isForeigner
-              ? 'All rates in USD.'
-              : 'All rates in NPR · USD equivalent via configured rate.'
+              ? 'Foreigner Airline'
+              : airlineType === 'international'
+                ? 'International Sector'
+                : 'Local Airline'
+            }{' · '}
+            {airlineType === 'international'
+              ? <span className="text-sky-600">Base + VAT → USD</span>
+              : <span className={isCommission ? 'text-rose-600' : 'text-emerald-600'}>
+                  {isCommission ? 'Commission' : 'Non-Commission'}
+                </span>
             }
           </p>
-          {vatRate === null && (
-            <p className="text-[11px] text-amber-600 font-medium">
-              VAT not configured — defaulting to 13%
-            </p>
-          )}
+          <p className="text-[11px] text-stone-500 leading-relaxed">
+            {airlineType === 'international'
+              ? <><span className="font-medium text-stone-600">Formula:</span> Base fare (NPR) + VAT({vat}%) → math.ceil → ÷ USD rate → math.ceil = Selling price (USD)</>
+              : <>
+                  <span className="font-medium text-stone-600">Selling:</span>{' '}
+                  Base + VAT(Base) + Fuel + VAT(Fuel) + Airport → math.ceil
+                  {isCommission && (
+                    <>
+                      {' · '}
+                      <span className="font-medium text-stone-600">Agent price:</span>{' '}
+                      Commission = ½ × ({markupPct}% of Base fare) · Reduced base = Base − Commission
+                      · Recalculate: ReducedBase + VAT(ReducedBase) + Fuel + VAT(Fuel) + Airport → math.ceil
+                    </>
+                  )}
+                  {' — '}
+                  {isForeigner
+                    ? 'All rates in USD.'
+                    : 'All rates in NPR · USD equivalent via configured rate.'
+                  }
+                </>
+            }
+            {vatRate === null && (
+              <span className="block text-amber-600 font-medium mt-1">VAT not configured — defaulting to 13%</span>
+            )}
+          </p>
         </div>
       </div>
 

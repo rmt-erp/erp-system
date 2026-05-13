@@ -12,6 +12,8 @@ export interface ServicePartnerGroup {
   code:             string;
   partnerType?:     string | null;
   markupPercentage?: number | null;
+  /** Permit-specific: price is already in USD, skip NPR→USD conversion */
+  isUsd?:           boolean | null;
 }
 
 export interface AirlineSector {
@@ -161,8 +163,16 @@ export function calcPermitTotals(opts: {
   basePrice:        number;
   markupPercentage: number;
   usdRate:          number;
+  /** When true, basePrice is already in USD — no NPR→USD conversion */
+  isUsd?:           boolean;
 }): { totalNpr: number; totalUsd: number } {
-  const { basePrice, markupPercentage, usdRate } = opts;
+  const { basePrice, markupPercentage, usdRate, isUsd } = opts;
+  if (isUsd) {
+    // Price is already in USD — markup is applied directly on the USD amount
+    const totalUsd = Math.ceil(basePrice * (1 + markupPercentage / 100));
+    // Store totalNpr as 0 to signal "no NPR base" (or store converted back if needed)
+    return { totalNpr: 0, totalUsd };
+  }
   const totalNpr = basePrice + (basePrice * markupPercentage / 100);
   const totalUsd = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
   return { totalNpr, totalUsd };
@@ -354,6 +364,7 @@ export function buildPermitServicePayload(opts: {
   const { catId, partnerGroups, partnerGrpId, s4Permit, usdRate } = opts;
   const grp              = partnerGroups.find(g => g.id === partnerGrpId);
   const markupPercentage = grp?.markupPercentage ?? 0;
+  const isUsd            = grp?.isUsd ?? false;
 
   const permitRates = s4Permit.rows
     .filter(r => r.name.trim() && r.basePrice > 0)
@@ -362,6 +373,7 @@ export function buildPermitServicePayload(opts: {
         basePrice:        r.basePrice,
         markupPercentage: r.markupPercentage,
         usdRate,
+        isUsd,
       });
       return {
         id:               r.id,
@@ -371,8 +383,9 @@ export function buildPermitServicePayload(opts: {
         markupPercentage: r.markupPercentage,
         totalNpr,
         totalUsd,
-        validFrom:  r.validFrom  ?? null,   // ← NEW
-        validUntil: r.validUntil ?? null,   // ← NEW
+        isUsd,
+        validFrom:  r.validFrom  ?? null,
+        validUntil: r.validUntil ?? null,
       };
     });
 
