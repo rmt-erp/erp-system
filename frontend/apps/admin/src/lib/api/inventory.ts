@@ -143,6 +143,13 @@ export interface ImportResult {
   errors: string[];
 }
 
+export interface GuideRole { 
+    id: string; 
+    name: string; 
+    capacity: number | null; 
+    sortOrder: number; 
+    isActive: boolean; 
+}
 
 
 // ── Generic fetchers ──────────────────────────────────────────────────────────
@@ -262,9 +269,10 @@ export const usePassengerThresholds      = () => useQuery<PassengerThreshold[]>(
 export const useUpsertPassengerThreshold = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: Partial<PassengerThreshold>) => post<PassengerThreshold>(`${BASE}/passenger-thresholds`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['passenger-thresholds'] }) }); };
 
 // ── Guide Roles ───────────────────────────────────────────────────────────────
-export const useGuideRoles      = () => useQuery<NamedItem[]>({ queryKey: ['guide-roles'],    queryFn: () => get(`${BASE}/guide-roles`) });
-export const useCreateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (name: string) => post<NamedItem>(`${BASE}/guide-roles`, { name }), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
-export const useUpdateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<NamedItem>) => patch<NamedItem>(`${BASE}/guide-roles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+// ── Guide Roles ───────────────────────────────────────────────────────────────
+export const useGuideRoles      = () => useQuery<GuideRole[]>({ queryKey: ['guide-roles'], queryFn: () => get(`${BASE}/guide-roles`) });
+export const useCreateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; capacity?: number }) => post<GuideRole>(`${BASE}/guide-roles`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+export const useUpdateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<GuideRole>) => patch<GuideRole>(`${BASE}/guide-roles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 export const useDeleteGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/guide-roles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 
 export const useActivities      = () => useQuery<Activity[]>({ queryKey: ['activities'], queryFn: () => get(`${BASE}/activities`) });
