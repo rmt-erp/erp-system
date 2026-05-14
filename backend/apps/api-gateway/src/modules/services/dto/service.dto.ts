@@ -32,6 +32,10 @@ export class CreateServiceDto {
   @IsObject()
   airlineV2?: AirlineV2;
 
+  /** Activities linked to this service (name, description, group, activityId) */
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
+  serviceActivities?: any[];
+
   @ApiPropertyOptional({ enum: ['active', 'inactive', 'pending'] })
   @IsOptional() @IsEnum(['active', 'inactive', 'pending'])
   status?: string;

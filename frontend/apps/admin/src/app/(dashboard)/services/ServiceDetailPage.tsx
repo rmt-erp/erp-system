@@ -5,8 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   Pencil, Trash2, AlertCircle,
   BarChart2, Plane, Truck, Users, FileText, Loader2, History,
-  AlertTriangle,
-  Clock,
+  AlertTriangle, Clock, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -21,6 +20,7 @@ import { TransportPricingTab } from './components/TransportPricingTab';
 import type { AirlineV2 } from './components/Servicesharedairlinev2';
 import { AirlineV2RatesTab } from './components/Airlinev2ratestab';
 import { ServiceHistoryTab } from './components/ServiceHistoryTab';
+import { ActivitiesTab } from './components/ActivitiesTab';
 import { fmtDateDisplay, getValidityStatus } from './components/ServiceShared';
 
 interface PartnerGroup {
@@ -51,6 +51,7 @@ const CAT_BADGE: Record<string, string> = {
   Airline:         'bg-indigo-50 text-indigo-700 border-indigo-200',
   'Guide / Staff': 'bg-amber-50 text-amber-700 border-amber-200',
   Permit:          'bg-rose-50 text-rose-700 border-rose-200',
+  Activities:      'bg-violet-50 text-violet-700 border-violet-200',
 };
 
 const CAT_ICON: Record<string, React.ElementType> = {
@@ -58,6 +59,7 @@ const CAT_ICON: Record<string, React.ElementType> = {
   Airline:         Plane,
   'Guide / Staff': Users,
   Permit:          FileText,
+  Activities:      Activity,
 };
 
 const CAT_ICON_COLOR: Record<string, string> = {
@@ -65,6 +67,7 @@ const CAT_ICON_COLOR: Record<string, string> = {
   Airline:         'text-indigo-600',
   'Guide / Staff': 'text-amber-600',
   Permit:          'text-rose-600',
+  Activities:      'text-violet-600',
 };
 
 function LoadingSkeleton() {
@@ -540,7 +543,7 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
   );
 }
 
-type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'margin' | 'history';
+type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'activities' | 'margin' | 'history';
 
 function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: React.ElementType }[] {
   const historyTab = { id: 'history' as const, label: 'History', icon: History };
@@ -560,8 +563,12 @@ function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: 
     { id: 'margin',       label: 'Partner & margins', icon: BarChart2 },
     historyTab,
   ];
+  if (name === 'Activities') return [
+    { id: 'activities', label: 'Activities', icon: Activity },
+    historyTab,
+  ];
   return [
-    { id: 'transport_pricing', label: 'Pricing matrix',   icon: Truck    },
+    { id: 'transport_pricing', label: 'Pricing matrix',    icon: Truck    },
     { id: 'margin',            label: 'Partner & margins', icon: BarChart2 },
     historyTab,
   ];
@@ -616,6 +623,7 @@ export default function ServiceDetailPage({
     if (name === 'Airline')            setActiveTab('airline_v2_rates');
     else if (name === 'Guide / Staff') setActiveTab('guide_staff');
     else if (name === 'Permit')        setActiveTab('permit_rates');
+    else if (name === 'Activities')    setActiveTab('activities');
     else                               setActiveTab('transport_pricing');
   }, [service?.id]);
 
@@ -783,6 +791,12 @@ export default function ServiceDetailPage({
             rates={(service.permitRates ?? []) as PermitRateRecord[]}
             usdRate={usdRate}
             isUsd={group?.isUsd ?? false}
+          />
+        )}
+
+        {activeTab === 'activities' && (
+          <ActivitiesTab
+            activities={(service as any).serviceActivities ?? []}
           />
         )}
 

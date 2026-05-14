@@ -10,6 +10,9 @@ import { SearchSelect, SelectOption } from "./SearchSelect";
 import type {
   ItineraryDay,
   ItineraryHotelSelection,
+  ItineraryHotelMealLine,
+  ItineraryHotelProductLine,
+  ItineraryHotelPackageLine,
   ItineraryTransportSelection,
   ItineraryAirlineSelection,
   ItineraryGuideSelection,
@@ -63,13 +66,13 @@ async function searchServices(
 }
 
 async function searchActivities(query: string): Promise<SelectOption[]> {
-  // /inventory/activities — only `search` param; no limit
-  const res = await apiClient.get<any[]>("/inventory/activities", {
+  const res = await apiClient.get<any[]>("/services", {
     params: query ? { search: query } : {},
   });
   return (res.data ?? [])
+    .filter((s: any) => s.category?.name?.toLowerCase() === "activities")
     .slice(0, 20)
-    .map((a: any) => ({ id: a.id, label: a.productName }));
+    .map((s: any) => ({ id: s.id, label: s.name, badge: s.code }));
 }
 
 async function searchAgents(query: string): Promise<SelectOption[]> {
@@ -200,9 +203,58 @@ function HotelPanel({
         gitPrice:    toUSD(nprVal(r.git)),
         agentPriceOverride: null,
         }));
-        updateHotel(idx, { vendorId: opt.id, vendorName: opt.label, rooms, currency: "USD" });
+
+        // Build meal/extra lines (exclude transport/vehicle rows)
+        const rawMeals = (v.mealExtraServices ?? []) as any[];
+        const mealLines: ItineraryHotelMealLine[] = rawMeals
+          .filter((m: any) => !m.routeType && !m.vehicleType && !m.sectorType)
+          .map((m: any) => ({
+            name: m.name ?? '',
+            unit: m.unit ?? null,
+            nettRate: toUSD(Number(m.nettRate ?? 0)),
+            fitRate:  toUSD(Number(m.fitRate  ?? 0)),
+            gitRate:  toUSD(Number(m.gitRate  ?? 0)),
+            mandatory: m.mandatory ?? false,
+          }));
+
+        // Build extra products and package lines
+        const rawExtras = ((v.additionalProducts ?? []) as any[]);
+        const productLines: ItineraryHotelProductLine[] = rawExtras
+          .filter((p: any) => p.unit !== '__package__')
+          .map((p: any) => ({
+            name: p.name ?? '',
+            unit: p.unit ?? null,
+            nettRate: toUSD(Number(p.nettRate ?? 0)),
+            fitRate:  toUSD(Number(p.fitRate  ?? 0)),
+            gitRate:  toUSD(Number(p.gitRate  ?? 0)),
+          }));
+
+        const packageLines: ItineraryHotelPackageLine[] = rawExtras
+          .filter((p: any) => p.unit === '__package__')
+          .map((pkg: any) => ({
+            name: pkg.name ?? '',
+            duration: pkg.duration ?? null,
+            pricing: (pkg.pricing ?? []).map((row: any) => ({
+              label: row.label ?? '—',
+              nett: toUSD(Number(row.nett ?? 0)),
+              fit:  toUSD(Number(row.fit  ?? 0)),
+              git:  toUSD(Number(row.git  ?? 0)),
+            })),
+          }));
+
+        updateHotel(idx, {
+          vendorId: opt.id,
+          vendorName: opt.label,
+          rooms,
+          currency: "USD",
+          vendorCurrency: v.currency ?? "NPR",
+          agentPricing: v.agentPricing ?? null,
+          mealLines:    mealLines.length > 0    ? mealLines    : null,
+          productLines: productLines.length > 0 ? productLines : null,
+          packageLines: packageLines.length > 0 ? packageLines : null,
+        });
     } catch {
-        updateHotel(idx, { vendorId: opt.id, vendorName: opt.label, rooms: [] });
+        updateHotel(idx, { vendorId: opt.id, vendorName: opt.label, rooms: [], agentPricing: null });
     }
     };
 
@@ -228,33 +280,380 @@ function HotelPanel({
           </div>
 
           {sel.vendorId && sel.rooms.length > 0 && (
+            <div className="space-y-3">
+              {/* ── Room Types Pricing Table ── */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                  <Hotel className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="text-[10px] font-semibold text-slate-600 uppercase tracking-wider flex-1">Room Rates (USD)</span>
+                  <span className="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-400">{sel.rooms.length}</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs min-w-[420px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200">
+                        <th className="text-left px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Room Type</th>
+                        <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Nett</th>
+                        <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                        <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sel.rooms.map((room, rIdx) => (
+                        <tr key={rIdx} className={cn("border-b border-slate-50 last:border-0", rIdx % 2 ? "bg-slate-50/40" : "bg-white")}>
+                          <td className="px-3 py-2 font-medium text-slate-700">{room.roomTypeName}</td>
+                          <td className="px-2 py-1.5 text-center">
+                            <span className="text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-0.5">
+                              ${room.nettPayable.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5 text-center">
+                            <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                              ${room.fitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1.5 text-center">
+                            <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+                              ${room.gitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* ── Meals & Extras ── */}
+              {(sel as any).mealLines && (sel as any).mealLines.length > 0 && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                    <span className="text-[10px] font-semibold text-slate-600 uppercase tracking-wider flex-1">Meals & Extras (USD)</span>
+                    <span className="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-400">{(sel as any).mealLines.length}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs min-w-[460px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200">
+                          <th className="text-left px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Service</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-slate-400 uppercase text-center">Unit</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Nett</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(sel as any).mealLines.map((m: ItineraryHotelMealLine, mIdx: number) => (
+                          <tr key={mIdx} className={cn("border-b border-slate-50 last:border-0", mIdx % 2 ? "bg-slate-50/40" : "bg-white")}>
+                            <td className="px-3 py-2 font-medium text-slate-800">
+                              {m.name}
+                              {m.mandatory && <span className="ml-1.5 text-[9px] font-semibold px-1 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700">Mandatory</span>}
+                            </td>
+                            <td className="px-2 py-1.5 text-center text-slate-400">{m.unit || "—"}</td>
+                            <td className="px-2 py-1.5 text-center">
+                              <span className="text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-0.5">
+                                ${m.nettRate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5 text-center">
+                              <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                                ${m.fitRate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5 text-center">
+                              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+                                ${m.gitRate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Additional Products ── */}
+              {(sel as any).productLines && (sel as any).productLines.length > 0 && (
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                    <span className="text-[10px] font-semibold text-slate-600 uppercase tracking-wider flex-1">Additional Products (USD)</span>
+                    <span className="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded text-slate-400">{(sel as any).productLines.length}</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs min-w-[380px]">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200">
+                          <th className="text-left px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Product</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-slate-400 uppercase text-center">Unit</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                          <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(sel as any).productLines.map((p: ItineraryHotelProductLine, pIdx: number) => (
+                          <tr key={pIdx} className={cn("border-b border-slate-50 last:border-0", pIdx % 2 ? "bg-slate-50/40" : "bg-white")}>
+                            <td className="px-3 py-2 font-medium text-slate-800">{p.name}</td>
+                            <td className="px-2 py-1.5 text-center text-slate-400">{p.unit || "—"}</td>
+                            <td className="px-2 py-1.5 text-center">
+                              <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                                ${p.fitRate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5 text-center">
+                              <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+                                ${p.gitRate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* ── Packages ── */}
+              {(sel as any).packageLines && (sel as any).packageLines.length > 0 && (
+                <div className="space-y-2">
+                  {(sel as any).packageLines.map((pkg: ItineraryHotelPackageLine, pkgIdx: number) => (
+                    <div key={pkgIdx} className="border border-slate-200 rounded-xl overflow-hidden">
+                      <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
+                        <span className="text-[11px] font-semibold text-slate-800 flex-1">{pkg.name}</span>
+                        {pkg.duration && <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">{pkg.duration}</span>}
+                        <span className="text-[10px] text-slate-400">Package</span>
+                      </div>
+                      {pkg.pricing.length > 0 && (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs min-w-[340px]">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-200">
+                                <th className="text-left px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
+                                <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Nett</th>
+                                <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                                <th className="px-2 py-2 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {pkg.pricing.map((row, rIdx) => (
+                                <tr key={rIdx} className={cn("border-b border-slate-50 last:border-0", rIdx % 2 ? "bg-slate-50/40" : "bg-white")}>
+                                  <td className="px-3 py-2 font-medium text-slate-700">{row.label}</td>
+                                  <td className="px-2 py-1.5 text-center">
+                                    <span className="text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded px-2 py-0.5">
+                                      ${row.nett.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center">
+                                    <span className="text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5">
+                                      ${row.fit.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center">
+                                    <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
+                                      ${row.git.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {sel.vendorId && Array.isArray((sel as any).agentPricing) && (sel as any).agentPricing.length > 0 && (
             <div className="space-y-2">
               <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
-                Room Types
+                Agent Pricing
               </p>
-              {sel.rooms.map((room, rIdx) => (
-                <div key={rIdx} className="grid grid-cols-4 gap-2 items-center">
-                  <span className="text-[12px] text-slate-700 font-medium col-span-2">
-                    {room.roomTypeName}
-                  </span>
-                  <div>
-                    <label className="text-[10px] text-slate-400">
-                      {hasGitFit ? "FIT" : "Nett"}
-                    </label>
-                    <p className="text-[12px] font-semibold text-slate-800">
-                      ${(hasGitFit ? room.fitPrice : room.nettPayable).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                    </p>
-                  </div>
-                  {hasGitFit && (
-                    <div>
-                      <label className="text-[10px] text-slate-400">GIT</label>
-                      <p className="text-[12px] font-semibold text-slate-800">
-                        ${room.gitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </p>
+              {(sel as any).agentPricing.map((ap: { agent: string; currency: string; markup: number }, apIdx: number) => {
+                const markupPct = Number(ap.markup ?? 0);
+                const calcAgent = (nett: number) => markupPct > 0 ? Math.ceil(nett * (1 + markupPct / 100)) : nett;
+                return (
+                  <div key={apIdx} className="border border-violet-200 rounded-xl overflow-hidden">
+                    {/* Agent header */}
+                    <div className="flex items-center gap-2 px-3 py-2 bg-violet-50 border-b border-violet-200">
+                      <div className="flex-1 min-w-0">
+                        <span className="text-[12px] font-semibold text-violet-900">{ap.agent}</span>
+                      </div>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-violet-100 border border-violet-200 text-violet-700">
+                        {markupPct > 0 ? `+${markupPct}%` : 'Base Rate'}
+                      </span>
                     </div>
-                  )}
-                </div>
-              ))}
+
+                    {/* Room rates with agent selling price */}
+                    {sel.rooms.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 bg-slate-50/60 border-b border-slate-100">
+                          <span className="text-[9px] font-semibold text-slate-400 uppercase tracking-widest">Room Rates</span>
+                        </div>
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-100">
+                              <th className="text-left px-3 py-1.5 text-[9px] font-semibold tracking-widest text-slate-500 uppercase">Room Type</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-slate-400 uppercase text-center">Nett</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-violet-600 uppercase text-center">Selling</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sel.rooms.map((room, rIdx) => {
+                              const nett = room.nettPayable;
+                              const sell = calcAgent(nett);
+                              return (
+                                <tr key={rIdx} className={cn("border-b border-slate-50 last:border-0", rIdx % 2 ? "bg-slate-50/30" : "bg-white")}>
+                                  <td className="px-3 py-1.5 font-medium text-slate-700">{room.roomTypeName}</td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-medium text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
+                                      ${nett.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1.5 py-0.5">
+                                      ${sell.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Meals agent selling */}
+                    {(sel as any).mealLines && (sel as any).mealLines.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 bg-slate-50/60 border-t border-b border-slate-100">
+                          <span className="text-[9px] font-semibold text-slate-400 uppercase tracking-widest">Meals & Extras</span>
+                        </div>
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-100">
+                              <th className="text-left px-3 py-1.5 text-[9px] font-semibold tracking-widest text-slate-500 uppercase">Service</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-slate-400 uppercase text-center">Nett</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-violet-600 uppercase text-center">Selling</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(sel as any).mealLines.map((m: ItineraryHotelMealLine, mIdx: number) => {
+                              const nett = m.nettRate;
+                              const sell = calcAgent(nett);
+                              return (
+                                <tr key={mIdx} className={cn("border-b border-slate-50 last:border-0", mIdx % 2 ? "bg-slate-50/30" : "bg-white")}>
+                                  <td className="px-3 py-1.5 font-medium text-slate-700">{m.name}</td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-medium text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
+                                      ${nett.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1.5 py-0.5">
+                                      ${sell.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Products agent selling */}
+                    {(sel as any).productLines && (sel as any).productLines.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 bg-slate-50/60 border-t border-b border-slate-100">
+                          <span className="text-[9px] font-semibold text-slate-400 uppercase tracking-widest">Additional Products</span>
+                        </div>
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-100">
+                              <th className="text-left px-3 py-1.5 text-[9px] font-semibold tracking-widest text-slate-500 uppercase">Product</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-slate-400 uppercase text-center">FIT</th>
+                              <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-violet-600 uppercase text-center">Selling</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {(sel as any).productLines.map((p: ItineraryHotelProductLine, pIdx: number) => {
+                              const base = p.fitRate || p.nettRate;
+                              const sell = calcAgent(base);
+                              return (
+                                <tr key={pIdx} className={cn("border-b border-slate-50 last:border-0", pIdx % 2 ? "bg-slate-50/30" : "bg-white")}>
+                                  <td className="px-3 py-1.5 font-medium text-slate-700">{p.name}</td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-medium text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
+                                      ${base.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-1 text-center">
+                                    <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1.5 py-0.5">
+                                      ${sell.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {/* Packages agent selling */}
+                    {(sel as any).packageLines && (sel as any).packageLines.length > 0 && (
+                      <div>
+                        <div className="px-3 py-1.5 bg-slate-50/60 border-t border-b border-slate-100">
+                          <span className="text-[9px] font-semibold text-slate-400 uppercase tracking-widest">Packages</span>
+                        </div>
+                        {(sel as any).packageLines.map((pkg: ItineraryHotelPackageLine, pkgIdx: number) => (
+                          pkg.pricing.length > 0 && (
+                            <div key={pkgIdx}>
+                              <div className="flex items-center gap-2 px-3 py-1.5 border-t border-slate-50/80">
+                                <span className="text-[10px] font-medium text-slate-600">{pkg.name}</span>
+                                {pkg.duration && <span className="text-[9px] text-slate-400">{pkg.duration}</span>}
+                              </div>
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr className="bg-slate-50 border-b border-slate-100">
+                                    <th className="text-left px-3 py-1.5 text-[9px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
+                                    <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-slate-400 uppercase text-center">Nett</th>
+                                    <th className="px-2 py-1.5 text-[9px] font-semibold tracking-widest text-violet-600 uppercase text-center">Selling</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {pkg.pricing.map((row, rIdx) => {
+                                    const nett = row.nett;
+                                    const sell = calcAgent(nett);
+                                    return (
+                                      <tr key={rIdx} className={cn("border-b border-slate-50 last:border-0", rIdx % 2 ? "bg-slate-50/30" : "bg-white")}>
+                                        <td className="px-3 py-1.5 font-medium text-slate-700">{row.label}</td>
+                                        <td className="px-2 py-1 text-center">
+                                          <span className="text-[10px] font-medium text-slate-500 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
+                                            ${nett.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                          </span>
+                                        </td>
+                                        <td className="px-2 py-1 text-center">
+                                          <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded px-1.5 py-0.5">
+                                            ${sell.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -916,10 +1315,26 @@ function DayOverviewPanel({ day }: { day: ItineraryDay }) {
     <div className="space-y-4">
       <Section
         title="Hotels" icon={Hotel} color="bg-blue-50 text-blue-700"
-        items={hotels.flatMap((h) => h.rooms.length > 0
-          ? h.rooms.map((r) => ({ label: h.vendorName, meta: r.roomTypeName, price: `$${r.nettPayable.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }))
-          : [{ label: h.vendorName }]
-        )}
+        items={hotels.flatMap((h) => {
+          const agentPricing = (h as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+          const agentMarkup = agentPricing?.[0]?.markup ?? null;
+          const agentLabel = agentPricing?.[0]?.agent ?? null;
+          return h.rooms.length > 0
+            ? h.rooms.map((r) => {
+                const basePrice = r.fitPrice > 0 ? r.fitPrice : r.nettPayable;
+                const price = r.agentPriceOverride != null
+                  ? r.agentPriceOverride
+                  : agentMarkup != null
+                  ? basePrice * (1 + agentMarkup / 100)
+                  : basePrice;
+                return {
+                  label: h.vendorName,
+                  meta: r.roomTypeName + (agentLabel ? ` · ${agentLabel}` : ""),
+                  price: `$${price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+                };
+              })
+            : [{ label: h.vendorName }];
+        })}
       />
       <Section
         title="Transport" icon={Bus} color="bg-amber-50 text-amber-700"

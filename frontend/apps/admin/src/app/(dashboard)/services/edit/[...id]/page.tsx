@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
   ArrowLeft, Check, ChevronRight, ChevronLeft,
-  AlertCircle, Loader2, Lock, Truck, Plane, Users, FileText,
+  AlertCircle, Loader2, Lock, Truck, Plane, Users, FileText, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -13,6 +13,7 @@ import {
   fetchServiceCategories,
   servicePartnerGroupApi,
   serviceInventoryApi,
+  type ServiceActivityRecord,
 } from '@/lib/api/serviceApi';
 
 import {
@@ -32,6 +33,7 @@ import { Step4Transport }  from '../../../vendors/components/TransportStep4';
 import { GuideStaffStep }  from '../../components/GuideStaffStep';
 import { PermitStep }      from '../../components/PermitStep';
 import { AirlineV2Step }   from '../../components/Airlinev2step';
+import { ActivitiesStep }  from '../../components/ActivitiesStep';
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
   serviceType?: AirlineServiceType | null;
@@ -40,13 +42,14 @@ interface AirlinePartnerGroup extends ServicePartnerGroup {
 }
 
 const CAT_META: Record<string, { icon: React.ElementType; badge: string; border: string }> = {
-  Transport:       { icon: Truck,    badge: 'bg-teal-50 text-teal-700 border-teal-200',       border: 'border-teal-200'   },
-  Airline:         { icon: Plane,    badge: 'bg-indigo-50 text-indigo-700 border-indigo-200', border: 'border-indigo-200' },
-  'Guide / Staff': { icon: Users,    badge: 'bg-amber-50 text-amber-700 border-amber-200',    border: 'border-amber-200'  },
-  Permit:          { icon: FileText, badge: 'bg-rose-50 text-rose-700 border-rose-200',       border: 'border-rose-200'   },
+  Transport:       { icon: Truck,     badge: 'bg-teal-50 text-teal-700 border-teal-200',         border: 'border-teal-200'   },
+  Airline:         { icon: Plane,     badge: 'bg-indigo-50 text-indigo-700 border-indigo-200',   border: 'border-indigo-200' },
+  'Guide / Staff': { icon: Users,     badge: 'bg-amber-50 text-amber-700 border-amber-200',      border: 'border-amber-200'  },
+  Permit:          { icon: FileText,  badge: 'bg-rose-50 text-rose-700 border-rose-200',         border: 'border-rose-200'   },
+  Activities:      { icon: Activity,  badge: 'bg-violet-50 text-violet-700 border-violet-200',   border: 'border-violet-200' },
 };
 
-// ── Sort partner groups by code (e.g. AIR-F-G1 < AIR-F-G2 < AIR-F-G10) ──────
+// ── Sort partner groups by code ───────────────────────────────────────────────
 function sortByCode<T extends { code?: string; name: string }>(arr: T[]): T[] {
   return [...arr].sort((a, b) =>
     (a.code ?? a.name).localeCompare(b.code ?? b.name, undefined, {
@@ -62,7 +65,8 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
     'Classification',
     catName === 'Guide / Staff' ? 'Staff pricing'  :
     catName === 'Permit'        ? 'Permit pricing' :
-    catName === 'Airline'       ? 'Sector pricing' : 'Pricing',
+    catName === 'Airline'       ? 'Sector pricing' :
+    catName === 'Activities'    ? 'Activities'     : 'Pricing',
   ];
   return (
     <div className="flex items-center gap-0 mb-8">
@@ -93,7 +97,8 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
 // ── Classification review ─────────────────────────────────────────────────────
 
 function ClassificationReview({
-  catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect, isAirline, isPermit, groupsLoading,
+  catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect,
+  isAirline, isPermit, isActivities, groupsLoading,
 }: {
   catName:       string;
   airlineType:   AirlineType | null;
@@ -102,6 +107,7 @@ function ClassificationReview({
   onGroupSelect: (id: string) => void;
   isAirline:     boolean;
   isPermit:      boolean;
+  isActivities:  boolean;
   groupsLoading: boolean;
 }) {
   const meta            = CAT_META[catName];
@@ -114,7 +120,6 @@ function ClassificationReview({
       : partnerGroups
   );
 
-  // ── Airline type display label ──────────────────────────────────────────────
   const airlineTypeLabel = airlineType === 'international'
     ? 'International Sector'
     : airlineType === 'local'
@@ -147,7 +152,6 @@ function ClassificationReview({
           </div>
         </div>
 
-        {/* Extra note for international */}
         {isInternational && (
           <p className="mt-3 text-[11px] text-sky-600 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
             International sector services do not use a partner group. Pricing is calculated as Base fare (NPR) + VAT → converted to USD.
@@ -155,8 +159,21 @@ function ClassificationReview({
         )}
       </div>
 
-      {/* ── Partner group selector — hidden for international ── */}
-      {!isInternational && (
+      {/* ── Activities note (no partner group needed) ── */}
+      {isActivities && (
+        <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
+          <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-xs font-semibold text-violet-800">No partner group required</p>
+            <p className="text-xs text-violet-600 mt-0.5">
+              Click Continue to edit the activities for this service. Each activity references a group from your inventory.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ── Partner group selector — hidden for international and Activities ── */}
+      {!isInternational && !isActivities && (
         <div>
           <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
           <p className="text-xs text-stone-500 mb-4">
@@ -214,7 +231,6 @@ function ClassificationReview({
                             {grp.markupPercentage}% markup
                           </span>
                         )}
-                        {/* USD badge for Permit groups */}
                         {isPermit && (grp as any).isUsd && (
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
                             <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
@@ -281,6 +297,9 @@ export default function EditServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
 
+  // ── Activities state ────────────────────────────────────────────────────────
+  const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
+
   const [initialLoadDone, setInitialLoadDone] = useState(false);
 
   const selectedCat   = categories.find(c => c.id === catId);
@@ -289,6 +308,7 @@ export default function EditServicePage() {
   const isAirline     = selectedCat?.name === 'Airline';
   const isGuideStaff  = selectedCat?.name === 'Guide / Staff';
   const isPermit      = selectedCat?.name === 'Permit';
+  const isActivities  = selectedCat?.name === 'Activities';
 
   const isInternational  = isAirline && airlineType === 'international';
   const markupPct        = isInternational ? 0 : (selectedGroup?.markupPercentage ?? 0);
@@ -299,7 +319,6 @@ export default function EditServicePage() {
     : ((selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission');
   const catName = selectedCat?.name ?? '';
 
-  // ── Airline type display label (for top bar) ──────────────────────────────
   const airlineTypeBadgeLabel = airlineType === 'international'
     ? 'International Sector'
     : airlineType === 'local'
@@ -347,9 +366,17 @@ export default function EditServicePage() {
       if (svcCatName === 'Transport')     setTransportRates((svc.transportVendorRates ?? []) as any[]);
       if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
       if (svcCatName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
+      // ── Hydrate existing Activities rows ──
+      if (svcCatName === 'Activities') {
+        const existing = (svc as any).serviceActivities;
+        setServiceActivities(Array.isArray(existing) ? existing : []);
+      }
 
-      // International — no partner group fetch needed
-      if (catObj && resolvedAirlineType !== 'international') {
+      // Activities — no partner group needed
+      if (svcCatName === 'Activities') {
+        setPartnerGroups([]);
+        setPartnerGrpId('');
+      } else if (catObj && resolvedAirlineType !== 'international') {
         setGroupsLoading(true);
         const typeParam = svcCatName === 'Airline' ? resolvedAirlineType : null;
         const grps = await servicePartnerGroupApi.listByCat(catObj.id, typeParam).catch(() => []);
@@ -357,7 +384,6 @@ export default function EditServicePage() {
         if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
         setGroupsLoading(false);
       } else if (catObj && resolvedAirlineType === 'international') {
-        // International — skip group, no partnerGrpId needed
         setPartnerGroups([]);
         setPartnerGrpId('');
       } else if (catObj) {
@@ -378,7 +404,7 @@ export default function EditServicePage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  // ── Reactive partner-group refetch ───────────────────────────────────────────
+  // ── Reactive partner-group refetch (skip for Activities) ─────────────────
   const [lastFetchedKey, setLastFetchedKey] = useState<string>('');
 
   useEffect(() => {
@@ -387,8 +413,15 @@ export default function EditServicePage() {
 
     const currentCatName = categories.find(c => c.id === catId)?.name;
     const isAirlineCat   = currentCatName === 'Airline';
+    const isActivitiesCat = currentCatName === 'Activities';
 
-    // International — never fetch partner groups
+    // Never fetch partner groups for Activities
+    if (isActivitiesCat) {
+      setPartnerGroups([]);
+      setPartnerGrpId('');
+      return;
+    }
+
     if (isAirlineCat && airlineType === 'international') {
       setPartnerGroups([]);
       setPartnerGrpId('');
@@ -433,8 +466,8 @@ export default function EditServicePage() {
   const canNext = () => {
     if (step === 1) {
       if (!catId) return false;
-      // International airline — no partner group needed
-      if (isAirline && airlineType === 'international') return true;
+      if (isActivities) return true;                                // no partner group needed
+      if (isAirline && airlineType === 'international') return true; // international — no group
       return !!partnerGrpId;
     }
     return true;
@@ -456,7 +489,19 @@ export default function EditServicePage() {
   const handleSubmit = async () => {
     setSaving(true); setError(null);
     try {
-      if (isAirline) {
+      if (isActivities) {
+        const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
+        if (!valid.length) {
+          setError('Please add at least one activity with a name and group.');
+          setSaving(false);
+          return;
+        }
+        await serviceApi.update(serviceId, {
+          categoryId:        catId,
+          name:              valid.map(a => a.name).join(', '),
+          serviceActivities: valid,
+        } as any);
+      } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) {
           setError('Please add at least one sector.'); setSaving(false); return;
@@ -560,8 +605,8 @@ export default function EditServicePage() {
           </p>
         </div>
 
-        {/* Partner group pill — hidden for international */}
-        {selectedGroup && !isInternational && (
+        {/* Partner group pill — hidden for international and Activities */}
+        {selectedGroup && !isInternational && !isActivities && (
           <div className="flex items-center gap-2 px-2.5 py-1 bg-stone-50 rounded-lg border border-stone-200 ml-2">
             <div className="w-2 h-2 rounded-full" style={{ background: (selectedGroup as any).color || '#78716c' }} />
             <span className="text-xs font-medium text-stone-600">{selectedGroup.name}</span>
@@ -570,7 +615,6 @@ export default function EditServicePage() {
 
         {catName && meta && (
           <div className="ml-auto flex items-center gap-2">
-            {/* Airline type badge */}
             {isAirline && airlineTypeBadgeLabel && (
               <span className={cn(
                 'text-[10px] font-semibold px-2 py-0.5 rounded border',
@@ -581,7 +625,6 @@ export default function EditServicePage() {
                 {airlineTypeBadgeLabel}
               </span>
             )}
-            {/* Category badge */}
             <span className={cn('text-[10px] font-semibold px-2 py-0.5 rounded border', meta.badge)}>
               {catName}
             </span>
@@ -610,11 +653,19 @@ export default function EditServicePage() {
             onGroupSelect={setPartnerGrpId}
             isAirline={isAirline}
             isPermit={isPermit}
+            isActivities={isActivities}
             groupsLoading={groupsLoading}
           />
         )}
 
-        {/* ── Step 2 — Pricing forms ── */}
+        {/* ── Step 2 — Pricing / Activities forms ── */}
+        {step === 2 && isActivities && (
+          <ActivitiesStep
+            activities={serviceActivities}
+            onChange={setServiceActivities}
+          />
+        )}
+
         {step === 2 && isAirline && (
           <AirlineV2Step
             airlineType={airlineType!}

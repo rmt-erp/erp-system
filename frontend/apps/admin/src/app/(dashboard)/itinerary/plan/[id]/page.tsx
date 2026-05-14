@@ -371,7 +371,7 @@ export default function PlanItineraryPage() {
     if (!pricing) return { totalUsd: 0, totalAgent: 0 };
     // All values are now USD
     const totalUsd =
-      pricing.hotels.reduce((s, r) => s + r.totalRoomPrice, 0) +
+      pricing.hotels.reduce((s, r) => s + (r.pricingType === 'agent' ? 0 : r.totalRoomPrice), 0) +
       pricing.transports.reduce((s, r) => s + r.totalPrice, 0) +
       pricing.airlines.reduce((s, r) => s + r.sellingPrice, 0) +
       pricing.guides.reduce((s, r) => s + r.totalPrice, 0) +
@@ -379,6 +379,7 @@ export default function PlanItineraryPage() {
       pricing.activities.reduce((s, r) => s + (r.sellingPrice ?? 0), 0);
 
     const totalAgent =
+      pricing.hotels.reduce((s, r) => s + (r.pricingType === 'agent' ? r.totalRoomPrice : 0), 0) +
       pricing.airlines.reduce((s, r) => s + (r.agentPrice ?? 0), 0) +
       pricing.activities.reduce((s, r) => s + (r.agentPrice ?? 0), 0);
 

@@ -39,8 +39,8 @@ export interface TransportVendorRate {
   reservationBaseRate?:      number | null;
   reservationVehicleDetail?: string | null;
   reservationTotalUsd?:      number | null;
-  validFrom?:         string | null;   // ISO date string  ← NEW
-  validUntil?:        string | null; 
+  validFrom?:         string | null;
+  validUntil?:        string | null;
 }
 
 export interface AdditionalProduct {
@@ -59,8 +59,8 @@ export interface GuideStaffRate {
   totalUsd:         number;
   roleId?:          string | null;
   roleName?:        string | null;
-  validFrom?:         string | null;   // ISO date string  ← NEW
-  validUntil?:        string | null; 
+  validFrom?:         string | null;
+  validUntil?:        string | null;
 }
 
 export interface PermitRate {
@@ -71,8 +71,23 @@ export interface PermitRate {
   markupPercentage: number;
   totalNpr:         number;
   totalUsd:         number;
-  validFrom?:         string | null;   // ISO date string  ← NEW
-  validUntil?:        string | null; 
+  validFrom?:         string | null;
+  validUntil?:        string | null;
+}
+
+// ── Activity linked to a service ─────────────────────────────────────────────
+
+export interface ServiceActivity {
+  /** UUID of the inventory activity record */
+  activityId:   string;
+  /** Display name of the activity (copied from inventory for quick read) */
+  activityName: string;
+  /** Free-form name for this service activity entry */
+  name:         string;
+  /** Optional description */
+  description:  string | null;
+  /** The group / category label (e.g. "Trekking", "Cultural") */
+  group:        string;
 }
 
 // ── Airline V2 — new dedicated structure ──────────────────────────────────────
@@ -85,29 +100,25 @@ export interface AirlineSectorV2 {
   inventorySectorId: string;
   sectorName:        string;
 
-  // ── Editable rate fields (no longer pulled from inventory) ───────────────
   baseFareRate:      number;
-  fuelSurchargeRate: number;  // absolute amount
-  airportTaxRate:    number;  // absolute amount
-  validFrom?:        string | null;   // ISO date string
-  validUntil?:       string | null;   // ISO date string
+  fuelSurchargeRate: number;
+  airportTaxRate:    number;
+  validFrom?:        string | null;
+  validUntil?:       string | null;
 
   vatRateSnapshot:   number;
   routeType:         AirlineRouteType;
 
-  // Local airline (NPR)
   economySellingNPR:    number;
   economySellingUSD:    number;
   businessSellingNPR:   number;
   businessSellingUSD:   number;
 
-  // Commission
   commissionSellingNPR: number;
   commissionSellingUSD: number;
 
   currency: string;
 
-  // legacy
   fuelSurchargeId?:     string;
   airportTaxId?:        string;
   fuelSurchargeMarkup?: number;
@@ -161,7 +172,7 @@ export class Service {
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  // ── Existing rate columns (unchanged) ────────────────────────────────────────
+  // ── Rate columns ─────────────────────────────────────────────────────────────
 
   @Column({ name: 'transport_vendor_rates', type: 'jsonb', nullable: true })
   transportVendorRates: TransportVendorRate[] | null;
@@ -180,6 +191,13 @@ export class Service {
 
   @Column({ name: 'airline_v2', type: 'jsonb', nullable: true })
   airlineV2: AirlineV2 | null;
+
+  // ── Activities ───────────────────────────────────────────────────────────────
+
+  @Column({ name: 'service_activities', type: 'jsonb', nullable: true })
+  serviceActivities: ServiceActivity[] | null;
+
+  // ── Meta ─────────────────────────────────────────────────────────────────────
 
   @Column({ type: 'varchar', length: 20, default: 'active' })
   status: ServiceStatus;

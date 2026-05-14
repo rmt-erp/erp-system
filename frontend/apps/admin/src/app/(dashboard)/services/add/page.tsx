@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Check, ChevronRight, ChevronLeft,
-  AlertCircle, Truck, Plane, Users, FileText,
+  AlertCircle, Truck, Plane, Users, FileText, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -13,6 +13,7 @@ import {
   fetchServiceCategories,
   servicePartnerGroupApi,
   serviceInventoryApi,
+  type ServiceActivityRecord,
 } from '@/lib/api/serviceApi';
 
 import {
@@ -37,8 +38,11 @@ import { Step4Transport } from '../../vendors/components/TransportStep4';
 import { GuideStaffStep } from '../components/GuideStaffStep';
 import { PermitStep }     from '../components/PermitStep';
 import { AirlineV2Step }  from '../components/Airlinev2step';
+import { ActivitiesStep } from '../components/ActivitiesStep';
 
-const SERVICE_CAT_NAMES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
+// ── Constants ─────────────────────────────────────────────────────────────────
+
+const SERVICE_CAT_NAMES = ['Transport', 'Airline', 'Guide / Staff', 'Permit', 'Activities'];
 
 const CAT_META: Record<string, {
   icon: React.ElementType;
@@ -51,6 +55,7 @@ const CAT_META: Record<string, {
   Airline:         { icon: Plane,     desc: 'Air travel services — sector fares with selling price.',  accent: 'text-indigo-600', activeBorder: 'border-indigo-300', activeBg: 'bg-indigo-50' },
   'Guide / Staff': { icon: Users,     desc: 'Trekking guides, tour staff and support personnel.',      accent: 'text-amber-600',  activeBorder: 'border-amber-300',  activeBg: 'bg-amber-50'  },
   Permit:          { icon: FileText,  desc: 'Entry permits, national park fees and trekking permits.', accent: 'text-rose-600',   activeBorder: 'border-rose-300',   activeBg: 'bg-rose-50'   },
+  Activities:      { icon: Activity,  desc: 'Tours, excursions and curated experiences.',              accent: 'text-violet-600', activeBorder: 'border-violet-300', activeBg: 'bg-violet-50' },
 };
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
@@ -59,7 +64,6 @@ interface AirlinePartnerGroup extends ServicePartnerGroup {
   markupPercentage?: number;
 }
 
-// ── Sort partner groups by code (e.g. AIR-F-G1 < AIR-F-G2 < AIR-F-G10) ──────
 function sortByCode<T extends { code?: string; name: string }>(arr: T[]): T[] {
   return [...arr].sort((a, b) =>
     (a.code ?? a.name).localeCompare(b.code ?? b.name, undefined, {
@@ -98,57 +102,40 @@ function StepIndicator({ step, labels }: { step: number; labels: string[] }) {
 }
 
 // ── Airline type selector ─────────────────────────────────────────────────────
-function AirlineTypeSelector({ value, onChange }: {
-  value: AirlineType | null;
-  onChange: (v: AirlineType) => void;
-}) {
-  const types: { type: AirlineType; label: string; desc: string }[] = [
-    {
-      type: 'local',
-      label: 'Domestic Fare Base',
-      desc: 'Domestic Fare Base — Fare for Nepalese & Indian Citizen.',
-    },
-    {
-      type: 'foreigner',
-      label: 'Foreigner Fare Base',
-      desc: 'Foreigner Fare Base — Fare for Foreign Nationals.',
-    },
-    {
-      type: 'international',
-      label: 'International Sector',
-      desc: 'International sector — Base fare + VAT only, priced in USD.',
-    },
-  ];
 
+function AirlineTypeSelector({
+  value, onChange,
+}: { value: AirlineType | null; onChange: (t: AirlineType) => void }) {
+  const options: { label: string; sub: string; value: AirlineType }[] = [
+    { label: 'Local airline',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
+    { label: 'Foreigner airline',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
+    { label: 'International',      sub: 'International sectors — no partner group',     value: 'international' as AirlineType },
+  ];
   return (
     <div>
       <h2 className="text-sm font-semibold text-stone-900 mb-1">Airline type</h2>
-      <p className="text-xs text-stone-500 mb-4">Select whether this is a local, foreigner, or international sector service.</p>
-      <div className="grid grid-cols-3 gap-2.5">
-        {types.map(({ type: t, label, desc }) => {
-          const selected = value === t;
-          return (
-            <button
-              key={t}
-              onClick={() => onChange(t)}
-              className={cn(
-                'relative p-4 rounded-xl border text-left transition-all hover:shadow-sm',
-                selected ? 'border-indigo-300 bg-indigo-50 border-2' : 'border-stone-200 bg-white hover:border-stone-300',
-              )}
-            >
-              <div className="w-8 h-8 rounded-lg border border-stone-200 bg-white flex items-center justify-center mb-3">
-                <Plane className={cn('w-4 h-4', selected ? 'text-indigo-600' : 'text-stone-400')} />
+      <p className="text-xs text-stone-500 mb-4">Select the pricing context for this airline service.</p>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        {options.map(opt => (
+          <button
+            key={opt.value}
+            onClick={() => onChange(opt.value)}
+            className={cn(
+              'p-3.5 rounded-xl border text-left transition-all',
+              value === opt.value
+                ? 'border-indigo-300 bg-indigo-50 border-2'
+                : 'border-stone-200 bg-white hover:border-stone-300',
+            )}
+          >
+            <p className="text-xs font-semibold text-stone-900">{opt.label}</p>
+            <p className="text-[10px] text-stone-500 mt-0.5 leading-relaxed">{opt.sub}</p>
+            {value === opt.value && (
+              <div className="mt-2 w-4 h-4 rounded-full bg-indigo-600 flex items-center justify-center ml-auto">
+                <Check className="w-2.5 h-2.5 text-white" />
               </div>
-              <p className="text-xs font-semibold text-stone-900 mb-1">{label}</p>
-              <p className="text-[10px] text-stone-500 leading-relaxed">{desc}</p>
-              {selected && (
-                <div className="absolute top-2.5 right-2.5 w-4 h-4 rounded-full bg-stone-900 flex items-center justify-center">
-                  <Check className="w-2.5 h-2.5 text-white" />
-                </div>
-              )}
-            </button>
-          );
-        })}
+            )}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -160,7 +147,7 @@ function ClassificationStep({
   categories, catId, onCatSelect,
   airlineType, onAirlineTypeSelect,
   partnerGroups, partnerGrpId, onGroupSelect,
-  isAirline, isPermit, groupsLoading,
+  isAirline, isPermit, isActivities, groupsLoading,
 }: {
   categories:          { id: string; name: string; isActive: boolean }[];
   catId:               string;
@@ -172,10 +159,12 @@ function ClassificationStep({
   onGroupSelect:       (id: string) => void;
   isAirline:           boolean;
   isPermit:            boolean;
+  isActivities:        boolean;
   groupsLoading:       boolean;
 }) {
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
-  const showGroupSection = catId && (!isAirline || (airlineType !== null && airlineType !== 'international'));
+  // Activities category does NOT need a partner group — skip the group section
+  const showGroupSection = catId && !isActivities && (!isAirline || (airlineType !== null && airlineType !== 'international'));
 
   const visibleGroups = sortByCode(
     isAirline && airlineType
@@ -189,7 +178,7 @@ function ClassificationStep({
       <div>
         <h2 className="text-sm font-semibold text-stone-900 mb-1">Service type</h2>
         <p className="text-xs text-stone-500 mb-4">Choose the category for this service.</p>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
           {serviceCats.map(cat => {
             const meta     = CAT_META[cat.name];
             const Icon     = meta?.icon ?? Truck;
@@ -224,7 +213,20 @@ function ClassificationStep({
         <AirlineTypeSelector value={airlineType} onChange={onAirlineTypeSelect} />
       )}
 
-      {/* Partner group */}
+      {/* Activities info note — no partner group needed */}
+      {isActivities && catId && (
+        <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
+          <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-xs font-semibold text-violet-800">No partner group required</p>
+            <p className="text-xs text-violet-600 mt-0.5">
+              Click Continue to add activities. Each activity references a group from your inventory.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Partner group — skipped for Activities */}
       {showGroupSection && (
         <div>
           <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
@@ -282,10 +284,8 @@ function ClassificationStep({
                             {grp.markupPercentage}% markup
                           </span>
                         )}
-                        {/* USD badge for Permit groups */}
                         {isPermit && (grp as any).isUsd && (
                           <span className="inline-flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
-                            <svg className="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
                             USD
                           </span>
                         )}
@@ -344,21 +344,29 @@ export default function AddServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
 
+  // ── Activities state ────────────────────────────────────────────────────────
+  const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
+
   const selectedCat         = categories.find(c => c.id === catId);
-  const selectedGroup        = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
-  const isTransport          = selectedCat?.name === 'Transport';
-  const isAirline            = selectedCat?.name === 'Airline';
-  const isGuideStaff         = selectedCat?.name === 'Guide / Staff';
-  const isPermit             = selectedCat?.name === 'Permit';
-  const markupPct            = selectedGroup?.markupPercentage ?? 0;
-  const isUsdGroup           = isPermit ? ((selectedGroup as any)?.isUsd ?? false) : false;
+  const selectedGroup       = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
+  const isTransport         = selectedCat?.name === 'Transport';
+  const isAirline           = selectedCat?.name === 'Airline';
+  const isGuideStaff        = selectedCat?.name === 'Guide / Staff';
+  const isPermit            = selectedCat?.name === 'Permit';
+  const isActivities        = selectedCat?.name === 'Activities';
+  const markupPct           = selectedGroup?.markupPercentage ?? 0;
+  const isUsdGroup          = isPermit ? ((selectedGroup as any)?.isUsd ?? false) : false;
   const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
   const airlineServiceType: AirlineServiceType = (selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission';
-  const catName              = selectedCat?.name ?? '';
+  const catName             = selectedCat?.name ?? '';
 
   const stepLabels = [
     'Classification',
-    isGuideStaff ? 'Staff pricing' : isPermit ? 'Permit pricing' : isAirline ? 'Sector pricing' : 'Transport pricing',
+    isGuideStaff   ? 'Staff pricing'   :
+    isPermit       ? 'Permit pricing'  :
+    isAirline      ? 'Sector pricing'  :
+    isActivities   ? 'Activities'      :
+                     'Transport pricing',
   ];
 
   // Load static inventory once
@@ -380,9 +388,9 @@ export default function AddServicePage() {
     });
   }, []);
 
-  // ── Fetch partner groups ──────────────────────────────────────────────────────
+  // ── Fetch partner groups (not needed for Activities) ──────────────────────
   useEffect(() => {
-    if (!catId) {
+    if (!catId || isActivities) {
       setPartnerGroups([]);
       setPartnerGrpId('');
       return;
@@ -409,13 +417,14 @@ export default function AddServicePage() {
       })
       .catch(() => setPartnerGroups([]))
       .finally(() => setGroupsLoading(false));
-  }, [catId, airlineType, categories]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [catId, airlineType, categories, isActivities]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleCatSelect = (id: string) => {
     setCatId(id);
     setPartnerGrpId('');
     setAirlineSectors([]);
     setAirlineType(null);
+    setServiceActivities([]);
   };
 
   const handleAirlineTypeSelect = (t: AirlineType) => {
@@ -425,21 +434,22 @@ export default function AddServicePage() {
 
   const canNext = () => {
     if (!catId) return false;
+    if (isActivities) return true; // no partner group needed
     if (isAirline && !airlineType) return false;
-    if (isAirline && airlineType === 'international') return true; // no partner group needed
+    if (isAirline && airlineType === 'international') return true;
     if (!partnerGrpId) return false;
     return true;
   };
 
   const goNext = () => {
     if (!canNext()) {
-    setError(
-      isAirline && !airlineType
-        ? 'Please select an airline type.'
-        : 'Please select a service type and partner group.'
-    );
-    return;
-  }
+      setError(
+        isAirline && !airlineType
+          ? 'Please select an airline type.'
+          : 'Please select a service type and partner group.',
+      );
+      return;
+    }
     setError(null);
     if (step < 2) { setStep(s => s + 1); scrollToTop(); }
     else handleSubmit();
@@ -453,7 +463,20 @@ export default function AddServicePage() {
   const handleSubmit = async () => {
     setSaving(true); setError(null);
     try {
-      if (isAirline) {
+      if (isActivities) {
+        // Validate: every row must have name + activityId
+        const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
+        if (!valid.length) {
+          setError('Please add at least one activity with a name and group.');
+          setSaving(false);
+          return;
+        }
+        await serviceApi.create({
+          categoryId:       catId,
+          name:             valid.map(a => a.name).join(', '),
+          serviceActivities: valid,
+        });
+      } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
         await serviceApi.create(buildAirlineV2ServicePayload({
@@ -471,7 +494,7 @@ export default function AddServicePage() {
           markupPct:   airlineType === 'international' ? 0 : markupPct,
           usdRate,
         }) as any);
-      }else if (isTransport) {
+      } else if (isTransport) {
         const transportServiceName = transportRates.length > 0
           ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
           : 'Transport Service';
@@ -526,6 +549,7 @@ export default function AddServicePage() {
               catName === 'Airline'       ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
               catName === 'Guide / Staff' ? 'bg-amber-50 text-amber-700 border-amber-200' :
               catName === 'Permit'        ? 'bg-rose-50 text-rose-700 border-rose-200' :
+              catName === 'Activities'    ? 'bg-violet-50 text-violet-700 border-violet-200' :
                                             'bg-stone-50 text-stone-600 border-stone-200',
             )}>
               {catName}
@@ -555,7 +579,15 @@ export default function AddServicePage() {
             onGroupSelect={setPartnerGrpId}
             isAirline={isAirline}
             isPermit={isPermit}
+            isActivities={isActivities}
             groupsLoading={groupsLoading}
+          />
+        )}
+
+        {step === 2 && isActivities && (
+          <ActivitiesStep
+            activities={serviceActivities}
+            onChange={setServiceActivities}
           />
         )}
 
