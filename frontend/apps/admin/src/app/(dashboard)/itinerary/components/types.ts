@@ -10,12 +10,19 @@ import type {
   ItineraryPermitSelection,
   ItineraryActivitySelection,
   ItineraryAgentOverride,
+  ItineraryHotelMealLine,
+  ItineraryHotelProductLine,
+  ItineraryHotelPackageLine,
 } from "@/lib/api/itineraryApi";
 
 export type {
   Itinerary,
   ItineraryDay,
   ItineraryHotelSelection,
+  ItineraryHotelMealLine,
+  ItineraryHotelProductLine,
+  ItineraryHotelPackageLine,
+  // ItineraryHotelPackagePricingRow,
   ItineraryTransportSelection,
   ItineraryAirlineSelection,
   ItineraryGuideSelection,
@@ -152,10 +159,21 @@ export interface HotelPricingRow {
   vendorName: string;
   roomTypeName: string;
   capacity: number;
+  // Raw prices (USD)
+  nettPayable: number;
+  fitPrice: number;
+  gitPrice: number;
+  agentPriceOverride?: number | null;
+  // Computed
   totalRoomPrice: number;
   perPersonPrice: number;
   pricingType: 'nett' | 'fit' | 'git' | 'agent';
   currency: string;
+  // Full vendor pricing data carried forward from selection
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  mealLines?: ItineraryHotelMealLine[] | null;
+  productLines?: ItineraryHotelProductLine[] | null;
+  packageLines?: ItineraryHotelPackageLine[] | null;
 }
 
 export interface TransportPricingRow {
