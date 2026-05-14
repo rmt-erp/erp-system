@@ -27,6 +27,8 @@ import {
     UpdateAirportSectorDto,
     CreateRoomTypeDto,
     UpdateRoomTypeDto,
+    CreateGuideRoleDto,
+    UpdateGuideRoleDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -257,16 +259,16 @@ export class InventoryController {
 
     // ── Guide Roles ───────────────────────────────────────────────────────────────
     @Get('guide-roles')    @RequirePermission('settings.view')
-    getGuideRoles() { return this.svc.guideRoles.findAll(); }
+    getGuideRoles() { return this.svc.getGuideRoles(); }
 
     @Post('guide-roles')   @RequirePermission('settings.manage')
-    createGuideRole(@Body() dto: CreateNamedItemDto) { return this.svc.guideRoles.create(dto); }
+    createGuideRole(@Body() dto: CreateGuideRoleDto) { return this.svc.createGuideRole(dto); }
 
     @Patch('guide-roles/:id') @RequirePermission('settings.manage')
-    updateGuideRole(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.guideRoles.update(id, dto); }
+    updateGuideRole(@Param('id', UUID) id: string, @Body() dto: UpdateGuideRoleDto) { return this.svc.updateGuideRole(id, dto); }
 
     @Delete('guide-roles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
-    deleteGuideRole(@Param('id', UUID) id: string) { return this.svc.guideRoles.remove(id); }
+    deleteGuideRole(@Param('id', UUID) id: string) { return this.svc.deleteGuideRole(id); }
 
     // ── Guide Staff Members ───────────────────────────────────────────────────────
     @Get('guide-staff')    @RequirePermission('settings.view')
