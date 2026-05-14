@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  Plus, List, Search, Truck, Plane, Users, FileText,
+  Plus, List, Search, Truck, Plane, Users, FileText, Activity,
   AlertCircle, UsersRound, ChevronRight,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -17,13 +17,14 @@ import {
 import ServiceDetailPage from './ServiceDetailPage';
 import { ServicePartnerGroupsModal } from './components/ServicePartnerGroup';
 
-const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
+const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit', 'Activities'];
 
 const CAT_META: Record<string, { icon: React.ElementType; accent: string }> = {
   Transport:       { icon: Truck,     accent: 'text-teal-600'   },
   Airline:         { icon: Plane,     accent: 'text-indigo-600' },
   'Guide / Staff': { icon: Users,     accent: 'text-amber-600'  },
   Permit:          { icon: FileText,  accent: 'text-rose-600'   },
+  Activities:      { icon: Activity,  accent: 'text-violet-600' },
 };
 
 const CAT_BADGE: Record<string, string> = {
@@ -31,6 +32,7 @@ const CAT_BADGE: Record<string, string> = {
   Airline:         'bg-indigo-50 text-indigo-700 border-indigo-200',
   'Guide / Staff': 'bg-amber-50 text-amber-700 border-amber-200',
   Permit:          'bg-rose-50 text-rose-700 border-rose-200',
+  Activities:      'bg-violet-50 text-violet-700 border-violet-200',
 };
 
 const metaFor = (name: string) =>
@@ -134,11 +136,11 @@ function OverviewPanel({ categories, countMap, onCategoryClick }: {
       <div className="text-center">
         <h2 className="text-2xl font-semibold text-stone-800">Service Network</h2>
         <p className="text-stone-400 mt-2 text-sm max-w-sm mx-auto leading-relaxed">
-          Manage transport, airline, guide and permit service providers. Select a service to view its profile and pricing.
+          Manage transport, airline, guide, permit and activity services. Select a service to view its profile and pricing.
         </p>
       </div>
       {categories.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-2xl">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 w-full max-w-3xl">
           {categories.map(cat => (
             <StatCard
               key={cat.id}

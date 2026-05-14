@@ -27,6 +27,36 @@ export interface ItineraryHotelRoomLine {
   agentPriceOverride?: number | null;
 }
 
+export interface ItineraryHotelMealLine {
+  name: string;
+  unit?: string | null;
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+  mandatory?: boolean;
+}
+
+export interface ItineraryHotelProductLine {
+  name: string;
+  unit?: string | null;
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+}
+
+export interface ItineraryHotelPackagePricingRow {
+  label: string;
+  nett: number;
+  fit: number;
+  git: number;
+}
+
+export interface ItineraryHotelPackageLine {
+  name: string;
+  duration?: string | null;
+  pricing: ItineraryHotelPackagePricingRow[];
+}
+
 export interface ItineraryHotelSelection {
   vendorId: string;
   vendorName: string;
@@ -36,7 +66,13 @@ export interface ItineraryHotelSelection {
   agentId?: string | null;
   agentName?: string | null;
   currency?: string;
+  vendorCurrency?: string;   // original currency from vendor (e.g. NPR)
   notes?: string | null;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  // Full vendor pricing data for display in overview / pricing tabs
+  mealLines?: ItineraryHotelMealLine[] | null;
+  productLines?: ItineraryHotelProductLine[] | null;
+  packageLines?: ItineraryHotelPackageLine[] | null;
 }
 
 // itineraryApi.ts — lines ~42–55

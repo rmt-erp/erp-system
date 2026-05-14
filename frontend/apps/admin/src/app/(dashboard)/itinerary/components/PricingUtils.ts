@@ -37,8 +37,21 @@ export function computePricingBreakdown(
   for (const day of days) {
     // ── Hotels ────────────────────────────────────────────────────────────────
     for (const hotel of day.hotelSelections ?? []) {
+      const agentPricing = (hotel as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+      const agentMarkupPct = agentPricing?.[0]?.markup ?? null;
+
       for (const room of hotel.rooms) {
         const cap = Math.max(room.capacity, 1);
+
+        // Determine base price from git/fit/nett tier
+        let basePrice: number;
+        if (hasGitFit && groupSize >= 10 && room.gitPrice > 0) {
+          basePrice = room.gitPrice;
+        } else if (hasGitFit && room.fitPrice > 0) {
+          basePrice = room.fitPrice;
+        } else {
+          basePrice = room.nettPayable;
+        }
 
         // Choose price tier
         let totalRoomPrice: number;
@@ -47,8 +60,10 @@ export function computePricingBreakdown(
         if (hasAgent && room.agentPriceOverride != null) {
           totalRoomPrice = room.agentPriceOverride;
           pricingType = 'agent';
+        } else if (hasAgent && agentMarkupPct != null) {
+          totalRoomPrice = basePrice * (1 + agentMarkupPct / 100);
+          pricingType = 'agent';
         } else if (hasGitFit) {
-          // Prefer GIT pricing if group size >= 10, else FIT
           if (groupSize >= 10 && room.gitPrice > 0) {
             totalRoomPrice = room.gitPrice;
             pricingType = 'git';
@@ -67,14 +82,21 @@ export function computePricingBreakdown(
           vendorName: hotel.vendorName,
           roomTypeName: room.roomTypeName,
           capacity: cap,
+          nettPayable: room.nettPayable,
+          fitPrice: room.fitPrice,
+          gitPrice: room.gitPrice,
+          agentPriceOverride: room.agentPriceOverride ?? null,
           totalRoomPrice,
           perPersonPrice: totalRoomPrice / cap,
           pricingType,
           currency: hotel.currency ?? 'USD',
+          agentPricing: (hotel as any).agentPricing ?? null,
+          mealLines:    (hotel as any).mealLines    ?? null,
+          productLines: (hotel as any).productLines ?? null,
+          packageLines: (hotel as any).packageLines ?? null,
         });
       }
     }
-
     // ── Transport ──────────────────────────────────────────────────────────────
     for (const transport of day.transportSelections ?? []) {
       const cap = transport.capacity ?? null;

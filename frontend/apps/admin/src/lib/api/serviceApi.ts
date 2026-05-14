@@ -11,8 +11,8 @@ export interface GuideStaffRateRecord {
   totalUsd:           number;
   roleId?:            string | null;
   roleName?:          string | null;
-  validFrom?:         string | null;   // ← NEW
-  validUntil?:        string | null;   // ← NEW
+  validFrom?:         string | null;
+  validUntil?:        string | null;
 }
 
 export interface PermitRateRecord {
@@ -24,6 +24,23 @@ export interface PermitRateRecord {
   totalNpr:         number;
   totalUsd:         number;
 }
+
+// ── Service Activity ──────────────────────────────────────────────────────────
+
+export interface ServiceActivityRecord {
+  /** UUID of the inventory activity record */
+  activityId:   string;
+  /** Display name of the activity (copied from inventory) */
+  activityName: string;
+  /** Free-form name for this service activity entry */
+  name:         string;
+  /** Optional description */
+  description:  string | null;
+  /** The group / category label from inventory */
+  group:        string;
+}
+
+// ── Service ───────────────────────────────────────────────────────────────────
 
 export interface Service {
   id:               string;
@@ -41,6 +58,7 @@ export interface Service {
   guideStaffRates?:      GuideStaffRateRecord[] | null;
   permitRates?:          PermitRateRecord[] | null;
   airlineV2?:            AirlineV2 | null;
+  serviceActivities?:    ServiceActivityRecord[] | null;
   createdAt:        string;
   updatedAt:        string;
 }
@@ -57,6 +75,7 @@ export interface CreateServicePayload {
   guideStaffRates?:      GuideStaffRateRecord[];
   permitRates?:          PermitRateRecord[];
   airlineV2?:            AirlineV2;
+  serviceActivities?:    ServiceActivityRecord[];
 }
 
 export type UpdateServicePayload = Partial<CreateServicePayload>;
@@ -99,7 +118,6 @@ export const serviceApi = {
       .post<{ updated: number }>('/services/recalculate-airline/all', payload)
       .then(r => r.data),
 
-  // Add inside serviceApi object:
   recalculateBySector: (
     inventorySectorId: string,
     payload: {
@@ -139,6 +157,15 @@ export const serviceInventoryApi = {
         const raw = Array.isArray(r.data) ? r.data : [];
         return raw.map(normalizeInventorySector);
       })
+      .catch(() => []),
+
+  /** Fetch all active inventory activities for the Activities tab */
+  getActivities: () =>
+    apiClient
+      .get<{ id: string; productName: string; description: string | null; isActive: boolean }[]>(
+        '/inventory/activities',
+      )
+      .then(r => (Array.isArray(r.data) ? r.data : []))
       .catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
