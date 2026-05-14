@@ -37,6 +37,8 @@ import {
     UpdateAirportSectorDto,
     CreateRoomTypeDto,
     UpdateRoomTypeDto,
+    CreateGuideRoleDto,
+    UpdateGuideRoleDto,
 } from '../dto/inventory.dto';
 
 // ── Import result shape ───────────────────────────────────────────────────────
@@ -145,7 +147,6 @@ export class InventoryService {
     readonly productTypes     = makeSimpleService(this.productTypeRepo,  'Product type');
     readonly units            = makeSimpleService(this.unitRepo,         'Unit');
     readonly packageBases     = makeSimpleService(this.packageBasisRepo, 'Package basis');
-    readonly guideRoles       = makeSimpleService(this.guideRoleRepo,    'Guide role');
 
     getRoomTypes() {
         return this.roomTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
@@ -174,6 +175,34 @@ export class InventoryService {
         await this.roomTypeRepo.softDelete(id);
     }
 
+    // ── Guide Roles ───────────────────────────────────────────────────────────────
+
+    getGuideRoles() {
+        return this.guideRoleRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
+    async createGuideRole(dto: CreateGuideRoleDto) {
+        const count = await this.guideRoleRepo.count();
+        const item  = this.guideRoleRepo.create({
+            name:      dto.name,
+            capacity:  dto.capacity ?? null,
+            sortOrder: count,
+        });
+        return this.guideRoleRepo.save(item);
+    }
+
+    async updateGuideRole(id: string, dto: UpdateGuideRoleDto) {
+        const item = await this.guideRoleRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Guide role not found');
+        Object.assign(item, dto);
+        return this.guideRoleRepo.save(item);
+    }
+
+    async deleteGuideRole(id: string) {
+        const item = await this.guideRoleRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Guide role not found');
+        await this.guideRoleRepo.softDelete(id);
+    }
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
 
     getVehicleTypes() {

@@ -29,6 +29,7 @@ import { RoomTypesTab } from "./components/RoomTypes";
 import { DraggableSimpleList, TabPage } from "./components/UIPrimitives";
 
 import { TABS, type TabId } from "./types/types";
+import { GuideRolesTab } from "./components/GuideRolesTab";
 
 // ── Tab navigation group labels ───────────────────────────────────────────────
 const TAB_GROUPS = [
@@ -138,20 +139,7 @@ export default function InventorySetupPage() {
       case "package-bases": return <PackageBasesTab />;
 
       case "guide-roles":
-        return (
-          <TabPage title="Guide Roles" description="Define roles that guides can hold — e.g. Lead Guide, Assistant Guide, Trekking Guide.">
-            <DraggableSimpleList
-              title="Guide Roles"
-              items={guideRoles.data ?? []}
-              isLoading={guideRoles.isLoading}
-              emptyIcon={Compass}
-              onCreate={async (n) => { if (!canManage) return; await createGR.mutateAsync(n); toast.success("Added"); }}
-              onDelete={async (id) => { if (!canManage) return; await deleteGR.mutateAsync(id); toast.success("Deleted"); }}
-              onReorder={makeReorder(updateGR)}
-              addPlaceholder="e.g. Lead Guide, Trekking Guide…"
-            />
-          </TabPage>
-        );
+        return <GuideRolesTab />;
 
       case "guide-staff": return <GuideStaffInventoryTab />;
       case "agents": return <AgentsTab onAdd={openCreate} onEdit={openEdit} />;
