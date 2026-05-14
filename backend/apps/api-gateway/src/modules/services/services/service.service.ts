@@ -106,6 +106,7 @@ export class ServiceService {
           guideStaffRates:      existing.guideStaffRates ?? null,
           permitRates:          existing.permitRates ?? null,
           airlineV2:            existing.airlineV2 ?? null,
+          serviceActivities:    existing.serviceActivities ?? null,
           notes:                existing.notes ?? null,
           // Record the DB updatedAt so the frontend can display
           // "was previously updated at …"
