@@ -143,12 +143,13 @@ export interface ImportResult {
   errors: string[];
 }
 
-export interface GuideRole { 
-    id: string; 
-    name: string; 
-    capacity: number | null; 
-    sortOrder: number; 
-    isActive: boolean; 
+export interface GuideRole {
+    id: string;
+    name: string;
+    minCapacity: number | null;
+    maxCapacity: number | null;
+    sortOrder: number;
+    isActive: boolean;
 }
 
 
@@ -269,9 +270,8 @@ export const usePassengerThresholds      = () => useQuery<PassengerThreshold[]>(
 export const useUpsertPassengerThreshold = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: Partial<PassengerThreshold>) => post<PassengerThreshold>(`${BASE}/passenger-thresholds`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['passenger-thresholds'] }) }); };
 
 // ── Guide Roles ───────────────────────────────────────────────────────────────
-// ── Guide Roles ───────────────────────────────────────────────────────────────
 export const useGuideRoles      = () => useQuery<GuideRole[]>({ queryKey: ['guide-roles'], queryFn: () => get(`${BASE}/guide-roles`) });
-export const useCreateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; capacity?: number }) => post<GuideRole>(`${BASE}/guide-roles`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
+export const useCreateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; minCapacity?: number; maxCapacity?: number }) => post<GuideRole>(`${BASE}/guide-roles`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 export const useUpdateGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<GuideRole>) => patch<GuideRole>(`${BASE}/guide-roles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 export const useDeleteGuideRole = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/guide-roles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['guide-roles'] }) }); };
 

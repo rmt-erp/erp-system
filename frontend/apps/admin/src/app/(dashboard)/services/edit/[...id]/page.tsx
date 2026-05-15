@@ -49,7 +49,6 @@ const CAT_META: Record<string, { icon: React.ElementType; badge: string; border:
   Activities:      { icon: Activity,  badge: 'bg-violet-50 text-violet-700 border-violet-200',   border: 'border-violet-200' },
 };
 
-// ── Sort partner groups by code ───────────────────────────────────────────────
 function sortByCode<T extends { code?: string; name: string }>(arr: T[]): T[] {
   return [...arr].sort((a, b) =>
     (a.code ?? a.name).localeCompare(b.code ?? b.name, undefined, {
@@ -154,25 +153,25 @@ function ClassificationReview({
 
         {isInternational && (
           <p className="mt-3 text-[11px] text-sky-600 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
-            International sector services do not use a partner group. Pricing is calculated as Base fare (NPR) + VAT → converted to USD.
+            International sector services do not use a partner group. Markup % and terms &amp; conditions are configured per sector.
           </p>
         )}
       </div>
 
-      {/* ── Activities note (no partner group needed) ── */}
+      {/* ── Activities note ── */}
       {isActivities && (
         <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
           <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
           <div>
             <p className="text-xs font-semibold text-violet-800">No partner group required</p>
             <p className="text-xs text-violet-600 mt-0.5">
-              Click Continue to edit the activities for this service. Each activity references a group from your inventory.
+              Click Continue to edit the activities for this service.
             </p>
           </div>
         </div>
       )}
 
-      {/* ── Partner group selector — hidden for international and Activities ── */}
+      {/* ── Partner group selector ── */}
       {!isInternational && !isActivities && (
         <div>
           <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
@@ -296,11 +295,8 @@ export default function EditServicePage() {
   const [vatRate,           setVatRate]           = useState<number | null>(null);
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
-
-  // ── Activities state ────────────────────────────────────────────────────────
   const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
-
-  const [initialLoadDone, setInitialLoadDone] = useState(false);
+  const [initialLoadDone,   setInitialLoadDone]   = useState(false);
 
   const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -360,13 +356,13 @@ export default function EditServicePage() {
         const av2 = (svc as any).airlineV2 as AirlineV2 | null;
         resolvedAirlineType = av2?.airlineType ?? null;
         setAirlineType(resolvedAirlineType);
+        // hydrateAirlineV2Sectors already preserves markupPct and termAndCondition per sector
         setAirlineSectors(hydrateAirlineV2Sectors(av2));
       }
 
       if (svcCatName === 'Transport')     setTransportRates((svc.transportVendorRates ?? []) as any[]);
       if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
       if (svcCatName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
-      // ── Hydrate existing Activities rows ──
       if (svcCatName === 'Activities') {
         const existing = (svc as any).serviceActivities;
         setServiceActivities(Array.isArray(existing) ? existing : []);
@@ -404,18 +400,17 @@ export default function EditServicePage() {
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
-  // ── Reactive partner-group refetch (skip for Activities) ─────────────────
+  // ── Reactive partner-group refetch ────────────────────────────────────────
   const [lastFetchedKey, setLastFetchedKey] = useState<string>('');
 
   useEffect(() => {
     if (!initialLoadDone) return;
     if (!catId) return;
 
-    const currentCatName = categories.find(c => c.id === catId)?.name;
-    const isAirlineCat   = currentCatName === 'Airline';
+    const currentCatName  = categories.find(c => c.id === catId)?.name;
+    const isAirlineCat    = currentCatName === 'Airline';
     const isActivitiesCat = currentCatName === 'Activities';
 
-    // Never fetch partner groups for Activities
     if (isActivitiesCat) {
       setPartnerGroups([]);
       setPartnerGrpId('');
@@ -466,8 +461,8 @@ export default function EditServicePage() {
   const canNext = () => {
     if (step === 1) {
       if (!catId) return false;
-      if (isActivities) return true;                                // no partner group needed
-      if (isAirline && airlineType === 'international') return true; // international — no group
+      if (isActivities) return true;
+      if (isAirline && airlineType === 'international') return true;
       return !!partnerGrpId;
     }
     return true;
@@ -605,7 +600,6 @@ export default function EditServicePage() {
           </p>
         </div>
 
-        {/* Partner group pill — hidden for international and Activities */}
         {selectedGroup && !isInternational && !isActivities && (
           <div className="flex items-center gap-2 px-2.5 py-1 bg-stone-50 rounded-lg border border-stone-200 ml-2">
             <div className="w-2 h-2 rounded-full" style={{ background: (selectedGroup as any).color || '#78716c' }} />
@@ -643,7 +637,6 @@ export default function EditServicePage() {
           </div>
         )}
 
-        {/* ── Step 1 — Classification review ── */}
         {step === 1 && (
           <ClassificationReview
             catName={catName}
@@ -658,7 +651,6 @@ export default function EditServicePage() {
           />
         )}
 
-        {/* ── Step 2 — Pricing / Activities forms ── */}
         {step === 2 && isActivities && (
           <ActivitiesStep
             activities={serviceActivities}

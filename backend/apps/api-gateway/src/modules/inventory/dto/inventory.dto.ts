@@ -458,17 +458,25 @@ export class CreateGuideRoleDto {
     @IsString() @Length(1, 255)
     name: string;
 
+    @ApiPropertyOptional({ example: 1 })
+    @IsOptional()
+    @Transform(toNum)
+    @IsInt()
+    @Min(1)
+    minCapacity?: number;
+
     @ApiPropertyOptional({ example: 10 })
     @IsOptional()
     @Transform(toNum)
     @IsInt()
     @Min(1)
-    capacity?: number;
+    maxCapacity?: number;
 }
 
 export class UpdateGuideRoleDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
-    @IsOptional() @Transform(toNum) @IsInt() @Min(1) capacity?: number;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) minCapacity?: number;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(1) maxCapacity?: number;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }

@@ -26,15 +26,13 @@ export function GuideRolesTab() {
   const deleteGR   = useDeleteGuideRole();
   const updateGR   = useUpdateGuideRole();
 
-  const [newName,     setNewName]     = useState('');
-  const [newCapacity, setNewCapacity] = useState('');
-  const [adding,      setAdding]      = useState(false);
-  const [localItems,  setLocalItems]  = useState<GuideRole[] | null>(null);
+  const [newName,    setNewName]    = useState('');
+  const [newMinCap,  setNewMinCap]  = useState('');
+  const [newMaxCap,  setNewMaxCap]  = useState('');
+  const [adding,     setAdding]     = useState(false);
+  const [localItems, setLocalItems] = useState<GuideRole[] | null>(null);
 
-  // Keep localItems in sync when server data arrives (e.g. after add/delete)
-  useEffect(() => {
-    setLocalItems(null);
-  }, [guideRoles.data]);
+  useEffect(() => { setLocalItems(null); }, [guideRoles.data]);
 
   const displayItems = localItems ?? guideRoles.data ?? [];
 
@@ -42,10 +40,12 @@ export function GuideRolesTab() {
     if (!canManage || !newName.trim()) return;
     setAdding(true);
     try {
-      const capacity = newCapacity !== '' ? Number(newCapacity) : undefined;
-      await createGR.mutateAsync({ name: newName.trim(), capacity });
+      const minCapacity = newMinCap !== '' ? Number(newMinCap) : undefined;
+      const maxCapacity = newMaxCap !== '' ? Number(newMaxCap) : undefined;
+      await createGR.mutateAsync({ name: newName.trim(), minCapacity, maxCapacity });
       setNewName('');
-      setNewCapacity('');
+      setNewMinCap('');
+      setNewMaxCap('');
       toast.success('Guide role added');
     } catch (e: any) {
       toast.error(e instanceof Error ? e.message : 'Failed to add');
@@ -70,8 +70,7 @@ export function GuideRolesTab() {
   );
 
   const handleUpdate = useCallback(
-    async (id: string, patch: { name?: string; capacity?: number | null }) => {
-      // Optimistically update localItems so the row doesn't flash
+    async (id: string, patch: { name?: string; minCapacity?: number | null; maxCapacity?: number | null }) => {
       setLocalItems(prev => {
         const base = prev ?? guideRoles.data ?? [];
         return base.map(item => (item.id === id ? { ...item, ...patch } : item));
@@ -103,7 +102,7 @@ export function GuideRolesTab() {
   return (
     <TabPage
       title="Guide Roles"
-      description="Define roles that guides can hold — e.g. Lead Guide, Assistant Guide, Trekking Guide. Click any row to edit the name or capacity inline."
+      description="Define roles that guides can hold — e.g. Lead Guide, Assistant Guide, Trekking Guide. Click any row to edit inline."
     >
       {/* ── Add form ── */}
       <div className="flex gap-2">
@@ -117,11 +116,20 @@ export function GuideRolesTab() {
         <Input
           type="number"
           min={1}
-          placeholder="Capacity (optional)"
-          value={newCapacity}
-          onChange={e => setNewCapacity(e.target.value)}
+          placeholder="Min capacity"
+          value={newMinCap}
+          onChange={e => setNewMinCap(e.target.value)}
           onKeyDown={e => e.key === 'Enter' && handleAdd()}
-          className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white w-44"
+          className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white w-36"
+        />
+        <Input
+          type="number"
+          min={1}
+          placeholder="Max capacity"
+          value={newMaxCap}
+          onChange={e => setNewMaxCap(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && handleAdd()}
+          className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white w-36"
         />
         <Can permissions={['settings.manage']}>
           <Button
@@ -156,8 +164,11 @@ export function GuideRolesTab() {
               <span className="flex-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
                 Role Name
               </span>
-              <span className="w-36 text-right text-[10px] font-bold uppercase tracking-widest text-slate-400 pr-1">
-                Capacity
+              <span className="w-32 text-right text-[10px] font-bold uppercase tracking-widest text-slate-400 pr-1">
+                Min Cap
+              </span>
+              <span className="w-32 text-right text-[10px] font-bold uppercase tracking-widest text-slate-400 pr-1">
+                Max Cap
               </span>
               <span className="w-7 shrink-0" />
             </div>
@@ -186,6 +197,83 @@ export function GuideRolesTab() {
   );
 }
 
+// ── Capacity cell (reusable for min/max) ──────────────────────────────────────
+
+function CapacityCell({
+  value,
+  canManage,
+  label,
+  onCommit,
+}: {
+  value: number | null;
+  canManage: boolean;
+  label: string;
+  onCommit: (next: number | null) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [raw, setRaw]         = useState(value != null ? String(value) : '');
+  const inputRef              = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { setRaw(value != null ? String(value) : ''); }, [value]);
+  useEffect(() => { if (editing) inputRef.current?.focus(); }, [editing]);
+
+  const commit = () => {
+    setEditing(false);
+    const parsed = raw.trim() === '' ? null : parseInt(raw, 10);
+    const next   = parsed != null && isNaN(parsed) ? null : parsed;
+    onCommit(next);
+  };
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <input
+          ref={inputRef}
+          type="number"
+          min={1}
+          value={raw}
+          onChange={e => setRaw(e.target.value)}
+          onBlur={commit}
+          onKeyDown={e => {
+            if (e.key === 'Enter')  commit();
+            if (e.key === 'Escape') { setEditing(false); setRaw(value != null ? String(value) : ''); }
+          }}
+          placeholder="No limit"
+          className="w-20 h-7 text-xs text-right font-mono border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
+        />
+        <button
+          onMouseDown={e => { e.preventDefault(); commit(); }}
+          className="w-6 h-6 flex items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-700 transition-colors shrink-0"
+        >
+          <Check className="w-3 h-3" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={!canManage}
+      onClick={() => canManage && setEditing(true)}
+      className={cn(
+        'flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-colors',
+        value != null
+          ? 'bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200'
+          : 'text-slate-300 border border-dashed border-slate-200 hover:text-slate-500 hover:bg-slate-50',
+        !canManage && 'pointer-events-none',
+      )}
+    >
+      <Users className="w-3 h-3 shrink-0" />
+      {value != null ? (
+        <span className="tabular-nums">{value}</span>
+      ) : (
+        <span className="italic">{label}</span>
+      )}
+    </button>
+  );
+}
+
 // ── Row ───────────────────────────────────────────────────────────────────────
 
 function GuideRoleRow({
@@ -201,38 +289,20 @@ function GuideRoleRow({
   onDragStart: (id: string) => void;
   onDrop: (id: string) => void;
   onDelete: (id: string) => void;
-  onUpdate: (id: string, patch: { name?: string; capacity?: number | null }) => void;
+  onUpdate: (id: string, patch: { name?: string; minCapacity?: number | null; maxCapacity?: number | null }) => void;
 }) {
-  // ── Name editing ──
   const [editingName, setEditingName] = useState(false);
   const [nameVal,     setNameVal]     = useState(item.name);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  // ── Capacity editing ──
-  const [editingCap, setEditingCap] = useState(false);
-  const [capVal,     setCapVal]     = useState(item.capacity != null ? String(item.capacity) : '');
-  const capRef = useRef<HTMLInputElement>(null);
-
-  // Sync local state when item prop changes (e.g. after optimistic update settles)
   useEffect(() => { setNameVal(item.name); }, [item.name]);
-  useEffect(() => { setCapVal(item.capacity != null ? String(item.capacity) : ''); }, [item.capacity]);
-
-  // Focus inputs when entering edit mode
   useEffect(() => { if (editingName) nameRef.current?.focus(); }, [editingName]);
-  useEffect(() => { if (editingCap)  capRef.current?.focus();  }, [editingCap]);
 
   const commitName = () => {
     setEditingName(false);
     const trimmed = nameVal.trim();
-    if (!trimmed) { setNameVal(item.name); return; } // revert if empty
+    if (!trimmed) { setNameVal(item.name); return; }
     if (trimmed !== item.name) onUpdate(item.id, { name: trimmed });
-  };
-
-  const commitCapacity = () => {
-    setEditingCap(false);
-    const parsed = capVal.trim() === '' ? null : parseInt(capVal, 10);
-    const next   = (parsed != null && isNaN(parsed)) ? null : parsed;
-    if (next !== item.capacity) onUpdate(item.id, { capacity: next });
   };
 
   return (
@@ -267,7 +337,7 @@ function GuideRoleRow({
               className="flex-1 h-7 text-sm font-medium text-slate-800 border border-slate-300 rounded-lg px-2.5 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
             />
             <button
-              onMouseDown={e => { e.preventDefault(); commitName(); }} // mousedown fires before blur
+              onMouseDown={e => { e.preventDefault(); commitName(); }}
               className="w-6 h-6 flex items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-700 transition-colors shrink-0"
             >
               <Check className="w-3 h-3" />
@@ -291,52 +361,28 @@ function GuideRoleRow({
         )}
       </div>
 
-      {/* ── Capacity cell ── */}
-      <div className="w-36 flex justify-end items-center">
-        {editingCap ? (
-          <div className="flex items-center gap-1.5">
-            <input
-              ref={capRef}
-              type="number"
-              min={1}
-              value={capVal}
-              onChange={e => setCapVal(e.target.value)}
-              onBlur={commitCapacity}
-              onKeyDown={e => {
-                if (e.key === 'Enter')  commitCapacity();
-                if (e.key === 'Escape') { setEditingCap(false); setCapVal(item.capacity != null ? String(item.capacity) : ''); }
-              }}
-              placeholder="No limit"
-              className="w-24 h-7 text-xs text-right font-mono border border-slate-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-1 focus:ring-slate-400"
-            />
-            <button
-              onMouseDown={e => { e.preventDefault(); commitCapacity(); }}
-              className="w-6 h-6 flex items-center justify-center rounded-md bg-slate-900 text-white hover:bg-slate-700 transition-colors shrink-0"
-            >
-              <Check className="w-3 h-3" />
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            disabled={!canManage}
-            onClick={() => canManage && setEditingCap(true)}
-            className={cn(
-              'flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium transition-colors',
-              item.capacity != null
-                ? 'bg-slate-100 text-slate-600 border border-slate-200 hover:bg-slate-200'
-                : 'text-slate-300 border border-dashed border-slate-200 hover:text-slate-500 hover:bg-slate-50',
-              !canManage && 'pointer-events-none',
-            )}
-          >
-            <Users className="w-3 h-3 shrink-0" />
-            {item.capacity != null ? (
-              <span className="tabular-nums">{item.capacity}</span>
-            ) : (
-              <span className="italic">Set limit</span>
-            )}
-          </button>
-        )}
+      {/* ── Min Capacity cell ── */}
+      <div className="w-32 flex justify-end items-center">
+        <CapacityCell
+          value={item.minCapacity}
+          canManage={canManage}
+          label="Set min"
+          onCommit={next => {
+            if (next !== item.minCapacity) onUpdate(item.id, { minCapacity: next });
+          }}
+        />
+      </div>
+
+      {/* ── Max Capacity cell ── */}
+      <div className="w-32 flex justify-end items-center">
+        <CapacityCell
+          value={item.maxCapacity}
+          canManage={canManage}
+          label="Set max"
+          onCommit={next => {
+            if (next !== item.maxCapacity) onUpdate(item.id, { maxCapacity: next });
+          }}
+        />
       </div>
 
       {/* Delete */}
