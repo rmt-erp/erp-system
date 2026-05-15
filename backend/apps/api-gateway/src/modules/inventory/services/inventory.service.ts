@@ -176,7 +176,6 @@ export class InventoryService {
     }
 
     // ── Guide Roles ───────────────────────────────────────────────────────────────
-
     getGuideRoles() {
         return this.guideRoleRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
     }
@@ -184,9 +183,10 @@ export class InventoryService {
     async createGuideRole(dto: CreateGuideRoleDto) {
         const count = await this.guideRoleRepo.count();
         const item  = this.guideRoleRepo.create({
-            name:      dto.name,
-            capacity:  dto.capacity ?? null,
-            sortOrder: count,
+            name:        dto.name,
+            minCapacity: dto.minCapacity ?? null,
+            maxCapacity: dto.maxCapacity ?? null,
+            sortOrder:   count,
         });
         return this.guideRoleRepo.save(item);
     }
@@ -202,7 +202,7 @@ export class InventoryService {
         const item = await this.guideRoleRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Guide role not found');
         await this.guideRoleRepo.softDelete(id);
-    }
+    }    
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
 
     getVehicleTypes() {

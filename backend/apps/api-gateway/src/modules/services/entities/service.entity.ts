@@ -131,11 +131,12 @@ export interface AirlineSectorV2 {
   businessSelling?:     number;
 }
 export interface AirlineV2 {
-  airlineType:  AirlineType;
-  serviceType:  AirlineServiceType;
-  sectors:      AirlineSectorV2[];
-  vatRate:      number;
-  markupPct?:   number;
+  airlineType:        AirlineType;
+  serviceType:        AirlineServiceType;
+  sectors:            AirlineSectorV2[];
+  vatRate:            number;
+  markupPct?:         number;           // default 10 for international, from group for local/foreigner
+  termAndCondition?:  string | null;    // international only: ticket terms & conditions
 }
 
 export type ServiceStatus = 'active' | 'inactive' | 'pending';

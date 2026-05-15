@@ -31,6 +31,11 @@ export interface AirlineSectorV2 {
   validFrom?:        string | null;
   validUntil?:       string | null;
 
+  // Per-sector markup — used for international type (local/foreigner read from partner group)
+  markupPct?:        number | null;
+  // Per-sector terms & conditions — available for all airline types
+  termAndCondition?: string | null;
+
   vatRateSnapshot:   number;
   routeType:         AirlineRouteType;
 
@@ -59,11 +64,11 @@ export interface AirlineSectorV2 {
 }
 
 export interface AirlineV2 {
-  airlineType:  AirlineType;
-  serviceType:  AirlineServiceType;
-  sectors:      AirlineSectorV2[];
-  vatRate:      number;
-  markupPct?:   number;
+  airlineType:       AirlineType;
+  serviceType:       AirlineServiceType;
+  sectors:           AirlineSectorV2[];
+  vatRate:           number;
+  markupPct?:        number;          // default 10 for international (top-level fallback)
 }
 
 // In calcAirlineSectorPrices, add international branch:
@@ -93,18 +98,15 @@ export function calcAirlineSectorPrices(opts: {
     vatPct, markupPct, usdRate, airlineType,
   } = opts;
 
-  // ── International sector: base + VAT(base) only → convert to USD ──────────
+  // ── International sector: base (USD) + markup% = selling USD, no VAT, no conversion ──
   if (airlineType === 'international') {
-    const vatOnBase  = baseFareRate * vatPct / 100;
-    const rawSelling = baseFareRate + vatOnBase;          // no fuel, no airport
-    const sellingUSD = usdRate && usdRate > 0
-      ? Math.ceil(rawSelling / usdRate)
-      : Math.ceil(rawSelling);
+    const markupAmount = baseFareRate * markupPct / 100;
+    const sellingUSD   = Math.ceil(baseFareRate + markupAmount);
 
     return {
-      vatOnBase, vatOnFuel: 0,
-      sellingNPR: Math.ceil(rawSelling), sellingUSD,
-      commissionAmount: 0, reducedBaseFare: baseFareRate, agentVatOnBase: vatOnBase,
+      vatOnBase: 0, vatOnFuel: 0,
+      sellingNPR: 0, sellingUSD,
+      commissionAmount: 0, reducedBaseFare: baseFareRate, agentVatOnBase: 0,
       agentPriceNPR: 0, agentPriceUSD: 0,
       commissionSellingNPR: 0, commissionSellingUSD: 0,
     };
@@ -170,17 +172,24 @@ export function buildAirlineV2ServicePayload(opts: {
   const processedSectors: AirlineSectorV2[] = sectors
     .filter(s => s.inventorySectorId)
     .map(s => {
+      // For international, use the per-sector markupPct; for others use the group markupPct
+      const effectiveMarkup = airlineType === 'international'
+        ? (s.markupPct ?? 10)
+        : markupPct;
+
       const calc = calcAirlineSectorPrices({
         baseFareRate:      s.baseFareRate,
         fuelSurchargeRate: s.fuelSurchargeRate,
         airportTaxRate:    s.airportTaxRate,
         vatPct:            vatRate,
-        markupPct,
+        markupPct:         effectiveMarkup,
         usdRate,
         airlineType,
       });
       return {
         ...s,
+        markupPct:            airlineType === 'international' ? effectiveMarkup : undefined,
+        termAndCondition:     s.termAndCondition ?? null,
         vatRateSnapshot:      vatRate,
         currency: airlineType === 'foreigner' || airlineType === 'international' ? 'USD' : 'NPR',
         economySellingNPR:    calc.sellingNPR,
