@@ -163,7 +163,6 @@ function ClassificationStep({
   groupsLoading:       boolean;
 }) {
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
-  // Activities category does NOT need a partner group — skip the group section
   const showGroupSection = catId && !isActivities && (!isAirline || (airlineType !== null && airlineType !== 'international'));
 
   const visibleGroups = sortByCode(
@@ -208,12 +207,12 @@ function ClassificationStep({
         </div>
       </div>
 
-      {/* Airline type — only shown for Airline category */}
+      {/* Airline type */}
       {isAirline && catId && (
         <AirlineTypeSelector value={airlineType} onChange={onAirlineTypeSelect} />
       )}
 
-      {/* Activities info note — no partner group needed */}
+      {/* Activities info note */}
       {isActivities && catId && (
         <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
           <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
@@ -226,7 +225,7 @@ function ClassificationStep({
         </div>
       )}
 
-      {/* Partner group — skipped for Activities */}
+      {/* Partner group */}
       {showGroupSection && (
         <div>
           <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
@@ -343,8 +342,6 @@ export default function AddServicePage() {
   const [vatRate,           setVatRate]           = useState<number | null>(null);
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
-
-  // ── Activities state ────────────────────────────────────────────────────────
   const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
 
   const selectedCat         = categories.find(c => c.id === catId);
@@ -388,7 +385,7 @@ export default function AddServicePage() {
     });
   }, []);
 
-  // ── Fetch partner groups (not needed for Activities) ──────────────────────
+  // ── Fetch partner groups ──────────────────────────────────────────────────
   useEffect(() => {
     if (!catId || isActivities) {
       setPartnerGroups([]);
@@ -434,7 +431,7 @@ export default function AddServicePage() {
 
   const canNext = () => {
     if (!catId) return false;
-    if (isActivities) return true; // no partner group needed
+    if (isActivities) return true;
     if (isAirline && !airlineType) return false;
     if (isAirline && airlineType === 'international') return true;
     if (!partnerGrpId) return false;
@@ -464,7 +461,6 @@ export default function AddServicePage() {
     setSaving(true); setError(null);
     try {
       if (isActivities) {
-        // Validate: every row must have name + activityId
         const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
         if (!valid.length) {
           setError('Please add at least one activity with a name and group.');
@@ -491,7 +487,7 @@ export default function AddServicePage() {
           serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
           sectors:     airlineSectors,
           vatRate:     vatRate ?? 13,
-          markupPct:   airlineType === 'international' ? 0 : markupPct,
+          markupPct:   markupPct,
           usdRate,
         }) as any);
       } else if (isTransport) {

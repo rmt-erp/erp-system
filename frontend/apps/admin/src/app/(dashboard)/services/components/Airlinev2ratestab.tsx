@@ -75,17 +75,23 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   }
 
   const enriched = useMemo(() => sectors.map(s => {
+    // For international use per-sector markupPct; fall back to top-level markupPct then 10
+    const effectiveMarkup = isInternational
+      ? (s.markupPct ?? markupPct ?? 10)
+      : (markupPct ?? 0);
+
     const calc = calcAirlineSectorPrices({
       baseFareRate:      s.baseFareRate,
       fuelSurchargeRate: s.fuelSurchargeRate,
       airportTaxRate:    s.airportTaxRate,
       vatPct:            s.vatRateSnapshot ?? vat,
-      markupPct:         markupPct ?? 0,
+      markupPct:         effectiveMarkup,
       usdRate:           resolvedUsdRate,
       airlineType,
     });
     return {
       ...s,
+      effectiveMarkup,
       sellingNPR:       calc.sellingNPR,
       sellingUSD:       calc.sellingUSD,
       agentPriceNPR:    calc.agentPriceNPR,
@@ -116,7 +122,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         : '—';
 
   const airlineTypeSub = isInternational
-    ? `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · USD (via NPR)`
+    ? `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · USD`
     : `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · ${currencyLabel}`;
 
   // ── Table badge label ───────────────────────────────────────────────────────
@@ -131,6 +137,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
     : isForeigner
       ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
       : 'bg-sky-50 text-sky-700 border-sky-200';
+
+  // Check if any sector has terms & conditions
+  const hasSectorTerms = enriched.some(s => s.termAndCondition);
 
   return (
     <div className="space-y-4">
@@ -188,9 +197,19 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
         </div>
 
         <div className="bg-stone-50 border border-stone-100 rounded-xl px-4 py-3">
-          <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">VAT rate</p>
-          <p className="text-2xl font-semibold text-stone-800 tabular-nums mt-0.5">{vat}%</p>
-          <p className="text-[10px] text-stone-400">Financial policy</p>
+          {isInternational ? (
+            <>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Markup rate</p>
+              <p className="text-2xl font-semibold text-sky-700 tabular-nums mt-0.5">Per sector</p>
+              <p className="text-[10px] text-stone-400">Base fare + markup = selling</p>
+            </>
+          ) : (
+            <>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">VAT rate</p>
+              <p className="text-2xl font-semibold text-stone-800 tabular-nums mt-0.5">{vat}%</p>
+              <p className="text-[10px] text-stone-400">Financial policy</p>
+            </>
+          )}
         </div>
 
         <div className="bg-stone-50 border border-stone-100 rounded-xl px-4 py-3">
@@ -198,7 +217,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           {isInternational ? (
             <>
               <p className="text-sm font-semibold mt-0.5 text-sky-700">International</p>
-              <p className="text-[10px] text-stone-400 mt-0.5">Base + VAT → USD only</p>
+              <p className="text-[10px] text-stone-400 mt-0.5">Base + markup → USD only</p>
             </>
           ) : (
             <>
@@ -220,11 +239,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           {isInternational ? (
             <>
               <span className="font-semibold text-stone-600">Selling price (USD):</span>{' '}
-              Base fare (NPR) + VAT({vat}%) = NPR total → math.ceil(NPR total ÷ USD rate) = USD selling price.
-              No fuel surcharge or airport charge applied.
-              {!hasUsdRate && (
-                <span className="ml-1 text-amber-600 font-medium">Configure USD rate to see USD values.</span>
-              )}
+              Base fare (USD) + per-sector markup% = Selling price (USD). No VAT, no currency conversion.
             </>
           ) : (
             <>
@@ -265,7 +280,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                   Sector
                 </th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">
-                  Base ({isInternational ? 'NPR' : currencyLabel})
+                  Base ({isInternational ? 'USD' : currencyLabel})
                 </th>
                 {/* Fuel & airport columns — hidden for international */}
                 {!isInternational && (
@@ -278,9 +293,18 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     </th>
                   </>
                 )}
-                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
-                  VAT%
-                </th>
+                {/* VAT% — hidden for international */}
+                {!isInternational && (
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
+                    VAT%
+                  </th>
+                )}
+                {/* Markup% — shown for international (per sector) */}
+                {isInternational && (
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-sky-500 uppercase">
+                    Markup%
+                  </th>
+                )}
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">
                   Selling price
                 </th>
@@ -345,14 +369,20 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                             )}
                           </span>
                         )}
+                        {/* Per-sector terms & conditions snippet */}
+                        {s.termAndCondition && (
+                          <span className="text-[9px] text-stone-400 italic truncate max-w-[200px]" title={s.termAndCondition}>
+                            T&C: {s.termAndCondition}
+                          </span>
+                        )}
                       </div>
                     </td>
 
-                    {/* Base fare — NPR for international, otherwise currency-based */}
+                    {/* Base fare */}
                     <td className="px-3 py-3 text-right">
                       <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-400' : 'text-stone-600')}>
                         {isInternational
-                          ? fmtNPR(s.baseFareRate)
+                          ? fmtUSD(s.baseFareRate)
                           : fmt(s.baseFareRate)
                         }
                       </span>
@@ -376,12 +406,23 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       </td>
                     )}
 
-                    {/* VAT % */}
-                    <td className="px-3 py-3 text-right">
-                      <span className="text-xs text-stone-400 font-mono">
-                        {s.vatRateSnapshot ?? vat}%
-                      </span>
-                    </td>
+                    {/* VAT % — hidden for international */}
+                    {!isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        <span className="text-xs text-stone-400 font-mono">
+                          {s.vatRateSnapshot ?? vat}%
+                        </span>
+                      </td>
+                    )}
+
+                    {/* Markup % — per sector for international */}
+                    {isInternational && (
+                      <td className="px-3 py-3 text-right">
+                        <span className="text-xs text-sky-600 font-mono font-semibold">
+                          {s.effectiveMarkup}%
+                        </span>
+                      </td>
+                    )}
 
                     {/* ── Selling price cell ── */}
                     <td className="px-3 py-3 text-right">
@@ -398,19 +439,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                           )}
                         </div>
                       ) : isInternational ? (
-                        // International: always USD selling price
-                        <div className="flex flex-col items-end gap-1">
-                          {hasUsdRate && s.sellingUSD > 0 ? (
-                            <PricePill value={s.sellingUSD} fmt={fmtUSD} variant="emerald" />
-                          ) : !hasUsdRate ? (
-                            <span className="text-[9px] text-stone-300 italic">USD rate N/A</span>
-                          ) : null}
-                          {s.sellingNPR > 0 && (
-                            <span className="text-[9px] font-mono text-stone-400 tabular-nums">
-                              {fmtNPR(s.sellingNPR)} (NPR total)
-                            </span>
-                          )}
-                        </div>
+                        <PricePill value={s.sellingUSD} fmt={fmtUSD} variant="emerald" />
                       ) : isForeigner ? (
                         <PricePill value={s.sellingUSD} fmt={fmtUSD} variant="emerald" />
                       ) : (
@@ -493,13 +522,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
             {isInternational ? (
               <div className="text-right">
                 <p className="text-[10px] text-stone-400 mb-0.5">Total selling (USD)</p>
-                {hasUsdRate ? (
-                  <p className="text-sm font-semibold tabular-nums text-emerald-300 font-mono">
-                    {fmtUSD(totalSellingUSD)}
-                  </p>
-                ) : (
-                  <p className="text-xs text-stone-500 italic">USD rate not configured</p>
-                )}
+                <p className="text-sm font-semibold tabular-nums text-emerald-300 font-mono">
+                  {fmtUSD(totalSellingUSD)}
+                </p>
               </div>
             ) : isForeigner ? (
               <div className="text-right">
@@ -564,6 +589,25 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ── Per-sector Terms & Conditions ───────────────────────────────── */}
+      {hasSectorTerms && (
+        <div className="space-y-2">
+          {enriched
+            .filter(s => s.termAndCondition)
+            .map((s, i) => (
+              <div key={s.id ?? i} className="px-4 py-3 bg-stone-50 border border-stone-200 rounded-xl">
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">
+                  <span className="font-mono text-stone-600">{s.sectorName || 'Sector'}</span>
+                  {' '}· Terms &amp; Conditions
+                </p>
+                <p className="text-xs text-stone-600 leading-relaxed whitespace-pre-line">
+                  {s.termAndCondition}
+                </p>
+              </div>
+            ))}
         </div>
       )}
     </div>

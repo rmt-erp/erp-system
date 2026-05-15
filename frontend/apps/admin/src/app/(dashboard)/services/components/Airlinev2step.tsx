@@ -25,7 +25,6 @@ interface AirlineV2StepProps {
 /** Display a raw (unrounded) number to 2 decimal places, no Math.ceil */
 function fmtRaw(n: number, prefix: string) {
   if (!n || n === 0) return `${prefix} 0`;
-  // Show up to 2 decimal places, trim trailing zeros
   const fixed = n.toFixed(2).replace(/\.?0+$/, '');
   return `${prefix} ${parseFloat(fixed).toLocaleString('en-NP')}`;
 }
@@ -39,12 +38,13 @@ function fmtUSD(n: number) {
 
 // ── Number input ──────────────────────────────────────────────────────────────
 
-function NumInput({ label, value, onChange, prefix, placeholder }: {
+function NumInput({ label, value, onChange, prefix, placeholder, suffix }: {
   label:        string;
   value:        number;
   onChange:     (v: number) => void;
   prefix?:      string;
   placeholder?: string;
+  suffix?:      string;
 }) {
   const isNPR     = prefix === 'NPR';
   const padLeft   = isNPR ? 'pl-12' : prefix ? 'pl-7' : 'px-3';
@@ -74,11 +74,15 @@ function NumInput({ label, value, onChange, prefix, placeholder }: {
           placeholder={placeholder ?? '0'}
           onChange={e => onChange(parseFloat(e.target.value) || 0)}
           className={cn(
-            'w-full h-9 rounded-lg border border-stone-200 bg-white text-xs font-mono text-stone-800 pr-3',
+            'w-full h-9 rounded-lg border border-stone-200 bg-white text-xs font-mono text-stone-800',
             'focus:outline-none focus:ring-2 focus:ring-stone-200 focus:border-stone-400 transition-all',
             padLeft,
+            suffix ? 'pr-8' : 'pr-3',
           )}
         />
+        {suffix && (
+          <span className="absolute right-3 text-xs text-stone-400 pointer-events-none">{suffix}</span>
+        )}
       </div>
     </div>
   );
@@ -200,17 +204,22 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   usdRate:     number | null;
   airlineType: AirlineType;
 }) {
+  // For international, use per-sector markupPct; otherwise use group markupPct
+  const effectiveMarkup = airlineType === 'international'
+    ? (sector.markupPct ?? 10)
+    : markupPct;
+
   const calc = useMemo(() => calcAirlineSectorPrices({
     baseFareRate:      sector.baseFareRate,
     fuelSurchargeRate: sector.fuelSurchargeRate,
     airportTaxRate:    sector.airportTaxRate,
     vatPct,
-    markupPct,
+    markupPct:         effectiveMarkup,
     usdRate,
     airlineType,
   }), [
     sector.baseFareRate, sector.fuelSurchargeRate, sector.airportTaxRate,
-    vatPct, markupPct, usdRate, airlineType,
+    vatPct, effectiveMarkup, usdRate, airlineType,
   ]);
 
   if (!sector.inventorySectorId) return null;
@@ -224,42 +233,31 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   const fmtFinal     = isForeigner ? fmtUSD             : fmtNPR;
 
   if (airlineType === 'international') {
-    const vatOnBase  = sector.baseFareRate * vatPct / 100;
-    const rawSelling = sector.baseFareRate + vatOnBase;
-    const sellingUSD = usdRate && usdRate > 0
-      ? Math.ceil(rawSelling / usdRate)
-      : Math.ceil(rawSelling);
+    const markupAmount = sector.baseFareRate * effectiveMarkup / 100;
+    const sellingUSD   = Math.ceil(sector.baseFareRate + markupAmount);
 
     return (
       <div className="bg-stone-50 rounded-xl border border-stone-200 p-4 space-y-0.5">
         <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
           Selling price breakdown
         </p>
-        <BLine label="Base fare" value={`NPR ${sector.baseFareRate.toLocaleString()}`} color="text-stone-700" />
+        <BLine label="Base fare (USD)" value={`$${sector.baseFareRate.toLocaleString('en-US')}`} color="text-stone-700" />
         <BLine
-          label="VAT on base"
-          sub={`(${vatPct}% × NPR ${sector.baseFareRate.toLocaleString()})`}
-          value={`+ NPR ${vatOnBase.toFixed(2)}`}
+          label="Markup"
+          sub={`(${effectiveMarkup}% × $${sector.baseFareRate.toLocaleString('en-US')})`}
+          value={`+ $${markupAmount.toFixed(2)}`}
           color="text-stone-500"
           indent
         />
-        <div className="pt-2 mt-1 border-t border-stone-200 space-y-1.5">
+        <div className="pt-2 mt-1 border-t border-stone-200">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold text-emerald-700">
-              Selling price (USD) <span className="font-normal text-stone-400 text-[10px]">math.ceil(NPR total ÷ USD rate)</span>
+              Selling price (USD) <span className="font-normal text-stone-400 text-[10px]">math.ceil applied</span>
             </span>
             <span className="text-base font-semibold font-mono tabular-nums text-emerald-700">
               {fmtUSD(sellingUSD)}
             </span>
           </div>
-          {usdRate && usdRate > 0 ? (
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] text-stone-400">≈ NPR total (1 USD = NPR {Number(usdRate).toLocaleString()})</span>
-              <span className="text-sm font-mono tabular-nums text-stone-500">NPR {Math.ceil(rawSelling).toLocaleString()}</span>
-            </div>
-          ) : (
-            <p className="text-[10px] text-amber-500">USD rate not configured — showing NPR total only.</p>
-          )}
         </div>
       </div>
     );
@@ -452,8 +450,12 @@ function SectorCard({
   onRemove:         () => void;
 }) {
   const isForeigner  = airlineType === 'foreigner';
+  const isIntl       = airlineType === 'international';
   const isCommission = serviceType === 'commission';
   const currPrefix   = isForeigner ? '$' : 'NPR';
+
+  // For international, use per-sector markup; default to 10 if unset
+  const sectorMarkup = isIntl ? (sector.markupPct ?? 10) : markupPct;
 
   const selectSector = (item: InventoryAirlineSector) => {
     onUpdate({ ...sector, inventorySectorId: item.id, sectorName: item.name });
@@ -475,15 +477,22 @@ function SectorCard({
           </span>
           <span className={cn(
             'text-[9px] font-semibold px-1.5 py-0.5 rounded border',
-            isForeigner
-              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-              : 'bg-sky-50 text-sky-700 border-sky-200',
+            isIntl
+              ? 'bg-sky-50 text-sky-700 border-sky-200'
+              : isForeigner
+                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                : 'bg-sky-50 text-sky-700 border-sky-200',
           )}>
-            {isForeigner ? 'Foreigner · USD' : 'Local · NPR'}
+            {isIntl ? 'International · USD' : isForeigner ? 'Foreigner · USD' : 'Local · NPR'}
           </span>
-          {isCommission && (
+          {isCommission && !isIntl && (
             <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
               Commission {markupPct}%
+            </span>
+          )}
+          {isIntl && (
+            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-sky-50 text-sky-700 border-sky-200">
+              {sectorMarkup}% markup
             </span>
           )}
         </div>
@@ -518,16 +527,16 @@ function SectorCard({
         {/* Row 2: Rate inputs */}
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
-            Rates ({airlineType === 'international' ? 'NPR — enter base fare, VAT applied, result in USD' : isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
+            Rates ({isIntl ? 'USD — enter base fare in $' : isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
           </p>
-          <div className={cn('grid gap-3', airlineType === 'international' ? 'grid-cols-1 max-w-xs' : 'grid-cols-3')}>
+          <div className={cn('grid gap-3', isIntl ? 'grid-cols-1 max-w-xs' : 'grid-cols-3')}>
             <NumInput
               label="Base fare"
               value={sector.baseFareRate}
               onChange={v => onUpdate({ ...sector, baseFareRate: v })}
-              prefix={airlineType === 'international' ? 'NPR' : currPrefix}
+              prefix={isIntl ? '$' : currPrefix}
             />
-            {airlineType !== 'international' && (
+            {!isIntl && (
               <>
                 <NumInput
                   label="Fuel surcharge"
@@ -544,15 +553,63 @@ function SectorCard({
               </>
             )}
           </div>
-          {airlineType !== 'international' && (
+          {!isIntl && (
             <p className="text-[10px] text-stone-400 mt-1.5">
               Fuel surcharge and airport charge are <strong>absolute amounts</strong>, not percentages.
             </p>
           )}
         </div>
 
-        {/* VAT badge */}
-        {sector.inventorySectorId && (
+        {/* ── International-only: Markup % — per sector, below rates ── */}
+        {isIntl && (
+          <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-semibold uppercase tracking-widest text-sky-600 mb-1.5">
+                  Markup %
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={sectorMarkup === 0 ? '' : sectorMarkup}
+                    placeholder="10"
+                    onChange={e => onUpdate({ ...sector, markupPct: parseFloat(e.target.value) || 0 })}
+                    className="w-full h-9 pl-3 pr-8 rounded-lg border border-sky-200 bg-white text-xs font-mono text-stone-800 focus:outline-none focus:ring-2 focus:ring-sky-200 focus:border-sky-400 transition-all"
+                  />
+                  <span className="absolute right-3 text-xs text-stone-400 pointer-events-none">%</span>
+                </div>
+                <p className="text-[10px] text-sky-500 mt-1">
+                  {'Selling = Base + '}{sectorMarkup}{'% → '}
+                  <span className="font-mono font-semibold text-sky-700">
+                    {sector.baseFareRate
+                      ? `$${Math.ceil(sector.baseFareRate + sector.baseFareRate * sectorMarkup / 100).toLocaleString('en-US')}`
+                      : '—'}
+                  </span>
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Terms & Conditions — all airline types, per sector ── */}
+        <div>
+          <label className="block text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1.5">
+            Terms &amp; Conditions of Ticket
+            <span className="ml-1.5 normal-case font-normal text-stone-300">(optional)</span>
+          </label>
+          <textarea
+            rows={2}
+            value={sector.termAndCondition ?? ''}
+            placeholder="Enter ticket terms and conditions…"
+            onChange={e => onUpdate({ ...sector, termAndCondition: e.target.value || null })}
+            className="w-full px-3 py-2 rounded-lg border border-stone-200 bg-white text-xs text-stone-700 resize-none focus:outline-none focus:ring-2 focus:ring-stone-200 focus:border-stone-400 transition-all"
+          />
+        </div>
+
+        {/* VAT badge — not shown for international */}
+        {sector.inventorySectorId && !isIntl && (
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-stone-400">Applied VAT:</span>
             <span className="inline-flex items-center text-[10px] bg-stone-100 text-stone-600 border border-stone-200 rounded px-2 py-0.5">
@@ -591,6 +648,7 @@ export function AirlineV2Step({
   const vat          = vatRate ?? 13;
   const isForeigner  = airlineType === 'foreigner';
   const isCommission = serviceType === 'commission';
+  const isIntl       = airlineType === 'international';
 
   const addSector = () => {
     onChange([...sectors, {
@@ -602,8 +660,10 @@ export function AirlineV2Step({
       airportTaxRate:       0,
       validFrom:            null,
       validUntil:           null,
+      markupPct:            isIntl ? 10 : undefined,
+      termAndCondition:     null,
       vatRateSnapshot:      vat,
-      routeType:            airlineType === 'international'
+      routeType:            isIntl
         ? 'international'
         : isForeigner ? 'international' : 'national',
       economySellingNPR:    0,
@@ -612,7 +672,7 @@ export function AirlineV2Step({
       businessSellingUSD:   0,
       commissionSellingNPR: 0,
       commissionSellingUSD: 0,
-      currency:             airlineType === 'international' || isForeigner ? 'USD' : 'NPR',
+      currency:             isIntl || isForeigner ? 'USD' : 'NPR',
     }]);
   };
 
@@ -630,20 +690,23 @@ export function AirlineV2Step({
           <p className="text-[11px] text-stone-600 font-semibold leading-none">
             {isForeigner
               ? 'Foreigner Airline'
-              : airlineType === 'international'
+              : isIntl
                 ? 'International Sector'
                 : 'Local Airline'
             }{' · '}
-            {airlineType === 'international'
-              ? <span className="text-sky-600">Base + VAT → USD</span>
+            {isIntl
+              ? <span className="text-sky-600">Base (USD) + Markup% = Selling (USD)</span>
               : <span className={isCommission ? 'text-rose-600' : 'text-emerald-600'}>
                   {isCommission ? 'Commission' : 'Non-Commission'}
                 </span>
             }
           </p>
           <p className="text-[11px] text-stone-500 leading-relaxed">
-            {airlineType === 'international'
-              ? <><span className="font-medium text-stone-600">Formula:</span> Base fare (NPR) + VAT({vat}%) → math.ceil → ÷ USD rate → math.ceil = Selling price (USD)</>
+            {isIntl
+              ? <>
+                  <span className="font-medium text-stone-600">Formula:</span> Base fare (USD) + markup% → math.ceil = Selling price (USD). No VAT, no conversion.
+                  {' '}Markup % and terms &amp; conditions can be set per sector below.
+                </>
               : <>
                   <span className="font-medium text-stone-600">Selling:</span>{' '}
                   Base + VAT(Base) + Fuel + VAT(Fuel) + Airport → math.ceil
@@ -660,9 +723,10 @@ export function AirlineV2Step({
                     ? 'All rates in USD.'
                     : 'All rates in NPR · USD equivalent via configured rate.'
                   }
+                  {' '}Terms &amp; conditions can be set per sector below.
                 </>
             }
-            {vatRate === null && (
+            {vatRate === null && !isIntl && (
               <span className="block text-amber-600 font-medium mt-1">VAT not configured — defaulting to 13%</span>
             )}
           </p>
