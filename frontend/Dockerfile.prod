@@ -6,7 +6,7 @@ RUN apk update && \
     apk add --no-cache libc6-compat && \
     npm install -g pnpm
 ENV PNPM_HOME="/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
+ENV PATH="$PNPM_HOME/bin:$PATH"
 WORKDIR /turbo-apps
 
 # =========================
