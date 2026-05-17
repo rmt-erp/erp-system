@@ -40,60 +40,95 @@ export function computePricingBreakdown(
       const agentPricing = (hotel as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
       const agentMarkupPct = agentPricing?.[0]?.markup ?? null;
 
-      for (const room of hotel.rooms) {
+      // Only price the selected room; fall back to all rooms if none selected
+      const selectedRoomIdx: number | null = (hotel as any)._selectedRoomIdx ?? null;
+      const roomsToPrice = selectedRoomIdx !== null
+        ? [hotel.rooms[selectedRoomIdx]].filter(Boolean)
+        : hotel.rooms;
+
+      // Meal cost from saved selections
+      const selMealIdxs: number[] = (hotel as any)._selectedMealIdxs ?? [];
+      const mealLines: any[]      = (hotel as any).mealLines ?? [];
+      const mealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
+        if (!m.mandatory && !selMealIdxs.includes(mi)) return sum;
+        if (hasGitFit && groupSize >= 10 && m.gitRate > 0) return sum + m.gitRate;
+        if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
+        return sum + m.nettRate;
+      }, 0);
+
+      // Package cost from saved selections
+      const selPkgIdx: number | null      = (hotel as any)._selectedPkgIdx ?? null;
+      const selPkgBasisIdx: number | null = (hotel as any)._selectedPkgBasisIdx ?? null;
+      const pkgLines: any[]               = (hotel as any).packageLines ?? [];
+      let pkgTotal = 0;
+      if (selPkgIdx !== null && pkgLines[selPkgIdx]) {
+        const pkg = pkgLines[selPkgIdx];
+        const pricingRows: any[] = pkg.pricing ?? [];
+        const row = selPkgBasisIdx !== null ? pricingRows[selPkgBasisIdx] : null;
+        if (row) {
+          if (hasGitFit && groupSize >= 10 && row.git > 0) pkgTotal = row.git;
+          else if (hasGitFit && row.fit > 0) pkgTotal = row.fit;
+          else pkgTotal = row.nett;
+        }
+      }
+
+      for (const room of roomsToPrice) {
         const cap = Math.max(room.capacity, 1);
 
-        // Determine base price from git/fit/nett tier
-        let basePrice: number;
+        // Base room price by tier
+        let baseRoomPrice: number;
         if (hasGitFit && groupSize >= 10 && room.gitPrice > 0) {
-          basePrice = room.gitPrice;
+          baseRoomPrice = room.gitPrice;
         } else if (hasGitFit && room.fitPrice > 0) {
-          basePrice = room.fitPrice;
+          baseRoomPrice = room.fitPrice;
         } else {
-          basePrice = room.nettPayable;
+          baseRoomPrice = room.nettPayable;
         }
 
-        // Choose price tier
-        let totalRoomPrice: number;
+        // Apply agent markup to room only (meals/pkg are additive)
+        let roomPrice: number;
         let pricingType: 'nett' | 'fit' | 'git' | 'agent' = 'nett';
 
         if (hasAgent && room.agentPriceOverride != null) {
-          totalRoomPrice = room.agentPriceOverride;
+          roomPrice   = room.agentPriceOverride;
           pricingType = 'agent';
         } else if (hasAgent && agentMarkupPct != null) {
-          totalRoomPrice = basePrice * (1 + agentMarkupPct / 100);
+          roomPrice   = baseRoomPrice * (1 + agentMarkupPct / 100);
           pricingType = 'agent';
         } else if (hasGitFit) {
           if (groupSize >= 10 && room.gitPrice > 0) {
-            totalRoomPrice = room.gitPrice;
+            roomPrice   = room.gitPrice;
             pricingType = 'git';
           } else if (room.fitPrice > 0) {
-            totalRoomPrice = room.fitPrice;
+            roomPrice   = room.fitPrice;
             pricingType = 'fit';
           } else {
-            totalRoomPrice = room.nettPayable;
+            roomPrice = room.nettPayable;
           }
         } else {
-          totalRoomPrice = room.nettPayable;
+          roomPrice = room.nettPayable;
         }
 
+        // Total = room + meals + package
+        const totalRoomPrice = roomPrice + mealTotal + pkgTotal;
+
         hotels.push({
-          dayNumber: day.dayNumber,
-          vendorName: hotel.vendorName,
-          roomTypeName: room.roomTypeName,
-          capacity: cap,
-          nettPayable: room.nettPayable,
-          fitPrice: room.fitPrice,
-          gitPrice: room.gitPrice,
+          dayNumber:          day.dayNumber,
+          vendorName:         hotel.vendorName,
+          roomTypeName:       room.roomTypeName,
+          capacity:           cap,
+          nettPayable:        room.nettPayable,
+          fitPrice:           room.fitPrice,
+          gitPrice:           room.gitPrice,
           agentPriceOverride: room.agentPriceOverride ?? null,
           totalRoomPrice,
-          perPersonPrice: totalRoomPrice / cap,
+          perPersonPrice:     totalRoomPrice / cap,
           pricingType,
-          currency: hotel.currency ?? 'USD',
-          agentPricing: (hotel as any).agentPricing ?? null,
-          mealLines:    (hotel as any).mealLines    ?? null,
-          productLines: (hotel as any).productLines ?? null,
-          packageLines: (hotel as any).packageLines ?? null,
+          currency:           hotel.currency ?? 'USD',
+          agentPricing:       (hotel as any).agentPricing   ?? null,
+          mealLines:          (hotel as any).mealLines       ?? null,
+          productLines:       (hotel as any).productLines    ?? null,
+          packageLines:       (hotel as any).packageLines    ?? null,
         });
       }
     }
