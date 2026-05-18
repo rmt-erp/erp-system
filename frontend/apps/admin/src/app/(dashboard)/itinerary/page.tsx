@@ -293,7 +293,7 @@ export default function ItineraryCreatePage() {
 
             {/* Title */}
             <Field
-              label="Title"
+              label="Dossier"
               required
               icon={MapPin}
               error={errors.title}

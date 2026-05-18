@@ -1,14 +1,3 @@
-/**
- * Itinerary pricing calculation utilities.
- *
- * Rules:
- *  Hotel    — per-room price divided by room capacity → per-person price
- *  Transport— total price divided by vehicle capacity (reserved = fixed)
- *  Guide    — total pay divided by PAX
- *  Airline  — fixed per person (no division)
- *  Permit   — fixed per person (no division)
- *  Activity — fixed per person (no division)
- */
 
 import type {
   ItineraryDay,

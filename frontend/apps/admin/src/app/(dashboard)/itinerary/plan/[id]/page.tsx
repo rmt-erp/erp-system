@@ -6,7 +6,6 @@ import {
   ArrowLeft, Save, Loader2, Globe, LayoutList, Receipt,
   CheckCircle, ChevronDown, ChevronRight,
   Users, BarChart2, Edit3, X, Check, Plus, Trash2,
-  Hotel, Bus, Plane, UserCheck, FileText, Activity,
   Search, DollarSign, Share2, Calendar,
   MapPin,
 } from "lucide-react";
@@ -41,13 +40,13 @@ const STATUS_META: Record<StatusKey, { bg: string; text: string; dot: string }> 
   cancelled: { bg: "#FFF1F2", text: "#E11D48", dot: "#FB7185" },
 };
 
-const TYPE_META: Record<AddItemType, { label: string; icon: FC<any>; bg: string; text: string; accent: string }> = {
-  hotel:     { label: "Hotel",     icon: Hotel,     bg: "#EEF2FF", text: "#4F46E5", accent: "#6366F1" },
-  transport: { label: "Transport", icon: Bus,       bg: "#FFF7ED", text: "#EA580C", accent: "#F97316" },
-  airline:   { label: "Airline",   icon: Plane,     bg: "#F0F9FF", text: "#0891B2", accent: "#06B6D4" },
-  guide:     { label: "Guide",     icon: UserCheck, bg: "#F0FDF4", text: "#16A34A", accent: "#22C55E" },
-  permit:    { label: "Permit",    icon: FileText,  bg: "#FFF1F2", text: "#E11D48", accent: "#F43F5E" },
-  activity:  { label: "Activity",  icon: Activity,  bg: "#F5F3FF", text: "#7C3AED", accent: "#8B5CF6" },
+const TYPE_META: Record<AddItemType, { label: string; bg: string; text: string; accent: string }> = {
+  hotel:     { label: "Hotel",     bg: "#EEF2FF", text: "#4F46E5", accent: "#6366F1" },
+  transport: { label: "Transport",     bg: "#FFF7ED", text: "#EA580C", accent: "#F97316" },
+  airline:   { label: "Airline",    bg: "#F0F9FF", text: "#0891B2", accent: "#06B6D4" },
+  guide:     { label: "Guide", bg: "#F0FDF4", text: "#16A34A", accent: "#22C55E" },
+  permit:    { label: "Permit", bg: "#FFF1F2", text: "#E11D48", accent: "#F43F5E" },
+  activity:  { label: "Activity",  bg: "#F5F3FF", text: "#7C3AED", accent: "#8B5CF6" },
 };
 
 const DAY_COLORS = [
@@ -149,7 +148,6 @@ function TypePickerModal({ onSelect, onClose }: { onSelect: (t: AddItemType) => 
         </div>
         <div style={{ padding: "16px 20px 20px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
           {(Object.entries(TYPE_META) as [AddItemType, typeof TYPE_META[AddItemType]][]).map(([type, meta]) => {
-            const Icon = meta.icon;
             return (
               <button
                 key={type}
@@ -158,9 +156,6 @@ function TypePickerModal({ onSelect, onClose }: { onSelect: (t: AddItemType) => 
                 onMouseEnter={e => { e.currentTarget.style.background = meta.bg; e.currentTarget.style.borderColor = meta.accent; }}
                 onMouseLeave={e => { e.currentTarget.style.background = "#FAFAFA"; e.currentTarget.style.borderColor = "#F1F5F9"; }}
               >
-                <div style={{ width: 40, height: 40, borderRadius: 12, background: meta.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <Icon size={18} color={meta.accent} />
-                </div>
                 <span style={{ fontSize: 12, fontWeight: 600, color: "#334155" }}>{meta.label}</span>
               </button>
             );
@@ -184,7 +179,6 @@ function ItemSearchModal({
   onClose: () => void;
 }) {
   const meta = TYPE_META[type];
-  const Icon = meta.icon;
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<SelectOption[]>([]);
   const [loading, setLoading] = useState(false);
@@ -217,7 +211,6 @@ function ItemSearchModal({
           <button onClick={onBack} style={{ border: "none", background: "rgba(0,0,0,0.06)", cursor: "pointer", color: meta.text, borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <ArrowLeft size={15} />
           </button>
-          <Icon size={16} color={meta.accent} />
           <span style={{ fontSize: 14, fontWeight: 700, color: meta.text, flex: 1 }}>Select {meta.label}</span>
           <button onClick={onClose} style={{ border: "none", background: "none", cursor: "pointer", color: meta.text, display: "flex" }}>
             <X size={18} />
@@ -247,9 +240,6 @@ function ItemSearchModal({
                 onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
                 onMouseLeave={e => (e.currentTarget.style.background = "none")}
               >
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: meta.bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  <Icon size={16} color={meta.accent} />
-                </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
                   {opt.subtitle && <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>{opt.subtitle}</div>}
@@ -1156,7 +1146,6 @@ function ExpandableDayItemRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const meta = TYPE_META[itemType];
-  const Icon = meta.icon;
 
   return (
     <div
@@ -1168,9 +1157,6 @@ function ExpandableDayItemRow({
         style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", cursor: "pointer" }}
         onClick={() => setExpanded(v => !v)}
       >
-        <div style={{ width: 36, height: 36, borderRadius: 10, background: meta.bg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-          <Icon size={16} color={meta.accent} />
-        </div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13, color: "#0F172A", marginBottom: 2 }}>{name}</div>
           <div style={{ fontSize: 11, color: "#94A3B8" }}>{note}</div>
@@ -1566,7 +1552,7 @@ function DayAccordionNew({
 // ─────────────────────────────────────────────────────────────────────────────
 
 type ColumnDef = { label: string; render: (row: any) => ReactNode; align?: "right" };
-type Section   = { key: string; label: string; icon: FC<any>; color: string; bg: string; rows: any[]; columns: ColumnDef[]; total?: number };
+type Section   = { key: string; label: string; color: string; bg: string; rows: any[]; columns: ColumnDef[]; total?: number };
 
 function ExcelPricingTable({
   pricing, groupSize, hasGitFit, hasAgent,
@@ -1613,12 +1599,12 @@ function ExcelPricingTable({
 
   const sections: Section[] = ([
     {
-      key: "hotels", label: "Accommodation", icon: Hotel, color: "#4F46E5", bg: "#EEF2FF",
+      key: "hotels", label: "Accommodation", color: "#4F46E5", bg: "#EEF2FF",
       rows: pricing.hotels, total: hotelTotal,
       columns: hotelCols,
     },
     {
-      key: "transport", label: "Transport", icon: Bus, color: "#EA580C", bg: "#FFF7ED",
+      key: "transport", label: "Transport", color: "#EA580C", bg: "#FFF7ED",
       rows: pricing.transports, total: transportTotal,
       columns: [
         { label: "Day",      render: (r: any) => <span style={{ fontWeight: 700 }}>Day {r.dayNumber}</span> },
@@ -1629,7 +1615,7 @@ function ExcelPricingTable({
       ] satisfies ColumnDef[],
     },
     {
-      key: "airlines", label: "Airlines", icon: Plane, color: "#0891B2", bg: "#F0F9FF",
+      key: "airlines", label: "Airlines", color: "#0891B2", bg: "#F0F9FF",
       rows: pricing.airlines, total: airlineTotal,
       columns: [
         { label: "Day",           render: (r: any) => <span style={{ fontWeight: 700 }}>Day {r.dayNumber}</span> },
@@ -1640,7 +1626,7 @@ function ExcelPricingTable({
       ] satisfies ColumnDef[],
     },
     {
-      key: "guides", label: "Guides & Staff", icon: UserCheck, color: "#16A34A", bg: "#F0FDF4",
+      key: "guides", label: "Guides & Staff", color: "#16A34A", bg: "#F0FDF4",
       rows: pricing.guides, total: guideTotal,
       columns: [
         { label: "Day",                        render: (r: any) => <span style={{ fontWeight: 700 }}>Day {r.dayNumber}</span> },
@@ -1652,7 +1638,7 @@ function ExcelPricingTable({
       ] satisfies ColumnDef[],
     },
     {
-      key: "permits", label: "Permits", icon: FileText, color: "#E11D48", bg: "#FFF1F2",
+      key: "permits", label: "Permits", color: "#E11D48", bg: "#FFF1F2",
       rows: pricing.permits, total: permitTotal,
       columns: [
         { label: "Day",         render: (r: any) => <span style={{ fontWeight: 700 }}>Day {r.dayNumber}</span> },
@@ -1663,7 +1649,7 @@ function ExcelPricingTable({
       ] satisfies ColumnDef[],
     },
     {
-      key: "activities", label: "Activities", icon: Activity, color: "#7C3AED", bg: "#F5F3FF",
+      key: "activities", label: "Activities", color: "#7C3AED", bg: "#F5F3FF",
       rows: pricing.activities, total: activityTotal,
       columns: [
         { label: "Day",           render: (r: any) => <span style={{ fontWeight: 700 }}>Day {r.dayNumber}</span> },
@@ -1677,7 +1663,6 @@ function ExcelPricingTable({
   if (sections.length === 0) {
     return (
       <div style={{ textAlign: "center", padding: "48px 0", color: "#94A3B8" }}>
-        <FileText size={40} style={{ marginBottom: 12, opacity: 0.3 }} />
         <div style={{ fontSize: 14, fontWeight: 600 }}>No pricing data yet</div>
         <div style={{ fontSize: 12, marginTop: 4 }}>Add items to days to see the breakdown</div>
       </div>
@@ -1702,15 +1687,11 @@ function ExcelPricingTable({
       </div>
 
       {sections.map(section => {
-        const Icon = section.icon;
         const isHotels = section.key === "hotels";
 
         return (
           <div key={section.key}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-              <div style={{ width: 28, height: 28, borderRadius: 8, background: section.bg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                <Icon size={14} color={section.color} />
-              </div>
               <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{section.label}</span>
               <span style={{ fontSize: 11, color: "#94A3B8" }}>({section.rows.length} items)</span>
               <div style={{ flex: 1 }} />
@@ -2041,9 +2022,9 @@ export default function PlanItineraryPage() {
                 </button>
               ))}
             </div>
-            <button style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 9, border: "1px solid #E2E8F0", background: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", color: "#334155" }}>
+            {/* <button style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 9, border: "1px solid #E2E8F0", background: "#fff", fontSize: 12, fontWeight: 600, cursor: "pointer", color: "#334155" }}>
               <Share2 size={13} /> Share
-            </button>
+            </button> */}
           </div>
         </header>
 
@@ -2054,7 +2035,7 @@ export default function PlanItineraryPage() {
             {section === "itinerary" && (
               <>
                 <div style={{ marginBottom: 24 }}>
-                  <h1 style={{ fontSize: 26, fontWeight: 800, margin: "0 0 6px", color: "#0F172A" }}>Itinerary Plan</h1>
+                  <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Itinerary Plan</h1>
                   <div style={{ fontSize: 13, color: "#64748B", display: "flex", alignItems: "center", gap: 10 }}>
                     <span>{itinerary.numberOfDays} day{itinerary.numberOfDays !== 1 ? "s" : ""}</span>
                     <span>·</span><span>{itinerary.groupSize} travelers</span>
@@ -2119,7 +2100,7 @@ export default function PlanItineraryPage() {
             {/* ── OVERVIEW ── */}
             {section === "overview" && (
               <div>
-                <h1 style={{ fontSize: 26, fontWeight: 800, margin: "0 0 6px", color: "#0F172A" }}>Overview</h1>
+                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Overview</h1>
                 <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Trip summary at a glance.</p>
                 <div style={{ background: "#fff", borderRadius: 16, padding: 24, border: "1px solid #F1F5F9" }}>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
@@ -2146,7 +2127,7 @@ export default function PlanItineraryPage() {
             {/* ── PRICING ── */}
             {section === "pricing" && pricing && (
               <div>
-                <h1 style={{ fontSize: 26, fontWeight: 800, margin: "0 0 6px", color: "#0F172A" }}>Pricing Breakdown</h1>
+                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Pricing Breakdown</h1>
                 <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Full cost analysis · {itinerary.groupSize} PAX</p>
                 <ExcelPricingTable
                   pricing={pricing}
