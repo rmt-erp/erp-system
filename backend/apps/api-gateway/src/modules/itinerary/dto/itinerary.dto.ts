@@ -30,6 +30,10 @@ export class CreateItineraryDto {
   @IsBoolean()
   hasGitFitPricing: boolean;
 
+  @IsOptional()
+  @IsIn(['git', 'fit', 'nett'])
+  gitFitType?: 'git' | 'fit' | 'nett';
+
   @IsBoolean()
   hasAgentPricing: boolean;
 

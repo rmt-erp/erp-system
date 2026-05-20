@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
-  MapPin, Hash, Users, BarChart2, UserCheck,
+  MapPin, Hash, Users, UserCheck,
   Loader2, ChevronRight, AlertCircle, Check,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -16,7 +16,6 @@ interface FormValues {
   destination: string;
   numberOfDays: string;
   groupSize: string;
-  hasGitFitPricing: "yes" | "no" | "";
   hasAgentPricing: "yes" | "no" | "";
 }
 
@@ -24,8 +23,14 @@ interface FormErrors {
   title?: string;
   numberOfDays?: string;
   groupSize?: string;
-  hasGitFitPricing?: string;
   hasAgentPricing?: string;
+}
+
+// GIT = group size > 6, FIT = group size <= 6
+function deriveGitFit(groupSize: string): "GIT" | "FIT" | null {
+  const pax = parseInt(groupSize, 10);
+  if (isNaN(pax) || pax < 1) return null;
+  return pax > 6 ? "GIT" : "FIT";
 }
 
 // ── Validation ────────────────────────────────────────────────────────────────
@@ -57,10 +62,6 @@ function validate(values: FormValues): FormErrors {
     errors.groupSize = "Maximum 999 persons";
   }
 
-  if (!values.hasGitFitPricing) {
-    errors.hasGitFitPricing = "Please select an option";
-  }
-
   if (!values.hasAgentPricing) {
     errors.hasAgentPricing = "Please select an option";
   }
@@ -71,18 +72,25 @@ function validate(values: FormValues): FormErrors {
 // ── Select Option Component ───────────────────────────────────────────────────
 
 function SelectOption({
-  value,
   selected,
   label,
   description,
   onClick,
+  colorActive = "blue",
 }: {
-  value: string;
   selected: boolean;
   label: string;
   description?: string;
   onClick: () => void;
+  colorActive?: "blue" | "green" | "amber";
 }) {
+  const colorMap = {
+    blue:  { border: "border-blue-500",  bg: "bg-blue-50",  dot: "border-blue-500 bg-blue-500",   text: "text-blue-700"  },
+    green: { border: "border-green-500", bg: "bg-green-50", dot: "border-green-500 bg-green-500", text: "text-green-700" },
+    amber: { border: "border-amber-500", bg: "bg-amber-50", dot: "border-amber-500 bg-amber-500", text: "text-amber-700" },
+  };
+  const c = colorMap[colorActive];
+
   return (
     <button
       type="button"
@@ -90,20 +98,20 @@ function SelectOption({
       className={cn(
         "relative flex items-center gap-3 w-full px-4 py-3 rounded-xl border-2 text-left transition-all duration-150",
         selected
-          ? "border-blue-500 bg-blue-50"
+          ? `${c.border} ${c.bg}`
           : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
       )}
     >
       <div
         className={cn(
           "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
-          selected ? "border-blue-500 bg-blue-500" : "border-slate-300"
+          selected ? c.dot : "border-slate-300"
         )}
       >
         {selected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
       </div>
       <div>
-        <p className={cn("text-[13px] font-semibold", selected ? "text-blue-700" : "text-slate-700")}>
+        <p className={cn("text-[13px] font-semibold", selected ? c.text : "text-slate-700")}>
           {label}
         </p>
         {description && (
@@ -121,12 +129,14 @@ function Field({
   required,
   icon: Icon,
   error,
+  hint,
   children,
 }: {
   label: string;
   required?: boolean;
   icon?: React.ElementType;
   error?: string;
+  hint?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -137,12 +147,57 @@ function Field({
         {required && <span className="text-red-400 ml-0.5">*</span>}
       </label>
       {children}
+      {hint && !error && (
+        <p className="text-[11px] text-slate-400">{hint}</p>
+      )}
       {error && (
         <div className="flex items-center gap-1.5 text-[12px] text-red-500">
           <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
           {error}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── GIT/FIT Display Badge ─────────────────────────────────────────────────────
+
+function GitFitBadge({ type }: { type: "GIT" | "FIT" | null }) {
+  if (!type) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50">
+        <div className="w-4 h-4 rounded-full border-2 border-slate-300" />
+        <span className="text-[13px] text-slate-400">Auto-assigned from group size</span>
+      </div>
+    );
+  }
+
+  const isGit = type === "GIT";
+  return (
+    <div className={cn(
+      "flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all",
+      isGit ? "border-green-500 bg-green-50" : "border-amber-500 bg-amber-50"
+    )}>
+      <div className={cn(
+        "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0",
+        isGit ? "border-green-500 bg-green-500" : "border-amber-500 bg-amber-500"
+      )}>
+        <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
+      </div>
+      <div className="flex-1">
+        <p className={cn("text-[13px] font-bold", isGit ? "text-green-700" : "text-amber-700")}>
+          {type}
+          <span className={cn("ml-2 text-[11px] font-normal", isGit ? "text-green-600" : "text-amber-600")}>
+            {isGit ? "Group > 6 pax — Group Inclusive Tour" : "Group ≤ 6 pax — Fully Independent Tour"}
+          </span>
+        </p>
+      </div>
+      <span className={cn(
+        "text-[10px] font-bold px-2 py-0.5 rounded-full",
+        isGit ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"
+      )}>
+        AUTO
+      </span>
     </div>
   );
 }
@@ -159,7 +214,6 @@ export default function ItineraryCreatePage() {
     destination: "",
     numberOfDays: "",
     groupSize: "",
-    hasGitFitPricing: "",
     hasAgentPricing: "",
   });
   const [errors, setErrors] = useState<FormErrors>({});
@@ -178,7 +232,6 @@ export default function ItineraryCreatePage() {
           destination: it.destination ?? "",
           numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
           groupSize: String(it.groupSize ?? 1),
-          hasGitFitPricing: it.hasGitFitPricing ? "yes" : "no",
           hasAgentPricing: it.hasAgentPricing ? "yes" : "no",
         });
       })
@@ -208,7 +261,6 @@ export default function ItineraryCreatePage() {
   ) => set(key)(e.target.value);
 
   const handleSubmit = async () => {
-    // Mark all fields as touched
     const allTouched = Object.keys(values).reduce(
       (a, k) => ({ ...a, [k]: true }),
       {} as Record<string, boolean>
@@ -222,12 +274,15 @@ export default function ItineraryCreatePage() {
     setLoading(true);
     setSubmitError(null);
 
+    const gitFit = deriveGitFit(values.groupSize);
+
     const payload: CreateItineraryPayload = {
       title: values.title.trim(),
       destination: values.destination.trim() || undefined,
       numberOfDays: parseInt(values.numberOfDays, 10),
       groupSize: parseInt(values.groupSize, 10),
-      hasGitFitPricing: values.hasGitFitPricing === "yes",
+      hasGitFitPricing: true,
+      gitFitType: gitFit?.toLowerCase() as "git" | "fit" | "nett",
       hasAgentPricing: values.hasAgentPricing === "yes",
     };
 
@@ -257,6 +312,7 @@ export default function ItineraryCreatePage() {
 
   const isEdit = !!editId;
   const formIsValid = Object.keys(validate(values)).length === 0;
+  const gitFit = deriveGitFit(values.groupSize);
 
   return (
     <div className="min-h-screen bg-[#f7f8fc]">
@@ -292,12 +348,7 @@ export default function ItineraryCreatePage() {
           <div className="p-8 space-y-8">
 
             {/* Title */}
-            <Field
-              label="Dossier"
-              required
-              icon={MapPin}
-              error={errors.title}
-            >
+            <Field label="Dossier" required icon={MapPin} error={errors.title}>
               <input
                 type="text"
                 value={values.title}
@@ -313,7 +364,7 @@ export default function ItineraryCreatePage() {
               />
             </Field>
 
-            {/* Destination (optional) */}
+            {/* Destination */}
             <Field label="Destination" icon={MapPin}>
               <input
                 type="text"
@@ -324,14 +375,9 @@ export default function ItineraryCreatePage() {
               />
             </Field>
 
-            {/* Number of Days + Group Size (side by side) */}
+            {/* Number of Days + Group Size */}
             <div className="grid grid-cols-2 gap-4">
-              <Field
-                label="Number of Days"
-                required
-                icon={Hash}
-                error={errors.numberOfDays}
-              >
+              <Field label="Number of Days" required icon={Hash} error={errors.numberOfDays}>
                 <input
                   type="number"
                   min={1}
@@ -349,12 +395,7 @@ export default function ItineraryCreatePage() {
                 />
               </Field>
 
-              <Field
-                label="Group Size (PAX)"
-                required
-                icon={Users}
-                error={errors.groupSize}
-              >
+              <Field label="Group Size (PAX)" required icon={Users} error={errors.groupSize}>
                 <input
                   type="number"
                   min={1}
@@ -373,52 +414,34 @@ export default function ItineraryCreatePage() {
               </Field>
             </div>
 
-            {/* GIT/FIT Pricing */}
+            {/* GIT / FIT — auto-assigned display */}
             <Field
-              label="Has GIT/FIT Pricing"
-              required
-              icon={BarChart2}
-              error={errors.hasGitFitPricing}
+              label="GIT / FIT Type"
+              hint={
+                !gitFit
+                  ? "Enter a valid group size — GIT or FIT will be auto-assigned"
+                  : `Auto-assigned: ${parseInt(values.groupSize, 10)} pax ${gitFit === "GIT" ? "> 6 → GIT" : "≤ 6 → FIT"}`
+              }
             >
-              <div className="grid grid-cols-2 gap-3">
-                <SelectOption
-                  value="yes"
-                  selected={values.hasGitFitPricing === "yes"}
-                  label="Yes"
-                  description="Enable GIT and FIT pricing tiers"
-                  onClick={() => set("hasGitFitPricing")("yes")}
-                />
-                <SelectOption
-                  value="no"
-                  selected={values.hasGitFitPricing === "no"}
-                  label="No"
-                  description="Use standard pricing only"
-                  onClick={() => set("hasGitFitPricing")("no")}
-                />
-              </div>
+              <GitFitBadge type={gitFit} />
             </Field>
 
             {/* Agent Pricing */}
-            <Field
-              label="Has Agent Pricing"
-              required
-              icon={UserCheck}
-              error={errors.hasAgentPricing}
-            >
+            <Field label="Has Agent" required icon={UserCheck} error={errors.hasAgentPricing}>
               <div className="grid grid-cols-2 gap-3">
                 <SelectOption
-                  value="yes"
                   selected={values.hasAgentPricing === "yes"}
                   label="Yes"
-                  description="Enable per-agent price overrides"
+                  description="Include agent pricing"
                   onClick={() => set("hasAgentPricing")("yes")}
+                  colorActive="blue"
                 />
                 <SelectOption
-                  value="no"
                   selected={values.hasAgentPricing === "no"}
                   label="No"
                   description="No agent-specific pricing"
                   onClick={() => set("hasAgentPricing")("no")}
+                  colorActive="blue"
                 />
               </div>
             </Field>
@@ -468,7 +491,6 @@ export default function ItineraryCreatePage() {
           </div>
         </div>
 
-        {/* Helper text */}
         <p className="text-[12px] text-slate-400 text-center mt-4">
           You can edit these settings at any time from the plan page.
         </p>

@@ -89,7 +89,6 @@ export interface ItineraryTransportSelection {
   perPersonPrice?: number | null;
   currency?: string;
   notes?: string | null;
-  /** All vehicle-type rates from the service, stored locally for UI vehicle selection */
   allVehicleRates?: Array<{
     vehicleTypeId: string;
     vehicleTypeName: string;
@@ -98,7 +97,11 @@ export interface ItineraryTransportSelection {
     totalUsd: number;
     pricingType?: string | null;
     description?: string | null;
+    _inventoryCap?: number | null;   // ← add this
   }> | null;
+  // UI-only runtime fields
+  _vehicleQty?: number | null;
+  _vehicleCap?: number | null;
 }
 
 export interface ItineraryAirlineSelection {
@@ -123,8 +126,10 @@ export interface ItineraryGuideSelection {
   perPersonPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _guideQty?: number | null;
+  _guideRole?: any | null;
 }
-
 export interface ItineraryPermitSelection {
   serviceId: string;
   serviceName: string;
@@ -138,12 +143,13 @@ export interface ItineraryPermitSelection {
 export interface ItineraryActivitySelection {
   activityId: string;
   activityName: string;
+  productName?: string | null;       // ← add this
+  description?: string | null;       // ← add this
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
 }
-
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;
@@ -229,6 +235,7 @@ export interface CreateItineraryPayload {
   reservations?: ItineraryReservation[];
   currency?: string;
   notes?: string;
+  gitFitType: 'git' | 'fit' | 'nett';
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;
