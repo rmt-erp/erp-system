@@ -66,16 +66,21 @@ export interface ItineraryHotelSelection {
   agentId?: string | null;
   agentName?: string | null;
   currency?: string;
-  vendorCurrency?: string;   // original currency from vendor (e.g. NPR)
+  vendorCurrency?: string;
   notes?: string | null;
   agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
-  // Full vendor pricing data for display in overview / pricing tabs
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;
   packageLines?: ItineraryHotelPackageLine[] | null;
+  // UI-only runtime fields
+  _pricing?: any;
+  _assignedRoomTypes?: Array<{ roomTypeName: string; capacity: number; _quantity: number }> | null;
+  _assignedRooms?: Array<{ roomTypeName: string; capacity: number; _quantity: number }> | null;
+  hotelInventory?: any[] | null;
+  selectedInventoryName?: string | null;
+  _selectedSeasonName?: string | null;
 }
 
-// itineraryApi.ts — lines ~42–55
 export interface ItineraryTransportSelection {
   vendorId: string;
   vendorName: string;
@@ -95,11 +100,13 @@ export interface ItineraryTransportSelection {
     serviceId?: string;
     serviceName?: string;
     totalUsd: number;
+    reservationTotalUsd?: number | null;
     pricingType?: string | null;
     description?: string | null;
-    _inventoryCap?: number | null;   // ← add this
+    _inventoryCap?: number | null;
   }> | null;
   // UI-only runtime fields
+  _pricing?: any;
   _vehicleQty?: number | null;
   _vehicleCap?: number | null;
 }
@@ -114,6 +121,8 @@ export interface ItineraryAirlineSelection {
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
 }
 
 export interface ItineraryGuideSelection {
@@ -127,9 +136,11 @@ export interface ItineraryGuideSelection {
   currency?: string;
   notes?: string | null;
   // UI-only runtime fields
+  _pricing?: any;
   _guideQty?: number | null;
   _guideRole?: any | null;
 }
+
 export interface ItineraryPermitSelection {
   serviceId: string;
   serviceName: string;
@@ -138,18 +149,23 @@ export interface ItineraryPermitSelection {
   totalUsd: number;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
 }
 
 export interface ItineraryActivitySelection {
   activityId: string;
   activityName: string;
-  productName?: string | null;       // ← add this
-  description?: string | null;       // ← add this
+  productName?: string | null;
+  description?: string | null;
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
 }
+
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;
@@ -161,6 +177,8 @@ export interface ItineraryDay {
   guideSelections?: ItineraryGuideSelection[];
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
+  // UI-only runtime fields
+  _itemOrder?: string[] | null;
 }
 
 export interface ItineraryAgentOverride {
@@ -204,6 +222,7 @@ export interface Itinerary {
   groupSize: number;
   hasGitFitPricing: boolean;
   hasAgentPricing: boolean;
+  gitFitType?: 'git' | 'fit' | 'nett' | null;
   startDate: string | null;
   endDate: string | null;
   totalDays: number;
@@ -219,6 +238,7 @@ export interface Itinerary {
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  singleSupplement?: number | null;
 }
 
 export interface CreateItineraryPayload {

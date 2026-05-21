@@ -1,6 +1,6 @@
 'use client';
 
-import { Phone, Mail, ExternalLink, FileText, Image, Truck, Users } from 'lucide-react';
+import { Phone, Mail, ExternalLink, FileText, Image, Truck, Users, X } from 'lucide-react';
 
 // ─── Helper: resource link ────────────────────────────────────────────────────
 function ResourceLink({ url }: { url: string }) {
@@ -137,23 +137,40 @@ function PersonCard({
 // ─── VehicleDetailsTab ────────────────────────────────────────────────────────
 export function VehicleDetailsTab({
   vendor,
-  roadCaptainDetail,
+  roadCaptainDetails,
   vehicleConsultantDetail,
 }: {
   vendor: any;
-  roadCaptainDetail: any | null;
+  /** Array of resolved road captain detail objects (from API), keyed by id */
+  roadCaptainDetails?: any[];
   vehicleConsultantDetail: any | null;
 }) {
-  const vehicleNumber       = vendor.vehicleNumber;
-  const vehicleTypeName     = vendor.vehicleTypeName;
-  const roadCaptainName     = vendor.roadCaptainName;
+  // Support both multi-vehicle array and legacy single-vehicle fields
+  const vehicles: { vehicleNumber?: string; vehicleTypeName?: string; vehicleTypeId?: string }[] =
+    Array.isArray(vendor.vehicles) && vendor.vehicles.length > 0
+      ? vendor.vehicles
+      : vendor.vehicleNumber || vendor.vehicleTypeName
+      ? [{ vehicleNumber: vendor.vehicleNumber, vehicleTypeName: vendor.vehicleTypeName }]
+      : [];
+
+  // Support both multi-RC arrays and legacy single RC fields
+  const rcIds: string[]   = Array.isArray(vendor.roadCaptainIds)   ? vendor.roadCaptainIds   : vendor.roadCaptainId   ? [vendor.roadCaptainId]   : [];
+  const rcNames: string[] = Array.isArray(vendor.roadCaptainNames) ? vendor.roadCaptainNames : vendor.roadCaptainName ? [vendor.roadCaptainName] : [];
+
+  // Build road captain list: prefer detail objects from API, fall back to name-only
+  const roadCaptains = rcIds.length > 0
+    ? rcIds.map((id, idx) => {
+        const detail = Array.isArray(roadCaptainDetails) ? roadCaptainDetails.find((d: any) => d?.id === id) : null;
+        return detail ?? { name: rcNames[idx] ?? id, phone: vendor.roadCaptainPhone };
+      })
+    : rcNames.map(name => ({ name, phone: vendor.roadCaptainPhone }));
+
   const vehicleConsultantName = vendor.vehicleConsultantName;
+  const hasVehicles  = vehicles.length > 0;
+  const hasRC        = roadCaptains.length > 0;
+  const hasVC        = vehicleConsultantName || vehicleConsultantDetail;
 
-  const hasVehicle = vehicleNumber || vehicleTypeName;
-  const hasRC      = roadCaptainName || roadCaptainDetail;
-  const hasVC      = vehicleConsultantName || vehicleConsultantDetail;
-
-  if (!hasVehicle && !hasRC && !hasVC) {
+  if (!hasVehicles && !hasRC && !hasVC) {
     return (
       <div className="flex flex-col items-center justify-center py-16 border-2 border-dashed border-stone-200 rounded-2xl bg-stone-50/50">
         <Truck className="w-8 h-8 text-stone-200 mb-3" />
@@ -166,79 +183,92 @@ export function VehicleDetailsTab({
   return (
     <div className="space-y-5">
 
-      {/* Vehicle Info Card */}
-      {hasVehicle && (
+      {/* Vehicle Info Card — multi */}
+      {hasVehicles && (
         <div className="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
           <div className="flex items-center gap-2.5 px-4 py-3 bg-gradient-to-r from-stone-50 to-white border-b border-stone-100">
             <Truck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
             <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">Vehicle Information</span>
+            <span className="ml-auto text-[10px] text-stone-400">{vehicles.length} vehicle{vehicles.length !== 1 ? 's' : ''}</span>
           </div>
-          <div className="p-4">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-              {vehicleNumber && (
-                <div className="col-span-1">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-1">
-                    Vehicle Number
-                  </p>
-                  <p className="text-sm font-bold text-stone-800 font-mono bg-stone-50 border border-stone-200 px-3 py-2 rounded-xl inline-block">
-                    {vehicleNumber}
-                  </p>
+          <div className="divide-y divide-stone-100">
+            {vehicles.map((v, idx) => (
+              <div key={idx} className="p-4">
+                <div className="flex items-center gap-2 mb-3">
+                  <span className="w-5 h-5 rounded-full bg-stone-100 text-stone-500 flex items-center justify-center text-[10px] font-bold shrink-0">
+                    {idx + 1}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-stone-400">Vehicle {idx + 1}</span>
                 </div>
-              )}
-              {vehicleTypeName && (
-                <div className="col-span-1">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-1">
-                    Vehicle Type
-                  </p>
-                  <p className="text-sm font-semibold text-stone-700 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl inline-block">
-                    {vehicleTypeName}
-                  </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                  {v.vehicleNumber && (
+                    <div className="col-span-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-1">
+                        Vehicle Number
+                      </p>
+                      <p className="text-sm font-bold text-stone-800 font-mono bg-stone-50 border border-stone-200 px-3 py-2 rounded-xl inline-block">
+                        {v.vehicleNumber}
+                      </p>
+                    </div>
+                  )}
+                  {v.vehicleTypeName && (
+                    <div className="col-span-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-1">
+                        Vehicle Type
+                      </p>
+                      <p className="text-sm font-semibold text-stone-700 bg-emerald-50 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl inline-block">
+                        {v.vehicleTypeName}
+                      </p>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
+            ))}
           </div>
         </div>
       )}
 
-      {/* Crew Cards */}
-      {(hasRC || hasVC) && (
+      {/* Road Captains — multi */}
+      {hasRC && (
         <div>
           <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-3 px-0.5">
-            Assigned Crew
+            Road Captain{roadCaptains.length !== 1 ? 's' : ''}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Road Captain */}
-            {hasRC && (
+            {roadCaptains.map((rc, idx) => (
               <PersonCard
-                person={
-                  roadCaptainDetail ?? {
-                    name: roadCaptainName,
-                    phone: vendor.roadCaptainPhone,
-                  }
-                }
+                key={idx}
+                person={rc}
                 role="Road Captain"
                 accentCls="bg-sky-100 text-sky-700"
                 dotCls="bg-sky-400"
                 bgCls="bg-sky-50/40"
                 borderCls="border-sky-200"
               />
-            )}
+            ))}
+          </div>
+        </div>
+      )}
 
-            {/* Vehicle Consultant */}
-            {hasVC && (
-              <PersonCard
-                person={
-                  vehicleConsultantDetail ?? {
-                    name: vehicleConsultantName,
-                  }
+      {/* Vehicle Consultant */}
+      {hasVC && (
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-widest text-stone-400 mb-3 px-0.5">
+            Assigned Crew
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <PersonCard
+              person={
+                vehicleConsultantDetail ?? {
+                  name: vehicleConsultantName,
                 }
-                role="Travel Consultant"
-                accentCls="bg-violet-100 text-violet-700"
-                dotCls="bg-violet-400"
-                bgCls="bg-violet-50/40"
-                borderCls="border-violet-200"
-              />
-            )}
+              }
+              role="Travel Consultant"
+              accentCls="bg-violet-100 text-violet-700"
+              dotCls="bg-violet-400"
+              bgCls="bg-violet-50/40"
+              borderCls="border-violet-200"
+            />
           </div>
         </div>
       )}

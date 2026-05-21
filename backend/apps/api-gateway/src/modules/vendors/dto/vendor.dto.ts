@@ -62,8 +62,11 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleNumber?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) vehicles?: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string }[];
   @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsArray() roadCaptainIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() roadCaptainNames?: string[];
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantName?: string;
 

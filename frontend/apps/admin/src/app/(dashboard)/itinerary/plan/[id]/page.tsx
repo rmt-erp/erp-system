@@ -11,8 +11,9 @@ import {
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
+import { buildSelectionPricing, buildHotelPricing } from "../../components/ResolvePricing";
 
-// ─────────────────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────  
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1343,9 +1344,41 @@ function DayAccordion({
 
   const handleUpdateSelection = (item: LocalDayItem, updated: any) => {
     let updatedDay = { ...day };
-    if (item.type === "hotel")     updatedDay.hotelSelections     = (day.hotelSelections ?? []).map(h => h.vendorId === item.selectionData.vendorId ? { ...h, ...updated } : h);
-    if (item.type === "transport") updatedDay.transportSelections = (day.transportSelections ?? []).map(t => t.vendorId === item.selectionData.vendorId ? { ...t, ...updated } : t);
-    if (item.type === "guide")     updatedDay.guideSelections     = (day.guideSelections ?? []).map(g => g.serviceId === item.selectionData.serviceId ? { ...g, ...updated } : g);
+
+    if (item.type === "hotel") {
+      const merged = { ...item.selectionData, ...updated };
+      merged._pricing = buildHotelPricing(merged);
+      updatedDay.hotelSelections = (day.hotelSelections ?? []).map(h =>
+        h.vendorId === item.selectionData.vendorId ? merged : h
+      );
+    } else if (item.type === "transport") {
+      const merged = { ...item.selectionData, ...updated };
+      merged._pricing = {
+        type: "transport",
+        pricePerVehicle: (() => {
+          const rates: any[] = merged.allVehicleRates ?? [];
+          const rate = rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ?? rates[0];
+          return rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
+        })(),
+        vehicleCap: merged._vehicleCap ?? null,
+        isReserved: merged.isReserved ?? false,
+      };
+      updatedDay.transportSelections = (day.transportSelections ?? []).map(t =>
+        t.vendorId === item.selectionData.vendorId ? merged : t
+      );
+    } else if (item.type === "guide") {
+      const merged = { ...item.selectionData, ...updated };
+      if (merged._pricing) {
+        merged._pricing = {
+          ...merged._pricing,
+          maxCapacity: merged._guideRole?.maxCapacity ?? null,
+        };
+      }
+      updatedDay.guideSelections = (day.guideSelections ?? []).map(g =>
+        g.serviceId === item.selectionData.serviceId ? merged : g
+      );
+    }
+
     onUpdateDay(updatedDay);
   };
 
@@ -1400,15 +1433,6 @@ function DayAccordion({
           git: r.git ?? {},
         }));
 
-        /**
-         * Build seasons from roomTypeRates.
-         * Each roomTypeRate may have a `seasons` array. We collapse all room rates
-         * into a map of  seasonName → { roomTypes[] }  so the user picks:
-         *   Inventory → Season → Room Types
-         *
-         * If no seasons are defined we fall back to a single "Default" season
-         * containing the flat nettPayable tiers of each roomTypeRate.
-         */
         const seasonMap = new Map<string, { dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }>();
 
         for (const r of (v.roomTypeRates ?? [])) {
@@ -1514,7 +1538,7 @@ function DayAccordion({
           gitPrice: 0,
         }));
 
-        updated.hotelSelections = [...(day.hotelSelections ?? []), {
+        const hotelSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
           rooms: flatRooms,
@@ -1525,13 +1549,16 @@ function DayAccordion({
           currency: "USD",
           agentId: null,
           agentName: null,
-        } as any];
+        };
+        hotelSel._pricing = buildHotelPricing(hotelSel);
+        updated.hotelSelections = [...(day.hotelSelections ?? []), hotelSel];
       } catch {
         updated.hotelSelections = [...(day.hotelSelections ?? []), {
           vendorId: opt.id, vendorName: opt.label, rooms: [],
           hotelInventory: [], selectedInventoryName: null,
           _assignedRoomTypes: [], _assignedRooms: [],
           currency: "USD", agentId: null, agentName: null,
+          _pricing: { type: "hotel", roomPrices: {} },
         } as any];
       }
     }
@@ -1558,7 +1585,7 @@ function DayAccordion({
         const cap = bestRate?._inventoryCap ?? null;
         const qty = cap ? calcVehicleQty(cap, groupSize) : 1;
 
-        updated.transportSelections = [...(day.transportSelections ?? []), {
+        const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
           vehicleTypeId: bestRate?.vehicleTypeId ?? null,
@@ -1569,10 +1596,14 @@ function DayAccordion({
           allVehicleRates: rates,
           _vehicleQty: qty,
           _vehicleCap: cap,
-        } as any];
+        };
+        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data);
+        updated.transportSelections = [...(day.transportSelections ?? []), transportSel];
       } catch {
         updated.transportSelections = [...(day.transportSelections ?? []), {
-          vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false, currency: "USD", _vehicleQty: 1,
+          vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
+          currency: "USD", _vehicleQty: 1,
+          _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false },
         } as any];
       }
     }
@@ -1581,16 +1612,21 @@ function DayAccordion({
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const sector = res.data.airlineV2?.sectors?.[0];
-        updated.airlineSelections = [...(day.airlineSelections ?? []), {
+        const airlineSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
           sectorId: sector?.inventorySectorId ?? sector?.id,
           sectorName: sector?.sectorName ?? null,
           sellingPrice: 0,
           currency: "USD",
-        }];
+        };
+        airlineSel._pricing = buildSelectionPricing("airline", airlineSel, res.data);
+        updated.airlineSelections = [...(day.airlineSelections ?? []), airlineSel];
       } catch {
-        updated.airlineSelections = [...(day.airlineSelections ?? []), { vendorId: opt.id, vendorName: opt.label, sellingPrice: 0, currency: "USD" }];
+        updated.airlineSelections = [...(day.airlineSelections ?? []), {
+          vendorId: opt.id, vendorName: opt.label, sellingPrice: 0, currency: "USD",
+          _pricing: { type: "airline", pricePerPerson: 0 },
+        }];
       }
     }
 
@@ -1616,7 +1652,7 @@ function DayAccordion({
         // Calculate quantity: ceil(groupSize / role.maxCapacity)
         const qty = matchedRole ? calcGuideQty(matchedRole, groupSize) : 1;
 
-        updated.guideSelections = [...(day.guideSelections ?? []), {
+        const guideSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
           roleId: rate?.roleId ?? null,
@@ -1626,10 +1662,15 @@ function DayAccordion({
           currency: "USD",
           _guideQty: qty,
           _guideRole: matchedRole,
-        } as any];
+        };
+        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data);
+        (guideSel._pricing as any).maxCapacity = matchedRole?.maxCapacity ?? null;
+        updated.guideSelections = [...(day.guideSelections ?? []), guideSel];
       } catch {
         updated.guideSelections = [...(day.guideSelections ?? []), {
-          serviceId: opt.id, serviceName: opt.label, paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1,
+          serviceId: opt.id, serviceName: opt.label, paymentPerDay: 0, totalPrice: 0,
+          currency: "USD", _guideQty: 1,
+          _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null },
         } as any];
       }
     }
@@ -1638,26 +1679,33 @@ function DayAccordion({
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rate = res.data.permitRates?.[0];
-        updated.permitSelections = [...(day.permitSelections ?? []), {
+        const permitSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
           permitName: rate?.name ?? null,
           totalNpr: 0,
           totalUsd: 0,
-        }];
+        };
+        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data);
+        updated.permitSelections = [...(day.permitSelections ?? []), permitSel];
       } catch {
-        updated.permitSelections = [...(day.permitSelections ?? []), { serviceId: opt.id, serviceName: opt.label, totalNpr: 0, totalUsd: 0 }];
+        updated.permitSelections = [...(day.permitSelections ?? []), {
+          serviceId: opt.id, serviceName: opt.label, totalNpr: 0, totalUsd: 0,
+          _pricing: { type: "permit", pricePerPerson: 0 },
+        }];
       }
     }
 
     if (addingType === "activity") {
       const act = opt.raw;
-      updated.activitySelections = [...(day.activitySelections ?? []), {
+      const actSel: any = {
         activityId: opt.id,
         activityName: act?.productName ?? opt.label,
         description: act?.description ?? null,
         currency: "USD",
-      } as any];
+      };
+      actSel._pricing = buildSelectionPricing("activity", actSel, act);
+      updated.activitySelections = [...(day.activitySelections ?? []), actSel];
     }
 
     onUpdateDay(updated);

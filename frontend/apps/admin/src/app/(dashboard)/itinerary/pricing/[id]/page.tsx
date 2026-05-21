@@ -1,231 +1,105 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
+import { costPerPax, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
 
 const LABEL_W = 280;
 const CELL_W  = 70;
 const ROW_H   = 21;
 
-function hotelCostForPax(hotel: any, pax: number, gitFitType: string): number {
-  const assigned: any[] = hotel._assignedRoomTypes ?? hotel._assignedRooms ?? [];
-  const isGit = gitFitType?.toLowerCase() === "git";
-  const isFit = gitFitType?.toLowerCase() === "fit";
-
-  console.log(assigned);
-
-  // Find the active season room types
-  const inventory: any[] = hotel.hotelInventory ?? [];
-  const selectedInv = inventory.find((s: any) => s.name === hotel.selectedInventoryName) ?? inventory[0];
-  const seasons: any[] = selectedInv?.seasons ?? [];
-  // Use first season (or find by _selectedSeason if we add that later)
-  const seasonRoomTypes: any[] = seasons[0]?.roomTypes ?? [];
-
-  let totalRoomCost = 0;
-
-  if (assigned.length > 0) {
-    for (const ar of assigned) {
-      const qty = ar._quantity ?? 1;
-      // Find matching room type in season data (has the price Records)
-      const srt = seasonRoomTypes.find((r: any) => r.roomTypeName === ar.roomTypeName);
-
-      if (srt) {
-        // nettPayable/fit/git are Records: { "Single": 45, "Double": 75, ... }
-        // The key that matches this tier is the roomTypeName itself
-        const tierKey = ar.roomTypeName;
-        const nett = Number(srt.nettPayable?.[tierKey] ?? 0);
-        const fit  = Number(srt.fit?.[tierKey] ?? 0);
-        const git  = Number(srt.git?.[tierKey] ?? 0);
-
-        let price = nett;
-        if (isGit && git > 0) price = git;
-        else if (isFit && fit > 0) price = fit;
-        else if (nett === 0) {
-          // Try first value in the record
-          const firstNett = Object.values(srt.nettPayable ?? {})[0];
-          const firstFit  = Object.values(srt.fit ?? {})[0];
-          const firstGit  = Object.values(srt.git ?? {})[0];
-          if (isGit && Number(firstGit) > 0) price = Number(firstGit);
-          else if (isFit && Number(firstFit) > 0) price = Number(firstFit);
-          else price = Number(firstNett ?? 0);
-        }
-        totalRoomCost += price * qty;
-      } else {
-        // Fallback: check flat rooms array (legacy, usually 0 but try)
-        const flatRoom = (hotel.rooms ?? []).find((r: any) => r.roomTypeName === ar.roomTypeName);
-        if (flatRoom) {
-          const price = (isGit && flatRoom.gitPrice > 0) ? flatRoom.gitPrice
-            : (isFit && flatRoom.fitPrice > 0) ? flatRoom.fitPrice
-            : (flatRoom.nettPayable ?? 0);
-          totalRoomCost += price * qty;
-        }
-      }
-    }
-  } else {
-    // No assignment — try flat rooms
-    for (const room of hotel.rooms ?? []) {
-      const price = (isGit && room.gitPrice > 0) ? room.gitPrice
-        : (isFit && room.fitPrice > 0) ? room.fitPrice
-        : (room.nettPayable ?? 0);
-      totalRoomCost += price;
-    }
-  }
-
-  // Total room cost per night; divide among PAX
-  return pax > 0 ? totalRoomCost / pax : 0;
-}
-
-function transportCostForPax(transport: any, pax: number): number {
-  const rates: any[] = transport.allVehicleRates ?? [];
-  const selectedId   = transport.vehicleTypeId ?? null;
-  const qty          = transport._vehicleQty ?? 1;
-  const isReserved   = transport.isReserved ?? false;
-
-  let rate = selectedId
-    ? rates.find((r: any) => r.vehicleTypeId === selectedId)
-    : rates[0];
-
-  if (!rate && rates.length > 0) rate = rates[0];
-  if (!rate) return 0;
-
-  // perPersonTotalUsd = already per-person rate
-  if (!isReserved && rate.perPersonTotalUsd != null && rate.perPersonTotalUsd > 0) {
-    return rate.perPersonTotalUsd;
-  }
-
-  // reservationTotalUsd = fixed cost for whole vehicle
-  const vehicleCost = rate.reservationTotalUsd ?? rate.totalUsd ?? 0;
-  const vehicleCap  = rate._inventoryCap ?? null;
-
-  if (vehicleCap && vehicleCap > 0) {
-    // Multiple vehicles, total cost = qty * vehicleCost, divide by pax
-    return (vehicleCost * qty) / Math.max(pax, 1);
-  }
-
-  // No cap info: divide total by pax
-  return pax > 0 ? (vehicleCost * qty) / pax : vehicleCost;
-}
-
-function guideCostForPax(guide: any, pax: number): number {
-  const qty = guide._guideQty ?? 1;
-  const serviceRates: any[] = guide._serviceRates ?? guide.guideStaffRates ?? [];
-  const rate = serviceRates[0];
-
-  if (rate) {
-    const totalUsd = rate.totalUsd ?? rate.baseRateWithMarkup ?? rate.paymentPerDay ?? 0;
-    return pax > 0 ? (totalUsd * qty) / pax : totalUsd * qty;
-  }
-
-  // Fallback to stored totalPrice
-  const totalPrice = guide.totalPrice ?? guide.paymentPerDay ?? 0;
-  return pax > 0 ? (totalPrice * qty) / pax : totalPrice * qty;
-}
-
-function permitCostPerPerson(permit: any): number {
-  // Try raw rate data stored during add
-  const rates: any[] = permit._permitRates ?? permit.permitRates ?? [];
-  const rate = rates[0];
-  if (rate) {
-    return rate.totalUsd ?? 0;
-  }
-  // Stored totalUsd on the selection (per person already)
-  return permit.totalUsd ?? 0;
-}
-
-function airlineCostPerPerson(airline: any): number {
-  // Try raw sector data
-  const sectors: any[] = airline._sectors ?? [];
-  const sector = sectors.find((s: any) => s.inventorySectorId === airline.sectorId || s.id === airline.sectorId) ?? sectors[0];
-  if (sector) {
-    return sector.economySellingUSD ?? sector.commissionSellingUSD ?? sector.economySellingNPR ?? 0;
-  }
-  return airline.sellingPrice ?? 0;
-}
-
 interface LineItem {
   label: string;
-  costs: number[];
+  costs: number[]; // index = paxIdx (0-based), value = per-person cost for that group size
 }
 
 interface PricingData {
-  transport: LineItem[];
-  hotels:    LineItem[];
-  guides:    LineItem[];
-  permits:   LineItem[];
-  airlines:  LineItem[];
-  activities:LineItem[];
-  paxList:   number[]; // [1, 2, 3, ... groupSize]
+  transport:  LineItem[];
+  hotels:     LineItem[];
+  guides:     LineItem[];
+  permits:    LineItem[];
+  airlines:   LineItem[];
+  activities: LineItem[];
+  paxList:    number[]; // [1, 2, 3, … groupSize]
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build pricing from stored _pricing snapshots
+// ─────────────────────────────────────────────────────────────────────────────
 
 function buildPricing(itinerary: any): PricingData {
   const groupSize  = itinerary.groupSize ?? 1;
-  const gitFitType = itinerary.gitFitType ?? "nett";
+  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
 
-  const transport: LineItem[] = [];
-  const hotels:    LineItem[] = [];
-  const guides:    LineItem[] = [];
-  const permits:   LineItem[] = [];
-  const airlines:  LineItem[] = [];
-  const activities:LineItem[] = [];
+  const transport:  LineItem[] = [];
+  const hotels:     LineItem[] = [];
+  const guides:     LineItem[] = [];
+  const permits:    LineItem[] = [];
+  const airlines:   LineItem[] = [];
+  const activities: LineItem[] = [];
 
   for (const day of days) {
-    // ── Transport ────────────────────────────────────────────────────────────
+
+    // ── Transport ──────────────────────────────────────────────────────────
     for (const t of day.transportSelections ?? []) {
-      if (!t.vendorId) continue;
+      if (!t.vendorId || !t._pricing) continue;
+      const pricing = t._pricing as SelectionPricing;
       transport.push({
         label: t.vendorName + (t.vehicleTypeName ? ` (${t.vehicleTypeName})` : ""),
-        costs: paxList.map(pax => transportCostForPax(t, pax)),
+        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType)),
       });
     }
 
-    // ── Airlines ─────────────────────────────────────────────────────────────
+    // ── Airlines ───────────────────────────────────────────────────────────
     for (const a of day.airlineSelections ?? []) {
-      if (!a.vendorId) continue;
-      const perPerson = airlineCostPerPerson(a);
+      if (!a.vendorId || !a._pricing) continue;
+      const pricing = a._pricing as SelectionPricing;
       airlines.push({
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
-        costs: paxList.map(() => perPerson), // airline = fixed per person
+        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType)),
       });
     }
 
-    // ── Hotels ───────────────────────────────────────────────────────────────
+    // ── Hotels ─────────────────────────────────────────────────────────────
     for (const h of day.hotelSelections ?? []) {
-      if (!h.vendorId) continue;
+      if (!h.vendorId || !h._pricing) continue;
+      const pricing = h._pricing as SelectionPricing;
       hotels.push({
         label: h.vendorName,
-        costs: paxList.map(pax => hotelCostForPax(h, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType)),
       });
     }
 
-    // ── Guides ───────────────────────────────────────────────────────────────
+    // ── Guides ─────────────────────────────────────────────────────────────
     for (const g of day.guideSelections ?? []) {
-      if (!g.serviceId) continue;
+      if (!g.serviceId || !g._pricing) continue;
+      const pricing = g._pricing as SelectionPricing;
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
-        costs: paxList.map(pax => guideCostForPax(g, pax)),
+        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType)),
       });
     }
 
-    // ── Permits ──────────────────────────────────────────────────────────────
+    // ── Permits ────────────────────────────────────────────────────────────
     for (const p of day.permitSelections ?? []) {
-      if (!p.serviceId) continue;
-      const perPerson = permitCostPerPerson(p);
+      if (!p.serviceId || !p._pricing) continue;
+      const pricing = p._pricing as SelectionPricing;
       permits.push({
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
-        costs: paxList.map(() => perPerson),
+        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType)),
       });
     }
 
-    // ── Activities ───────────────────────────────────────────────────────────
+    // ── Activities ─────────────────────────────────────────────────────────
     for (const ac of day.activitySelections ?? []) {
-      if (!ac.activityId) continue;
-      const price = ac.sellingPrice ?? 0;
+      if (!ac.activityId || !ac._pricing) continue;
+      const pricing = ac._pricing as SelectionPricing;
       activities.push({
         label: ac.activityName,
-        costs: paxList.map(() => price),
+        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType)),
       });
     }
   }
@@ -237,6 +111,10 @@ function sectionTotal(items: LineItem[], paxIdx: number): number {
   return items.reduce((s, item) => s + (item.costs[paxIdx] ?? 0), 0);
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Styles
+// ─────────────────────────────────────────────────────────────────────────────
+
 const STYLE = {
   white:   { bg: "#FFFFFF", text: "#000000", border: "#D0D0D0" },
   alt:     { bg: "#F5F5F5", text: "#000000", border: "#D0D0D0" },
@@ -246,6 +124,15 @@ const STYLE = {
   header:  { bg: "#1F4E79", text: "#FFFFFF", border: "#17375E" },
   paxRow:  { bg: "#4472C4", text: "#FFFFFF", border: "#2F5496" },
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Table primitives
+// ─────────────────────────────────────────────────────────────────────────────
+
+function fmtUSD(val: number): string {
+  if (!val || isNaN(val)) return "$0.00";
+  return `$${val.toFixed(2)}`;
+}
 
 function XCell({
   children, w = CELL_W, h = ROW_H, bg, color, border = "#D0D0D0",
@@ -280,14 +167,9 @@ function XCell({
   );
 }
 
-function fmtUSD(val: number): string {
-  if (!val || isNaN(val)) return "$0.00";
-  return `$${val.toFixed(2)}`;
-}
-
-function DataRow({
-  label, costs, paxList, alt, indent,
-}: { label: string; costs: number[]; paxList: number[]; alt?: boolean; indent?: boolean }) {
+function DataRow({ label, costs, paxList, alt, indent }: {
+  label: string; costs: number[]; paxList: number[]; alt?: boolean; indent?: boolean;
+}) {
   const s = alt ? STYLE.alt : STYLE.white;
   return (
     <tr>
@@ -325,14 +207,11 @@ function SectionHeader({ label, colCount }: { label: string; colCount: number })
       <td
         colSpan={colCount + 1}
         style={{
-          height: ROW_H + 2,
-          padding: "0 8px",
+          height: ROW_H + 2, padding: "0 8px",
           background: STYLE.section.bg, color: STYLE.section.text,
-          fontFamily: "Calibri, Arial, sans-serif",
-          fontSize: 11, fontWeight: 700,
+          fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700,
           border: `1px solid ${STYLE.section.border}`,
-          verticalAlign: "middle",
-          textTransform: "uppercase", letterSpacing: "0.04em",
+          verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em",
         }}
       >
         {label}
@@ -389,27 +268,26 @@ export default function PricingPage() {
     </div>
   );
 
-  const pricing   = buildPricing(itinerary);
+  const pricing    = buildPricing(itinerary);
   const { paxList } = pricing;
-  const colCount  = paxList.length;
-  const year      = new Date().getFullYear();
+  const colCount   = paxList.length;
+  const year       = new Date().getFullYear();
 
-  // Grand totals per pax index
   const grandTotals = paxList.map((_, i) =>
-    sectionTotal(pricing.transport, i) +
-    sectionTotal(pricing.airlines,  i) +
-    sectionTotal(pricing.hotels,    i) +
-    sectionTotal(pricing.guides,    i) +
-    sectionTotal(pricing.permits,   i) +
-    sectionTotal(pricing.activities,i)
+    sectionTotal(pricing.transport,  i) +
+    sectionTotal(pricing.airlines,   i) +
+    sectionTotal(pricing.hotels,     i) +
+    sectionTotal(pricing.guides,     i) +
+    sectionTotal(pricing.permits,    i) +
+    sectionTotal(pricing.activities, i)
   );
 
   const hasTransport  = pricing.transport.length  > 0;
   const hasAirlines   = pricing.airlines.length   > 0;
   const hasHotels     = pricing.hotels.length     > 0;
   const hasGuides     = pricing.guides.length     > 0;
-  const hasPermits    = pricing.permits.length     > 0;
-  const hasActivities = pricing.activities.length  > 0;
+  const hasPermits    = pricing.permits.length    > 0;
+  const hasActivities = pricing.activities.length > 0;
   const hasAny = hasTransport || hasAirlines || hasHotels || hasGuides || hasPermits || hasActivities;
 
   return (
@@ -425,10 +303,9 @@ export default function PricingPage() {
 
       <div style={{ minHeight: "100vh", background: "#E0E0E0", fontFamily: "Calibri, Arial, sans-serif" }}>
 
-        {/* ── TOP BAR ─────────────────────────────────────────────────────── */}
+        {/* ── TOP BAR ──────────────────────────────────────────────────── */}
         <div className="no-print" style={{
-          background: "#1F4E79", color: "#fff",
-          padding: "10px 20px",
+          background: "#1F4E79", color: "#fff", padding: "10px 20px",
           display: "flex", alignItems: "center", justifyContent: "space-between",
           position: "sticky", top: 0, zIndex: 50,
         }}>
@@ -454,8 +331,8 @@ export default function PricingPage() {
           </button>
         </div>
 
-        {/* ── SHEET ───────────────────────────────────────────────────────── */}
-        <div style={{ }}>
+        {/* ── SHEET ────────────────────────────────────────────────────── */}
+        <div>
           <div style={{ background: "#fff", boxShadow: "0 2px 12px rgba(0,0,0,0.18)", minWidth: "fit-content" }}>
 
             {/* Title bar */}
@@ -471,7 +348,6 @@ export default function PricingPage() {
                 </colgroup>
 
                 <thead>
-                  {/* Pax number header */}
                   <tr>
                     <th style={{ width: LABEL_W, height: ROW_H + 4, background: STYLE.header.bg, color: STYLE.header.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.header.border}`, textAlign: "left", padding: "0 8px", verticalAlign: "middle" }}>
                       Description
@@ -482,7 +358,6 @@ export default function PricingPage() {
                       </th>
                     ))}
                   </tr>
-                  {/* "No of Pax" label row */}
                   <tr>
                     <td style={{ height: ROW_H - 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, fontWeight: 600, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
                       No of Pax
@@ -499,12 +374,11 @@ export default function PricingPage() {
                   {!hasAny && (
                     <tr>
                       <td colSpan={colCount + 1} style={{ padding: "24px 16px", textAlign: "center", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 12 }}>
-                        No items added to this itinerary yet. Go back and add hotels, transport, guides, or permits.
+                        No items with pricing data found. Make sure items were added after the pricing fix was deployed.
                       </td>
                     </tr>
                   )}
 
-                  {/* ── TRANSPORT ────────────────────────────────────────── */}
                   {hasTransport && (
                     <>
                       <SectionHeader label="Transportation" colCount={colCount} />
@@ -515,7 +389,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {/* ── AIRLINES ─────────────────────────────────────────── */}
                   {hasAirlines && (
                     <>
                       <SectionHeader label="Flights" colCount={colCount} />
@@ -526,7 +399,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {/* ── HOTELS ───────────────────────────────────────────── */}
                   {hasHotels && (
                     <>
                       <SectionHeader label="Accommodation" colCount={colCount} />
@@ -537,7 +409,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {/* ── GUIDES ───────────────────────────────────────────── */}
                   {hasGuides && (
                     <>
                       <SectionHeader label="Guide &amp; Staff" colCount={colCount} />
@@ -548,7 +419,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {/* ── PERMITS ──────────────────────────────────────────── */}
                   {hasPermits && (
                     <>
                       <SectionHeader label="Permits &amp; Fees" colCount={colCount} />
@@ -559,24 +429,22 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {/* ── ACTIVITIES ───────────────────────────────────────── */}
                   {hasActivities && (
                     <>
                       <SectionHeader label="Activities &amp; Extras" colCount={colCount} />
                       {pricing.activities.map((item, i) => (
                         <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
                       ))}
+                      <TotalRow label="Total Activities – Per Person" items={pricing.activities} paxList={paxList} />
                     </>
                   )}
 
-                  {/* ── SPACER ───────────────────────────────────────────── */}
                   {hasAny && (
                     <tr style={{ height: 5 }}>
                       <td colSpan={colCount + 1} style={{ background: "#EBEBEB", border: "none" }} />
                     </tr>
                   )}
 
-                  {/* ── SUB TOTAL ────────────────────────────────────────── */}
                   {hasAny && (
                     <tr>
                       <td style={{ height: ROW_H, padding: "0 8px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
@@ -590,7 +458,6 @@ export default function PricingPage() {
                     </tr>
                   )}
 
-                  {/* ── QUOTE ────────────────────────────────────────────── */}
                   {hasAny && (
                     <tr>
                       <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.green.bg, color: STYLE.green.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.green.border}`, verticalAlign: "middle" }}>
@@ -604,7 +471,6 @@ export default function PricingPage() {
                     </tr>
                   )}
 
-                  {/* ── SINGLE SUPPLEMENT ────────────────────────────────── */}
                   <tr>
                     <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                       Single Supplement
@@ -616,12 +482,11 @@ export default function PricingPage() {
                       * Per person — subject to change at time of issuing flight ticket
                     </td>
                   </tr>
-
                 </tbody>
               </table>
             </div>
 
-            {/* ── INFO PANEL ──────────────────────────────────────────────── */}
+            {/* ── INFO PANEL ─────────────────────────────────────────────── */}
             <div style={{ padding: "14px 16px 18px", background: "#F5F5F5", borderTop: "2px solid #D0D0D0", display: "flex", gap: 28, flexWrap: "wrap" }}>
               <div>
                 <div style={{ fontSize: 10, fontWeight: 700, color: "#1F4E79", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: 6 }}>Legend</div>
@@ -643,10 +508,10 @@ export default function PricingPage() {
                 <table style={{ borderCollapse: "collapse", fontSize: 11, fontFamily: "Calibri, Arial, sans-serif" }}>
                   <tbody>
                     {[
-                      ["Pricing Type", itinerary.gitFitType?.toUpperCase() || "NETT"],
-                      ["Group Size",   `${itinerary.groupSize} PAX`],
-                      ["Duration",     `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
-                      ["Single Supplement", `$${singleSup.toFixed(2)}`],
+                      ["Pricing Type",       itinerary.gitFitType?.toUpperCase() || "NETT"],
+                      ["Group Size",         `${itinerary.groupSize} PAX`],
+                      ["Duration",           `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
+                      ["Single Supplement",  `$${singleSup.toFixed(2)}`],
                     ].map(([k, v]) => (
                       <tr key={k}>
                         <td style={{ padding: "2px 12px 2px 6px", border: "1px solid #D0D0D0", background: "#F0F0F0", fontWeight: 600 }}>{k}</td>
