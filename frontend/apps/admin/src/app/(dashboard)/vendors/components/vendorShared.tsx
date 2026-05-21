@@ -1,16 +1,17 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Check, ChevronRight, Plus, X,
   Building2, FileText, Package, ShieldCheck,
   Info, BedDouble, CalendarRange,
   BadgePercent, Users, Ban, Truck, Hotel, CreditCard, Plane,
   Star, MapPin, Phone, Mail, Landmark, Globe, Activity,
-  Navigation, Compass, Layers, Tag, Hash,
+  Navigation, Compass, Layers, Tag, Hash, Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
+import { vendorApi } from '@/lib/api/vendorApi';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
@@ -95,7 +96,8 @@ export interface S5 {
   childPolicies: ChildBracket[];
   paymentConditions: PaymentCondition[];
   cancellationPolicies: CancellationTier[];
-  docs: Partial<Record<DocKey, string>>;
+  docs: Partial<Record<DocKey, string>>;        // saved paths (returned from server)
+  docFiles: Partial<Record<DocKey, File>>;      // pending File objects awaiting upload
   agentPricingEnabled?: boolean;
   agentPricing?: { id: string; agent: string; currency: string; markup: number }[];
 }
@@ -227,7 +229,7 @@ export const EMPTY_S4_HOTEL: S4Hotel = {
 export const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
 export const EMPTY_S5: S5 = {
   childPolicies: [], paymentConditions: [], cancellationPolicies: [],
-  docs: {}, agentPricingEnabled: false, agentPricing: [],
+  docs: {}, docFiles: {}, agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S6: S6 = {
   vehicleNumber: '',
@@ -426,8 +428,6 @@ export function PriceCell({
     </div>
   );
 }
-
-import { useRef } from 'react';
 
 function TierComboInput({
   availableTiers, activeTiers, onAdd,
@@ -951,6 +951,79 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
   );
 }
 
+// ── DocUploadRow ──────────────────────────────────────────────────────────────
+function DocUploadRow({
+  docKey, label, icon: DocIcon, savedPath, pendingFile, onUploadComplete, onFileSelect,
+}: {
+  docKey: DocKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  savedPath?: string;
+  pendingFile?: File;
+  onUploadComplete: (path: string) => void;
+  onFileSelect: (file: File) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    onFileSelect(file); // track the File object
+    setUploading(true);
+    try {
+      const result = await vendorApi.uploadDoc(file);
+      onUploadComplete(result.path);
+    } catch (err: any) {
+      setError(err?.response?.data?.message ?? err?.message ?? 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const displayName = savedPath
+    ? savedPath.split('/').pop()?.slice(0, 24)
+    : pendingFile?.name?.slice(0, 24);
+
+  return (
+    <div className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
+      <div className="flex items-center gap-3">
+        <div className="w-7 h-7 rounded-md bg-stone-100 flex items-center justify-center shrink-0">
+          <DocIcon className="w-3.5 h-3.5 text-stone-500" />
+        </div>
+        <div>
+          <span className="text-sm text-stone-700 font-medium">{label}</span>
+          {error && <p className="text-[10px] text-red-500 mt-0.5">{error}</p>}
+        </div>
+      </div>
+      <label className="cursor-pointer flex items-center gap-2">
+        {uploading ? (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 px-3 py-1.5 rounded-md">
+            <Loader2 className="w-3 h-3 animate-spin" />Uploading…
+          </span>
+        ) : savedPath ? (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-md">
+            <Check className="w-3 h-3" />{displayName}{displayName && displayName.length >= 24 ? '…' : ''}
+          </span>
+        ) : (
+          <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-md hover:border-slate-300 transition-colors">
+            Choose File…
+          </span>
+        )}
+        <input
+          ref={inputRef}
+          type="file"
+          className="hidden"
+          accept=".pdf,.jpg,.jpeg,.png"
+          onChange={handleChange}
+        />
+      </label>
+    </div>
+  );
+}
+
 // ── STEP 5 ────────────────────────────────────────────────────────────────────
 export function Step5({
   data, onChange, fitMargin, gitMargin, usdRate, currency, isTransport, isAirline, inventoryAgents,
@@ -1129,30 +1202,16 @@ export function Step5({
         </div>
         <div className="border border-stone-200 rounded-lg overflow-hidden divide-y divide-stone-100">
           {COMPLIANCE_DOCS.map(({ key, label, icon: DocIcon }) => (
-            <div key={key} className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-md bg-stone-100 flex items-center justify-center shrink-0">
-                  <DocIcon className="w-3.5 h-3.5 text-stone-500" />
-                </div>
-                <div>
-                  <span className="text-sm text-stone-700 font-medium">{label}</span>
-                  {key === 'docInsurance' && (
-                    <p className="text-[10px] text-stone-400 mt-0.5">Required for all vendor types</p>
-                  )}
-                </div>
-              </div>
-              <label className="cursor-pointer flex items-center gap-2">
-                {data.docs[key] ? (
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-md">
-                    <Check className="w-3 h-3" />{data.docs[key]?.split('/').pop()?.slice(0, 20)}…
-                  </span>
-                ) : (
-                  <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-md hover:border-slate-300 transition-colors">Choose File…</span>
-                )}
-                <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={e => { const f = e.target.files?.[0]; if (f) onChange('docs', { ...data.docs, [key]: f.name }); }} />
-              </label>
-            </div>
+            <DocUploadRow
+              key={key}
+              docKey={key}
+              label={label}
+              icon={DocIcon}
+              savedPath={data.docs[key]}
+              pendingFile={data.docFiles?.[key]}
+              onUploadComplete={(path) => onChange('docs', { ...data.docs, [key]: path })}
+              onFileSelect={(file) => onChange('docFiles', { ...(data.docFiles ?? {}), [key]: file })}
+            />
           ))}
         </div>
       </Sec>
@@ -1168,7 +1227,7 @@ export function Step6({
   onChange: (k: keyof S6, v: any) => void;
   vehicleTypes: { id: string; name: string }[];
   roadCaptains: { id: string; name: string; phone?: string; email?: string }[];
-  vehicleConsultants: { id: string; name: string; phone?: string; email?: string }[];
+  vehicleConsultants?: { id: string; name: string; phone?: string; email?: string }[];
 }) {
   const handleVehicleTypeSelect = (id: string) => {
     const vt = vehicleTypes.find(v => v.id === id);
@@ -1182,14 +1241,7 @@ export function Step6({
     onChange('roadCaptainName', rc?.name ?? '');
   };
 
-  const handleConsultantSelect = (id: string) => {
-    const vc = vehicleConsultants.find(c => c.id === id);
-    onChange('vehicleConsultantId', id);
-    onChange('vehicleConsultantName', vc?.name ?? '');
-  };
-
   const selectedRC = roadCaptains.find(r => r.id === data.roadCaptainId);
-  const selectedVC = vehicleConsultants.find(c => c.id === data.vehicleConsultantId);
 
   return (
     <div className="space-y-5">
@@ -1250,42 +1302,6 @@ export function Step6({
         )}
       </Sec>
 
-      <Sec title="Travel Consultant" subtitle="Assign the travel consultant for this vendor" icon={<Users className="w-4 h-4" />}>
-        {vehicleConsultants.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
-            No travel consultants defined. Add them in Settings → Inventory Setup → Travel Consultant.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <Field label="Select Travel Consultant">
-              <select className={inputCls} value={data.vehicleConsultantId} onChange={e => handleConsultantSelect(e.target.value)}>
-                <option value="">— Select travel consultant —</option>
-                {vehicleConsultants.map(vc => <option key={vc.id} value={vc.id}>{vc.name}</option>)}
-              </select>
-            </Field>
-            {selectedVC && (
-              <div className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
-                    {selectedVC.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-sm font-semibold text-stone-800">{selectedVC.name}</span>
-                </div>
-                {selectedVC.phone && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Phone className="w-3 h-3 text-stone-400" /> {selectedVC.phone}
-                  </span>
-                )}
-                {selectedVC.email && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Mail className="w-3 h-3 text-stone-400" /> {selectedVC.email}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </Sec>
     </div>
   );
 }

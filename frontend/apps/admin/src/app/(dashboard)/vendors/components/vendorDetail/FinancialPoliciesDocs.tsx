@@ -1,5 +1,3 @@
-// vendor-detail/tabs/FinancialPoliciesDocs.tsx
-// Financial, Policies, and Documents tabs
 'use client';
 
 import React from 'react';
@@ -307,6 +305,17 @@ export function PoliciesTab({
 }
 
 // ── Documents Tab ─────────────────────────────────────────────────────────────
+
+// Strip "/api/v1" suffix from the API URL to get the bare server origin,
+// then rewrite stored "/uploads/..." paths to the backend's "/static/..." route.
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? '').replace(/\/api\/v1\/?$/, '');
+
+function toStaticUrl(val: string): string {
+  // e.g. "/uploads/vendor/docs/123.png" → "https://api.example.com/static/vendor/docs/123.png"
+  const rel = val.replace(/^\/?uploads\//, '');
+  return `${API_BASE}/static/${rel}`;
+}
+
 export function DocsTab({ vendor }: { vendor: Vendor }) {
   const docs = [
     { key: 'docPanVat',          label: 'PAN / VAT Registration'   },
@@ -342,28 +351,29 @@ export function DocsTab({ vendor }: { vendor: Vendor }) {
 
       <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
         {docs.map(({ key, label }) => {
-          const val = (vendor as any)[key] as string | null;
+          const raw = (vendor as any)[key] as string | null;
+          const url = raw ? toStaticUrl(raw) : null;
           return (
             <div key={key} className="flex items-center gap-3.5 px-4 py-4 hover:bg-slate-50/60 transition-colors">
               <div className={cn(
                 'w-8 h-8 rounded-lg border flex items-center justify-center shrink-0',
-                val
+                url
                   ? 'bg-emerald-50 border-emerald-200'
                   : 'bg-slate-50 border-slate-200',
               )}>
-                <FileText className={cn('w-3.5 h-3.5', val ? 'text-emerald-500' : 'text-slate-300')} />
+                <FileText className={cn('w-3.5 h-3.5', url ? 'text-emerald-500' : 'text-slate-300')} />
               </div>
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-medium text-slate-700">{label}</p>
-                {val && (
+                {url && (
                   <p className="text-[10px] text-slate-400 font-mono truncate mt-0.5">
-                    {val.split('/').pop()?.slice(0, 40)}
+                    {raw!.split('/').pop()?.slice(0, 40)}
                   </p>
                 )}
               </div>
-              {val ? (
+              {url ? (
                 <a
-                  href={val}
+                  href={url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 transition-colors shrink-0"

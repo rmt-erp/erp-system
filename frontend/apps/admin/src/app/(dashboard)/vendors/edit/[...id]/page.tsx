@@ -377,6 +377,7 @@ export default function EditVendorPage() {
           docBusinessLicense: (vendor as any).docBusinessLicense || undefined,
           docInsurance:       (vendor as any).docInsurance       || undefined,
         },
+        docFiles: {},
       });
 
       // Step 6 — Vehicle details (Transport only)
