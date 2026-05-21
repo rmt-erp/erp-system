@@ -131,7 +131,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const [activeTab,               setActiveTab]               = useState<AnyTabId>('dashboard');
   const [recentLogs,              setRecentLogs]              = useState<VendorChangeLog[]>([]);
   const [linkedServiceVendor,     setLinkedServiceVendor]     = useState<any | null>(null);
-  const [roadCaptainDetail,       setRoadCaptainDetail]       = useState<any | null>(null);
+  const [roadCaptainDetails,      setRoadCaptainDetails]      = useState<any[]>([]);
   const [vehicleConsultantDetail, setVehicleConsultantDetail] = useState<any | null>(null);
 
   const load = useCallback(async () => {
@@ -164,18 +164,20 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         setLinkedServiceVendor(null);
       }
 
-      // Load road captain & vehicle consultant details
-      const rcId = (v as any).roadCaptainId;
+      // Load road captain(s) & vehicle consultant details
+      const rawRcIds: string[] = Array.isArray((v as any).roadCaptainIds) ? (v as any).roadCaptainIds
+        : (v as any).roadCaptainId ? [(v as any).roadCaptainId] : [];
       const vcId = (v as any).vehicleConsultantId;
-      if (rcId || vcId) {
+      if (rawRcIds.length > 0 || vcId) {
         const [rcList, vcList] = await Promise.allSettled([
-          rcId ? apiClient.get('/inventory/road-captains').then(r => r.data as any[]) : Promise.resolve([]),
+          rawRcIds.length > 0 ? apiClient.get('/inventory/road-captains').then(r => r.data as any[]) : Promise.resolve([]),
           vcId ? apiClient.get('/inventory/sales-persons').then(r => r.data as any[]) : Promise.resolve([]),
         ]);
-        setRoadCaptainDetail(
-          rcId && rcList.status === 'fulfilled'
-            ? (rcList.value.find((x: any) => x.id === rcId) ?? null)
-            : null,
+        const allRcs = rcList.status === 'fulfilled' ? rcList.value : [];
+        setRoadCaptainDetails(
+          rawRcIds.length > 0
+            ? rawRcIds.map(id => allRcs.find((x: any) => x.id === id)).filter(Boolean)
+            : [],
         );
         setVehicleConsultantDetail(
           vcId && vcList.status === 'fulfilled'
@@ -183,7 +185,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             : null,
         );
       } else {
-        setRoadCaptainDetail(null);
+        setRoadCaptainDetails([]);
         setVehicleConsultantDetail(null);
       }
     } catch (e: any) {
@@ -291,7 +293,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         : (linkedServiceVendor?.transportVendorRates?.length ?? 0)
     ),
     'vehicle-details': (
+      (Array.isArray((vendor as any).vehicles) ? (vendor as any).vehicles.length : 0) ||
       (vendor as any).vehicleNumber || (vendor as any).vehicleTypeName ||
+      (Array.isArray((vendor as any).roadCaptainIds) ? (vendor as any).roadCaptainIds.length : 0) ||
       (vendor as any).roadCaptainName || (vendor as any).vehicleConsultantName
     ) ? 1 : 0,
     airline_rates: linkedServiceVendor
@@ -384,7 +388,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'vehicle-details' && (
             <VehicleDetailsTab
               vendor={vendor}
-              roadCaptainDetail={roadCaptainDetail}
+              roadCaptainDetails={roadCaptainDetails}
               vehicleConsultantDetail={vehicleConsultantDetail}
             />
           )}

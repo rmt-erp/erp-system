@@ -246,25 +246,45 @@ function LinkedServiceBanner({ vendor }: { vendor: any }) {
 // ── Vehicle Details Tab ───────────────────────────────────────────────────────
 interface VehicleDetailsTabProps {
   vendor: Vendor;
+  roadCaptainDetails?: any[];
+  /** @deprecated use roadCaptainDetails */
   roadCaptainDetail?: any | null;
   vehicleConsultantDetail?: any | null;
 }
 
 export function VehicleDetailsTab({
   vendor,
+  roadCaptainDetails,
   roadCaptainDetail,
   vehicleConsultantDetail,
 }: VehicleDetailsTabProps) {
-  const vehicleNumber     = (vendor as any).vehicleNumber;
-  const vehicleTypeName   = (vendor as any).vehicleTypeName;
-  const roadCaptainName   = (vendor as any).roadCaptainName;
-  const roadCaptainPhone  = (vendor as any).roadCaptainPhone;
+  // Multi-vehicle support
+  const vehicles: { vehicleNumber?: string; vehicleTypeName?: string }[] =
+    Array.isArray((vendor as any).vehicles) && (vendor as any).vehicles.length > 0
+      ? (vendor as any).vehicles
+      : (vendor as any).vehicleNumber || (vendor as any).vehicleTypeName
+      ? [{ vehicleNumber: (vendor as any).vehicleNumber, vehicleTypeName: (vendor as any).vehicleTypeName }]
+      : [];
+
+  // Multi-RC support
+  const rawRcIds: string[]   = Array.isArray((vendor as any).roadCaptainIds)   ? (vendor as any).roadCaptainIds   : (vendor as any).roadCaptainId   ? [(vendor as any).roadCaptainId]   : [];
+  const rawRcNames: string[] = Array.isArray((vendor as any).roadCaptainNames) ? (vendor as any).roadCaptainNames : (vendor as any).roadCaptainName ? [(vendor as any).roadCaptainName] : [];
+
+  // Merge detail objects (from API) with fallback names
+  const allRcDetails = roadCaptainDetails ?? (roadCaptainDetail ? [roadCaptainDetail] : []);
+  const roadCaptains = rawRcIds.length > 0
+    ? rawRcIds.map((id, idx) => {
+        const detail = allRcDetails.find((d: any) => d?.id === id);
+        return detail ?? { name: rawRcNames[idx] ?? id, phone: (vendor as any).roadCaptainPhone };
+      })
+    : rawRcNames.map(name => ({ name, phone: (vendor as any).roadCaptainPhone }));
+
   const vehicleConsultantName = (vendor as any).vehicleConsultantName;
+  const hasVehicles = vehicles.length > 0;
+  const hasRC       = roadCaptains.length > 0;
+  const hasCrew     = hasRC || vehicleConsultantName || vehicleConsultantDetail;
 
-  const hasVehicle = vehicleNumber || vehicleTypeName;
-  const hasCrew    = roadCaptainName || vehicleConsultantName || roadCaptainDetail || vehicleConsultantDetail;
-
-  if (!hasVehicle && !hasCrew) {
+  if (!hasVehicles && !hasCrew) {
     return (
       <EmptyState
         icon={<Truck className="w-8 h-8" />}
@@ -275,51 +295,48 @@ export function VehicleDetailsTab({
 
   return (
     <div className="space-y-4">
-      {/* Vehicle information */}
-      {hasVehicle && (
+      {/* Vehicle information — multiple */}
+      {hasVehicles && (
         <SectionCard
-          title="Vehicle Information"
+          title={`Vehicle Information${vehicles.length > 1 ? ` (${vehicles.length})` : ''}`}
           icon={<Car className="w-3.5 h-3.5" />}
         >
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            {vehicleNumber && <KV label="Vehicle Number" value={vehicleNumber} mono />}
-            {vehicleTypeName && <KV label="Vehicle Type" value={vehicleTypeName} />}
-            {(vendor as any).vehicleCapacity && (
-              <KV label="Capacity" value={`${(vendor as any).vehicleCapacity} pax`} />
-            )}
-            {(vendor as any).vehicleYear && (
-              <KV label="Year" value={(vendor as any).vehicleYear} />
-            )}
-            {(vendor as any).vehiclePlate && (
-              <KV label="Plate No." value={(vendor as any).vehiclePlate} mono />
-            )}
+          <div className="divide-y divide-slate-100 -mx-4">
+            {vehicles.map((v, idx) => (
+              <div key={idx} className="px-4 py-3 first:pt-0">
+                {vehicles.length > 1 && (
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Vehicle {idx + 1}</p>
+                )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+                  {v.vehicleNumber && <KV label="Vehicle Number" value={v.vehicleNumber} mono />}
+                  {v.vehicleTypeName && <KV label="Vehicle Type" value={v.vehicleTypeName} />}
+                  {idx === 0 && (vendor as any).vehicleCapacity && (
+                    <KV label="Capacity" value={`${(vendor as any).vehicleCapacity} pax`} />
+                  )}
+                  {idx === 0 && (vendor as any).vehicleYear && (
+                    <KV label="Year" value={(vendor as any).vehicleYear} />
+                  )}
+                  {idx === 0 && (vendor as any).vehiclePlate && (
+                    <KV label="Plate No." value={(vendor as any).vehiclePlate} mono />
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         </SectionCard>
       )}
 
-      {/* Road Captain */}
-      {(roadCaptainName || roadCaptainDetail) && (
+      {/* Road Captains — multiple */}
+      {hasRC && (
         <SectionCard
-          title="Road Captain"
+          title={`Road Captain${roadCaptains.length !== 1 ? 's' : ''}${roadCaptains.length > 1 ? ` (${roadCaptains.length})` : ''}`}
           icon={<User className="w-3.5 h-3.5" />}
         >
-          {roadCaptainDetail ? (
-            <PersonCard person={roadCaptainDetail} phone={roadCaptainPhone} />
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-              {roadCaptainName && <KV label="Name" value={roadCaptainName} />}
-              {roadCaptainPhone && (
-                <KV
-                  label="Phone"
-                  value={
-                    <a href={`tel:${roadCaptainPhone}`} className="hover:text-slate-600 transition-colors">
-                      {roadCaptainPhone}
-                    </a>
-                  }
-                />
-              )}
-            </div>
-          )}
+          <div className="space-y-3">
+            {roadCaptains.map((rc, idx) => (
+              <PersonCard key={idx} person={rc} phone={rc.phone} />
+            ))}
+          </div>
         </SectionCard>
       )}
 

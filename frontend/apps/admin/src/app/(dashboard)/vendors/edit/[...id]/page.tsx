@@ -381,12 +381,21 @@ export default function EditVendorPage() {
       });
 
       // Step 6 — Vehicle details (Transport only)
+      const rawVehicles = (vendor as any).vehicles;
+      const parsedVehicles: any[] = Array.isArray(rawVehicles) && rawVehicles.length > 0
+        ? rawVehicles
+        : [{ vehicleNumber: (vendor as any).vehicleNumber ?? '', vehicleTypeId: (vendor as any).vehicleTypeId ?? '', vehicleTypeName: (vendor as any).vehicleTypeName ?? '' }];
+      const vehiclesWithIds = parsedVehicles.map((v, i) => ({ id: `v${i}_${Date.now()}`, ...v }));
+
+      const rawRcIds   = (vendor as any).roadCaptainIds;
+      const rawRcNames = (vendor as any).roadCaptainNames;
+      const rcIds: string[]   = Array.isArray(rawRcIds)   ? rawRcIds   : ((vendor as any).roadCaptainId   ? [(vendor as any).roadCaptainId]   : []);
+      const rcNames: string[] = Array.isArray(rawRcNames) ? rawRcNames : ((vendor as any).roadCaptainName ? [(vendor as any).roadCaptainName] : []);
+
       setS6({
-        vehicleNumber:        (vendor as any).vehicleNumber        ?? '',
-        vehicleTypeId:        (vendor as any).vehicleTypeId        ?? '',
-        vehicleTypeName:      (vendor as any).vehicleTypeName      ?? '',
-        roadCaptainId:        (vendor as any).roadCaptainId        ?? '',
-        roadCaptainName:      (vendor as any).roadCaptainName      ?? '',
+        vehicles:             vehiclesWithIds,
+        roadCaptainIds:       rcIds,
+        roadCaptainNames:     rcNames,
         vehicleConsultantId:  (vendor as any).vehicleConsultantId  ?? '',
         vehicleConsultantName:(vendor as any).vehicleConsultantName ?? '',
       });

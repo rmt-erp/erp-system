@@ -277,12 +277,21 @@ export class Vendor {
   @Column({ name: 'vehicle_type_name', type: 'varchar', length: 255, nullable: true })
   vehicleTypeName: string | null;
 
+  @Column({ name: 'vehicles', type: 'jsonb', nullable: true })
+  vehicles: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string }[] | null;
+
   // Road Captain
   @Column({ name: 'road_captain_id', type: 'varchar', length: 100, nullable: true })
   roadCaptainId: string | null;
 
   @Column({ name: 'road_captain_name', type: 'varchar', length: 255, nullable: true })
   roadCaptainName: string | null;
+
+  @Column({ name: 'road_captain_ids', type: 'jsonb', nullable: true })
+  roadCaptainIds: string[] | null;
+
+  @Column({ name: 'road_captain_names', type: 'jsonb', nullable: true })
+  roadCaptainNames: string[] | null;
 
   // Vehicle Consultant
   @Column({ name: 'vehicle_consultant_id', type: 'varchar', length: 100, nullable: true })
