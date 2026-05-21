@@ -12,6 +12,7 @@ import {
 import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { buildSelectionPricing, buildHotelPricing } from "../../components/ResolvePricing";
+import { inventoryApi } from "@/lib/api/vendorApi";
 
 // ─────────────────────────────────────────────────────────────────────────────  
 // Types
@@ -1228,7 +1229,7 @@ function DayItemRow({
 function DayAccordion({
   day, itinerary, isOpen, isActive, onToggle, onActivate, onUpdateDay,
   onReorderDay, vehicleTypes, guideRoles, gitFitType, inventoryRoomTypes,
-  dragDayRef, dayWrapRef: externalDayWrapRef,
+  dragDayRef, dayWrapRef: externalDayWrapRef, nprPerUsd
 }: {
   day: ItineraryDay;
   itinerary: Itinerary;
@@ -1244,6 +1245,7 @@ function DayAccordion({
   inventoryRoomTypes: InventoryRoomType[];
   dragDayRef: React.MutableRefObject<number | null>;
   dayWrapRef: React.MutableRefObject<Record<number, HTMLDivElement | null>>;
+  nprPerUsd: number;
 }) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1347,7 +1349,8 @@ function DayAccordion({
 
     if (item.type === "hotel") {
       const merged = { ...item.selectionData, ...updated };
-      merged._pricing = buildHotelPricing(merged);
+      merged._nprPerUsd = nprPerUsd;
+      merged._pricing = buildHotelPricing(merged, nprPerUsd);
       updatedDay.hotelSelections = (day.hotelSelections ?? []).map(h =>
         h.vendorId === item.selectionData.vendorId ? merged : h
       );
@@ -1550,7 +1553,8 @@ function DayAccordion({
           agentId: null,
           agentName: null,
         };
-        hotelSel._pricing = buildHotelPricing(hotelSel);
+        hotelSel._nprPerUsd = nprPerUsd;
+        hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
         updated.hotelSelections = [...(day.hotelSelections ?? []), hotelSel];
       } catch {
         updated.hotelSelections = [...(day.hotelSelections ?? []), {
@@ -1897,6 +1901,7 @@ export default function PlanItineraryPage() {
   const [openDays, setOpenDays]   = useState<Record<number, boolean>>({ 1: true });
   const [vehicleTypes, setVehicleTypes]             = useState<any[]>([]);
   const [guideRoles, setGuideRoles]                 = useState<any[]>([]);
+  const [nprPerUsd, setNprPerUsd] = useState<number>(134);
   const [inventoryRoomTypes, setInventoryRoomTypes] = useState<InventoryRoomType[]>([]);
 
   const pendingRef    = useRef<Itinerary | null>(null);
@@ -1910,18 +1915,20 @@ export default function PlanItineraryPage() {
 
   useEffect(() => {
     Promise.all([
-      itineraryApi.get(id as string),
-      fetchInventoryVehicleTypes(),
-      fetchInventoryGuideRoles(),
-      fetchInventoryRoomTypes(),
-    ])
-      .then(([it, vTypes, gRoles, rtypes]) => {
-        setItinerary(it);
-        setVehicleTypes(vTypes);
-        setGuideRoles(gRoles);
-        setInventoryRoomTypes(rtypes);
-        setOpenDays({ 1: true });
-      })
+  itineraryApi.get(id as string),
+  fetchInventoryVehicleTypes(),
+  fetchInventoryGuideRoles(),
+  fetchInventoryRoomTypes(),
+  inventoryApi.getUSDRate(),
+])
+  .then(([it, vTypes, gRoles, rtypes, usdRate]) => {
+    setItinerary(it);
+    setVehicleTypes(vTypes);
+    setGuideRoles(gRoles);
+    setInventoryRoomTypes(rtypes);
+    setNprPerUsd(usdRate ?? 134);
+    setOpenDays({ 1: true });
+  })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [id]);
@@ -2158,6 +2165,7 @@ export default function PlanItineraryPage() {
                         inventoryRoomTypes={inventoryRoomTypes}
                         dragDayRef={dragDayRef}
                         dayWrapRef={dayRefs}
+                        nprPerUsd={nprPerUsd}
                       />
                     ))}
                   </div>
