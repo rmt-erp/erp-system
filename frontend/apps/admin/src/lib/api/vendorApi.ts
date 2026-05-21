@@ -28,6 +28,21 @@ export const vendorApi = {
   create: (payload: CreateVendorPayload) =>
     apiClient.post<Vendor>('/vendors', payload).then(r => r.data),
 
+  /**
+   * Upload a single compliance document.
+   * Returns { path, originalName, size } where `path` is the relative server path
+   * to store in the vendor's doc field (e.g. "uploads/vendor/docs/1234.pdf").
+   */
+  uploadDoc: (file: File): Promise<{ path: string; originalName: string; size: number }> => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiClient
+      .post<{ path: string; originalName: string; size: number }>('/vendors/upload-doc', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then(r => r.data);
+  },
+
   update: (id: string, payload: UpdateVendorPayload) =>
     apiClient.patch<Vendor>(`/vendors/${id}`, payload).then(r => r.data),
 

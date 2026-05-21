@@ -26,6 +26,8 @@ export interface ItineraryDay {
   activities: ItineraryDayActivity[];
   notes?: string | null;
 
+  _itemOrder?: string[] | null;
+
   // Selections per day (stored as references to be resolved at render time)
   hotelSelections?: ItineraryHotelSelection[];
   transportSelections?: ItineraryTransportSelection[];
@@ -191,6 +193,9 @@ export class Itinerary {
   /** Whether GIT/FIT pricing is enabled */
   @Column({ name: 'has_git_fit_pricing', type: 'boolean', default: false })
   hasGitFitPricing: boolean;
+
+  @Column({ name: 'git_fit_type', type: 'varchar', length: 10, nullable: true })
+  gitFitType: 'git' | 'fit' | 'nett' | null;
 
   /** Whether agent pricing is enabled */
   @Column({ name: 'has_agent_pricing', type: 'boolean', default: false })

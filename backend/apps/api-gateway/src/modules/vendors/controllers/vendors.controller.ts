@@ -1,12 +1,32 @@
 import {
   Controller, Get, Post, Patch, Delete,
   Body, Param, Query, ParseUUIDPipe, HttpCode, HttpStatus,
+  UseInterceptors, UploadedFile, BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import { existsSync, mkdirSync } from 'fs';
+import { ApiTags, ApiBearerAuth, ApiOperation, ApiConsumes } from '@nestjs/swagger';
 import { VendorService } from '../services/vendors.service';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
 import { VendorChangeLogQueryDto } from '../dto/vendor-change-log-dto';
 import { CurrentUser } from '@app/auth';
+
+const VENDOR_DOCS_DIR = join(process.cwd(), 'uploads', 'vendor', 'docs');
+
+const docStorage = diskStorage({
+  destination: (_req, _file, cb) => {
+    if (!existsSync(VENDOR_DOCS_DIR)) {
+      mkdirSync(VENDOR_DOCS_DIR, { recursive: true });
+    }
+    cb(null, VENDOR_DOCS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+    cb(null, `${uniqueSuffix}${extname(file.originalname)}`);
+  },
+});
 
 @ApiTags('Vendors')
 @ApiBearerAuth()
@@ -80,6 +100,30 @@ export class VendorController {
     @CurrentUser('id') userId: string,
   ) {
     return this.svc.revertToLog(vendorId, logId, userId);
+  }
+
+  // ── Document Upload ────────────────────────────────────────────────────────
+
+  @Post('upload-doc')
+  @ApiOperation({ summary: 'Upload a vendor compliance document. Returns the saved file path.' })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', {
+    storage: docStorage,
+    limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
+    fileFilter: (_req, file, cb) => {
+      const allowed = ['.pdf', '.jpg', '.jpeg', '.png'];
+      if (allowed.includes(extname(file.originalname).toLowerCase())) {
+        cb(null, true);
+      } else {
+        cb(new BadRequestException('Only PDF, JPG and PNG files are allowed'), false);
+      }
+    },
+  }))
+  uploadDoc(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('No file provided');
+    // Return a relative path that can be stored in the DB and served statically
+    const relativePath = `uploads/vendor/docs/${file.filename}`;
+    return { path: relativePath, originalName: file.originalname, size: file.size };
   }
 
   // ── Bare :id routes LAST ───────────────────────────────────────────────────
