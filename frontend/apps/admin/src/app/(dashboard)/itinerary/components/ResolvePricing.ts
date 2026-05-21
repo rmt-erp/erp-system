@@ -1,14 +1,50 @@
 /**
- * resolvePricing.ts
+ * ResolvePricing.ts
  *
  * Single source of truth for per-person cost calculation.
  *
- * The plan page calls `buildSelectionPricing(type, sel, raw)` at add-time
- * and stores the result as `sel._pricing`. It also calls `rebuildHotelPricing`
- * whenever room assignments change.
+ * The plan page calls `buildSelectionPricing(type, sel, raw, nprPerUsd)` at
+ * add-time and stores the result as `sel._pricing`.
+ * It also calls `buildHotelPricing(sel, nprPerUsd)` whenever room assignments
+ * change.
  *
- * The pricing page calls `costPerPax(sel._pricing, pax, gitFitType)` — nothing else.
+ * The pricing page calls `costPerPax(sel._pricing, sel, pax, gitFitType)`.
+ *
+ * HOW TO GET nprPerUsd
+ * --------------------
+ * import { inventoryApi } from "@/lib/api/vendorApi";
+ * const rate = await inventoryApi.getUSDRate(); // returns currentRateToNpr, e.g. 134
+ *
+ * Pass it straight into buildSelectionPricing / buildHotelPricing.
+ * The rate is stored on each _pricing snapshot so the pricing page never
+ * needs to re-fetch it.
  */
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Currency conversion
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Convert a raw value to USD using the live NPR-per-USD rate.
+ *
+ * @param value       Raw amount in `sourceCurrency`
+ * @param currency    Source currency code ("NPR", "USD", …)
+ * @param nprPerUsd   NPR units per 1 USD — e.g. 134.  Comes from
+ *                    inventoryApi.getUSDRate() → currentRateToNpr.
+ *                    Falls back to 134 if not provided.
+ */
+export function toUSD(
+  value: number,
+  currency?: string | null,
+  nprPerUsd?: number | null,
+): number {
+  if (!value) return 0;
+  if (currency?.toUpperCase() === "NPR") {
+    const rate = nprPerUsd && nprPerUsd > 0 ? nprPerUsd : 134;
+    return value / rate;
+  }
+  return value;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared types
@@ -19,15 +55,14 @@ export type GitFitType = "git" | "fit" | "nett";
 export interface RoomPriceLine {
   roomTypeName: string;
   capacity:     number;
-  nett:         number;
-  fit:          number;
-  git:          number;
-  // quantity is NOT stored here — it lives on _assignedRoomTypes and is read at cost-time
+  nett:         number; // always USD
+  fit:          number; // always USD
+  git:          number; // always USD
 }
 
 /** Stored as `sel._pricing` on every selection object */
 export type SelectionPricing =
-  | { type: "hotel";     roomPrices: Record<string, RoomPriceLine> }
+  | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number }
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean }
   | { type: "airline";   pricePerPerson: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null }
@@ -40,20 +75,23 @@ export type SelectionPricing =
 
 /**
  * Called in handleItemSelected for every type.
- * `rawApiData` is the full vendor/service/activity object from the API.
- * `sel` is the selection object being built (already has _assignedRoomTypes etc).
+ *
+ * @param nprPerUsd  Pass `await inventoryApi.getUSDRate()` here.
+ *                   Store it on the itinerary/page state and reuse it —
+ *                   don't fetch per item.
  */
 export function buildSelectionPricing(
   type: "hotel" | "transport" | "airline" | "guide" | "permit" | "activity",
   sel: any,
   rawApiData: any,
+  nprPerUsd?: number | null,
 ): SelectionPricing {
   switch (type) {
-    case "hotel":     return buildHotelPricing(sel);
-    case "transport": return buildTransportPricing(sel, rawApiData);
-    case "airline":   return buildAirlinePricing(rawApiData);
-    case "guide":     return buildGuidePricing(rawApiData);
-    case "permit":    return buildPermitPricing(rawApiData);
+    case "hotel":     return buildHotelPricing(sel, nprPerUsd);
+    case "transport": return buildTransportPricing(sel, rawApiData, nprPerUsd);
+    case "airline":   return buildAirlinePricing(rawApiData, nprPerUsd);
+    case "guide":     return buildGuidePricing(rawApiData, nprPerUsd);
+    case "permit":    return buildPermitPricing(rawApiData, nprPerUsd);
     case "activity":  return buildActivityPricing(rawApiData);
   }
 }
@@ -61,71 +99,85 @@ export function buildSelectionPricing(
 // ── Hotel ──────────────────────────────────────────────────────────────────
 
 /**
- * Extracts a flat map of roomTypeName → {nett, fit, git} from the active season.
- * Call this both at add-time AND whenever room assignment changes (inventory/season switch).
+ * Extracts roomTypeName → {nett, fit, git} (all USD) from the active season.
+ *
+ * Currency resolution order:
+ *   1. sel.vendorCurrency  — currency the vendor rates are stored in
+ *   2. sel.currency        — fallback on the selection itself
+ *   3. "NPR"               — hard fallback (Nepali hotels almost always NPR)
+ *
+ * Call this both at add-time AND whenever room assignment / season changes.
  */
-export function buildHotelPricing(sel: any): Extract<SelectionPricing, { type: "hotel" }> {
-  const inventory: any[]  = sel.hotelInventory ?? [];
-  const activeInv          = inventory.find((s: any) => s.name === sel.selectedInventoryName) ?? inventory[0];
-  const seasons: any[]     = activeInv?.seasons ?? [];
+export function buildHotelPricing(
+  sel: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "hotel" }> {
+  const vendorCurrency: string = sel.vendorCurrency ?? sel.currency ?? "NPR";
+  const rate = nprPerUsd ?? sel._nprPerUsd ?? 134;
+  const forceNPR = vendorCurrency.toUpperCase() !== "USD";
 
-  // Use _selectedSeasonName if stored, else first season
-  const activeSeason       = seasons.find((s: any) => s.name === sel._selectedSeasonName) ?? seasons[0];
-  const roomTypes: any[]   = activeSeason?.roomTypes ?? [];
+  const inventory: any[] = sel.hotelInventory ?? [];
+  const activeInv        = inventory.find((s: any) => s.name === sel.selectedInventoryName) ?? inventory[0];
+  const seasons: any[]   = activeInv?.seasons ?? [];
+  const activeSeason     = seasons.find((s: any) => s.name === sel._selectedSeasonName) ?? seasons[0];
+  const roomTypes: any[] = activeSeason?.roomTypes ?? [];
 
   const roomPrices: Record<string, RoomPriceLine> = {};
 
   for (const rt of roomTypes) {
-    // nettPayable/fit/git are Records like { "Double": 75 }
-    // The key that matches this tier is rt.roomTypeName
-    const key  = rt.roomTypeName;
-    const nett = extractRecordValue(rt.nettPayable, key);
-    const fit  = extractRecordValue(rt.fit,         key);
-    const git  = extractRecordValue(rt.git,         key);
+    const key = rt.roomTypeName;
+
+    const rawNett = extractRecordValue(rt.nettPayable, key);
+    const rawFit  = extractRecordValue(rt.fit,         key);
+    const rawGit  = extractRecordValue(rt.git,         key);
 
     roomPrices[key] = {
-      roomTypeName: key,
-      capacity:     rt.capacity ?? 2,
-      nett,
-      fit,
-      git,
-    };
+        roomTypeName: key,
+        capacity:     rt.capacity ?? 2,
+        nett:         Math.ceil(toUSD(rawNett, forceNPR ? "NPR" : vendorCurrency, rate) ?? 0),
+        fit:          Math.ceil(toUSD(rawFit,  forceNPR ? "NPR" : vendorCurrency, rate) ?? 0),
+        git:          Math.ceil(toUSD(rawGit,  forceNPR ? "NPR" : vendorCurrency, rate) ?? 0),
+        };
   }
 
-  // Fallback: if no season room types, try flat rooms array
+  // Fallback: no season room types → try flat rooms array
   if (Object.keys(roomPrices).length === 0) {
     for (const r of sel.rooms ?? []) {
+      const flatCurrency = r.currency ?? vendorCurrency;
       roomPrices[r.roomTypeName] = {
         roomTypeName: r.roomTypeName,
         capacity:     r.capacity ?? 2,
-        nett:         r.nettPayable ?? 0,
-        fit:          r.fitPrice   ?? 0,
-        git:          r.gitPrice   ?? 0,
-      };
+        nett:         Math.ceil(toUSD(r.nettPayable ?? 0, "NPR", rate) ?? 0),
+        fit:          Math.ceil(toUSD(r.fitPrice    ?? 0, "NPR", rate) ?? 0),
+        git:          Math.ceil(toUSD(r.gitPrice    ?? 0, "NPR", rate) ?? 0),
+        };
     }
   }
 
-  return { type: "hotel", roomPrices };
+  return { type: "hotel", roomPrices, nprPerUsd: rate };
 }
 
 function extractRecordValue(record: Record<string, any> | undefined | null, key: string): number {
   if (!record) return 0;
-  // Direct key match
   if (record[key] != null) return Number(record[key]);
-  // First value fallback
   const first = Object.values(record)[0];
   return first != null ? Number(first) : 0;
 }
 
 // ── Transport ──────────────────────────────────────────────────────────────
 
-function buildTransportPricing(sel: any, rawService: any): Extract<SelectionPricing, { type: "transport" }> {
-  const rates: any[]   = sel.allVehicleRates ?? rawService?.transportVendorRates ?? [];
-  const selectedId     = sel.vehicleTypeId ?? null;
-  const isReserved     = sel.isReserved ?? false;
+function buildTransportPricing(
+  sel: any,
+  rawService: any,
+  _nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "transport" }> {
+  const rates: any[] = sel.allVehicleRates ?? rawService?.transportVendorRates ?? [];
+  const selectedId   = sel.vehicleTypeId ?? null;
+  const isReserved   = sel.isReserved ?? false;
 
   const rate = (selectedId ? rates.find((r: any) => r.vehicleTypeId === selectedId) : null) ?? rates[0];
 
+  // Transport rates are already stored in USD
   const pricePerVehicle = rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
   const vehicleCap      = rate?._inventoryCap ?? sel._vehicleCap ?? null;
 
@@ -134,59 +186,68 @@ function buildTransportPricing(sel: any, rawService: any): Extract<SelectionPric
 
 // ── Airline ────────────────────────────────────────────────────────────────
 
-function buildAirlinePricing(rawService: any): Extract<SelectionPricing, { type: "airline" }> {
-  // rawService is the full service object fetched in handleItemSelected
+function buildAirlinePricing(
+  rawService: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "airline" }> {
   const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
-  const sector          = sectors[0]; // will be matched by sectorId later if needed
+  const sector         = sectors[0];
 
+  // Prefer explicit USD fields; convert NPR fallback with live rate
   const pricePerPerson =
-    sector?.economySellingUSD    ??
-    sector?.commissionSellingUSD ??
-    sector?.economySellingNPR    ?? 0;
+    sector?.economySellingUSD    != null ? Number(sector.economySellingUSD)    :
+    sector?.commissionSellingUSD != null ? Number(sector.commissionSellingUSD) :
+    sector?.economySellingNPR    != null ? toUSD(Number(sector.economySellingNPR), "NPR", nprPerUsd) :
+    0;
 
   return { type: "airline", pricePerPerson };
 }
 
 // ── Guide ──────────────────────────────────────────────────────────────────
 
-function buildGuidePricing(rawService: any): Extract<SelectionPricing, { type: "guide" }> {
-  const rates: any[]  = rawService?.guideStaffRates ?? [];
-  const rate           = rates[0];
+function buildGuidePricing(
+  rawService: any,
+  _nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "guide" }> {
+  const rates: any[] = rawService?.guideStaffRates ?? [];
+  const rate         = rates[0];
 
-  const pricePerGuide  = rate?.totalUsd ?? rate?.baseRateWithMarkup ?? rate?.paymentPerDay ?? 0;
-  const maxCapacity    = null; // comes from _guideRole.maxCapacity, resolved separately
+  // Guide rates are stored in USD already
+  const pricePerGuide = rate?.totalUsd ?? rate?.baseRateWithMarkup ?? rate?.paymentPerDay ?? 0;
 
-  return { type: "guide", pricePerGuide, maxCapacity };
+  return { type: "guide", pricePerGuide, maxCapacity: null };
 }
 
 // ── Permit ─────────────────────────────────────────────────────────────────
 
-function buildPermitPricing(rawService: any): Extract<SelectionPricing, { type: "permit" }> {
-  const rates: any[]   = rawService?.permitRates ?? [];
-  const rate            = rates[0];
-  const pricePerPerson  = rate?.totalUsd ?? 0;
+function buildPermitPricing(
+  rawService: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "permit" }> {
+  const rates: any[] = rawService?.permitRates ?? [];
+  const rate         = rates[0];
+
+  // Prefer totalUsd; convert totalNpr with live rate as fallback
+  const pricePerPerson =
+    rate?.totalUsd != null && Number(rate.totalUsd) > 0
+      ? Number(rate.totalUsd)
+      : toUSD(Number(rate?.totalNpr ?? 0), "NPR", nprPerUsd);
 
   return { type: "permit", pricePerPerson };
 }
 
 // ── Activity ───────────────────────────────────────────────────────────────
 
-function buildActivityPricing(rawActivity: any): Extract<SelectionPricing, { type: "activity" }> {
-  return { type: "activity", pricePerPerson: rawActivity?.sellingPrice ?? 0 };
+function buildActivityPricing(
+  rawActivity: any,
+): Extract<SelectionPricing, { type: "activity" }> {
+  return { type: "activity", pricePerPerson: Number(rawActivity?.sellingPrice ?? 0) };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Cost calculation (used by pricing page)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Returns the per-person cost for a given group size.
- *
- * @param pricing   The `_pricing` stored on the selection object
- * @param sel       The full selection object (needed for _assignedRoomTypes, _guideQty, etc.)
- * @param pax       Group size to price for
- * @param gitFitType "git" | "fit" | "nett"
- */
 export function costPerPax(
   pricing: SelectionPricing,
   sel: any,
@@ -214,22 +275,29 @@ function hotelCostPerPax(
   const assigned: any[] = sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
   const isGit = gitFitType === "git";
   const isFit = gitFitType === "fit";
+  const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
 
   let totalRoomCost = 0;
 
   for (const ar of assigned) {
-    const qty       = ar._quantity ?? 1;
-    const line      = pricing.roomPrices[ar.roomTypeName];
+    const qty  = ar._quantity ?? 1;
+    const line = pricing.roomPrices[ar.roomTypeName];
     if (!line) continue;
 
-    const unitPrice = isGit && line.git > 0 ? line.git
-      : isFit && line.fit > 0               ? line.fit
-      : line.nett;
+    const rawPrice =
+      isGit && line.git > 0 ? line.git :
+      isFit && line.fit > 0 ? line.fit :
+      line.nett;
 
-    totalRoomCost += unitPrice * qty;
+    // Always convert to USD regardless of what was stored
+    const usdPrice = rawPrice > 500
+      ? Math.ceil(rawPrice / nprRate)  // looks like NPR, convert it
+      : rawPrice;                       // already USD
+
+    totalRoomCost += usdPrice * qty;
   }
 
-  return totalRoomCost / pax;
+  return Math.ceil(totalRoomCost / pax);
 }
 
 function transportCostPerPax(
@@ -241,16 +309,13 @@ function transportCostPerPax(
   const qty = sel._vehicleQty ?? 1;
 
   if (!vehicleCap) {
-    // No capacity info — treat as reserved cost split across pax
     return (pricePerVehicle * qty) / pax;
   }
 
   if (isReserved) {
-    // Fixed cost per vehicle, split across actual pax
     return (pricePerVehicle * qty) / pax;
   }
 
-  // Per-trip: calc how many vehicles needed for this pax count
   const needed = Math.ceil(pax / vehicleCap);
   return (pricePerVehicle * needed) / pax;
 }
@@ -260,10 +325,10 @@ function guideCostPerPax(
   sel: any,
   pax: number,
 ): number {
-  const { pricePerGuide } = pricing;
-  const guideRole          = sel._guideRole ?? null;
+  const { pricePerGuide }     = pricing;
+  const guideRole             = sel._guideRole ?? null;
   const maxCap: number | null = guideRole?.maxCapacity ?? null;
-  const qty                = sel._guideQty ?? 1;
+  const qty                   = sel._guideQty ?? 1;
 
   if (!maxCap) {
     return (pricePerGuide * qty) / pax;

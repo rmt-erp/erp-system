@@ -67,6 +67,7 @@ function buildPricing(itinerary: any): PricingData {
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId || !h._pricing) continue;
       const pricing = h._pricing as SelectionPricing;
+      console.log(pricing)
       hotels.push({
         label: h.vendorName,
         costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType)),
@@ -479,7 +480,7 @@ export default function PricingPage() {
                       ${singleSup.toFixed(2)}
                     </td>
                     <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
-                      * Per person — subject to change at time of issuing flight ticket
+
                     </td>
                   </tr>
                 </tbody>
