@@ -13,12 +13,14 @@ import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { buildSelectionPricing, buildHotelPricing } from "../../components/ResolvePricing";
 import { inventoryApi } from "@/lib/api/vendorApi";
+import { ClientItinerary } from "../../components/ClientItinerary";
+import { OfficeItinerary } from "../../components/OfficeItinerary";
 
 // ─────────────────────────────────────────────────────────────────────────────  
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
-type SectionKey  = "overview" | "itinerary";
+type SectionKey = "overview" | "itinerary" | "client-preview" | "office-preview";
 type StatusKey   = "draft" | "confirmed" | "cancelled";
 type AddItemType = "hotel" | "transport" | "airline" | "guide" | "permit" | "activity";
 
@@ -256,7 +258,7 @@ async function fetchHotels(
     v.category?.name?.toLowerCase().includes("hotel")
   );
   const filtered = filterHotels(all, gitFitType, hasAgent, groupSize, inventoryRoomTypes);
-  return filtered.slice(0, 30).map((v: any) => ({
+  return filtered.map((v: any) => ({
     id: v.id,
     label: v.name,
     badge: v.code,
@@ -269,7 +271,6 @@ async function fetchVendorsByCategory(categoryKeyword: string, search = ""): Pro
   const res = await apiClient.get<any[]>("/vendors", { params: search ? { search } : {} });
   return (res.data ?? [])
     .filter((v: any) => v.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()))
-    .slice(0, 30)
     .map((v: any) => ({ id: v.id, label: v.name, badge: v.code, subtitle: v.city ?? undefined, raw: v }));
 }
 
@@ -277,7 +278,6 @@ async function fetchServicesByCategory(categoryKeyword: string, search = ""): Pr
   const res = await apiClient.get<any[]>("/services", { params: search ? { search } : {} });
   return (res.data ?? [])
     .filter((s: any) => s.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()))
-    .slice(0, 30)
     .map((s: any) => ({ id: s.id, label: s.name, badge: s.code, raw: s }));
 }
 
@@ -286,7 +286,7 @@ async function fetchGuideServices(search = ""): Promise<SelectOption[]> {
   const guides = (res.data ?? []).filter((s: any) =>
     s.category?.name?.toLowerCase().includes("guide")
   );
-  return guides.slice(0, 30).map((s: any) => {
+  return guides.map((s: any) => {
     const firstRate = s.guideStaffRates?.[0];
     return {
       id: s.id,
@@ -298,18 +298,38 @@ async function fetchGuideServices(search = ""): Promise<SelectOption[]> {
   });
 }
 
-async function fetchActivitiesFromInventory(search = ""): Promise<SelectOption[]> {
+// Fetch activity services grouped by their `group` field from serviceActivities
+async function fetchActivityGroups(search = ""): Promise<{ group: string; services: SelectOption[] }[]> {
   try {
-    const res = await apiClient.get<any[]>("/inventory/activities", { params: search ? { search } : {} });
-    return (res.data ?? [])
-      .filter((a: any) => !search || a.productName?.toLowerCase().includes(search.toLowerCase()))
-      .slice(0, 30)
-      .map((a: any) => ({
-        id: a.id,
-        label: a.productName ?? a.name ?? "",
-        subtitle: a.description ?? undefined,
-        raw: a,
-      }));
+    const res = await apiClient.get<any[]>("/services", { params: search ? { search } : {} });
+    const services = (res.data ?? []).filter(
+      (s: any) => s.serviceActivities && s.serviceActivities.length > 0
+    );
+
+    const groupMap = new Map<string, SelectOption[]>();
+    for (const svc of services) {
+      for (const act of (svc.serviceActivities ?? [])) {
+        const grp: string = act.group ?? "Other";
+        if (search) {
+          const q = search.toLowerCase();
+          if (
+            !svc.name?.toLowerCase().includes(q) &&
+            !act.activityName?.toLowerCase().includes(q) &&
+            !grp.toLowerCase().includes(q)
+          ) continue;
+        }
+        if (!groupMap.has(grp)) groupMap.set(grp, []);
+        // Use service id + activityId as unique key to avoid duplicates
+        const existing = groupMap.get(grp)!;
+        if (!existing.find(e => e.id === svc.id)) {
+          existing.push({ id: svc.id, label: svc.name, badge: svc.code, raw: svc });
+        }
+      }
+    }
+
+    return Array.from(groupMap.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([group, services]) => ({ group, services }));
   } catch {
     return [];
   }
@@ -378,7 +398,6 @@ function TypePickerModal({ onSelect, onClose }: { onSelect: (t: AddItemType) => 
 // ─────────────────────────────────────────────────────────────────────────────
 // Item search modal
 // ─────────────────────────────────────────────────────────────────────────────
-
 function ItemSearchModal({
   type, onSelect, onBack, onClose, gitFitType, hasAgent, groupSize, inventoryRoomTypes,
 }: {
@@ -394,20 +413,29 @@ function ItemSearchModal({
   const meta = TYPE_META[type];
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<SelectOption[]>([]);
+  const [activityGroups, setActivityGroups] = useState<{ group: string; services: SelectOption[] }[]>([]);
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = useCallback(async (q: string) => {
     setLoading(true);
     try {
-      let results: SelectOption[] = [];
-      if (type === "hotel")          results = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes);
-      else if (type === "transport") results = await fetchServicesByCategory("transport", q);
-      else if (type === "airline")   results = await fetchServicesByCategory("airline", q);
-      else if (type === "guide")     results = await fetchGuideServices(q);
-      else if (type === "permit")    results = await fetchServicesByCategory("permit", q);
-      else if (type === "activity")  results = await fetchActivitiesFromInventory(q);
-      setItems(results);
-    } catch { setItems([]); }
+      if (type === "activity") {
+        const groups = await fetchActivityGroups(q);
+        setActivityGroups(groups);
+        setItems([]);
+        // Reset group selection when search changes
+        if (q) setSelectedGroup(null);
+      } else {
+        let results: SelectOption[] = [];
+        if (type === "hotel")          results = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes);
+        else if (type === "transport") results = await fetchServicesByCategory("transport", q);
+        else if (type === "airline")   results = await fetchServicesByCategory("airline", q);
+        else if (type === "guide")     results = await fetchGuideServices(q);
+        else if (type === "permit")    results = await fetchServicesByCategory("permit", q);
+        setItems(results);
+      }
+    } catch { setItems([]); setActivityGroups([]); }
     finally { setLoading(false); }
   }, [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes]);
 
@@ -417,14 +445,28 @@ function ItemSearchModal({
     return () => clearTimeout(t);
   }, [query, load]);
 
+  // When a group is selected, show services in that group
+  const groupServices = selectedGroup
+    ? (activityGroups.find(g => g.group === selectedGroup)?.services ?? [])
+    : [];
+
+  const isActivityGroupView = type === "activity" && selectedGroup === null;
+  const isActivityServiceView = type === "activity" && selectedGroup !== null;
+
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,0.45)", backdropFilter: "blur(4px)" }}>
       <div style={{ background: "#fff", borderRadius: 20, width: 480, maxHeight: "80vh", display: "flex", flexDirection: "column", boxShadow: "0 24px 80px rgba(0,0,0,0.18)", overflow: "hidden" }}>
+        {/* Header */}
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "16px 18px", borderBottom: "1px solid #F1F5F9", background: meta.bg }}>
-          <button onClick={onBack} style={{ border: "none", background: "rgba(0,0,0,0.06)", cursor: "pointer", color: meta.text, borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <button
+            onClick={isActivityServiceView ? () => setSelectedGroup(null) : onBack}
+            style={{ border: "none", background: "rgba(0,0,0,0.06)", cursor: "pointer", color: meta.text, borderRadius: 8, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center" }}
+          >
             <ArrowLeft size={15} />
           </button>
-          <span style={{ fontSize: 14, fontWeight: 700, color: meta.text, flex: 1 }}>Select {meta.label}</span>
+          <span style={{ fontSize: 14, fontWeight: 700, color: meta.text, flex: 1 }}>
+            {isActivityServiceView ? selectedGroup : `Select ${meta.label}`}
+          </span>
           {type === "hotel" && (
             <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: gitFitType === "GIT" ? "#DCFCE7" : "#FEF3C7", color: gitFitType === "GIT" ? "#16A34A" : "#D97706" }}>
               {gitFitType} · {hasAgent ? "Agent" : "No Agent"} · {groupSize} PAX
@@ -434,6 +476,8 @@ function ItemSearchModal({
             <X size={18} />
           </button>
         </div>
+
+        {/* Search */}
         <div style={{ padding: "12px 18px", borderBottom: "1px solid #F8FAFC" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, background: "#F8FAFC", borderRadius: 10, padding: "8px 12px", border: "1px solid #F1F5F9" }}>
             <Search size={14} color="#94A3B8" />
@@ -446,34 +490,83 @@ function ItemSearchModal({
             {loading && <Loader2 size={14} color="#94A3B8" style={{ animation: "spin 1s linear infinite" }} />}
           </div>
         </div>
+
+        {/* Body */}
         <div style={{ flex: 1, overflowY: "auto" }}>
-          {items.length === 0 && !loading ? (
-            <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
-              {type === "hotel"
-                ? `No hotels found for ${gitFitType}${hasAgent ? " with agent pricing" : " without agent pricing"} · group size ${groupSize}`
-                : "No results found"}
-            </div>
-          ) : (
-            items.map(opt => (
-              <button
-                key={opt.id}
-                onClick={() => onSelect(opt)}
-                style={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 12, padding: "12px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
-                onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
-                onMouseLeave={e => (e.currentTarget.style.background = "none")}
-              >
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
-                  {opt.subtitle && (
-                    <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2, wordBreak: "break-word" }}>{opt.subtitle}</div>
+          {/* Activity: group list view */}
+          {isActivityGroupView && !loading && activityGroups.length === 0 && (
+            <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>No activity services found</div>
+          )}
+          {isActivityGroupView && activityGroups.map(({ group, services }) => (
+            <button
+              key={group}
+              onClick={() => setSelectedGroup(group)}
+              style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "13px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
+              onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
+              onMouseLeave={e => (e.currentTarget.style.background = "none")}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{group}</div>
+                <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>{services.length} service{services.length !== 1 ? "s" : ""}</div>
+              </div>
+              <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: meta.bg, color: meta.text }}>{services.length}</span>
+              <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0 }} />
+            </button>
+          ))}
+
+          {/* Activity: service list inside a group */}
+          {isActivityServiceView && groupServices.length === 0 && (
+            <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>No services in this group</div>
+          )}
+          {isActivityServiceView && groupServices.map(opt => (
+            <button
+              key={opt.id}
+              onClick={() => onSelect(opt)}
+              style={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 12, padding: "12px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
+              onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
+              onMouseLeave={e => (e.currentTarget.style.background = "none")}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
+                {opt.subtitle && <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>{opt.subtitle}</div>}
+              </div>
+              {opt.badge && (
+                <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>{opt.badge}</span>
+              )}
+              <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
+            </button>
+          ))}
+
+          {/* Non-activity flat list */}
+          {type !== "activity" && (
+            items.length === 0 && !loading ? (
+              <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
+                {type === "hotel"
+                  ? `No hotels found for ${gitFitType}${hasAgent ? " with agent pricing" : " without agent pricing"} · group size ${groupSize}`
+                  : "No results found"}
+              </div>
+            ) : (
+              items.map(opt => (
+                <button
+                  key={opt.id}
+                  onClick={() => onSelect(opt)}
+                  style={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 12, padding: "12px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
+                  onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
+                  onMouseLeave={e => (e.currentTarget.style.background = "none")}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
+                    {opt.subtitle && (
+                      <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2, wordBreak: "break-word" }}>{opt.subtitle}</div>
+                    )}
+                  </div>
+                  {opt.badge && (
+                    <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>{opt.badge}</span>
                   )}
-                </div>
-                {opt.badge && (
-                  <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>{opt.badge}</span>
-                )}
-                <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
-              </button>
-            ))
+                  <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
+                </button>
+              ))
+            )
           )}
         </div>
       </div>
@@ -484,27 +577,48 @@ function ItemSearchModal({
 // ─────────────────────────────────────────────────────────────────────────────
 // Editable day title
 // ─────────────────────────────────────────────────────────────────────────────
-
 function EditableDayTitle({ title, fallback, onSave }: { title: string | null; fallback: string; onSave: (v: string) => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(title ?? "");
+  const mirrorRef = useRef<HTMLSpanElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const commit = () => { onSave(draft.trim() || ""); setEditing(false); };
+
+  // Sync input width to mirror span width
+  useEffect(() => {
+    if (editing && mirrorRef.current && inputRef.current) {
+      const w = mirrorRef.current.offsetWidth;
+      inputRef.current.style.width = `${Math.min(Math.max(w + 20, 80), 480)}px`;
+    }
+  }, [draft, editing]);
 
   if (editing) {
     return (
       <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
+        {/* Hidden mirror span that measures text width */}
+        <span
+          ref={mirrorRef}
+          aria-hidden
+          style={{
+            position: "absolute", visibility: "hidden", whiteSpace: "pre",
+            fontSize: 14, fontWeight: 700, padding: "3px 8px", pointerEvents: "none",
+          }}
+        >
+          {draft || fallback}
+        </span>
         <input
+          ref={inputRef}
           autoFocus value={draft}
           onChange={e => setDraft(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
-          style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", border: "1.5px solid #3B82F6", borderRadius: 8, padding: "3px 8px", outline: "none", background: "#fff", minWidth: 160, maxWidth: 260 }}
+          style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", border: "1.5px solid #3B82F6", borderRadius: 8, padding: "3px 8px", outline: "none", background: "#fff", minWidth: 80, maxWidth: 480, width: 160, transition: "width 0.1s ease" }}
           placeholder={fallback}
         />
-        <button onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); commit(); }} style={{ width: 26, height: 26, borderRadius: 7, background: "#3B82F6", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff" }}>
+        <button onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); commit(); }} style={{ width: 26, height: 26, borderRadius: 7, background: "#3B82F6", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", flexShrink: 0 }}>
           <Check size={13} />
         </button>
-        <button onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setEditing(false); }} style={{ width: 26, height: 26, borderRadius: 7, background: "#F1F5F9", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748B" }}>
+        <button onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setEditing(false); }} style={{ width: 26, height: 26, borderRadius: 7, background: "#F1F5F9", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#64748B", flexShrink: 0 }}>
           <X size={13} />
         </button>
       </div>
@@ -519,7 +633,7 @@ function EditableDayTitle({ title, fallback, onSave }: { title: string | null; f
       <button
         onMouseDown={e => e.stopPropagation()}
         onClick={e => { e.stopPropagation(); setDraft(title ?? ""); setEditing(true); }}
-        style={{ background: "none", border: "none", cursor: "pointer", color: "#CBD5E1", padding: "2px 4px", borderRadius: 5, display: "flex", alignItems: "center" }}
+        style={{ background: "none", border: "none", cursor: "pointer", color: "#CBD5E1", padding: "2px 4px", borderRadius: 5, display: "flex", alignItems: "center", flexShrink: 0 }}
         onMouseEnter={e => (e.currentTarget.style.color = "#64748B")}
         onMouseLeave={e => (e.currentTarget.style.color = "#CBD5E1")}
       >
@@ -1701,14 +1815,15 @@ function DayAccordion({
     }
 
     if (addingType === "activity") {
-      const act = opt.raw;
+      const svc = opt.raw;
+      // opt is a service with serviceActivities — store the service reference
       const actSel: any = {
         activityId: opt.id,
-        activityName: act?.productName ?? opt.label,
-        description: act?.description ?? null,
+        activityName: opt.label,
+        description: svc?.serviceActivities?.[0]?.description ?? null,
         currency: "USD",
       };
-      actSel._pricing = buildSelectionPricing("activity", actSel, act);
+      actSel._pricing = buildSelectionPricing("activity", actSel, svc);
       updated.activitySelections = [...(day.activitySelections ?? []), actSel];
     }
 
@@ -1882,8 +1997,10 @@ function SaveBtn({ saving, isDirty, lastSaved, saveError, onSave }: { saving: bo
 // ─────────────────────────────────────────────────────────────────────────────
 
 const NAV_SECTIONS = [
-  { id: "overview"  as SectionKey, label: "Overview",  icon: Globe      },
-  { id: "itinerary" as SectionKey, label: "Itinerary", icon: LayoutList },
+  { id: "overview"       as SectionKey, label: "Overview",       icon: Globe      },
+  { id: "itinerary"      as SectionKey, label: "Itinerary",      icon: LayoutList },
+  { id: "client-preview" as SectionKey, label: "Client View",    icon: Share2     },
+  { id: "office-preview" as SectionKey, label: "Office Sheet",   icon: BarChart2  },
 ];
 
 export default function PlanItineraryPage() {
@@ -2195,6 +2312,24 @@ export default function PlanItineraryPage() {
                     ))}
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* ── CLIENT PREVIEW ── */}
+            {section === "client-preview" && (
+              <div>
+                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Client Itinerary</h1>
+                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Preview exactly what the client will receive.</p>
+                <ClientItinerary itinerary={itinerary} />
+              </div>
+            )}
+
+            {/* ── OFFICE SHEET ── */}
+            {section === "office-preview" && (
+              <div>
+                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Office Booking Sheet</h1>
+                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Internal operational view with editable fields.</p>
+                <OfficeItinerary itinerary={itinerary} />
               </div>
             )}
           </div>
