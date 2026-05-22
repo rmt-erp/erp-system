@@ -29,6 +29,7 @@ import {
     UpdateRoomTypeDto,
     CreateGuideRoleDto,
     UpdateGuideRoleDto,
+    ReorderDto,
 } from '../dto/inventory.dto';
 import { RequirePermission } from '@app/auth';
 
@@ -86,6 +87,9 @@ export class InventoryController {
 
     @Post('vehicle-types')   @RequirePermission('settings.manage')
     createVehicleType(@Body() dto: CreateVehicleTypeWithMarkupDto) { return this.svc.createVehicleType(dto); }
+
+    @Patch('vehicle-types/reorder') @RequirePermission('settings.manage')
+    reorderVehicleTypes(@Body() dto: ReorderDto) { return this.svc.reorderVehicleTypes(dto.items); }
 
     @Patch('vehicle-types/:id') @RequirePermission('settings.manage')
     updateVehicleType(@Param('id', UUID) id: string, @Body() dto: UpdateVehicleTypeWithMarkupDto) { return this.svc.updateVehicleType(id, dto); }
