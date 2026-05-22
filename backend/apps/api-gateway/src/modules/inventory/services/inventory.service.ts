@@ -234,6 +234,16 @@ export class InventoryService {
         await this.vehicleTypeRepo.softDelete(id);
     }
 
+    async reorderVehicleTypes(items: { id: string; sortOrder: number }[]) {
+        const entities = await this.vehicleTypeRepo.findByIds(items.map((i) => i.id));
+        const orderMap = new Map(items.map(({ id, sortOrder }) => [id, sortOrder]));
+        for (const entity of entities) {
+            entity.sortOrder = orderMap.get(entity.id) ?? entity.sortOrder;
+        }
+        await this.vehicleTypeRepo.save(entities);
+        return this.vehicleTypeRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+    }
+
     // ── Meal Plans ────────────────────────────────────────────────────────────
 
     getMealPlans() { return this.mealPlanRepo.find({ order: { sortOrder: 'ASC' } }); }
