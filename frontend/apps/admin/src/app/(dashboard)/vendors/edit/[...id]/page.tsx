@@ -386,17 +386,25 @@ export default function EditVendorPage() {
       const parsedVehicles: any[] = Array.isArray(rawVehicles) && rawVehicles.length > 0
         ? rawVehicles
         : [{ vehicleNumber: (vendor as any).vehicleNumber ?? '', vehicleTypeId: (vendor as any).vehicleTypeId ?? '', vehicleTypeName: (vendor as any).vehicleTypeName ?? '' }];
-      const vehiclesWithIds = parsedVehicles.map((v, i) => ({ id: `v${i}_${Date.now()}`, ...v }));
 
-      const rawRcIds   = (vendor as any).roadCaptainIds;
-      const rawRcNames = (vendor as any).roadCaptainNames;
-      const rcIds: string[]   = Array.isArray(rawRcIds)   ? rawRcIds   : ((vendor as any).roadCaptainId   ? [(vendor as any).roadCaptainId]   : []);
-      const rcNames: string[] = Array.isArray(rawRcNames) ? rawRcNames : ((vendor as any).roadCaptainName ? [(vendor as any).roadCaptainName] : []);
+      // Resolve top-level RC arrays as fallback for older records that
+      // don't yet have roadCaptainId/Name inside each vehicle object
+      const rawRcIds: string[]   = Array.isArray((vendor as any).roadCaptainIds)   ? (vendor as any).roadCaptainIds   : (vendor as any).roadCaptainId   ? [(vendor as any).roadCaptainId]   : [];
+      const rawRcNames: string[] = Array.isArray((vendor as any).roadCaptainNames) ? (vendor as any).roadCaptainNames : (vendor as any).roadCaptainName ? [(vendor as any).roadCaptainName] : [];
+
+      const vehiclesWithIds = parsedVehicles.map((v: any, i: number) => ({
+        id: `v${i}_${Date.now()}`,
+        ...v,
+        // Ensure roadCaptainId/Name are always populated — fall back to top-level
+        // RC arrays for older records that stored them outside the vehicle object.
+        roadCaptainId:   v.roadCaptainId   || rawRcIds[i]   || '',
+        roadCaptainName: v.roadCaptainName || rawRcNames[i] || '',
+      }));
 
       setS6({
         vehicles:             vehiclesWithIds,
-        roadCaptainIds:       rcIds,
-        roadCaptainNames:     rcNames,
+        roadCaptainIds:       rawRcIds,
+        roadCaptainNames:     rawRcNames,
         vehicleConsultantId:  (vendor as any).vehicleConsultantId  ?? '',
         vehicleConsultantName:(vendor as any).vehicleConsultantName ?? '',
       });

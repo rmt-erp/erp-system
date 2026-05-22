@@ -1329,15 +1329,21 @@ export function Step6({
                   ) : (
                     <select
                       className={inputCls}
-                      value={vehicle.roadCaptainId}
+                      value={vehicle.roadCaptainId || ''}
                       onChange={e => {
-                        const rc = roadCaptains.find(r => r.id === e.target.value);
-                        updateVehicle(vehicle.id, 'roadCaptainId', e.target.value);
-                        updateVehicle(vehicle.id, 'roadCaptainName', rc?.name ?? '');
+                        const rcId = e.target.value;
+                        const rc = roadCaptains.find(r => r.id === rcId);
+                        onChange('vehicles', data.vehicles.map(v =>
+                          v.id !== vehicle.id ? v : {
+                            ...v,
+                            roadCaptainId:   rcId,
+                            roadCaptainName: rc?.name ?? '',
+                          }
+                        ));
                       }}
                     >
                       <option value="">— Select road captain —</option>
-                      {roadCaptains.map(rc => <option key={rc.id} value={rc.id}>{rc.name}</option>)}
+                      {roadCaptains.map(rc => <option key={rc.id} value={String(rc.id)}>{rc.name}</option>)}
                     </select>
                   )}
                 </Field>
