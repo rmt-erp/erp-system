@@ -252,7 +252,8 @@ export default function EditVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates, rcs, vcs]) => {
-      const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+      const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name));
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (usd) setUsdRate(usd);

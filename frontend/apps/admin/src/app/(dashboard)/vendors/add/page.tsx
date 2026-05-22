@@ -74,7 +74,8 @@ export default function AddVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, rcs, vcs]) => {
-      setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive));
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+      setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name)));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
       setUsdRate(usd);

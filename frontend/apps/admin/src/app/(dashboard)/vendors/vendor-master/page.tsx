@@ -263,7 +263,8 @@ export default function VendorsPage() {
         vendorApi.list(), vendorApi.stats(), fetchVendorCategories(),
       ]);
       setVendors(v); setStats(s);
-      setCategories(cats.filter((c: any) => c.isActive));
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+      setCategories(cats.filter((c: any) => c.isActive && ALLOWED_CATS.includes(c.name)));
       setSelectedVendor(prev => prev ? (v.find((x: any) => x.id === prev.id) ?? prev) : null);
     } finally { setLoading(false); }
   };
