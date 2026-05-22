@@ -106,6 +106,8 @@ export interface VehicleEntry {
   vehicleNumber: string;
   vehicleTypeId: string;
   vehicleTypeName: string;
+  roadCaptainId: string;
+  roadCaptainName: string;
 }
 
 export interface S6 {
@@ -240,7 +242,7 @@ export const EMPTY_S5: S5 = {
   docs: {}, docFiles: {}, agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S6: S6 = {
-  vehicles: [{ id: 'v1', vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '' }],
+  vehicles: [{ id: 'v1', vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '', roadCaptainId: '', roadCaptainName: '' }],
   roadCaptainIds: [],
   roadCaptainNames: [],
   vehicleConsultantId: '',
@@ -655,7 +657,7 @@ export function Step1({
         </div>
       </Sec>
 
-      {partnerGroups.length > 0 && !isTransport && (
+        {partnerGroups.length > 0 && !isTransport && !isAirline && (
         <Sec title="Partner Group" subtitle="Groups define the FIT & GIT margin structure applied to this vendor" icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
@@ -1239,7 +1241,7 @@ export function Step6({
   const addVehicle = () => {
     onChange('vehicles', [
       ...data.vehicles,
-      { id: `v${Date.now()}`, vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '' },
+      { id: `v${Date.now()}`, vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '', roadCaptainId: '', roadCaptainName: '' },
     ]);
   };
 
@@ -1285,8 +1287,8 @@ export function Step6({
         <p className="text-xs text-stone-600">Vehicle details are specific to Transport vendors and help track fleet and crew assignments.</p>
       </div>
 
-      {/* Vehicle Information — multi */}
-      <Sec title="Vehicle Information" subtitle="Specify all vehicles assigned to this transport vendor" icon={<Truck className="w-4 h-4" />}>
+      {/* Vehicle Information — multi, with Road Captain per vehicle */}
+      <Sec title="Vehicle Information" subtitle="Specify all vehicles and their assigned road captain" icon={<Truck className="w-4 h-4" />}>
         <div className="space-y-3">
           {data.vehicles.map((vehicle, idx) => (
             <div key={vehicle.id} className="p-3.5 border border-stone-200 rounded-xl bg-stone-50/50 space-y-3">
@@ -1302,7 +1304,7 @@ export function Step6({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 <Field label="Vehicle Number" required>
                   <input
                     className={inputCls}
@@ -1321,6 +1323,24 @@ export function Step6({
                     {vehicleTypes.map(vt => <option key={vt.id} value={vt.id}>{vt.name}</option>)}
                   </select>
                 </Field>
+                <Field label="Road Captain">
+                  {roadCaptains.length === 0 ? (
+                    <div className={`${inputCls} text-stone-400 italic`}>No road captains defined</div>
+                  ) : (
+                    <select
+                      className={inputCls}
+                      value={vehicle.roadCaptainId}
+                      onChange={e => {
+                        const rc = roadCaptains.find(r => r.id === e.target.value);
+                        updateVehicle(vehicle.id, 'roadCaptainId', e.target.value);
+                        updateVehicle(vehicle.id, 'roadCaptainName', rc?.name ?? '');
+                      }}
+                    >
+                      <option value="">— Select road captain —</option>
+                      {roadCaptains.map(rc => <option key={rc.id} value={rc.id}>{rc.name}</option>)}
+                    </select>
+                  )}
+                </Field>
               </div>
             </div>
           ))}
@@ -1334,71 +1354,6 @@ export function Step6({
           <Plus className="w-3 h-3" /> Add Another Vehicle
         </button>
       </Sec>
-
-      {/* Road Captain — multi-select */}
-      <Sec title="Road Captain" subtitle="Assign one or more road captains responsible for this vendor" icon={<Navigation className="w-4 h-4" />}>
-        {roadCaptains.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
-            No road captains defined. Add them in Settings → Inventory Setup → Road Captain.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2">
-              {roadCaptains.map(rc => {
-                const isSelected = data.roadCaptainIds.includes(rc.id);
-                return (
-                  <button
-                    key={rc.id}
-                    type="button"
-                    onClick={() => toggleRoadCaptain(rc.id)}
-                    className={cn(
-                      'flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-lg border transition-all',
-                      isSelected
-                        ? 'bg-slate-800 text-white border-slate-800 shadow-sm'
-                        : 'bg-white text-stone-600 border-stone-200 hover:border-stone-300 hover:bg-stone-50',
-                    )}
-                  >
-                    <div className={cn(
-                      'w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-bold shrink-0',
-                      isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700',
-                    )}>
-                      {rc.name.charAt(0).toUpperCase()}
-                    </div>
-                    {rc.name}
-                    {isSelected && <Check className="w-3 h-3 ml-1" />}
-                  </button>
-                );
-              })}
-            </div>
-
-            {selectedRCs.length > 0 && (
-              <div className="space-y-2">
-                {selectedRCs.map(rc => (
-                  <div key={rc.id} className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
-                        {rc.name.charAt(0).toUpperCase()}
-                      </div>
-                      <span className="text-sm font-semibold text-stone-800">{rc.name}</span>
-                    </div>
-                    {rc.phone && (
-                      <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                        <Phone className="w-3 h-3 text-stone-400" /> {rc.phone}
-                      </span>
-                    )}
-                    {rc.email && (
-                      <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                        <Mail className="w-3 h-3 text-stone-400" /> {rc.email}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </Sec>
-
     </div>
   );
 }
@@ -1481,10 +1436,14 @@ export function buildVendorPayload({
       vehicleTypeId:         firstVehicle?.vehicleTypeId  || undefined,
       vehicleTypeName:       firstVehicle?.vehicleTypeName || undefined,
       vehicles:              validVehicles.length ? validVehicles.map(({ id: _, ...v }) => v) : undefined,
-      roadCaptainId:         s6.roadCaptainIds[0]         || undefined,
-      roadCaptainName:       s6.roadCaptainNames[0]       || undefined,
-      roadCaptainIds:        s6.roadCaptainIds.length   ? s6.roadCaptainIds   : undefined,
-      roadCaptainNames:      s6.roadCaptainNames.length ? s6.roadCaptainNames : undefined,
+      roadCaptainId:         validVehicles[0]?.roadCaptainId   || undefined,
+      roadCaptainName:       validVehicles[0]?.roadCaptainName || undefined,
+      roadCaptainIds:        validVehicles.map(v => v.roadCaptainId).filter(Boolean).length
+                               ? validVehicles.map(v => v.roadCaptainId).filter(Boolean)
+                               : undefined,
+      roadCaptainNames:      validVehicles.map(v => v.roadCaptainName).filter(Boolean).length
+                               ? validVehicles.map(v => v.roadCaptainName).filter(Boolean)
+                               : undefined,
       vehicleConsultantId:   s6.vehicleConsultantId   || undefined,
       vehicleConsultantName: s6.vehicleConsultantName || undefined,
     };

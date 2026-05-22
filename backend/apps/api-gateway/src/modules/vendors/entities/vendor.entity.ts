@@ -278,7 +278,7 @@ export class Vendor {
   vehicleTypeName: string | null;
 
   @Column({ name: 'vehicles', type: 'jsonb', nullable: true })
-  vehicles: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string }[] | null;
+  vehicles: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string; roadCaptainId?: string; roadCaptainName?: string }[] | null;
 
   // Road Captain
   @Column({ name: 'road_captain_id', type: 'varchar', length: 100, nullable: true })
