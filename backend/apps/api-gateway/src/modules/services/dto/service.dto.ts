@@ -7,9 +7,9 @@ import { AirlineV2 } from '../entities/service.entity';
 
 export class CreateServiceDto {
   @ApiProperty()    @IsUUID()                             categoryId: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID()          fiscalYearId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString()        partnerGroupId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString()        partnerGroupName?: string;
-
   @ApiPropertyOptional() @IsOptional() @IsString()        name?: string;
 
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
@@ -32,7 +32,6 @@ export class CreateServiceDto {
   @IsObject()
   airlineV2?: AirlineV2;
 
-  /** Activities linked to this service (name, description, group, activityId) */
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   serviceActivities?: any[];
 
@@ -49,4 +48,5 @@ export class ServiceQueryDto {
   @IsOptional() @IsString()  search?: string;
   @IsOptional() @IsUUID()    categoryId?: string;
   @IsOptional() @IsEnum(['active', 'inactive', 'pending']) status?: string;
+  @IsOptional() @IsUUID()    fiscalYearId?: string;
 }

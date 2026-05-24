@@ -24,15 +24,20 @@ export class AuditLog {
   @PrimaryGeneratedColumn("uuid")
   id: string;
 
-  @Column({ name: "user_id", type: "uuid" })
-  userId: string;
+  /**
+   * nullable: true — the DTO declares userId as optional and the subscriber
+   * derives it from AsyncLocalStorage. If context is unavailable the insert
+   * must still succeed; a NOT NULL constraint would cause a silent DB error
+   * (caught by the subscriber's try/catch) and the log would be lost entirely.
+   */
+  @Column({ name: "user_id", type: "uuid", nullable: true })
+  userId: string | null;
 
-  /** Display name snapshot — avoids JOIN on every read */
-  @Column({ name: "user_name", nullable: true })
-  userName: string;
+  @Column({ name: "user_name", type: "varchar", nullable: true })
+  userName: string | null;
 
-  @Column({ name: "role", nullable: true })
-  role: string;
+  @Column({ name: "role", type: "varchar", nullable: true })
+  role: string | null;
 
   @Column({
     name: "action_type",
@@ -41,11 +46,11 @@ export class AuditLog {
   })
   actionType: AuditActionType;
 
-  @Column({ name: "entity_type" })
+  @Column({ name: "entity_type", type: "varchar" })
   entityType: string;
 
-  @Column({ name: "entity_id", nullable: true })
-  entityId: string;
+  @Column({ name: "entity_id", type: "varchar", nullable: true })
+  entityId: string | null;
 
   @Column({ name: "before_state", type: "jsonb", nullable: true })
   beforeState: Record<string, any> | null;
@@ -53,7 +58,6 @@ export class AuditLog {
   @Column({ name: "after_state", type: "jsonb", nullable: true })
   afterState: Record<string, any> | null;
 
-  /** ip, userAgent, etc. */
   @Column({ name: "metadata", type: "jsonb", nullable: true })
   metadata: Record<string, any> | null;
 

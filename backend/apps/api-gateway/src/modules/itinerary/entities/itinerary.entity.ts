@@ -174,6 +174,9 @@ export class Itinerary {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
+
   @Column({ type: 'varchar', length: 255 })
   title: string;
 

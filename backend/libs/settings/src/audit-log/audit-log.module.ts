@@ -1,34 +1,25 @@
-import { Module } from "@nestjs/common";
+import { Global, Module } from "@nestjs/common";
 import { TypeOrmModule } from "@nestjs/typeorm";
-
-// Entities
 import { AuditLog } from "./audit-log.entity";
-
-// Services
 import { AuditLogService } from "./audit-log.service";
-import { RequestContextService } from "./request-context.service";
-
-// Subscriber
-import { AuditLogSubscriber} from "./audit-log.subscriber";
-
-// Controller (optional)
+import { AuditLogSubscriber } from "./audit-log.subscriber";
 import { AuditLogController } from "./audit-log.controller";
 
+@Global()
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AuditLog]), // ✅ only modules here
+    TypeOrmModule.forFeature([AuditLog]),
   ],
   controllers: [
-    AuditLogController, // optional
+    AuditLogController,
   ],
   providers: [
-    AuditLogService, // ✅ services go here
-    RequestContextService,
-    AuditLogSubscriber, // ✅ subscriber goes here, not imports
+    AuditLogService,
+    AuditLogSubscriber,
   ],
   exports: [
-    AuditLogService, // export service for other modules
-    RequestContextService
+    AuditLogService,
+    AuditLogSubscriber,
   ],
-})    
+})
 export class AuditLogModule {}

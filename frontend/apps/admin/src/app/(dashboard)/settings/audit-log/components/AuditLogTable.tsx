@@ -122,7 +122,7 @@ export function AuditLogTable({
                   </div>
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-xs truncate text-muted-foreground leading-none">
-                      {log.userName ?? log.userId.slice(0, 8) + "…"}
+                      {log.userName ?? (log.userId ? log.userId.slice(0, 8) + "…" : "Unknown")}
                     </span>
 
                     {log.role && (

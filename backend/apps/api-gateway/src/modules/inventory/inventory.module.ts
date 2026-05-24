@@ -27,7 +27,6 @@ import {
 } from './entities/inventory.entity';
 import { InventoryController } from './controllers/inventory.controller';
 import { UploadController } from './controllers/upload.controller';
-
 @Module({
     imports: [
         TypeOrmModule.forFeature([
@@ -50,7 +49,7 @@ import { UploadController } from './controllers/upload.controller';
             GuideRole,
             GuideStaffMember,
             Activity,
-            AirportSector
+            AirportSector,
         ]),
     ],
     controllers: [InventoryController, UploadController],

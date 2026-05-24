@@ -119,6 +119,9 @@ export class Vendor {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
+
   // ── Classification ──────────────────────────────────────────────────────────
   @Column({ name: 'category_id', type: 'uuid' })
   categoryId: string;

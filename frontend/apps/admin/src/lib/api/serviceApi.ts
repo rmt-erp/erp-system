@@ -76,6 +76,7 @@ export interface CreateServicePayload {
   permitRates?:          PermitRateRecord[];
   airlineV2?:            AirlineV2;
   serviceActivities?:    ServiceActivityRecord[];
+  fiscalYearId?:         string;
 }
 
 export type UpdateServicePayload = Partial<CreateServicePayload>;
@@ -84,6 +85,7 @@ export interface ServiceQuery {
   search?:     string;
   categoryId?: string;
   status?:     string;
+  fiscalYearId?: string;
 }
 
 export const serviceApi = {
@@ -104,6 +106,9 @@ export const serviceApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/services/${id}`).then(() => undefined),
+
+  importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
+    apiClient.post<{ imported: number }>('/services/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
 
   recalculateAirline: (
     partnerGroupId: string,

@@ -21,8 +21,8 @@ export class ItineraryController {
   }
 
   @Get('stats')
-  stats() {
-    return this.itineraryService.stats();
+  stats(@Query('fiscalYearId') fiscalYearId?: string) {
+    return this.itineraryService.stats(fiscalYearId);
   }
 
   @Get(':id')
@@ -38,10 +38,6 @@ export class ItineraryController {
     return this.itineraryService.update(id, dto);
   }
 
-  /**
-   * Dedicated plan-save endpoint — only writes the days blob and agentOverride.
-   * Used by the Plan Itinerary page auto-save to avoid overwriting header fields.
-   */
   @Patch(':id/plan')
   savePlan(
     @Param('id', ParseUUIDPipe) id: string,
@@ -54,5 +50,16 @@ export class ItineraryController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.itineraryService.remove(id);
+  }
+  
+  @Post('import')
+  @HttpCode(HttpStatus.CREATED)
+  importFromFiscalYear(
+    @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
+  ) {
+    return this.itineraryService.importFromFiscalYear(
+      body.sourceFiscalYearId,
+      body.targetFiscalYearId,
+    );
   }
 }
