@@ -159,4 +159,13 @@ export class VendorController {
   ) {
     return this.svc.remove(id, userId);
   }
+
+  @Post('import')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Copy vendors from one fiscal year into another' })
+  importFromFiscalYear(
+    @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
+  ) {
+    return this.svc.importFromFiscalYear(body.sourceFiscalYearId, body.targetFiscalYearId);
+  }
 }

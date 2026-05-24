@@ -22,16 +22,16 @@ export class FinancialPolicyService {
     ) {}
 
     // ── Policy (per FY or global) ────────────────────────────────────────────
-    
+
     async getPolicy(fiscalYearId?: string): Promise<FinancialPolicy> {
         let policy = await this.policyRepo.findOne({
-            where: { fiscalYearId: fiscalYearId || IsNull() }
+            where: { fiscalYearId: fiscalYearId || IsNull() },
         });
-        
+
         if (!policy) {
             // Fetch global policy as default
             const globalPolicy = await this.policyRepo.findOne({ where: { fiscalYearId: IsNull() } });
-            
+
             policy = this.policyRepo.create({
                 ...globalPolicy,
                 id: undefined, // ensure new id
@@ -44,18 +44,18 @@ export class FinancialPolicyService {
 
     async updatePolicy(dto: UpdateFinancialPolicyDto, fiscalYearId?: string): Promise<FinancialPolicy> {
         let policy = await this.policyRepo.findOne({
-            where: { fiscalYearId: fiscalYearId || IsNull() }
+            where: { fiscalYearId: fiscalYearId || IsNull() },
         });
-        
+
         if (!policy) {
-             const globalPolicy = await this.policyRepo.findOne({ where: { fiscalYearId: IsNull() } });
-             policy = this.policyRepo.create({
+            const globalPolicy = await this.policyRepo.findOne({ where: { fiscalYearId: IsNull() } });
+            policy = this.policyRepo.create({
                 ...globalPolicy,
                 id: undefined,
                 fiscalYearId: fiscalYearId || null,
-             });
+            });
         }
-        
+
         Object.assign(policy, dto);
         return this.policyRepo.save(policy);
     }
@@ -92,7 +92,14 @@ export class FinancialPolicyService {
     async deleteCostCentre(id: string): Promise<void> {
         const centre = await this.costCentreRepo.findOne({ where: { id } });
         if (!centre) throw new NotFoundException('Cost centre not found');
-        await this.costCentreRepo.softDelete(id);
+        /**
+         * Use softRemove(entity) instead of softDelete(id).
+         * softDelete() goes through the QueryBuilder path and does NOT fire
+         * TypeORM subscriber hooks (afterSoftRemove). softRemove() uses the
+         * entity-manager path and DOES fire the hook, which is what
+         * AuditLogSubscriber listens to for logging DELETE actions.
+         */
+        await this.costCentreRepo.softRemove(centre);
     }
 
     // ── Expense Categories ───────────────────────────────────────────────────
@@ -117,6 +124,10 @@ export class FinancialPolicyService {
     async deleteExpenseCategory(id: string): Promise<void> {
         const cat = await this.expenseCategoryRepo.findOne({ where: { id } });
         if (!cat) throw new NotFoundException('Expense category not found');
-        await this.expenseCategoryRepo.softDelete(id);
+        /**
+         * Use softRemove(entity) instead of softDelete(id) — same reason as
+         * deleteCostCentre above.
+         */
+        await this.expenseCategoryRepo.softRemove(cat);
     }
 }

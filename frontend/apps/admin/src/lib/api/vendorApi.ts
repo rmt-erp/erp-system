@@ -74,6 +74,9 @@ export const vendorApi = {
     apiClient
       .post<Vendor>(`/vendors/${vendorId}/change-logs/${logId}/revert`)
       .then(r => r.data),
+
+  importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
+    apiClient.post<{ imported: number }>('/vendors/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
 };
 
 /** Shape returned by GET /vendors/:id/with-group */

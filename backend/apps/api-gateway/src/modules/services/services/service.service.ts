@@ -32,8 +32,9 @@ export class ServiceService {
       .leftJoinAndSelect('s.category', 'cat')
       .where('s.deleted_at IS NULL');
 
-    if (query.categoryId) qb.andWhere('s.category_id = :categoryId', { categoryId: query.categoryId });
-    if (query.status)     qb.andWhere('s.status = :status',          { status: query.status });
+    if (query.fiscalYearId) qb.andWhere('s.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
+    if (query.categoryId)   qb.andWhere('s.category_id = :categoryId', { categoryId: query.categoryId });
+    if (query.status)       qb.andWhere('s.status = :status', { status: query.status });
     if (query.search) {
       qb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });
     }
@@ -73,6 +74,7 @@ export class ServiceService {
 
     const entity = this.repo.create({
       ...dto,
+      fiscalYearId: dto.fiscalYearId ?? null,
       code,
       name:   dto.name?.trim() || `${SERVICE_CODE_PREFIXES[category.name] ?? 'SVC'}-${code}`,
       status: (dto.status ?? 'active') as ServiceStatus,
@@ -80,6 +82,45 @@ export class ServiceService {
 
     const saved = await this.repo.save(entity);
     return this.findOne(saved.id);
+  }
+
+  async importFromFiscalYear(
+    sourceFiscalYearId: string,
+    targetFiscalYearId: string,
+  ): Promise<{ imported: number }> {
+    const sources = await this.repo.find({
+      where: { fiscalYearId: sourceFiscalYearId },
+      relations: ['category'],
+      withDeleted: false,
+    });
+
+    if (sources.length === 0) return { imported: 0 };
+
+    let imported = 0;
+    for (const src of sources) {
+      const newCode = await this.generateCode(src.category?.name ?? 'Service');
+      const copy = this.repo.create({
+        fiscalYearId:         targetFiscalYearId,
+        categoryId:           src.categoryId,
+        partnerGroupId:       src.partnerGroupId,
+        partnerGroupName:     src.partnerGroupName,
+        code:                 newCode,
+        name:                 src.name,
+        transportVendorRates: src.transportVendorRates,
+        AirlineServices:      src.AirlineServices,
+        additionalProducts:   src.additionalProducts,
+        guideStaffRates:      src.guideStaffRates,
+        permitRates:          src.permitRates,
+        airlineV2:            src.airlineV2,
+        serviceActivities:    src.serviceActivities,
+        status:               'active' as ServiceStatus,
+        notes:                src.notes,
+      });
+      await this.repo.save(copy);
+      imported++;
+    }
+
+    return { imported };
   }
 
   // ── Update ────────────────────────────────────────────────────────────────────

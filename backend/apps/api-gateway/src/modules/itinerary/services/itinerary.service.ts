@@ -16,7 +16,6 @@ export class ItineraryService {
   // ── CRUD ──────────────────────────────────────────────────────────────────────
 
   async create(dto: CreateItineraryDto): Promise<Itinerary> {
-    // Auto-generate day stubs based on numberOfDays
     const generatedDays = dto.days ?? Array.from({ length: dto.numberOfDays }, (_, i) => ({
       dayNumber: i + 1,
       title: null,
@@ -32,10 +31,11 @@ export class ItineraryService {
 
     const itinerary = this.repo.create({
       ...dto,
-      totalDays:   dto.numberOfDays,
-      totalNights: dto.numberOfDays > 0 ? dto.numberOfDays - 1 : 0,
-      status:      dto.status      ?? 'draft',
-      currency:    dto.currency    ?? 'NPR',
+      fiscalYearId:      dto.fiscalYearId      ?? null,
+      totalDays:         dto.numberOfDays,
+      totalNights:       dto.numberOfDays > 0 ? dto.numberOfDays - 1 : 0,
+      status:            dto.status            ?? 'draft',
+      currency:          dto.currency          ?? 'NPR',
       days:              generatedDays,
       reservations:      dto.reservations      ?? [],
       noteLists:         dto.noteLists         ?? [],
@@ -49,6 +49,10 @@ export class ItineraryService {
   async findAll(query: ItineraryQueryDto = {}): Promise<Itinerary[]> {
     let qb = this.repo.createQueryBuilder('it')
       .where('it.deleted_at IS NULL');
+
+    if (query.fiscalYearId) {
+      qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
+    }
 
     if (query.status) {
       qb = qb.andWhere('it.status = :status', { status: query.status });
@@ -81,13 +85,11 @@ export class ItineraryService {
   async update(id: string, dto: UpdateItineraryDto): Promise<Itinerary> {
     const itinerary = await this.findOne(id);
 
-    // If numberOfDays changed, resize the days array
     if (dto.numberOfDays !== undefined && dto.numberOfDays !== itinerary.numberOfDays) {
       const existingDays = itinerary.days ?? [];
       const newCount = dto.numberOfDays;
 
       if (newCount > existingDays.length) {
-        // Add new empty day stubs
         for (let i = existingDays.length + 1; i <= newCount; i++) {
           existingDays.push({
             dayNumber: i,
@@ -103,11 +105,10 @@ export class ItineraryService {
           });
         }
       } else {
-        // Truncate (preserve existing days)
         existingDays.splice(newCount);
       }
 
-      dto.days = existingDays;
+      dto.days        = existingDays;
       dto.totalDays   = newCount;
       dto.totalNights = newCount > 0 ? newCount - 1 : 0;
     }
@@ -116,10 +117,6 @@ export class ItineraryService {
     return this.repo.save(itinerary);
   }
 
-  /**
-   * Dedicated endpoint: save the full plan (days blob) without touching
-   * the itinerary header fields. Avoids overwriting metadata on auto-save.
-   */
   async savePlan(id: string, days: any[], agentOverride?: any): Promise<Itinerary> {
     const itinerary = await this.findOne(id);
     itinerary.days = days;
@@ -130,21 +127,70 @@ export class ItineraryService {
   }
 
   async remove(id: string): Promise<void> {
-    await this.findOne(id); // ensure exists
-    await this.repo.softDelete(id);
+    const itinerary = await this.findOne(id);
+    await this.repo.softRemove(itinerary);
   }
 
   // ── Stats ─────────────────────────────────────────────────────────────────────
 
-  async stats(): Promise<{ status: string; count: number }[]> {
-    const rows = await this.repo
+  async stats(fiscalYearId?: string): Promise<{ status: string; count: number }[]> {
+    let qb = this.repo
       .createQueryBuilder('it')
       .select('it.status', 'status')
       .addSelect('COUNT(*)', 'count')
-      .where('it.deleted_at IS NULL')
-      .groupBy('it.status')
-      .getRawMany();
+      .where('it.deleted_at IS NULL');
 
+    if (fiscalYearId) {
+      qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: fiscalYearId });
+    }
+
+    const rows = await qb.groupBy('it.status').getRawMany();
     return rows.map(r => ({ status: r.status, count: Number(r.count) }));
+  }
+
+  // ── Import: copy records from another fiscal year ─────────────────────────────
+
+  /**
+   * Copies all itineraries from `sourceFiscalYearId` into `targetFiscalYearId`.
+   * Each copy gets a fresh id, new timestamps, status reset to 'draft',
+   * and its fiscalYearId set to the target.
+   */
+  async importFromFiscalYear(
+    sourceFiscalYearId: string,
+    targetFiscalYearId: string,
+  ): Promise<{ imported: number }> {
+    const sources = await this.repo.find({
+      where: { fiscalYearId: sourceFiscalYearId },
+      withDeleted: false,
+    });
+
+    if (sources.length === 0) return { imported: 0 };
+
+    const copies = sources.map(src => this.repo.create({
+      fiscalYearId:     targetFiscalYearId,
+      title:            src.title,
+      destination:      src.destination,
+      numberOfDays:     src.numberOfDays,
+      groupSize:        src.groupSize,
+      hasGitFitPricing: src.hasGitFitPricing,
+      gitFitType:       src.gitFitType,
+      hasAgentPricing:  src.hasAgentPricing,
+      startDate:        src.startDate,
+      endDate:          src.endDate,
+      totalDays:        src.totalDays,
+      totalNights:      src.totalNights,
+      status:           'draft',
+      days:             src.days,
+      reservations:     src.reservations,
+      noteLists:        src.noteLists,
+      untitledSections: src.untitledSections,
+      agentOverride:    src.agentOverride,
+      currency:         src.currency,
+      notes:            src.notes,
+      createdBy:        src.createdBy,
+    }));
+
+    await this.repo.save(copies);
+    return { imported: copies.length };
   }
 }

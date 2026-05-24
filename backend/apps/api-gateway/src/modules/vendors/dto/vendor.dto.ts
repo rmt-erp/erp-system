@@ -6,6 +6,8 @@ import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateVendorDto {
+  @ApiPropertyOptional() @IsOptional() @IsUUID() fiscalYearId?: string;
+
   // ── Classification ──────────────────────────────────────────────────────────
   @ApiProperty()  @IsUUID()  categoryId: string;
   @ApiPropertyOptional() @IsOptional() @IsString() partnerGroupId?: string;
@@ -95,4 +97,5 @@ export class VendorQueryDto {
   @IsOptional() @IsUUID()    categoryId?: string;
   @IsOptional() @IsEnum(['active','inactive','pending']) status?: string;
   @IsOptional() @IsEnum(['Primary','Secondary','Tertiary']) tier?: string;
+  @IsOptional() @IsUUID() fiscalYearId?: string;
 }

@@ -154,6 +154,9 @@ export class Service {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
+
   @Column({ name: 'category_id', type: 'uuid' })
   categoryId: string;
 

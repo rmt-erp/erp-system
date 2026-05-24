@@ -106,10 +106,17 @@ function makeSimpleService<T extends { id: string; name: string; sortOrder: numb
             return repo.save(item as any);
         },
 
+        /**
+         * Use softRemove(entity) instead of softDelete(id).
+         * softDelete() goes through the QueryBuilder path and does NOT fire
+         * TypeORM subscriber hooks (afterSoftRemove). softRemove() uses the
+         * entity-manager path and DOES fire the hook, which is what
+         * AuditLogSubscriber listens to for logging DELETE actions.
+         */
         async remove(id: string): Promise<void> {
             const item = await repo.findOne({ where: { id } as any });
             if (!item) throw new NotFoundException(`${entityLabel} not found`);
-            await repo.softDelete(id);
+            await repo.softRemove(item as any);
         },
     };
 }
@@ -172,7 +179,7 @@ export class InventoryService {
     async deleteRoomType(id: string) {
         const item = await this.roomTypeRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Room type not found');
-        await this.roomTypeRepo.softDelete(id);
+        await this.roomTypeRepo.softRemove(item);
     }
 
     // ── Guide Roles ───────────────────────────────────────────────────────────────
@@ -201,8 +208,9 @@ export class InventoryService {
     async deleteGuideRole(id: string) {
         const item = await this.guideRoleRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Guide role not found');
-        await this.guideRoleRepo.softDelete(id);
-    }    
+        await this.guideRoleRepo.softRemove(item);
+    }
+
     // ── Vehicle Types (extended with markup) ──────────────────────────────────
 
     getVehicleTypes() {
@@ -231,7 +239,7 @@ export class InventoryService {
     async deleteVehicleType(id: string) {
         const item = await this.vehicleTypeRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Vehicle type not found');
-        await this.vehicleTypeRepo.softDelete(id);
+        await this.vehicleTypeRepo.softRemove(item);
     }
 
     async reorderVehicleTypes(items: { id: string; sortOrder: number }[]) {
@@ -266,7 +274,7 @@ export class InventoryService {
     async deleteMealPlan(id: string) {
         const item = await this.mealPlanRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Meal plan not found');
-        await this.mealPlanRepo.softDelete(id);
+        await this.mealPlanRepo.softRemove(item);
     }
 
     // ── Destination Codes ─────────────────────────────────────────────────────
@@ -290,7 +298,7 @@ export class InventoryService {
     async deleteDestinationCode(id: string) {
         const item = await this.destCodeRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Destination code not found');
-        await this.destCodeRepo.softDelete(id);
+        await this.destCodeRepo.softRemove(item);
     }
 
     // ── World Area Codes ──────────────────────────────────────────────────────
@@ -311,7 +319,11 @@ export class InventoryService {
         return this.worldAreaRepo.save(item);
     }
 
-    async deleteWorldAreaCode(id: string) { await this.worldAreaRepo.softDelete(id); }
+    async deleteWorldAreaCode(id: string) {
+        const item = await this.worldAreaRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('World area code not found');
+        await this.worldAreaRepo.softRemove(item);
+    }
 
     // ── Season Definitions ────────────────────────────────────────────────────
 
@@ -329,7 +341,11 @@ export class InventoryService {
         return this.seasonRepo.save(item);
     }
 
-    async deleteSeason(id: string) { await this.seasonRepo.softDelete(id); }
+    async deleteSeason(id: string) {
+        const item = await this.seasonRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('Season not found');
+        await this.seasonRepo.softRemove(item);
+    }
 
     // ── Passenger Thresholds ──────────────────────────────────────────────────
 
@@ -380,7 +396,7 @@ export class InventoryService {
     async deleteSalesPerson(id: string) {
         const sp = await this.salesPersonRepo.findOne({ where: { id } });
         if (!sp) throw new NotFoundException('Sales person not found');
-        await this.salesPersonRepo.softDelete(id);
+        await this.salesPersonRepo.softRemove(sp);
     }
 
     // ── Road Captains ─────────────────────────────────────────────────────────
@@ -412,7 +428,7 @@ export class InventoryService {
     async deleteRoadCaptain(id: string) {
         const item = await this.roadCaptainRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Road captain not found');
-        await this.roadCaptainRepo.softDelete(id);
+        await this.roadCaptainRepo.softRemove(item);
     }
 
     // ── Vehicle Consultants ───────────────────────────────────────────────────
@@ -444,7 +460,7 @@ export class InventoryService {
     async deleteVehicleConsultant(id: string) {
         const item = await this.vehicleConsultantRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Vehicle consultant not found');
-        await this.vehicleConsultantRepo.softDelete(id);
+        await this.vehicleConsultantRepo.softRemove(item);
     }
 
     // ── Agents ────────────────────────────────────────────────────────────────
@@ -522,7 +538,7 @@ export class InventoryService {
     async deleteAgent(id: string) {
         const agent = await this.agentRepo.findOne({ where: { id } });
         if (!agent) throw new NotFoundException('Agent not found');
-        await this.agentRepo.softDelete(id);
+        await this.agentRepo.softRemove(agent);
     }
 
     // ── Transport Services ────────────────────────────────────────────────────
@@ -547,7 +563,7 @@ export class InventoryService {
     async deleteTransportService(id: string) {
         const item = await this.transportServiceRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Transport service not found');
-        await this.transportServiceRepo.softDelete(id);
+        await this.transportServiceRepo.softRemove(item);
     }
 
     // ── Guide Staff Members ───────────────────────────────────────────────────
@@ -602,7 +618,7 @@ export class InventoryService {
     async deleteGuideStaffMember(id: string) {
         const item = await this.guideStaffRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Guide staff member not found');
-        await this.guideStaffRepo.softDelete(id);
+        await this.guideStaffRepo.softRemove(item);
     }
 
     // ── Activities ────────────────────────────────────────────────────────────
@@ -631,58 +647,60 @@ export class InventoryService {
     async deleteActivity(id: string) {
         const item = await this.activityRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Activity not found');
-        await this.activityRepo.softDelete(id);
+        await this.activityRepo.softRemove(item);
     }
+
+    // ── Airport Sectors ───────────────────────────────────────────────────────
 
     getAirportSectors() {
-    return this.airportSectorRepo.find({
-        where: { isActive: true },
-        order: { sortOrder: 'ASC', sectorName: 'ASC' },
-    });
-}
- 
-async createAirportSector(dto: CreateAirportSectorDto): Promise<AirportSector> {
-    const existing = await this.airportSectorRepo.findOne({
-        where: { sectorName: dto.sectorName },
-        withDeleted: true,
-    });
-
-    // already exists and active
-    if (existing && !existing.deletedAt) {
-        throw new ConflictException(
-            `Airport sector "${dto.sectorName}" already exists.`,
-        );
+        return this.airportSectorRepo.find({
+            where: { isActive: true },
+            order: { sortOrder: 'ASC', sectorName: 'ASC' },
+        });
     }
 
-    // restore soft deleted
-    if (existing && existing.deletedAt) {
-        await this.airportSectorRepo.restore(existing.id);
-        existing.deletedAt = null;
-        existing.isActive = true;
+    async createAirportSector(dto: CreateAirportSectorDto): Promise<AirportSector> {
+        const existing = await this.airportSectorRepo.findOne({
+            where: { sectorName: dto.sectorName },
+            withDeleted: true,
+        });
 
-        return this.airportSectorRepo.save(existing);
+        // already exists and active
+        if (existing && !existing.deletedAt) {
+            throw new ConflictException(
+                `Airport sector "${dto.sectorName}" already exists.`,
+            );
+        }
+
+        // restore soft deleted
+        if (existing && existing.deletedAt) {
+            await this.airportSectorRepo.restore(existing.id);
+            existing.deletedAt = null;
+            existing.isActive = true;
+
+            return this.airportSectorRepo.save(existing);
+        }
+
+        const count = await this.airportSectorRepo.count();
+
+        const entity = this.airportSectorRepo.create({
+            ...dto,
+            sortOrder: count,
+        });
+
+        return this.airportSectorRepo.save(entity);
     }
 
-    const count = await this.airportSectorRepo.count();
+    async updateAirportSector(id: string, dto: UpdateAirportSectorDto): Promise<AirportSector> {
+        const entity = await this.airportSectorRepo.findOne({ where: { id } });
+        if (!entity) throw new NotFoundException(`Airport sector ${id} not found`);
+        Object.assign(entity, dto);
+        return this.airportSectorRepo.save(entity);
+    }
 
-    const entity = this.airportSectorRepo.create({
-        ...dto,
-        sortOrder: count,
-    });
-
-    return this.airportSectorRepo.save(entity);
-}
- 
-async updateAirportSector(id: string, dto: UpdateAirportSectorDto): Promise<AirportSector> {
-    const entity = await this.airportSectorRepo.findOne({ where: { id } });
-    if (!entity) throw new NotFoundException(`Airport sector ${id} not found`);
-    Object.assign(entity, dto);
-    return this.airportSectorRepo.save(entity);
-}
- 
-async deleteAirportSector(id: string): Promise<void> {
-    const entity = await this.airportSectorRepo.findOne({ where: { id } });
-    if (!entity) throw new NotFoundException(`Airport sector ${id} not found`);
-    await this.airportSectorRepo.softDelete(id);
-}
+    async deleteAirportSector(id: string): Promise<void> {
+        const entity = await this.airportSectorRepo.findOne({ where: { id } });
+        if (!entity) throw new NotFoundException(`Airport sector ${id} not found`);
+        await this.airportSectorRepo.softRemove(entity);
+    }
 }

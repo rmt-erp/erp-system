@@ -16,7 +16,6 @@ import { VendorContractScheduler } from './scheduler/vendor-contract.schedular';
 import { NotificationsModule } from '@app/notification';
 import { VendorChangeLog } from './entities/vendor-change-log.entity';
 
-
 @Module({
     imports: [
         TypeOrmModule.forFeature([

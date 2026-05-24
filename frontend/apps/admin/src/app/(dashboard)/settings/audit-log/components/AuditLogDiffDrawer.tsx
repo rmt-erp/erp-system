@@ -74,22 +74,24 @@ export function AuditLogDiffDrawer({ log, open, onClose }: Props) {
 
         {/* Meta */}
         <div className="p-4 mb-6 space-y-3 surface-panel bg-muted/30">
-          {[
-            ["Log ID", log.id],
-            ["User", log.userName ?? log.userId],
-            ["Role", log.role || "user"],
-            ["Timestamp", new Date(log.createdAt).toLocaleString()],
-            log.metadata?.ip && ["IP", log.metadata.ip],
-            log.metadata?.userAgent && ["User Agent", log.metadata.userAgent],
-          ]
-            .filter(Boolean)
-            .map(([label, value]) => (
-              <div key={label as string} className="flex gap-4 text-xs">
+          {(
+            [
+              ["Log ID", log.id],
+              ["User", log.userName ?? log.userId],
+              ["Role", log.role || "user"],
+              ["Timestamp", new Date(log.createdAt).toLocaleString()],
+              ...(log.metadata?.ip ? [["IP", log.metadata.ip] as [string, string]] : []),
+              ...(log.metadata?.userAgent
+                ? [["User Agent", log.metadata.userAgent] as [string, string]]
+                : []),
+            ] as [string, string][]
+          ).map(([label, value]) => (
+              <div key={label} className="flex gap-4 text-xs">
                 <span className="w-24 shrink-0 text-muted-foreground/80 font-medium">
                   {label}
                 </span>
                 <span className="font-mono break-all text-foreground/90">
-                  {value as string}
+                  {value}
                 </span>
               </div>
             ))}

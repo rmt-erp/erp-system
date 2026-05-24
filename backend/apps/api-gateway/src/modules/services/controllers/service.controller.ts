@@ -18,10 +18,6 @@ export class ServiceController {
   @Get('stats')
   stats() { return this.svc.stats(); }
 
-  // ── History — must come BEFORE :id so 'history' is not treated as a UUID ──
-  // NOTE: per-service history is at /services/:id/history (nested under :id),
-  // so there is no route conflict with /services/stats or /services/:id.
-
   @Get(':id')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.findOne(id); }
 
@@ -45,12 +41,23 @@ export class ServiceController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
+  /**
+   * POST /services/import
+   * Copies all services from one fiscal year into another.
+   */
+  @Post('import')
+  @HttpCode(HttpStatus.CREATED)
+  importFromFiscalYear(
+    @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
+  ) {
+    return this.svc.importFromFiscalYear(body.sourceFiscalYearId, body.targetFiscalYearId);
+  }
+
   @Post('recalculate-airline/all')
   recalculateAllAirline(@Body() body: { vatRate: number; usdRate?: number | null }) {
     return this.svc.recalculateAllAirline(body);
   }
 
-  // Must come AFTER the /all route so 'all' isn't caught as a UUID
   @Post('recalculate-airline/:partnerGroupId')
   recalculateAirline(
     @Param('partnerGroupId') partnerGroupId: string,
