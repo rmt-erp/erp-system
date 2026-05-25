@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import {
   MapPin, Hash, Users, UserCheck,
   Loader2, ChevronRight, AlertCircle, Check,
@@ -209,6 +210,8 @@ export default function ItineraryCreatePage() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit");
 
+  const { selectedFyId } = useFiscalYear();
+
   const [values, setValues] = useState<FormValues>({
     title: "",
     destination: "",
@@ -284,6 +287,7 @@ export default function ItineraryCreatePage() {
       hasGitFitPricing: true,
       gitFitType: gitFit?.toLowerCase() as "git" | "fit" | "nett",
       hasAgentPricing: values.hasAgentPricing === "yes",
+      fiscalYearId: selectedFyId ?? undefined,
     };
 
     try {

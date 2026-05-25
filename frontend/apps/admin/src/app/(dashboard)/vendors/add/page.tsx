@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, ChevronRight, ChevronLeft, AlertCircle } from 'lucide-react';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
@@ -30,6 +31,7 @@ export default function AddVendorPage() {
   const [mealPlanCodes, setMealPlanCodes] = useState<{ code: string; name: string; items?: string[] }[]>([]);
   const [inventoryPackageBases, setInventoryPackageBases] = useState<{ id: string; name: string }[]>([]);
   const [inventoryAgents, setInventoryAgents] = useState<InventoryAgentItem[]>([]);
+  const { selectedFyId } = useFiscalYear();
   const [catId, setCatId] = useState('');
   const [partnerGrpId, setPartnerGrpId] = useState('');
   const [s2, setS2] = useState<S2>({ ...EMPTY_S2 });
@@ -157,6 +159,7 @@ export default function AddVendorPage() {
         catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5, s6,
         isTransport, isAirline, selectedInventoryVendorIds,
       });
+      if (selectedFyId) (payload as any).fiscalYearId = selectedFyId;
       const created = await vendorApi.create(payload);
       if (isTransport && created?.id)
         await inventoryApi.replaceTransportVendorRates(created.id, transportRates);

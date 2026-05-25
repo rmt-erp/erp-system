@@ -67,7 +67,7 @@ export interface CategoryStat { categoryId: string; categoryName: string; count:
 
 export type CreateVendorPayload = Partial<Omit<Vendor, 'id' | 'category' | 'createdAt' | 'updatedAt'>> & { categoryId: string; name: string; };
 export type UpdateVendorPayload = Partial<CreateVendorPayload>;
-export interface VendorQuery { search?: string; categoryId?: string; status?: string; tier?: string; }
+export interface VendorQuery { search?: string; categoryId?: string; status?: string; tier?: string; fiscalYearId?: string; }
 
 // ── Change Log types ──────────────────────────────────────────────────────────
 
