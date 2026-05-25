@@ -63,7 +63,7 @@ export interface RoomPriceLine {
 /** Stored as `sel._pricing` on every selection object */
 export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number }
-  | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean }
+  | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null }
   | { type: "airline";   pricePerPerson: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null }
   | { type: "permit";    pricePerPerson: number }
@@ -181,7 +181,12 @@ function buildTransportPricing(
   const pricePerVehicle = rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
   const vehicleCap      = rate?._inventoryCap ?? sel._vehicleCap ?? null;
 
-  return { type: "transport", pricePerVehicle, vehicleCap, isReserved };
+  // Agent-specific price: prefer explicit agentTotalUsd on the matched rate.
+  // If not present, agentPricing markup on sel is resolved later in transportCostPerPax.
+  const agentPricePerVehicle: number | null =
+    rate?.agentTotalUsd != null ? Number(rate.agentTotalUsd) : null;
+
+  return { type: "transport", pricePerVehicle, vehicleCap, isReserved, agentPricePerVehicle };
 }
 
 // ── Airline ────────────────────────────────────────────────────────────────
@@ -253,12 +258,13 @@ export function costPerPax(
   sel: any,
   pax: number,
   gitFitType: GitFitType,
+  selectedAgentIds?: string[] | null,
 ): number {
   if (pax <= 0) return 0;
 
   switch (pricing.type) {
-    case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType);
-    case "transport": return transportCostPerPax(pricing, sel, pax);
+    case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentIds);
+    case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentIds);
     case "airline":   return pricing.pricePerPerson;
     case "guide":     return guideCostPerPax(pricing, sel, pax);
     case "permit":    return pricing.pricePerPerson;
@@ -271,11 +277,19 @@ function hotelCostPerPax(
   sel: any,
   pax: number,
   gitFitType: GitFitType,
+  selectedAgentIds?: string[] | null,
 ): number {
   const assigned: any[] = sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
   const isGit = gitFitType === "git";
   const isFit = gitFitType === "fit";
   const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  // Resolve agent markup from the hotel selection's stored agentPricing
+  const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+  const agentMarkupPct: number | null =
+    selectedAgentIds?.length
+      ? (agentPricingArr?.find(ap => selectedAgentIds.includes(ap.agent))?.markup ?? null)
+      : null;
 
   let totalRoomCost = 0;
 
@@ -284,10 +298,17 @@ function hotelCostPerPax(
     const line = pricing.roomPrices[ar.roomTypeName];
     if (!line) continue;
 
-    const rawPrice =
-      isGit && line.git > 0 ? line.git :
-      isFit && line.fit > 0 ? line.fit :
-      line.nett;
+    let rawPrice: number;
+    if (agentMarkupPct != null) {
+      // Agent pricing: always base on nett, apply agent markup.
+      // This is the agent's specific selling price, independent of GIT/FIT.
+      rawPrice = line.nett * (1 + agentMarkupPct / 100);
+    } else {
+      rawPrice =
+        isGit && line.git > 0 ? line.git :
+        isFit && line.fit > 0 ? line.fit :
+        line.nett;
+    }
 
     // Always convert to USD regardless of what was stored
     const usdPrice = rawPrice > 500
@@ -304,20 +325,39 @@ function transportCostPerPax(
   pricing: Extract<SelectionPricing, { type: "transport" }>,
   sel: any,
   pax: number,
+  selectedAgentIds?: string[] | null,
 ): number {
   const { pricePerVehicle, vehicleCap, isReserved } = pricing;
   const qty = sel._vehicleQty ?? 1;
 
+  // Resolve agent-specific price per vehicle:
+  // 1. Prefer explicit agentPricePerVehicle stored at build-time (from agentTotalUsd on the rate)
+  // 2. Fall back to applying the matched agent markup% to the base pricePerVehicle
+  let effectivePricePerVehicle = pricePerVehicle;
+  if (selectedAgentIds?.length) {
+    if (pricing.agentPricePerVehicle != null) {
+      effectivePricePerVehicle = pricing.agentPricePerVehicle;
+    } else {
+      // Try to resolve markup from sel.agentPricing (same shape as hotels)
+      const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null | undefined =
+        sel.agentPricing ?? null;
+      const matchedMarkup = agentPricingArr?.find(ap => selectedAgentIds.includes(ap.agent))?.markup ?? null;
+      if (matchedMarkup != null) {
+        effectivePricePerVehicle = pricePerVehicle * (1 + matchedMarkup / 100);
+      }
+    }
+  }
+
   if (!vehicleCap) {
-    return (pricePerVehicle * qty) / pax;
+    return (effectivePricePerVehicle * qty) / pax;
   }
 
   if (isReserved) {
-    return (pricePerVehicle * qty) / pax;
+    return (effectivePricePerVehicle * qty) / pax;
   }
 
   const needed = Math.ceil(pax / vehicleCap);
-  return (pricePerVehicle * needed) / pax;
+  return (effectivePricePerVehicle * needed) / pax;
 }
 
 function guideCostPerPax(

@@ -29,8 +29,10 @@ interface PricingData {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildPricing(itinerary: any): PricingData {
-  const groupSize  = itinerary.groupSize ?? 1;
-  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  const groupSize       = itinerary.groupSize ?? 1;
+  const gitFitType      = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
+
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
 
@@ -49,7 +51,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = t._pricing as SelectionPricing;
       transport.push({
         label: t.vendorName + (t.vehicleTypeName ? ` (${t.vehicleTypeName})` : ""),
-        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, selectedAgentIds)),
       });
     }
 
@@ -59,7 +61,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = a._pricing as SelectionPricing;
       airlines.push({
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, selectedAgentIds)),
       });
     }
 
@@ -70,7 +72,7 @@ function buildPricing(itinerary: any): PricingData {
       console.log(pricing)
       hotels.push({
         label: h.vendorName,
-        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, selectedAgentIds)),
       });
     }
 
@@ -80,7 +82,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = g._pricing as SelectionPricing;
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType, selectedAgentIds)),
       });
     }
 
@@ -90,7 +92,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = p._pricing as SelectionPricing;
       permits.push({
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
-        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, selectedAgentIds)),
       });
     }
 
@@ -100,7 +102,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = ac._pricing as SelectionPricing;
       activities.push({
         label: ac.activityName,
-        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType)),
+        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, selectedAgentIds)),
       });
     }
   }

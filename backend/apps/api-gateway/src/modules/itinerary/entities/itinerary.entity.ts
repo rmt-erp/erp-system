@@ -204,6 +204,10 @@ export class Itinerary {
   @Column({ name: 'has_agent_pricing', type: 'boolean', default: false })
   hasAgentPricing: boolean;
 
+  /** IDs of selected agents for this itinerary (used for agent-specific pricing) */
+  @Column({ name: 'selected_agent_ids', type: 'jsonb', nullable: true, default: [] })
+  selectedAgentIds: string[];
+
   // ── Dates (optional, for calendar/booking features) ─────────────────────────
 
   @Column({ name: 'start_date', type: 'date', nullable: true })

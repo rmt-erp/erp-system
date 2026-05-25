@@ -222,6 +222,7 @@ export interface Itinerary {
   groupSize: number;
   hasGitFitPricing: boolean;
   hasAgentPricing: boolean;
+  selectedAgentIds?: string[] | null;
   gitFitType?: 'git' | 'fit' | 'nett' | null;
   startDate: string | null;
   endDate: string | null;
@@ -249,6 +250,7 @@ export interface CreateItineraryPayload {
   groupSize: number;
   hasGitFitPricing: boolean;
   hasAgentPricing: boolean;
+  selectedAgentIds?: string[];
   startDate?: string;
   endDate?: string;
   status?: 'draft' | 'confirmed' | 'cancelled';

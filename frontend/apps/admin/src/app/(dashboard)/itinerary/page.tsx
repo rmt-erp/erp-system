@@ -5,10 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import {
   MapPin, Hash, Users, UserCheck,
-  Loader2, ChevronRight, AlertCircle, Check,
+  Loader2, ChevronRight, ChevronDown, AlertCircle, Check, X, Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { itineraryApi, CreateItineraryPayload } from "@/lib/api/itineraryApi";
+import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -17,14 +18,13 @@ interface FormValues {
   destination: string;
   numberOfDays: string;
   groupSize: string;
-  hasAgentPricing: "yes" | "no" | "";
+  selectedAgentIds: string[];
 }
 
 interface FormErrors {
   title?: string;
   numberOfDays?: string;
   groupSize?: string;
-  hasAgentPricing?: string;
 }
 
 // GIT = group size > 6, FIT = group size <= 6
@@ -63,64 +63,7 @@ function validate(values: FormValues): FormErrors {
     errors.groupSize = "Maximum 999 persons";
   }
 
-  if (!values.hasAgentPricing) {
-    errors.hasAgentPricing = "Please select an option";
-  }
-
   return errors;
-}
-
-// ── Select Option Component ───────────────────────────────────────────────────
-
-function SelectOption({
-  selected,
-  label,
-  description,
-  onClick,
-  colorActive = "blue",
-}: {
-  selected: boolean;
-  label: string;
-  description?: string;
-  onClick: () => void;
-  colorActive?: "blue" | "green" | "amber";
-}) {
-  const colorMap = {
-    blue:  { border: "border-blue-500",  bg: "bg-blue-50",  dot: "border-blue-500 bg-blue-500",   text: "text-blue-700"  },
-    green: { border: "border-green-500", bg: "bg-green-50", dot: "border-green-500 bg-green-500", text: "text-green-700" },
-    amber: { border: "border-amber-500", bg: "bg-amber-50", dot: "border-amber-500 bg-amber-500", text: "text-amber-700" },
-  };
-  const c = colorMap[colorActive];
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "relative flex items-center gap-3 w-full px-4 py-3 rounded-xl border-2 text-left transition-all duration-150",
-        selected
-          ? `${c.border} ${c.bg}`
-          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
-      )}
-    >
-      <div
-        className={cn(
-          "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
-          selected ? c.dot : "border-slate-300"
-        )}
-      >
-        {selected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
-      </div>
-      <div>
-        <p className={cn("text-[13px] font-semibold", selected ? c.text : "text-slate-700")}>
-          {label}
-        </p>
-        {description && (
-          <p className="text-[11px] text-slate-400 mt-0.5">{description}</p>
-        )}
-      </div>
-    </button>
-  );
 }
 
 // ── Field Wrapper ─────────────────────────────────────────────────────────────
@@ -203,6 +146,204 @@ function GitFitBadge({ type }: { type: "GIT" | "FIT" | null }) {
   );
 }
 
+// ── Agent Accordion ───────────────────────────────────────────────────────────
+
+function AgentAccordion({
+  agents,
+  selectedIds,
+  loading,
+  onChange,
+}: {
+  agents: InventoryAgentItem[];
+  selectedIds: string[];
+  loading: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="space-y-1.5">
+      {/* Header row — always visible, acts as toggle */}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "w-full flex items-center gap-2 px-4 py-3 rounded-xl border-2 transition-all text-left",
+          open
+            ? "border-blue-300 bg-blue-50"
+            : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-slate-100"
+        )}
+      >
+        <UserCheck className={cn("w-4 h-4 flex-shrink-0", open ? "text-blue-500" : "text-slate-400")} />
+        <span className={cn("text-[12px] font-semibold uppercase tracking-wide flex-1", open ? "text-blue-700" : "text-slate-600")}>
+          Agents
+        </span>
+
+        {/* Selected count badge */}
+        {selectedIds.length > 0 && (
+          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-600">
+            {selectedIds.length} selected
+          </span>
+        )}
+
+        <ChevronDown
+          className={cn(
+            "w-4 h-4 transition-transform duration-200 flex-shrink-0",
+            open ? "rotate-180 text-blue-500" : "text-slate-400"
+          )}
+        />
+      </button>
+
+      {/* Collapsible body */}
+      {open && (
+        <div className="pt-1">
+          <AgentMultiSelect
+            agents={agents}
+            selectedIds={selectedIds}
+            loading={loading}
+            onChange={onChange}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Agent Multi-Select ────────────────────────────────────────────────────────
+
+function AgentMultiSelect({
+  agents,
+  selectedIds,
+  loading,
+  onChange,
+}: {
+  agents: InventoryAgentItem[];
+  selectedIds: string[];
+  loading: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const [search, setSearch] = useState("");
+
+  const filtered = agents.filter(
+    (a) =>
+      a.isActive &&
+      a.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const toggle = (id: string) => {
+    onChange(
+      selectedIds.includes(id)
+        ? selectedIds.filter((x) => x !== id)
+        : [...selectedIds, id]
+    );
+  };
+
+  const selectedAgents = agents.filter((a) => selectedIds.includes(a.id));
+
+  return (
+    <div className="space-y-2">
+      {/* Selected agent chips */}
+      {selectedAgents.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {selectedAgents.map((a) => (
+            <span
+              key={a.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 text-[12px] font-semibold border border-blue-200"
+            >
+              {a.name}
+              <button
+                type="button"
+                onClick={() => toggle(a.id)}
+                className="text-blue-400 hover:text-blue-700 transition-colors"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Search + list */}
+      <div className="border-2 border-slate-200 rounded-xl overflow-hidden bg-white">
+        {/* Search bar */}
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100">
+          <Search className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search agents…"
+            className="flex-1 text-[13px] text-slate-700 placeholder:text-slate-400 focus:outline-none bg-transparent"
+          />
+        </div>
+
+        {/* Agent list */}
+        <div className="max-h-48 overflow-y-auto">
+          {loading ? (
+            <div className="flex items-center justify-center py-6">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-5 text-center text-[12px] text-slate-400">
+              {search ? "No agents match your search" : "No active agents found"}
+            </div>
+          ) : (
+            filtered.map((agent) => {
+              const isSelected = selectedIds.includes(agent.id);
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  onClick={() => toggle(agent.id)}
+                  className={cn(
+                    "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors border-b border-slate-50 last:border-0",
+                    isSelected
+                      ? "bg-blue-50 hover:bg-blue-100"
+                      : "hover:bg-slate-50"
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 transition-all",
+                      isSelected
+                        ? "border-blue-500 bg-blue-500"
+                        : "border-slate-300"
+                    )}
+                  >
+                    {isSelected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className={cn(
+                      "text-[13px] font-semibold truncate",
+                      isSelected ? "text-blue-700" : "text-slate-700"
+                    )}>
+                      {agent.name}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {agent.currency} · {agent.markupPct > 0 ? `+${agent.markupPct}% markup` : "No markup"}
+                    </p>
+                  </div>
+                  {isSelected && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-600">
+                      SELECTED
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      <p className="text-[11px] text-slate-400">
+        {selectedIds.length === 0
+          ? "No agents selected — standard pricing will be used"
+          : `${selectedIds.length} agent${selectedIds.length > 1 ? "s" : ""} selected — agent-specific pricing will be applied where available`}
+      </p>
+    </div>
+  );
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export default function ItineraryCreatePage() {
@@ -217,13 +358,25 @@ export default function ItineraryCreatePage() {
     destination: "",
     numberOfDays: "",
     groupSize: "",
-    hasAgentPricing: "",
+    selectedAgentIds: [],
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(!!editId);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Agents
+  const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+
+  // Load agents
+  useEffect(() => {
+    inventoryApi.getAgents()
+      .then(setAgents)
+      .catch(() => setAgents([]))
+      .finally(() => setAgentsLoading(false));
+  }, []);
 
   // Load existing itinerary for edit mode
   useEffect(() => {
@@ -235,7 +388,7 @@ export default function ItineraryCreatePage() {
           destination: it.destination ?? "",
           numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
           groupSize: String(it.groupSize ?? 1),
-          hasAgentPricing: it.hasAgentPricing ? "yes" : "no",
+          selectedAgentIds: it.selectedAgentIds ?? [],
         });
       })
       .catch(() => setSubmitError("Failed to load itinerary"))
@@ -254,7 +407,7 @@ export default function ItineraryCreatePage() {
     setErrors(visibleErrs);
   }, [values, touched]);
 
-  const set = (key: keyof FormValues) => (val: string) => {
+  const set = (key: keyof FormValues) => (val: any) => {
     setValues((p) => ({ ...p, [key]: val }));
     setTouched((p) => ({ ...p, [key]: true }));
   };
@@ -278,6 +431,7 @@ export default function ItineraryCreatePage() {
     setSubmitError(null);
 
     const gitFit = deriveGitFit(values.groupSize);
+    const hasAgents = values.selectedAgentIds.length > 0;
 
     const payload: CreateItineraryPayload = {
       title: values.title.trim(),
@@ -286,7 +440,8 @@ export default function ItineraryCreatePage() {
       groupSize: parseInt(values.groupSize, 10),
       hasGitFitPricing: true,
       gitFitType: gitFit?.toLowerCase() as "git" | "fit" | "nett",
-      hasAgentPricing: values.hasAgentPricing === "yes",
+      hasAgentPricing: hasAgents,
+      selectedAgentIds: values.selectedAgentIds,
       fiscalYearId: selectedFyId ?? undefined,
     };
 
@@ -430,25 +585,13 @@ export default function ItineraryCreatePage() {
               <GitFitBadge type={gitFit} />
             </Field>
 
-            {/* Agent Pricing */}
-            <Field label="Has Agent" required icon={UserCheck} error={errors.hasAgentPricing}>
-              <div className="grid grid-cols-2 gap-3">
-                <SelectOption
-                  selected={values.hasAgentPricing === "yes"}
-                  label="Yes"
-                  description="Include agent pricing"
-                  onClick={() => set("hasAgentPricing")("yes")}
-                  colorActive="blue"
-                />
-                <SelectOption
-                  selected={values.hasAgentPricing === "no"}
-                  label="No"
-                  description="No agent-specific pricing"
-                  onClick={() => set("hasAgentPricing")("no")}
-                  colorActive="blue"
-                />
-              </div>
-            </Field>
+            {/* Agent Selection — collapsible */}
+            <AgentAccordion
+              agents={agents}
+              selectedIds={values.selectedAgentIds}
+              loading={agentsLoading}
+              onChange={(ids) => set("selectedAgentIds")(ids)}
+            />
 
             {/* Submit error */}
             {submitError && (
