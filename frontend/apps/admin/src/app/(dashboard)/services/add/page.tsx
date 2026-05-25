@@ -477,32 +477,44 @@ export default function AddServicePage() {
       } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
-        await serviceApi.create(buildAirlineV2ServicePayload({
-          catId,
-          partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
-          partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
-          serviceName:
-            airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-            || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
-            || 'Airline Service',
-          airlineType: airlineType!,
-          serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
-          sectors:     airlineSectors,
-          vatRate:     vatRate ?? 13,
-          markupPct:   markupPct,
-          usdRate,
-        }) as any);
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildAirlineV2ServicePayload({
+            catId,
+            partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
+            partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
+            serviceName:
+              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
+              || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
+              || 'Airline Service',
+            airlineType: airlineType!,
+            serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
+            sectors:     airlineSectors,
+            vatRate:     vatRate ?? 13,
+            markupPct:   markupPct,
+            usdRate,
+          }) as any,
+        });
       } else if (isTransport) {
         const transportServiceName = transportRates.length > 0
           ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
           : 'Transport Service';
-        await serviceApi.create(buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }),
+        });
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) { setError('Please add at least one guide role.'); setSaving(false); return; }
-        await serviceApi.create(buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }),
+        });
       } else if (isPermit) {
         if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) { setError('Please add at least one permit entry.'); setSaving(false); return; }
-        await serviceApi.create(buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }),
+        });
       }
       router.push('/services');
     } catch (e: any) {
