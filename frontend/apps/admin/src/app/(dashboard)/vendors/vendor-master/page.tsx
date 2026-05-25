@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
+import { FiscalYearSelector } from '@/components/FiscalYearSelector';
 import { useRouter } from 'next/navigation';
 import {
   Plus, List, Users2, Search, Building2, Mail, Phone, MapPin,
@@ -245,6 +247,7 @@ function BulkBar({ count, onStatus, onGroup, onPriority, onDelete, onExit }: {
 // ── Main page ──────────────────────────────────────────────────────────────
 export default function VendorsPage() {
   const router = useRouter();
+  const { years, selectedFyId, setSelectedFyId, loading: fyLoading } = useFiscalYear();
   const [vendors,          setVendors]          = useState<Vendor[]>([]);
   const [categories,       setCategories]       = useState<VendorCategory[]>([]);
   const [stats,            setStats]            = useState<CategoryStat[]>([]);
@@ -257,10 +260,10 @@ export default function VendorsPage() {
   const [bulkMode,         setBulkMode]         = useState(false);
   const [checkedIds,       setCheckedIds]       = useState<Set<string>>(new Set());
 
-  const loadData = async () => {
+  const loadData = async (fyId?: string | null) => {
     try {
       const [v, s, cats] = await Promise.all([
-        vendorApi.list(), vendorApi.stats(), fetchVendorCategories(),
+        vendorApi.list(fyId ? { fiscalYearId: fyId } : {}), vendorApi.stats(), fetchVendorCategories(),
       ]);
       setVendors(v); setStats(s);
       const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
@@ -268,7 +271,7 @@ export default function VendorsPage() {
       setSelectedVendor(prev => prev ? (v.find((x: any) => x.id === prev.id) ?? prev) : null);
     } finally { setLoading(false); }
   };
-  useEffect(() => { loadData(); }, []);
+  useEffect(() => { if (!fyLoading) loadData(selectedFyId); }, [selectedFyId, fyLoading]);
 
   const countMap = useMemo(() => new Map(stats.map(s => [s.categoryId, s.count])), [stats]);
 
@@ -309,7 +312,13 @@ export default function VendorsPage() {
 
         {/* Sidebar header */}
         <div className="px-4 py-3 border-b border-slate-100">
-          <div className="flex items-center gap-2 mb-3">
+          <FiscalYearSelector
+            years={years}
+            selectedFyId={selectedFyId}
+            onChange={(id) => { setSelectedFyId(id); setSelectedVendor(null); }}
+            loading={fyLoading}
+          />
+          <div className="flex items-center gap-2 mb-3 mt-3">
             <div className="w-6 h-6 rounded-md bg-emerald-50 border border-emerald-100 flex items-center justify-center">
               <Building2 className="w-3.5 h-3.5 text-emerald-600" />
             </div>

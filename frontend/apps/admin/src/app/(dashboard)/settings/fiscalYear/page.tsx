@@ -13,6 +13,7 @@ import { PeriodLockGrid } from "./components/period-lock-grid";
 import { YearEndRollover } from "./components/year-end-rollover";
 import { WorkingDays } from "./components/working-days";
 import { HolidaySection } from "./components/holiday-section";
+import { ImportFromFiscalYear } from "@/components/ImportFromFiscalYear";
 import FiscalYearLoading from "./loading";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -166,6 +167,14 @@ export default function FiscalYearPage() {
             <HolidaySection
               fiscalYearId={viewingFyId}
               fyName={viewingFy?.name}
+              isFyClosed={!!viewingFy?.isClosed}
+            />
+
+            {/* ── Import from another FY ──────────────────────────── */}
+            <ImportFromFiscalYear
+              targetFyId={viewingFyId!}
+              targetFyName={viewingFy?.name ?? ""}
+              years={years}
               isFyClosed={!!viewingFy?.isClosed}
             />
           </>

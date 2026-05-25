@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
+import { FiscalYearSelector } from '@/components/FiscalYearSelector';
 import { useRouter } from 'next/navigation';
 import {
   Plus, List, Search, Truck, Plane, Users, FileText, Activity,
@@ -181,6 +183,7 @@ function BulkBar({ count, onDelete, onExit }: {
 export default function ServiceMasterPage() {
   const router = useRouter();
 
+  const { years, selectedFyId, setSelectedFyId, loading: fyLoading } = useFiscalYear();
   const [services,         setServices]         = useState<Service[]>([]);
   const [categories,       setCategories]       = useState<ServiceCategory[]>([]);
   const [search,           setSearch]           = useState('');
@@ -193,11 +196,11 @@ export default function ServiceMasterPage() {
   const [groupsOpen,       setGroupsOpen]       = useState(false);
   const [detailKey,        setDetailKey]        = useState(0);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (fyId?: string | null) => {
     setError(null);
     try {
       const [svcs, cats] = await Promise.all([
-        serviceApi.list(),
+        serviceApi.list(fyId ? { fiscalYearId: fyId } : {}),
         fetchServiceCategories(),
       ]);
       const serviceCats = (cats as ServiceCategory[])
@@ -217,11 +220,11 @@ export default function ServiceMasterPage() {
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { if (!fyLoading) loadData(selectedFyId); }, [selectedFyId, fyLoading, loadData]);
 
   const handleGroupsClose = useCallback(async () => {
     setGroupsOpen(false);
-    await loadData();
+    await loadData(selectedFyId);
     setDetailKey(k => k + 1);
   }, [loadData]);
 
@@ -276,6 +279,16 @@ export default function ServiceMasterPage() {
       <div className="w-72 shrink-0 flex flex-col border-r border-stone-200 bg-white">
 
         {/* Top actions */}
+        {/* Fiscal Year Selector */}
+        <div className="px-3 py-2 border-b border-stone-100">
+          <FiscalYearSelector
+            years={years}
+            selectedFyId={selectedFyId}
+            onChange={(id) => { setSelectedFyId(id); setSelectedService(null); }}
+            loading={fyLoading}
+            className="w-full"
+          />
+        </div>
         {bulkMode && checkedIds.size > 0 ? (
           <BulkBar count={checkedIds.size} onDelete={handleBulkDelete} onExit={exitBulk} />
         ) : (

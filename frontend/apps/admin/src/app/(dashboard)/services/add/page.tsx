@@ -1,5 +1,6 @@
 'use client';
 
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -324,6 +325,7 @@ function ClassificationStep({
 export default function AddServicePage() {
   const router = useRouter();
 
+  const { selectedFyId } = useFiscalYear();
   const [step,              setStep]              = useState(1);
   const [categories,        setCategories]        = useState<{ id: string; name: string; isActive: boolean }[]>([]);
   const [partnerGroups,     setPartnerGroups]     = useState<AirlinePartnerGroup[]>([]);
@@ -467,7 +469,7 @@ export default function AddServicePage() {
           setSaving(false);
           return;
         }
-        await serviceApi.create({
+        await serviceApi.create({ ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}), 
           categoryId:       catId,
           name:             valid.map(a => a.name).join(', '),
           serviceActivities: valid,
