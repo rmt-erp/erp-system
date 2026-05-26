@@ -166,7 +166,13 @@ function inferCapacityFromTierName(name: string, fallback: number): number {
 }
 
 /**
- * Filter hotels by GIT/FIT, agent pricing, and minimum room capacity.
+ * Filter hotels by GIT/FIT pricing availability and minimum room capacity.
+ *
+ * Agent selection does NOT filter hotels — every hotel with valid GIT/FIT pricing
+ * is shown. If the selected agent has pricing configured for a given hotel, that
+ * agent-specific selling price will be used automatically at cost calculation time.
+ * If not, standard GIT/FIT pricing applies. This means the user always sees all
+ * available hotels and never gets a "no results" dead-end due to agent filtering.
  */
 function filterHotels(
   vendors: any[],
@@ -174,16 +180,12 @@ function filterHotels(
   hasAgent: boolean,
   groupSize: number,
   inventoryRoomTypes: InventoryRoomType[],
+  selectedAgentIds?: string[],
 ): any[] {
   const minCap = groupSize >= 2 ? 2 : 1;
 
   return vendors.filter(v => {
     const rooms: any[] = v.roomTypeRates ?? [];
-    const agentPricingArr: any[] = v.agentPricing ?? [];
-    const hotelHasAgent = agentPricingArr.length > 0;
-
-    if (hasAgent && !hotelHasAgent) return false;
-    if (!hasAgent && hotelHasAgent) return false;
 
     const hasValidRoom = rooms.some(r =>
       resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes) >= minCap
@@ -252,12 +254,13 @@ async function fetchHotels(
   hasAgent: boolean,
   groupSize: number,
   inventoryRoomTypes: InventoryRoomType[],
+  selectedAgentIds?: string[],
 ): Promise<SelectOption[]> {
   const res = await apiClient.get<any[]>("/vendors", { params: search ? { search } : {} });
   const all = (res.data ?? []).filter((v: any) =>
     v.category?.name?.toLowerCase().includes("hotel")
   );
-  const filtered = filterHotels(all, gitFitType, hasAgent, groupSize, inventoryRoomTypes);
+  const filtered = filterHotels(all, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds);
   return filtered.map((v: any) => ({
     id: v.id,
     label: v.name,
@@ -399,7 +402,7 @@ function TypePickerModal({ onSelect, onClose }: { onSelect: (t: AddItemType) => 
 // Item search modal
 // ─────────────────────────────────────────────────────────────────────────────
 function ItemSearchModal({
-  type, onSelect, onBack, onClose, gitFitType, hasAgent, groupSize, inventoryRoomTypes,
+  type, onSelect, onBack, onClose, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds,
 }: {
   type: AddItemType;
   onSelect: (opt: SelectOption) => void;
@@ -409,6 +412,7 @@ function ItemSearchModal({
   hasAgent: boolean;
   groupSize: number;
   inventoryRoomTypes: InventoryRoomType[];
+  selectedAgentIds?: string[];
 }) {
   const meta = TYPE_META[type];
   const [query, setQuery] = useState("");
@@ -428,7 +432,7 @@ function ItemSearchModal({
         if (q) setSelectedGroup(null);
       } else {
         let results: SelectOption[] = [];
-        if (type === "hotel")          results = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes);
+        if (type === "hotel")          results = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds);
         else if (type === "transport") results = await fetchServicesByCategory("transport", q);
         else if (type === "airline")   results = await fetchServicesByCategory("airline", q);
         else if (type === "guide")     results = await fetchGuideServices(q);
@@ -437,7 +441,7 @@ function ItemSearchModal({
       }
     } catch { setItems([]); setActivityGroups([]); }
     finally { setLoading(false); }
-  }, [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes]);
+  }, [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds]);
 
   useEffect(() => { load(""); }, [load]);
   useEffect(() => {
@@ -469,7 +473,7 @@ function ItemSearchModal({
           </span>
           {type === "hotel" && (
             <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 8px", borderRadius: 6, background: gitFitType === "GIT" ? "#DCFCE7" : "#FEF3C7", color: gitFitType === "GIT" ? "#16A34A" : "#D97706" }}>
-              {gitFitType} · {hasAgent ? "Agent" : "No Agent"} · {groupSize} PAX
+              {gitFitType} · {groupSize} PAX{selectedAgentIds && selectedAgentIds.length > 0 ? ` · ${selectedAgentIds.length} Agent${selectedAgentIds.length > 1 ? "s" : ""}` : ""}
             </span>
           )}
           <button onClick={onClose} style={{ border: "none", background: "none", cursor: "pointer", color: meta.text, display: "flex" }}>
@@ -542,7 +546,7 @@ function ItemSearchModal({
             items.length === 0 && !loading ? (
               <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
                 {type === "hotel"
-                  ? `No hotels found for ${gitFitType}${hasAgent ? " with agent pricing" : " without agent pricing"} · group size ${groupSize}`
+                  ? `No hotels found for ${gitFitType} · group size ${groupSize}`
                   : "No results found"}
               </div>
             ) : (
@@ -1470,15 +1474,14 @@ function DayAccordion({
       );
     } else if (item.type === "transport") {
       const merged = { ...item.selectionData, ...updated };
+      const _rates: any[] = merged.allVehicleRates ?? [];
+      const _rate = _rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ?? _rates[0];
       merged._pricing = {
         type: "transport",
-        pricePerVehicle: (() => {
-          const rates: any[] = merged.allVehicleRates ?? [];
-          const rate = rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ?? rates[0];
-          return rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
-        })(),
+        pricePerVehicle: _rate?.reservationTotalUsd ?? _rate?.totalUsd ?? 0,
         vehicleCap: merged._vehicleCap ?? null,
         isReserved: merged.isReserved ?? false,
+        agentPricePerVehicle: _rate?.agentTotalUsd != null ? Number(_rate.agentTotalUsd) : null,
       };
       updatedDay.transportSelections = (day.transportSelections ?? []).map(t =>
         t.vendorId === item.selectionData.vendorId ? merged : t
@@ -1666,6 +1669,9 @@ function DayAccordion({
           currency: "USD",
           agentId: null,
           agentName: null,
+          // Store full agentPricing from vendor so PricingUtils can pick the right markup
+          agentPricing: v.agentPricing ?? null,
+          vendorCurrency: v.currency ?? "NPR",
         };
         hotelSel._nprPerUsd = nprPerUsd;
         hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -1714,6 +1720,8 @@ function DayAccordion({
           allVehicleRates: rates,
           _vehicleQty: qty,
           _vehicleCap: cap,
+          // Store agentPricing from the service so agent markup resolves at cost-calc time
+          agentPricing: res.data?.agentPricing ?? null,
         };
         transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data);
         updated.transportSelections = [...(day.transportSelections ?? []), transportSel];
@@ -1721,7 +1729,7 @@ function DayAccordion({
         updated.transportSelections = [...(day.transportSelections ?? []), {
           vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
           currency: "USD", _vehicleQty: 1,
-          _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false },
+          _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false, agentPricePerVehicle: null },
         } as any];
       }
     }
@@ -1964,6 +1972,7 @@ function DayAccordion({
           hasAgent={itinerary.hasAgentPricing}
           groupSize={groupSize}
           inventoryRoomTypes={inventoryRoomTypes}
+          selectedAgentIds={itinerary.selectedAgentIds ?? []}
         />
       )}
     </>

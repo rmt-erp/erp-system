@@ -40,6 +40,10 @@ export class CreateItineraryDto {
   hasAgentPricing: boolean;
 
   @IsOptional()
+  @IsArray()
+  selectedAgentIds?: string[];
+
+  @IsOptional()
   @IsDateString()
   startDate?: string;
 
