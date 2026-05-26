@@ -75,6 +75,8 @@ export function computePricingBreakdown(
       // Whether we have a matched agent with specific pricing for this hotel
       const hasAgentMatch = agentMarkupPct != null;
 
+      console.log(hotels);
+
       // Meal cost from saved selections
       // When agent pricing is active, always use nettRate as the base (agent pricing
       // is independent of GIT/FIT tiers — it's a direct nett-based negotiated rate).

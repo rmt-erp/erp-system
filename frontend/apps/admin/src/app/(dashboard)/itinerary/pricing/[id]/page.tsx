@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
-import { costPerPax, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
+import { costPerPax, buildHotelPricing, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
 
 const LABEL_W = 280;
 const CELL_W  = 70;
@@ -28,10 +28,13 @@ interface PricingData {
 // Build pricing from stored _pricing snapshots
 // ─────────────────────────────────────────────────────────────────────────────
 
-function buildPricing(itinerary: any): PricingData {
+function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): PricingData {
   const groupSize       = itinerary.groupSize ?? 1;
   const gitFitType      = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
+  // agentPricing on vendors stores agent NAME (not ID) in the `agent` field.
+  // Pass resolved names so the markup lookup matches correctly.
+  const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
 
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
@@ -51,7 +54,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = t._pricing as SelectionPricing;
       transport.push({
         label: t.vendorName + (t.vehicleTypeName ? ` (${t.vehicleTypeName})` : ""),
-        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -61,18 +64,22 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = a._pricing as SelectionPricing;
       airlines.push({
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
     // ── Hotels ─────────────────────────────────────────────────────────────
     for (const h of day.hotelSelections ?? []) {
-      if (!h.vendorId || !h._pricing) continue;
-      const pricing = h._pricing as SelectionPricing;
-      console.log(pricing)
+      if (!h.vendorId) continue;
+      // Always rebuild _pricing from the stored hotelInventory using the live
+      // nprPerUsd rate so stale DB snapshots never produce wrong values.
+      const pricing: SelectionPricing = buildHotelPricing(
+        { ...h, _nprPerUsd: nprPerUsd },
+        nprPerUsd,
+      );
       hotels.push({
         label: h.vendorName,
-        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -82,7 +89,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = g._pricing as SelectionPricing;
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -92,7 +99,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = p._pricing as SelectionPricing;
       permits.push({
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
-        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -102,7 +109,7 @@ function buildPricing(itinerary: any): PricingData {
       const pricing = ac._pricing as SelectionPricing;
       activities.push({
         label: ac.activityName,
-        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, selectedAgentIds)),
+        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames)),
       });
     }
   }
@@ -236,13 +243,29 @@ export default function PricingPage() {
   const [error, setError]         = useState<string | null>(null);
   const [singleSup, setSingleSup] = useState(0);
 
+  const [nprPerUsd, setNprPerUsd] = useState<number>(135);
+  const [agentNames, setAgentNames] = useState<string[]>([]);
+
   useEffect(() => {
     async function load() {
       try {
         const { apiClient } = await import("@/lib/api/client");
-        const res = await apiClient.get<any>(`/itineraries/${id}`);
-        setItinerary(res.data);
-        setSingleSup(res.data?.singleSupplement ?? 0);
+        const { inventoryApi } = await import("@/lib/api/vendorApi");
+        const [res, usdRate, allAgents] = await Promise.all([
+          apiClient.get<any>(`/itineraries/${id}`),
+          inventoryApi.getUSDRate().catch(() => 135),
+          inventoryApi.getAgents().catch(() => []),
+        ]);
+        const itData = res.data;
+        setItinerary(itData);
+        setSingleSup(itData?.singleSupplement ?? 0);
+        setNprPerUsd(usdRate ?? 135);
+        // Resolve selected agent IDs → names so markup lookup matches vendor agentPricing[].agent
+        const selectedIds: string[] = itData?.selectedAgentIds ?? [];
+        const names = (allAgents as any[])
+          .filter((a: any) => selectedIds.includes(a.id))
+          .map((a: any) => a.name);
+        setAgentNames(names);
       } catch (e: any) {
         setError(e?.message ?? "Failed to load");
       } finally {
@@ -271,7 +294,7 @@ export default function PricingPage() {
     </div>
   );
 
-  const pricing    = buildPricing(itinerary);
+  const pricing    = buildPricing(itinerary, nprPerUsd, agentNames);
   const { paxList } = pricing;
   const colCount   = paxList.length;
   const year       = new Date().getFullYear();
