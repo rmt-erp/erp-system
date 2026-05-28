@@ -12,7 +12,7 @@ import {
 import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { buildSelectionPricing, buildHotelPricing } from "../../components/ResolvePricing";
-import { inventoryApi } from "@/lib/api/vendorApi";
+import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
 import { ClientItinerary } from "../../components/ClientItinerary";
 import { OfficeItinerary } from "../../components/OfficeItinerary";
 
@@ -2012,6 +2012,237 @@ const NAV_SECTIONS = [
   { id: "office-preview" as SectionKey, label: "Office Sheet",   icon: BarChart2  },
 ];
 
+// ── Overview field wrapper ────────────────────────────────────────────────────
+
+function OverviewField({ label, icon, children }: { label: string; icon?: string; children: React.ReactNode }) {
+  return (
+    <div style={{
+      background: "#fff",
+      borderRadius: 14,
+      padding: "14px 16px",
+      border: "1px solid #F1F5F9",
+    }}>
+      <div style={{
+        fontSize: 11,
+        fontWeight: 700,
+        color: "#94A3B8",
+        textTransform: "uppercase",
+        letterSpacing: "0.06em",
+        marginBottom: 8,
+        display: "flex",
+        alignItems: "center",
+        gap: 5,
+      }}>
+        {icon && <span>{icon}</span>}
+        {label}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ── Shared input / stepper styles ─────────────────────────────────────────────
+
+const fieldInputStyle: React.CSSProperties = {
+  width: "100%",
+  padding: "8px 10px",
+  borderRadius: 8,
+  border: "1.5px solid #E2E8F0",
+  fontSize: 13,
+  color: "#0F172A",
+  outline: "none",
+  background: "#F8FAFC",
+  boxSizing: "border-box",
+  transition: "border-color 0.15s",
+};
+
+const stepperStyle = {
+  wrap: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+  } as React.CSSProperties,
+  btn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    border: "1.5px solid #E2E8F0",
+    background: "#F8FAFC",
+    cursor: "pointer",
+    fontSize: 16,
+    fontWeight: 700,
+    color: "#475569",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  } as React.CSSProperties,
+};
+
+// ── Sidebar style constants ───────────────────────────────────────────────────
+
+const sidebarLabelStyle: React.CSSProperties = {
+  fontSize: 9,
+  fontWeight: 700,
+  color: "rgba(255,255,255,0.45)",
+  textTransform: "uppercase",
+  letterSpacing: "0.08em",
+  marginBottom: 4,
+};
+
+const sidebarInputStyle: React.CSSProperties = {
+  width: "100%",
+  padding: "6px 8px",
+  borderRadius: 7,
+  border: "1px solid rgba(255,255,255,0.15)",
+  background: "rgba(255,255,255,0.08)",
+  color: "#fff",
+  fontSize: 12,
+  outline: "none",
+  boxSizing: "border-box",
+};
+
+const sidebarStepperWrap: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+};
+
+const sidebarStepBtn: React.CSSProperties = {
+  width: 22, height: 22, borderRadius: 5,
+  border: "1px solid rgba(255,255,255,0.2)",
+  background: "rgba(255,255,255,0.08)",
+  color: "#fff", cursor: "pointer",
+  fontSize: 14, fontWeight: 700,
+  display: "flex", alignItems: "center", justifyContent: "center",
+  flexShrink: 0,
+};
+
+// ── Sidebar agent selector ────────────────────────────────────────────────────
+
+function SidebarAgentSelect({
+  agents, loading, selectedIds, onChange,
+}: {
+  agents: InventoryAgentItem[];
+  loading: boolean;
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+
+  const active = agents.filter(a => a.isActive);
+  const filtered = active.filter(a => a.name.toLowerCase().includes(search.toLowerCase()));
+  const selectedAgents = active.filter(a => selectedIds.includes(a.id));
+
+  const toggle = (id: string) =>
+    onChange(selectedIds.includes(id) ? selectedIds.filter(x => x !== id) : [...selectedIds, id]);
+
+  return (
+    <div>
+      {/* Selected chips */}
+      {selectedAgents.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
+          {selectedAgents.map(a => (
+            <span
+              key={a.id}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 7px", borderRadius: 20, background: "rgba(34,197,94,0.2)", color: "#86EFAC", fontSize: 10, fontWeight: 600 }}
+            >
+              {a.name}
+              <button
+                onClick={() => toggle(a.id)}
+                style={{ background: "none", border: "none", cursor: "pointer", color: "#86EFAC", display: "flex", padding: 0, lineHeight: 1 }}
+              >
+                <X size={9} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Toggle button */}
+      <button
+        onClick={() => setOpen(v => !v)}
+        style={{
+          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
+          padding: "6px 8px", borderRadius: 7,
+          border: "1px solid rgba(255,255,255,0.15)",
+          background: open ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.06)",
+          color: "rgba(255,255,255,0.7)", fontSize: 11, cursor: "pointer",
+        }}
+      >
+        <span style={{ display: "flex", alignItems: "center", gap: 5 }}>
+          <Search size={10} />
+          {selectedAgents.length === 0 ? "Select agents…" : `${selectedAgents.length} selected`}
+        </span>
+        <ChevronDown size={11} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s" }} />
+      </button>
+
+      {/* Dropdown */}
+      {open && (
+        <div style={{ marginTop: 4, borderRadius: 9, overflow: "hidden", border: "1px solid rgba(255,255,255,0.15)", background: "#0f172a" }}>
+          {/* Search input */}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
+            <Search size={10} color="rgba(255,255,255,0.35)" />
+            <input
+              autoFocus
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search…"
+              style={{ flex: 1, background: "none", border: "none", outline: "none", color: "#fff", fontSize: 11}}
+            />
+          </div>
+          {/* List */}
+          <div style={{ maxHeight: 160, overflowY: "auto" }}>
+            {loading && (
+              <div style={{ padding: "10px 0", textAlign: "center" }}>
+                <Loader2 size={13} color="rgba(255,255,255,0.4)" style={{ animation: "spin 1s linear infinite" }} />
+              </div>
+            )}
+            {!loading && filtered.length === 0 && (
+              <div style={{ padding: "10px 8px", fontSize: 11, color: "rgba(255,255,255,0.35)", textAlign: "center" }}>
+                {search ? "No agents match" : "No active agents"}
+              </div>
+            )}
+            {!loading && filtered.map(agent => {
+              const isSel = selectedIds.includes(agent.id);
+              return (
+                <button
+                  key={agent.id}
+                  onClick={() => toggle(agent.id)}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", gap: 8,
+                    padding: "7px 8px", border: "none", borderBottom: "1px solid rgba(255,255,255,0.04)",
+                    background: isSel ? "rgba(34,197,94,0.1)" : "none",
+                    cursor: "pointer", textAlign: "left",
+                  }}
+                >
+                  <div style={{
+                    width: 13, height: 13, borderRadius: 3, flexShrink: 0,
+                    border: isSel ? "none" : "1.5px solid rgba(255,255,255,0.25)",
+                    background: isSel ? "#22C55E" : "none",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                  }}>
+                    {isSel && <Check size={8} color="#fff" />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 11, fontWeight: isSel ? 700 : 500, color: isSel ? "#86EFAC" : "rgba(255,255,255,0.8)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {agent.name}
+                    </div>
+                    <div style={{ fontSize: 9, color: "rgba(255,255,255,0.35)" }}>
+                      {agent.currency}{agent.markupPct > 0 ? ` · +${agent.markupPct}%` : ""}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function PlanItineraryPage() {
   const { id }  = useParams<{ id: string }>();
   const router  = useRouter();
@@ -2029,6 +2260,9 @@ export default function PlanItineraryPage() {
   const [guideRoles, setGuideRoles]                 = useState<any[]>([]);
   const [nprPerUsd, setNprPerUsd] = useState<number>(134);
   const [inventoryRoomTypes, setInventoryRoomTypes] = useState<InventoryRoomType[]>([]);
+  const [agents, setAgents]           = useState<InventoryAgentItem[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+  const [sidebarEditing, setSidebarEditing] = useState(false);
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -2046,14 +2280,16 @@ export default function PlanItineraryPage() {
   fetchInventoryGuideRoles(),
   fetchInventoryRoomTypes(),
   inventoryApi.getUSDRate(),
+  inventoryApi.getAgents()
 ])
-  .then(([it, vTypes, gRoles, rtypes, usdRate]) => {
+  .then(([it, vTypes, gRoles, rtypes, usdRate, agents]) => {
     setItinerary(it);
     setVehicleTypes(vTypes);
     setGuideRoles(gRoles);
     setInventoryRoomTypes(rtypes);
     setNprPerUsd(usdRate ?? 134);
     setOpenDays({ 1: true });
+    setAgents(agents);
   })
       .catch(() => {})
       .finally(() => setLoading(false));
@@ -2111,6 +2347,42 @@ export default function PlanItineraryPage() {
     });
   }, [mutate]);
 
+  const mutateHeader = useCallback((patch: Partial<Itinerary>) => {
+    setItinerary(prev => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      pendingRef.current = next;
+      setIsDirty(true);
+      return next;
+    });
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(async () => {
+      const target = pendingRef.current;
+      if (!target) return;
+      setSaving(true); setSaveError(null);
+      try {
+        await itineraryApi.update(target.id, {
+          title:          target.title,
+          destination:    target.destination ?? undefined,
+          numberOfDays:   target.numberOfDays,
+          groupSize:      target.groupSize,
+          status:         target.status,
+          hasAgentPricing: target.hasAgentPricing,
+          startDate:      target.startDate ?? undefined,
+          endDate:        target.endDate ?? undefined,
+          notes:          target.notes ?? undefined,
+        });
+        setIsDirty(false);
+        setLastSaved(new Date());
+        pendingRef.current = null;
+      } catch (e: any) {
+        setSaveError(e?.message ?? "Save failed");
+      } finally {
+        setSaving(false);
+      }
+    }, 800);
+  }, []);
+
   const scrollToDay = useCallback((num: number) => {
     setActiveDay(num);
     setOpenDays(prev => ({ ...prev, [num]: true }));
@@ -2144,18 +2416,145 @@ export default function PlanItineraryPage() {
       {/* ─── LEFT SIDEBAR ─── */}
       <aside style={{ width: 240, flexShrink: 0, background: "#fff", borderRight: "1px solid #F1F5F9", display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
         <div style={{ padding: "16px 16px 12px", borderBottom: "1px solid #F8FAFC" }}>
-          <button onClick={() => router.push("/itinerary/all")} style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", cursor: "pointer", color: "#94A3B8", fontSize: 12, fontWeight: 500, marginBottom: 14, padding: 0 }}>
+          <button
+            onClick={() => router.push("/itinerary/all")}
+            style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", cursor: "pointer", color: "#94A3B8", fontSize: 12, fontWeight: 500, marginBottom: 14, padding: 0 }}
+          >
             <ArrowLeft size={14} /> All Itineraries
           </button>
-          <div style={{ background: "linear-gradient(135deg, #1a1a2e 0%, #16213e 60%, #0f3460 100%)", borderRadius: 14, padding: 14, color: "#fff" }}>
-            <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8, lineHeight: 1.3, wordBreak: "break-word" }}>{itinerary.title}</div>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
-              <span style={{ fontSize: 10, background: "rgba(255,255,255,0.12)", borderRadius: 6, padding: "3px 7px", fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}><BarChart2 size={9} /> {itinerary.numberOfDays}D</span>
-              <span style={{ fontSize: 10, background: "rgba(255,255,255,0.12)", borderRadius: 6, padding: "3px 7px", fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}><Users size={9} /> {itinerary.groupSize} PAX</span>
-              <span style={{ fontSize: 10, background: gitFitType === "GIT" ? "rgba(34,197,94,0.2)" : "rgba(251,191,36,0.2)", color: gitFitType === "GIT" ? "#86EFAC" : "#FCD34D", borderRadius: 6, padding: "3px 7px" }}>{gitFitType}</span>
-              {itinerary.hasAgentPricing && <span style={{ fontSize: 10, background: "rgba(34,197,94,0.2)", color: "#86EFAC", borderRadius: 6, padding: "3px 7px" }}>Agent</span>}
-            </div>
-            <StatusPill status={(itinerary.status ?? "draft") as StatusKey} />
+
+          {/* Info card */}
+          <div style={{ background: "linear-gradient(135deg, #1a1a2e 0%, #16213e 60%, #0f3460 100%)", borderRadius: 14, padding: 14, color: "#fff", position: "relative" }}>
+
+            {/* Edit toggle */}
+            <button
+              onClick={() => setSidebarEditing(v => !v)}
+              style={{
+                position: "absolute", top: 10, right: 10,
+                background: sidebarEditing ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.08)",
+                border: "none", borderRadius: 7, cursor: "pointer", color: "#fff",
+                width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center",
+                transition: "background 0.15s",
+              }}
+              title={sidebarEditing ? "Done editing" : "Edit details"}
+            >
+              {sidebarEditing ? <Check size={12} /> : <Edit3 size={12} />}
+            </button>
+
+            {!sidebarEditing ? (
+              /* ── READ VIEW ── */
+              <>
+                <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8, lineHeight: 1.3, wordBreak: "break-word", paddingRight: 28 }}>
+                  {itinerary.title}
+                </div>
+                {itinerary.destination && (
+                  <div style={{ fontSize: 11, color: "rgba(255,255,255,0.55)", marginBottom: 6, display: "flex", alignItems: "center", gap: 4 }}>
+                    <MapPin size={10} /> {itinerary.destination}
+                  </div>
+                )}
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10 }}>
+                  <span style={{ fontSize: 10, background: "rgba(255,255,255,0.12)", borderRadius: 6, padding: "3px 7px", fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}>
+                    <BarChart2 size={9} /> {itinerary.numberOfDays}D
+                  </span>
+                  <span style={{ fontSize: 10, background: "rgba(255,255,255,0.12)", borderRadius: 6, padding: "3px 7px", fontWeight: 600, display: "flex", alignItems: "center", gap: 4 }}>
+                    <Users size={9} /> {itinerary.groupSize} PAX
+                  </span>
+                  <span style={{ fontSize: 10, background: gitFitType === "GIT" ? "rgba(34,197,94,0.2)" : "rgba(251,191,36,0.2)", color: gitFitType === "GIT" ? "#86EFAC" : "#FCD34D", borderRadius: 6, padding: "3px 7px" }}>
+                    {gitFitType}
+                  </span>
+                  {(itinerary.selectedAgentIds ?? []).length > 0 && (
+                    <span style={{ fontSize: 10, background: "rgba(34,197,94,0.2)", color: "#86EFAC", borderRadius: 6, padding: "3px 7px" }}>
+                      {(itinerary.selectedAgentIds ?? []).length} Agent{(itinerary.selectedAgentIds ?? []).length > 1 ? "s" : ""}
+                    </span>
+                  )}
+                </div>
+                <StatusPill status={(itinerary.status ?? "draft") as StatusKey} />
+              </>
+            ) : (
+              /* ── EDIT VIEW ── */
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, paddingRight: 28 }}>
+
+                {/* Title */}
+                <div>
+                  <div style={sidebarLabelStyle}>Trip Name</div>
+                  <input
+                    value={itinerary.title}
+                    onChange={e => mutateHeader({ title: e.target.value })}
+                    style={sidebarInputStyle}
+                    placeholder="Trip name…"
+                  />
+                </div>
+
+                {/* Destination */}
+                <div>
+                  <div style={sidebarLabelStyle}>Destination</div>
+                  <input
+                    value={itinerary.destination ?? ""}
+                    onChange={e => mutateHeader({ destination: e.target.value || null })}
+                    style={sidebarInputStyle}
+                    placeholder="e.g. Nepal…"
+                  />
+                </div>
+
+                {/* Days + PAX row */}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <div>
+                    <div style={sidebarLabelStyle}>Days</div>
+                    <div style={sidebarStepperWrap}>
+                      <button style={sidebarStepBtn} onClick={() => mutateHeader({ numberOfDays: Math.max(1, itinerary.numberOfDays - 1) })}>−</button>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: "#fff", minWidth: 20, textAlign: "center" }}>{itinerary.numberOfDays}</span>
+                      <button style={sidebarStepBtn} onClick={() => mutateHeader({ numberOfDays: itinerary.numberOfDays + 1 })}>+</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div style={sidebarLabelStyle}>PAX</div>
+                    <div style={sidebarStepperWrap}>
+                      <button style={sidebarStepBtn} onClick={() => mutateHeader({ groupSize: Math.max(1, itinerary.groupSize - 1) })}>−</button>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: "#fff", minWidth: 20, textAlign: "center" }}>{itinerary.groupSize}</span>
+                      <button style={sidebarStepBtn} onClick={() => mutateHeader({ groupSize: itinerary.groupSize + 1 })}>+</button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Status */}
+                <div>
+                  <div style={sidebarLabelStyle}>Status</div>
+                  <div style={{ display: "flex", gap: 5 }}>
+                    {(["draft", "confirmed", "cancelled"] as StatusKey[]).map(s => {
+                      const m = STATUS_META[s];
+                      const active = itinerary.status === s;
+                      return (
+                        <button
+                          key={s}
+                          onClick={() => mutateHeader({ status: s })}
+                          style={{
+                            flex: 1, padding: "5px 0", borderRadius: 7, border: "none",
+                            background: active ? m.bg : "rgba(255,255,255,0.08)",
+                            color: active ? m.text : "rgba(255,255,255,0.45)",
+                            fontSize: 10, fontWeight: active ? 700 : 500, cursor: "pointer",
+                            transition: "all 0.15s",
+                          }}
+                        >
+                          {s.charAt(0).toUpperCase() + s.slice(1)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Agent selector */}
+                <div>
+                  <div style={sidebarLabelStyle}>Agents</div>
+                  <SidebarAgentSelect
+                    agents={agents}
+                    loading={agentsLoading}
+                    selectedIds={itinerary.selectedAgentIds ?? []}
+                    onChange={ids => mutateHeader({ selectedAgentIds: ids, hasAgentPricing: ids.length > 0 })}
+                  />
+                </div>
+
+              </div>
+            )}
           </div>
         </div>
 
@@ -2303,23 +2702,227 @@ export default function PlanItineraryPage() {
             {section === "overview" && (
               <div>
                 <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Overview</h1>
-                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Trip summary at a glance.</p>
-                <div style={{ background: "#fff", borderRadius: 16, padding: 24, border: "1px solid #F1F5F9" }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
-                    {[
-                      { label: "Trip Name",     value: itinerary.title },
-                      { label: "Group Size",    value: `${itinerary.groupSize} travelers` },
-                      { label: "Total Days",    value: `${itinerary.numberOfDays} days` },
-                      { label: "Status",        value: itinerary.status ?? "draft" },
-                      { label: "Type",          value: gitFitType },
-                      { label: "Agent Pricing", value: itinerary.hasAgentPricing ? "Enabled" : "Disabled" },
-                    ].map(({ label, value }) => (
-                      <div key={label} style={{ borderBottom: "1px solid #F8FAFC", paddingBottom: 14 }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 4 }}>{label}</div>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: "#0F172A" }}>{value}</div>
-                      </div>
-                    ))}
+                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>
+                  Edit trip details — changes save automatically.
+                </p>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+
+                  {/* Trip Name */}
+                  <OverviewField label="Trip Name" icon="✏️">
+                    <input
+                      value={itinerary.title}
+                      onChange={e => mutateHeader({ title: e.target.value })}
+                      style={fieldInputStyle}
+                      placeholder="Enter trip name…"
+                    />
+                  </OverviewField>
+
+                  {/* Destination */}
+                  <OverviewField label="Destination" icon="📍">
+                    <input
+                      value={itinerary.destination ?? ""}
+                      onChange={e => mutateHeader({ destination: e.target.value || null })}
+                      style={fieldInputStyle}
+                      placeholder="e.g. Nepal, Tibet…"
+                    />
+                  </OverviewField>
+
+                  {/* Start & End Date */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <OverviewField label="Start Date" icon="📅">
+                      <input
+                        type="date"
+                        value={itinerary.startDate ?? ""}
+                        onChange={e => mutateHeader({ startDate: e.target.value || null })}
+                        style={fieldInputStyle}
+                      />
+                    </OverviewField>
+                    <OverviewField label="End Date" icon="📅">
+                      <input
+                        type="date"
+                        value={itinerary.endDate ?? ""}
+                        onChange={e => mutateHeader({ endDate: e.target.value || null })}
+                        style={fieldInputStyle}
+                      />
+                    </OverviewField>
                   </div>
+
+                  {/* Group Size & Number of Days */}
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                    <OverviewField label="Group Size (PAX)">
+                      <div style={stepperStyle.wrap}>
+                        <button
+                          style={stepperStyle.btn}
+                          onClick={() => mutateHeader({ groupSize: Math.max(1, itinerary.groupSize - 1) })}
+                        >−</button>
+                        <input
+                          type="number"
+                          min={1}
+                          value={itinerary.groupSize}
+                          onChange={e => {
+                            const v = parseInt(e.target.value, 10);
+                            if (!isNaN(v) && v >= 1) mutateHeader({ groupSize: v });
+                          }}
+                          style={{ ...fieldInputStyle, textAlign: "center", width: 60, fontWeight: 700, fontSize: 16 }}
+                        />
+                        <button
+                          style={stepperStyle.btn}
+                          onClick={() => mutateHeader({ groupSize: itinerary.groupSize + 1 })}
+                        >+</button>
+                      </div>
+                    </OverviewField>
+                    <OverviewField label="Number of Days">
+                      <div style={stepperStyle.wrap}>
+                        <button
+                          style={stepperStyle.btn}
+                          onClick={() => mutateHeader({ numberOfDays: Math.max(1, itinerary.numberOfDays - 1) })}
+                        >−</button>
+                        <input
+                          type="number"
+                          min={1}
+                          value={itinerary.numberOfDays}
+                          onChange={e => {
+                            const v = parseInt(e.target.value, 10);
+                            if (!isNaN(v) && v >= 1) mutateHeader({ numberOfDays: v });
+                          }}
+                          style={{ ...fieldInputStyle, textAlign: "center", width: 60, fontWeight: 700, fontSize: 16 }}
+                        />
+                        <button
+                          style={stepperStyle.btn}
+                          onClick={() => mutateHeader({ numberOfDays: itinerary.numberOfDays + 1 })}
+                        >+</button>
+                      </div>
+                    </OverviewField>
+                  </div>
+
+                  {/* Status */}
+                  <OverviewField label="Status">
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {(["draft", "confirmed", "cancelled"] as StatusKey[]).map(s => {
+                        const m = STATUS_META[s];
+                        const active = itinerary.status === s;
+                        return (
+                          <button
+                            key={s}
+                            onClick={() => mutateHeader({ status: s })}
+                            style={{
+                              flex: 1,
+                              padding: "8px 0",
+                              borderRadius: 10,
+                              border: active ? `2px solid ${m.dot}` : "1.5px solid #F1F5F9",
+                              background: active ? m.bg : "#FAFAFA",
+                              color: active ? m.text : "#94A3B8",
+                              fontSize: 12,
+                              fontWeight: active ? 700 : 500,
+                              cursor: "pointer",
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              gap: 6,
+                              transition: "all 0.15s",
+                            }}
+                          >
+                            <span style={{ width: 7, height: 7, borderRadius: "50%", background: active ? m.dot : "#CBD5E1", display: "inline-block" }} />
+                            {s.charAt(0).toUpperCase() + s.slice(1)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </OverviewField>
+
+                  {/* Pricing Type */}
+                  <OverviewField label="Pricing Type">
+                    <div style={{ display: "flex", gap: 8 }}>
+                      {(["fit", "git"] as const).map(t => {
+                        const active = (itinerary.gitFitType ?? "fit") === t;
+                        const colors = t === "git"
+                          ? { bg: "#F0FDF4", border: "#22C55E", text: "#16A34A" }
+                          : { bg: "#FFF7ED", border: "#F97316", text: "#EA580C" };
+                        return (
+                          <button
+                            key={t}
+                            onClick={() => mutateHeader({ gitFitType: t })}
+                            style={{
+                              flex: 1,
+                              padding: "8px 0",
+                              borderRadius: 10,
+                              border: active ? `2px solid ${colors.border}` : "1.5px solid #F1F5F9",
+                              background: active ? colors.bg : "#FAFAFA",
+                              color: active ? colors.text : "#94A3B8",
+                              fontSize: 13,
+                              fontWeight: active ? 700 : 500,
+                              cursor: "pointer",
+                              transition: "all 0.15s",
+                            }}
+                          >
+                            {t.toUpperCase()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </OverviewField>
+
+                  {/* Agent Pricing toggle */}
+                  <OverviewField label="Agent Pricing">
+                    <div
+                      onClick={() => mutateHeader({ hasAgentPricing: !itinerary.hasAgentPricing })}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 10,
+                        cursor: "pointer",
+                        padding: "8px 14px",
+                        borderRadius: 10,
+                        border: itinerary.hasAgentPricing ? "1.5px solid #22C55E" : "1.5px solid #E2E8F0",
+                        background: itinerary.hasAgentPricing ? "#F0FDF4" : "#FAFAFA",
+                        transition: "all 0.15s",
+                        userSelect: "none",
+                      }}
+                    >
+                      {/* Toggle track */}
+                      <div style={{
+                        width: 36,
+                        height: 20,
+                        borderRadius: 10,
+                        background: itinerary.hasAgentPricing ? "#22C55E" : "#CBD5E1",
+                        position: "relative",
+                        transition: "background 0.2s",
+                        flexShrink: 0,
+                      }}>
+                        <div style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: "50%",
+                          background: "#fff",
+                          position: "absolute",
+                          top: 3,
+                          left: itinerary.hasAgentPricing ? 19 : 3,
+                          transition: "left 0.2s",
+                        }} />
+                      </div>
+                      <span style={{ fontSize: 13, fontWeight: 600, color: itinerary.hasAgentPricing ? "#16A34A" : "#94A3B8" }}>
+                        {itinerary.hasAgentPricing ? "Enabled" : "Disabled"}
+                      </span>
+                    </div>
+                  </OverviewField>
+
+                  {/* Notes */}
+                  <OverviewField label="Notes">
+                    <textarea
+                      value={itinerary.notes ?? ""}
+                      onChange={e => mutateHeader({ notes: e.target.value || null })}
+                      rows={3}
+                      placeholder="Internal notes about this itinerary…"
+                      style={{
+                        ...fieldInputStyle,
+                        resize: "vertical",
+                        lineHeight: 1.5,
+                        fontFamily: "inherit",
+                      }}
+                    />
+                  </OverviewField>
+
                 </div>
               </div>
             )}
