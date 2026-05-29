@@ -59,8 +59,10 @@ export interface GuideStaffRate {
   totalUsd:         number;
   roleId?:          string | null;
   roleName?:        string | null;
-  validFrom?:         string | null;
-  validUntil?:        string | null;
+  validFrom?:       string | null;
+  validUntil?:      string | null;
+  /** Number of people (pax) this rate applies to */
+  pax?:             number | null;
 }
 
 export interface PermitRate {

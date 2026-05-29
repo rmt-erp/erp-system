@@ -100,6 +100,8 @@ export interface GuideStaffRow {
   paymentPerDay: number;
   validFrom?:    string | null;
   validUntil?:   string | null;
+  /** Number of people (pax) this rate applies to */
+  pax?:          number | null;
 }
 
 export interface S4GuideStaff {
@@ -287,10 +289,11 @@ export function buildGuideStaffServicePayload(opts: {
         totalUsd,
         validFrom:  r.validFrom  ?? null,
         validUntil: r.validUntil ?? null,
+        pax:        r.pax        ?? null,
       };
     });
 
-  const roleNames   = guideStaffRates.map(r => r.roleName).filter(Boolean).join(', ');
+  const roleNames   = guideStaffRates[0]?.roleName ?? '';
   const serviceName = roleNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
 
   return {
@@ -336,6 +339,7 @@ export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
     paymentPerDay: Number(r.paymentPerDay ?? 0),
     validFrom:     r.validFrom     ?? null,
     validUntil:    r.validUntil    ?? null,
+    pax:           r.pax != null ? Number(r.pax) : null,
   }));
 }
 

@@ -191,6 +191,7 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
           <thead>
             <tr className="border-b border-stone-100 bg-white">
               <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
+              <th className="text-center px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Pax</th>
               <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
@@ -229,6 +230,15 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
                         </span>
                       )}
                     </div>
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {(row as any).pax ? (
+                      <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-stone-100 text-xs font-semibold text-stone-700 border border-stone-200">
+                        {(row as any).pax}
+                      </span>
+                    ) : (
+                      <span className="text-stone-300 text-xs">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     {hasDate ? (

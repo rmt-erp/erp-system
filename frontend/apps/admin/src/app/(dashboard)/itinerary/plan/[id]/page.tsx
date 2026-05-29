@@ -2014,7 +2014,7 @@ const NAV_SECTIONS = [
 
 // ── Overview field wrapper ────────────────────────────────────────────────────
 
-function OverviewField({ label, icon, children }: { label: string; icon?: string; children: React.ReactNode }) {
+function OverviewField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{
       background: "#fff",
@@ -2029,11 +2029,7 @@ function OverviewField({ label, icon, children }: { label: string; icon?: string
         textTransform: "uppercase",
         letterSpacing: "0.06em",
         marginBottom: 8,
-        display: "flex",
-        alignItems: "center",
-        gap: 5,
       }}>
-        {icon && <span>{icon}</span>}
         {label}
       </div>
       {children}
@@ -2118,6 +2114,138 @@ const sidebarStepBtn: React.CSSProperties = {
   flexShrink: 0,
 };
 
+// ── Overview agent selector (light theme) ────────────────────────────────────
+
+function OverviewAgentSelect({
+  agents, loading, selectedIds, onChange,
+}: {
+  agents: InventoryAgentItem[];
+  loading: boolean;
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [open, setOpen] = useState(false);
+
+  const sorted = [...agents].sort((a, b) => {
+    if (a.isActive === b.isActive) return a.name.localeCompare(b.name);
+    return a.isActive ? -1 : 1;
+  });
+  const filtered = sorted.filter(a => a.name.toLowerCase().includes(search.toLowerCase()));
+  const selectedAgents = agents.filter(a => selectedIds.includes(a.id));
+
+  const toggle = (id: string) =>
+    onChange(selectedIds.includes(id) ? selectedIds.filter(x => x !== id) : [...selectedIds, id]);
+
+  return (
+    <div>
+      {/* Selected chips */}
+      {selectedAgents.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
+          {selectedAgents.map(a => (
+            <span
+              key={a.id}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "3px 8px", borderRadius: 20, background: "#F0FDF4", border: "1px solid #86EFAC", color: "#16A34A", fontSize: 11, fontWeight: 600 }}
+            >
+              {a.name}
+              <button
+                onClick={() => toggle(a.id)}
+                style={{ background: "none", border: "none", cursor: "pointer", color: "#4ADE80", display: "flex", padding: 0, lineHeight: 1 }}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Toggle button */}
+      <button
+        onClick={() => setOpen(v => !v)}
+        style={{
+          width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between",
+          padding: "8px 10px", borderRadius: 8,
+          border: open ? "1.5px solid #94A3B8" : "1.5px solid #E2E8F0",
+          background: "#F8FAFC",
+          color: selectedAgents.length === 0 ? "#94A3B8" : "#0F172A",
+          fontSize: 13, cursor: "pointer",
+          boxSizing: "border-box",
+        }}
+      >
+        <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <Search size={12} color="#94A3B8" />
+          {loading ? "Loading agents…" : selectedAgents.length === 0 ? "Select agents…" : `${selectedAgents.length} agent${selectedAgents.length > 1 ? "s" : ""} selected`}
+        </span>
+        <ChevronDown size={13} color="#94A3B8" style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform 0.2s" }} />
+      </button>
+
+      {/* Dropdown */}
+      {open && (
+        <div style={{ marginTop: 4, borderRadius: 10, overflow: "hidden", border: "1.5px solid #E2E8F0", background: "#fff", boxShadow: "0 4px 16px rgba(0,0,0,0.08)", zIndex: 50, position: "relative" }}>
+          {/* Search */}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 10px", borderBottom: "1px solid #F1F5F9" }}>
+            <Search size={11} color="#94A3B8" />
+            <input
+              autoFocus
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search agents…"
+              style={{ flex: 1, background: "none", border: "none", outline: "none", color: "#0F172A", fontSize: 12 }}
+            />
+          </div>
+          {/* List */}
+          <div style={{ maxHeight: 180, overflowY: "auto" }}>
+            {loading && (
+              <div style={{ padding: "12px 0", textAlign: "center" }}>
+                <Loader2 size={14} color="#94A3B8" style={{ animation: "spin 1s linear infinite" }} />
+              </div>
+            )}
+            {!loading && filtered.length === 0 && (
+              <div style={{ padding: "12px 10px", fontSize: 12, color: "#94A3B8", textAlign: "center" }}>
+                {search ? "No agents match" : "No agents found"}
+              </div>
+            )}
+            {!loading && filtered.map(agent => {
+              const isSel = selectedIds.includes(agent.id);
+              const isInactive = !agent.isActive;
+              return (
+                <button
+                  key={agent.id}
+                  onClick={() => toggle(agent.id)}
+                  style={{
+                    width: "100%", display: "flex", alignItems: "center", gap: 8,
+                    padding: "8px 10px", border: "none", borderBottom: "1px solid #F8FAFC",
+                    background: isSel ? "#F0FDF4" : "#fff",
+                    cursor: "pointer", textAlign: "left",
+                    opacity: isInactive ? 0.5 : 1,
+                  }}
+                >
+                  <div style={{
+                    width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                    border: isSel ? "none" : "1.5px solid #CBD5E1",
+                    background: isSel ? "#22C55E" : "#fff",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                  }}>
+                    {isSel && <Check size={9} color="#fff" />}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: isSel ? 700 : 500, color: isSel ? "#16A34A" : "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {agent.name}
+                    </div>
+                    <div style={{ fontSize: 10, color: "#94A3B8" }}>
+                      {agent.currency}{agent.markupPct > 0 ? ` · +${agent.markupPct}%` : ""}{isInactive ? " · inactive" : ""}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Sidebar agent selector ────────────────────────────────────────────────────
 
 function SidebarAgentSelect({
@@ -2131,9 +2259,16 @@ function SidebarAgentSelect({
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
 
-  const active = agents.filter(a => a.isActive);
-  const filtered = active.filter(a => a.name.toLowerCase().includes(search.toLowerCase()));
-  const selectedAgents = active.filter(a => selectedIds.includes(a.id));
+  // Show ALL agents in the list (active first, then inactive), not just active ones.
+  // This ensures agents that were marked inactive after being selected still appear.
+  const sorted = [...agents].sort((a, b) => {
+    if (a.isActive === b.isActive) return a.name.localeCompare(b.name);
+    return a.isActive ? -1 : 1;
+  });
+  const filtered = sorted.filter(a => a.name.toLowerCase().includes(search.toLowerCase()));
+
+  // Derive chips from the full agents list so previously-selected agents always show
+  const selectedAgents = agents.filter(a => selectedIds.includes(a.id));
 
   const toggle = (id: string) =>
     onChange(selectedIds.includes(id) ? selectedIds.filter(x => x !== id) : [...selectedIds, id]);
@@ -2201,11 +2336,12 @@ function SidebarAgentSelect({
             )}
             {!loading && filtered.length === 0 && (
               <div style={{ padding: "10px 8px", fontSize: 11, color: "rgba(255,255,255,0.35)", textAlign: "center" }}>
-                {search ? "No agents match" : "No active agents"}
+                {search ? "No agents match" : "No agents found"}
               </div>
             )}
             {!loading && filtered.map(agent => {
               const isSel = selectedIds.includes(agent.id);
+              const isInactive = !agent.isActive;
               return (
                 <button
                   key={agent.id}
@@ -2215,6 +2351,7 @@ function SidebarAgentSelect({
                     padding: "7px 8px", border: "none", borderBottom: "1px solid rgba(255,255,255,0.04)",
                     background: isSel ? "rgba(34,197,94,0.1)" : "none",
                     cursor: "pointer", textAlign: "left",
+                    opacity: isInactive ? 0.5 : 1,
                   }}
                 >
                   <div style={{
@@ -2230,7 +2367,7 @@ function SidebarAgentSelect({
                       {agent.name}
                     </div>
                     <div style={{ fontSize: 9, color: "rgba(255,255,255,0.35)" }}>
-                      {agent.currency}{agent.markupPct > 0 ? ` · +${agent.markupPct}%` : ""}
+                      {agent.currency}{agent.markupPct > 0 ? ` · +${agent.markupPct}%` : ""}{isInactive ? " · inactive" : ""}
                     </div>
                   </div>
                 </button>
@@ -2292,7 +2429,7 @@ export default function PlanItineraryPage() {
     setAgents(agents);
   })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => { setLoading(false); setAgentsLoading(false); });
   }, [id]);
 
   useEffect(() => {
@@ -2362,15 +2499,16 @@ export default function PlanItineraryPage() {
       setSaving(true); setSaveError(null);
       try {
         await itineraryApi.update(target.id, {
-          title:          target.title,
-          destination:    target.destination ?? undefined,
-          numberOfDays:   target.numberOfDays,
-          groupSize:      target.groupSize,
-          status:         target.status,
-          hasAgentPricing: target.hasAgentPricing,
-          startDate:      target.startDate ?? undefined,
-          endDate:        target.endDate ?? undefined,
-          notes:          target.notes ?? undefined,
+          title:            target.title,
+          destination:      target.destination ?? undefined,
+          numberOfDays:     target.numberOfDays,
+          groupSize:        target.groupSize,
+          status:           target.status,
+          hasAgentPricing:  target.hasAgentPricing,
+          selectedAgentIds: target.selectedAgentIds ?? [],
+          startDate:        target.startDate ?? undefined,
+          endDate:          target.endDate ?? undefined,
+          notes:            target.notes ?? undefined,
         });
         setIsDirty(false);
         setLastSaved(new Date());
@@ -2709,7 +2847,7 @@ export default function PlanItineraryPage() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
 
                   {/* Trip Name */}
-                  <OverviewField label="Trip Name" icon="✏️">
+                  <OverviewField label="Trip Name">
                     <input
                       value={itinerary.title}
                       onChange={e => mutateHeader({ title: e.target.value })}
@@ -2719,7 +2857,7 @@ export default function PlanItineraryPage() {
                   </OverviewField>
 
                   {/* Destination */}
-                  <OverviewField label="Destination" icon="📍">
+                  <OverviewField label="Destination">
                     <input
                       value={itinerary.destination ?? ""}
                       onChange={e => mutateHeader({ destination: e.target.value || null })}
@@ -2730,7 +2868,7 @@ export default function PlanItineraryPage() {
 
                   {/* Start & End Date */}
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-                    <OverviewField label="Start Date" icon="📅">
+                    <OverviewField label="Start Date">
                       <input
                         type="date"
                         value={itinerary.startDate ?? ""}
@@ -2738,7 +2876,7 @@ export default function PlanItineraryPage() {
                         style={fieldInputStyle}
                       />
                     </OverviewField>
-                    <OverviewField label="End Date" icon="📅">
+                    <OverviewField label="End Date">
                       <input
                         type="date"
                         value={itinerary.endDate ?? ""}
@@ -2863,48 +3001,14 @@ export default function PlanItineraryPage() {
                     </div>
                   </OverviewField>
 
-                  {/* Agent Pricing toggle */}
-                  <OverviewField label="Agent Pricing">
-                    <div
-                      onClick={() => mutateHeader({ hasAgentPricing: !itinerary.hasAgentPricing })}
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 10,
-                        cursor: "pointer",
-                        padding: "8px 14px",
-                        borderRadius: 10,
-                        border: itinerary.hasAgentPricing ? "1.5px solid #22C55E" : "1.5px solid #E2E8F0",
-                        background: itinerary.hasAgentPricing ? "#F0FDF4" : "#FAFAFA",
-                        transition: "all 0.15s",
-                        userSelect: "none",
-                      }}
-                    >
-                      {/* Toggle track */}
-                      <div style={{
-                        width: 36,
-                        height: 20,
-                        borderRadius: 10,
-                        background: itinerary.hasAgentPricing ? "#22C55E" : "#CBD5E1",
-                        position: "relative",
-                        transition: "background 0.2s",
-                        flexShrink: 0,
-                      }}>
-                        <div style={{
-                          width: 14,
-                          height: 14,
-                          borderRadius: "50%",
-                          background: "#fff",
-                          position: "absolute",
-                          top: 3,
-                          left: itinerary.hasAgentPricing ? 19 : 3,
-                          transition: "left 0.2s",
-                        }} />
-                      </div>
-                      <span style={{ fontSize: 13, fontWeight: 600, color: itinerary.hasAgentPricing ? "#16A34A" : "#94A3B8" }}>
-                        {itinerary.hasAgentPricing ? "Enabled" : "Disabled"}
-                      </span>
-                    </div>
+                  {/* Agents */}
+                  <OverviewField label="Agents">
+                    <OverviewAgentSelect
+                      agents={agents}
+                      loading={agentsLoading}
+                      selectedIds={itinerary.selectedAgentIds ?? []}
+                      onChange={ids => mutateHeader({ selectedAgentIds: ids, hasAgentPricing: ids.length > 0 })}
+                    />
                   </OverviewField>
 
                   {/* Notes */}
