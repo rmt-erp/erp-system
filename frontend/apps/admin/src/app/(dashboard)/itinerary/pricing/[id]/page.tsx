@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
-import { costPerPax, buildHotelPricing, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
+import { costPerPax, buildHotelPricing, computeSingleSupplement, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
 
 const LABEL_W = 280;
 const CELL_W  = 70;
@@ -241,7 +241,7 @@ export default function PricingPage() {
   const [itinerary, setItinerary] = useState<any | null>(null);
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState<string | null>(null);
-  const [singleSup, setSingleSup] = useState(0);
+
 
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
@@ -258,7 +258,6 @@ export default function PricingPage() {
         ]);
         const itData = res.data;
         setItinerary(itData);
-        setSingleSup(itData?.singleSupplement ?? 0);
         setNprPerUsd(usdRate ?? 135);
         // Resolve selected agent IDs → names so markup lookup matches vendor agentPricing[].agent
         const selectedIds: string[] = itData?.selectedAgentIds ?? [];
@@ -307,6 +306,11 @@ export default function PricingPage() {
     sectionTotal(pricing.permits,    i) +
     sectionTotal(pricing.activities, i)
   );
+
+  // Single supplement: computed from hotel pricing data.
+  // = sum over all hotel nights of (single room price - double room price / 2)
+  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  const singleSup  = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames.length > 0 ? agentNames : (itinerary.selectedAgentIds ?? []));
 
   const hasTransport  = pricing.transport.length  > 0;
   const hasAirlines   = pricing.airlines.length   > 0;
