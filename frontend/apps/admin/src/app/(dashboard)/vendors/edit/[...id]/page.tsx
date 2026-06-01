@@ -155,6 +155,8 @@ function hydratePackages(rawAdditional: any[]): VendorPackage[] {
           { id: uid(), label: 'Single Supplement Surcharge', nett: 0, fit: 0, git: 0 },
         ],
     days: (p.days ?? []).map((d: any) => ({ ...d, id: d.id || uid(), activities: Array.isArray(d.activities) ? d.activities : [''] })),
+    validFrom:  p.validFrom  || '',
+    validUntil: p.validUntil || '',
   }));
 }
 

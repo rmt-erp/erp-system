@@ -5,6 +5,7 @@ import {
   Plus, X, Trash2, Info,
   BedDouble, CalendarRange, Utensils, Package, Users, ChevronRight, ChevronDown, Check,
   Clock,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { InventoryAgentItem } from '@/lib/api/vendorApi';
@@ -346,7 +347,6 @@ export function AgentPricingSection({
   );
 }
 
-// ── PackagesSection ───────────────────────────────────────────────────────────
 export function PackagesSection({
   packages, onChange, fitMargin, gitMargin, toUsd, currency, mealPlanCodes = [],
   inventoryPackageBases = [],
@@ -356,14 +356,12 @@ export function PackagesSection({
   toUsd: (v: number) => number | null;
   currency: string;
   mealPlanCodes?: MealPlanCode[];
-  /** Basis options from Inventory Setup → Package Basis */
   inventoryPackageBases?: { id: string; name: string }[];
 }) {
   const [newPkgName, setNewPkgName]     = useState('');
   const [newInclusion, setNewInclusion] = useState<Record<string, string>>({});
   const [expandedPkg, setExpandedPkg]   = useState<string | null>(null);
   const [durationOpen, setDurationOpen] = useState<Record<string, boolean>>({});
-  // Per-package selected basis from the inventory dropdown
   const [selectedBasis, setSelectedBasis] = useState<Record<string, string>>({});
 
   const resolveInclusion = (raw: string): { label: string; meals: string[] } => {
@@ -385,9 +383,10 @@ export function PackagesSection({
     if (!newPkgName.trim()) return;
     const pkg: VendorPackage = {
       id: uid(), name: newPkgName.trim(), duration: '', description: '', inclusions: [],
-      // Start with an empty pricing table — user will add rows from inventory dropdown or manually
       pricing: [],
       days: [{ id: uid(), dayNumber: 1, title: '', activities: [''] }],
+      validFrom: '',
+      validUntil: '',
     };
     onChange([pkg, ...packages]); setNewPkgName(''); setExpandedPkg(pkg.id);
   };
@@ -437,13 +436,11 @@ export function PackagesSection({
   const setPricingNett   = (pkgId: string, rowId: string, nett: number) => onChange(packages.map(p =>
     p.id !== pkgId ? p : { ...p, pricing: p.pricing.map(r => r.id !== rowId ? r : { ...r, nett, fit: nett ? calcFIT(nett, fitMargin) : 0, git: nett ? calcGIT(nett, gitMargin) : 0 }) }));
 
-  /** Add a basis row chosen from the inventory dropdown */
   const addBasisFromInventory = (pkgId: string) => {
     const basisName = selectedBasis[pkgId];
     if (!basisName) return;
     const pkg = packages.find(p => p.id === pkgId);
     if (!pkg) return;
-    // Avoid duplicates
     if (pkg.pricing.some(r => r.label === basisName)) {
       setSelectedBasis(prev => ({ ...prev, [pkgId]: '' }));
       return;
@@ -457,15 +454,8 @@ export function PackagesSection({
     setSelectedBasis(prev => ({ ...prev, [pkgId]: '' }));
   };
 
-  const openDuration  = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: true }));
-
-  const toggleDuration = (pkgId: string) => {
-    setDurationOpen(prev => ({ ...prev, [pkgId]: !prev[pkgId] }));
-  };
-
-  const closeDuration = (pkgId: string) => {
-    setDurationOpen(prev => ({ ...prev, [pkgId]: false }));
-  };
+  const toggleDuration = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: !prev[pkgId] }));
+  const closeDuration  = (pkgId: string) => setDurationOpen(prev => ({ ...prev, [pkgId]: false }));
 
   return (
     <Sec title="Packages & Itineraries" subtitle="Define packages with per-person pricing tiers and day-by-day itineraries." icon={<Package className="w-4 h-4" />}>
@@ -489,13 +479,20 @@ export function PackagesSection({
 
       <div className="space-y-3">
         {packages.map(pkg => {
-          const isOpen        = expandedPkg === pkg.id;
+          const isOpen         = expandedPkg === pkg.id;
           const isDurationOpen = durationOpen[pkg.id] ?? false;
-          const hasAnyPrice   = Array.isArray(pkg.pricing) && pkg.pricing.some(r => r.nett > 0);
-          const filledDays    = pkg.days.filter(d => d.title || d.activities.some(a => a.trim()));
+          const hasAnyPrice    = Array.isArray(pkg.pricing) && pkg.pricing.some(r => r.nett > 0);
+          const filledDays     = pkg.days.filter(d => d.title || d.activities.some(a => a.trim()));
 
-          // Inventory bases not yet added to this package
-          const addedLabels   = new Set(pkg.pricing.map(r => r.label));
+          // Validity status helpers
+          const now            = new Date();
+          const endDate        = pkg.validUntil ? new Date(pkg.validUntil) : null;
+          const isExpired      = endDate ? endDate < now : false;
+          const isExpiringSoon = endDate && !isExpired
+            ? (endDate.getTime() - now.getTime()) < 14 * 24 * 60 * 60 * 1000
+            : false;
+
+          const addedLabels    = new Set(pkg.pricing.map(r => r.label));
           const remainingBases = inventoryPackageBases.filter(b => !addedLabels.has(b.name));
 
           return (
@@ -511,6 +508,17 @@ export function PackagesSection({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                   {pkg.duration && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-600 uppercase tracking-wider">{pkg.duration}</span>}
+                  {/* Validity badges in header */}
+                  {isExpired && (
+                    <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                      <AlertTriangle className="w-2.5 h-2.5" />Expired
+                    </span>
+                  )}
+                  {isExpiringSoon && (
+                    <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                      <Clock className="w-2.5 h-2.5" />Expiring soon
+                    </span>
+                  )}
                   {hasAnyPrice && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 uppercase tracking-wider">Priced</span>}
                   <span className="text-[10px] text-stone-400">{filledDays.length} day{filledDays.length !== 1 ? 's' : ''}</span>
                   <ChevronRight className={cn('w-4 h-4 text-stone-400 transition-transform duration-200', isOpen && 'rotate-90')} />
@@ -530,49 +538,46 @@ export function PackagesSection({
                       <div className="w-44 shrink-0 space-y-1.5">
                         <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 block">Duration</label>
                         <div className="w-48 shrink-0 space-y-1.5">
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() => toggleDuration(pkg.id)}
-                            className={cn(
-                              "w-full flex items-center justify-between border border-stone-200 rounded-xl px-3 py-2 text-sm bg-white transition-all",
-                              isDurationOpen ? "ring-2 ring-slate-300 border-slate-300" : "hover:border-stone-300"
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() => toggleDuration(pkg.id)}
+                              className={cn(
+                                "w-full flex items-center justify-between border border-stone-200 rounded-xl px-3 py-2 text-sm bg-white transition-all",
+                                isDurationOpen ? "ring-2 ring-slate-300 border-slate-300" : "hover:border-stone-300"
+                              )}
+                            >
+                              <span className={cn(pkg.duration ? "text-stone-800 font-medium" : "text-stone-400")}>
+                                {pkg.duration || "Choose duration..."}
+                              </span>
+                              <ChevronDown className={cn("w-4 h-4 text-stone-400 transition-transform", isDurationOpen && "rotate-180")} />
+                            </button>
+                            {isDurationOpen && (
+                              <>
+                                <div className="fixed inset-0 z-40" onClick={() => closeDuration(pkg.id)} />
+                                <div className="absolute z-50 top-full left-0 mt-1.5 w-full bg-white border border-stone-200 rounded-xl shadow-xl overflow-hidden py-1">
+                                  {DURATION_PRESETS.map(d => (
+                                    <button
+                                      key={d}
+                                      type="button"
+                                      onClick={() => {
+                                        updatePackage(pkg.id, { duration: d, days: generateDays(d) });
+                                        closeDuration(pkg.id);
+                                      }}
+                                      className={cn(
+                                        'w-full text-left px-4 py-2 text-sm transition-colors flex items-center justify-between',
+                                        pkg.duration === d ? 'bg-slate-50 text-slate-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
+                                      )}
+                                    >
+                                      {d}
+                                      {pkg.duration === d && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
                             )}
-                          >
-                            <span className={cn(pkg.duration ? "text-stone-800 font-medium" : "text-stone-400")}>
-                              {pkg.duration || "Choose duration..."}
-                            </span>
-                            <ChevronDown className={cn("w-4 h-4 text-stone-400 transition-transform", isDurationOpen && "rotate-180")} />
-                          </button>
-
-                          {isDurationOpen && (
-                            <>
-                              {/* Overlay to close when clicking outside */}
-                              <div className="fixed inset-0 z-40" onClick={() => closeDuration(pkg.id)} />
-                              
-                              <div className="absolute z-50 top-full left-0 mt-1.5 w-full bg-white border border-stone-200 rounded-xl shadow-xl overflow-hidden py-1">
-                                {DURATION_PRESETS.map(d => (
-                                  <button
-                                    key={d}
-                                    type="button"
-                                    onClick={() => {
-                                      updatePackage(pkg.id, { duration: d, days: generateDays(d) });
-                                      closeDuration(pkg.id);
-                                    }}
-                                    className={cn(
-                                      'w-full text-left px-4 py-2 text-sm transition-colors flex items-center justify-between',
-                                      pkg.duration === d ? 'bg-slate-50 text-slate-900 font-semibold' : 'text-stone-600 hover:bg-stone-50'
-                                    )}
-                                  >
-                                    {d}
-                                    {pkg.duration === d && <Check className="w-3.5 h-3.5 text-slate-900" />}
-                                  </button>
-                                ))}
-                              </div>
-                            </>
-                          )}
+                          </div>
                         </div>
-                      </div>
                       </div>
                       <div className="self-stretch w-px bg-stone-100 mt-5 shrink-0" />
                       {/* Description */}
@@ -588,6 +593,65 @@ export function PackagesSection({
                           <span className="text-[10px] text-stone-400">{pkg.description.length} / 300</span>
                         </div>
                       </div>
+                    </div>
+
+                    {/* ── Validity dates ── */}
+                    <div className="pt-1">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mb-2 block">
+                        Package Validity
+                      </label>
+                      <div className="flex items-center gap-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
+                        <CalendarRange className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        <div className="flex items-center gap-2 flex-1 flex-wrap">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-semibold uppercase tracking-widest text-stone-400">From</span>
+                            <input
+                              type="date"
+                              value={pkg.validFrom ?? ''}
+                              onChange={e => updatePackage(pkg.id, { validFrom: e.target.value })}
+                              className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-slate-300 bg-white"
+                            />
+                          </div>
+                          <span className="text-stone-300 text-sm mt-4">→</span>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-semibold uppercase tracking-widest text-stone-400">Until</span>
+                            <input
+                              type="date"
+                              value={pkg.validUntil ?? ''}
+                              onChange={e => updatePackage(pkg.id, { validUntil: e.target.value })}
+                              className={cn(
+                                'border rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 bg-white',
+                                isExpired
+                                  ? 'border-red-300 focus:ring-red-300 text-red-600'
+                                  : isExpiringSoon
+                                  ? 'border-amber-300 focus:ring-amber-300 text-amber-700'
+                                  : 'border-stone-200 focus:ring-slate-300',
+                              )}
+                            />
+                          </div>
+                          {isExpired && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-red-100 border border-red-200 text-red-600 mt-4">
+                              <AlertTriangle className="w-3 h-3" /> Expired — update before using
+                            </span>
+                          )}
+                          {isExpiringSoon && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-1 rounded-lg bg-amber-100 border border-amber-200 text-amber-700 mt-4">
+                              <Clock className="w-3 h-3" /> Expires within 14 days
+                            </span>
+                          )}
+                        </div>
+                        {(pkg.validFrom || pkg.validUntil) && (
+                          <button
+                            type="button"
+                            onClick={() => updatePackage(pkg.id, { validFrom: '', validUntil: '' })}
+                            className="p-1.5 text-stone-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors shrink-0"
+                            title="Clear validity dates"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-stone-400 mt-1.5">Optional. Used to warn when package pricing is expiring or expired.</p>
                     </div>
 
                     {/* Inclusions */}
@@ -630,7 +694,6 @@ export function PackagesSection({
                       </div>
                     )}
 
-                    {/* ── Inventory basis picker ── */}
                     {inventoryPackageBases.length > 0 && remainingBases.length > 0 && (
                       <div className="flex items-center gap-2 mb-3 p-3 bg-stone-50 rounded-xl border border-stone-200">
                         <Info className="w-3.5 h-3.5 text-stone-400 shrink-0" />

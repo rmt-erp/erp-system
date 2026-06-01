@@ -70,6 +70,9 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
           git:   Number(r.git   ?? r.gitRate ?? r.git_rate ?? 0),
         }));
       }
+      // ── Preserve validity dates ──────────────────────────────────────────
+      if (p.validFrom  != null) base.validFrom  = p.validFrom  || null;
+      if (p.validUntil != null) base.validUntil = p.validUntil || null;
     }
     return base;
   });

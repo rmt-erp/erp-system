@@ -40,6 +40,8 @@ export interface PackagePricingRow { id: string; label: string; nett: number; fi
 export interface VendorPackage {
   id: string; name: string; duration: string; description: string;
   inclusions: string[]; pricing: PackagePricingRow[]; days: PackageDay[];
+  validFrom?: string;
+  validUntil?: string;
 }
 export interface ChildBracket {
   id: string; label: string; ageFrom: number; ageTo: number;
@@ -1413,7 +1415,20 @@ export function buildVendorPayload({
       .filter(m => m.name.trim() && !isRoomInclusionMeal(m.name) && (m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0))
       .map(m => ({ name: m.name.trim(), emoji: m.emoji, unit: m.unit, nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory }));
     const serializedPackages = s4Hotel.packages.filter(p => p.name.trim() && p.days.length > 0)
-      .map(p => ({ name: p.name.trim(), unit: '__package__', currency: 'MULTI', fitRate: 0, gitRate: 0, duration: p.duration || '', description: p.description || '', inclusions: p.inclusions ?? [], pricing: p.pricing.map(({ id: _, ...r }) => r), days: p.days }));
+      .map(p => ({
+        name:        p.name.trim(),
+        unit:        '__package__',
+        currency:    'MULTI',
+        fitRate:     0,
+        gitRate:     0,
+        duration:    p.duration    || '',
+        description: p.description || '',
+        inclusions:  p.inclusions  ?? [],
+        pricing:     p.pricing.map(({ id: _, ...r }) => r),
+        days:        p.days,
+        validFrom:   p.validFrom  || null,
+        validUntil:  p.validUntil || null,
+      }));
     const agentPricing = s4Hotel.agentPricingEnabled
       ? s4Hotel.agentPricing.filter(a => a.agent.trim()).map(({ id: _, ...r }) => r) : undefined;
     productsPayload = {
