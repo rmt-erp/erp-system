@@ -77,11 +77,14 @@ export interface HotelRoomInventory {
 }
 
 export interface AdditionalProduct {
-  name:     string;
-  unit:     string;
-  currency: string;
-  fitRate:  number;
-  gitRate:  number;
+  name:      string;
+  unit:      string;
+  currency:  string;
+  fitRate:   number;
+  gitRate:   number;
+  /** Package-only: pricing validity window */
+  validFrom?:  string | null;
+  validUntil?: string | null;
 }
 
 export interface TransportVendorRate {

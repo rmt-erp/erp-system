@@ -6,6 +6,7 @@ import React, { useState } from 'react';
 import {
   Hotel, BedDouble, Utensils, Tag, Package, Clock,
   Check, Calendar, Mail,
+  AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Vendor } from '../../../../types/vendor';
@@ -410,6 +411,7 @@ export function MealsTab({
 }
 
 // ── Packages Tab ──────────────────────────────────────────────────────────────
+// ── Packages Tab ──────────────────────────────────────────────────────────────
 export function PackagesTab({
   vendor, fitMargin, gitMargin, toUsd, currency,
 }: {
@@ -422,92 +424,212 @@ export function PackagesTab({
     return <EmptyState icon={<Package className="w-8 h-8" />} text="No packages configured." />;
   }
 
+  // Validity helpers
+  function getPkgValidityStatus(validUntil: string | null | undefined): 'expired' | 'expiring-soon' | 'valid' | 'no-date' {
+    if (!validUntil) return 'no-date';
+    const end = new Date(validUntil);
+    const now = new Date();
+    if (isNaN(end.getTime())) return 'no-date';
+    if (end < now) return 'expired';
+    if (end.getTime() - now.getTime() <= 14 * 24 * 60 * 60 * 1000) return 'expiring-soon';
+    return 'valid';
+  }
+
+  function fmtValidityDate(d: string | null | undefined) {
+    if (!d) return '—';
+    try {
+      return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch { return d; }
+  }
+
+  const expiredPkgs      = pkgs.filter((p: any) => getPkgValidityStatus(p.validUntil) === 'expired');
+  const expiringSoonPkgs = pkgs.filter((p: any) => getPkgValidityStatus(p.validUntil) === 'expiring-soon');
+
   return (
     <div className="space-y-5">
-      {pkgs.map((pkg: any, pIdx: number) => (
-        <div key={pIdx} className="border border-slate-200 rounded-xl overflow-hidden bg-white">
-          <div className="flex flex-wrap items-center gap-2.5 px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-            <Package className="w-4 h-4 text-slate-400 shrink-0" />
-            <span className="text-sm font-semibold text-slate-800 flex-1">{pkg.name}</span>
-            {pkg.duration && (
-              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
-                {pkg.duration}
+
+      {/* ── Expiry banners — same pattern as services ── */}
+      {expiredPkgs.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-red-50 border border-red-200 rounded-xl">
+          <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-red-700 mb-1">
+              {expiredPkgs.length === 1
+                ? '1 package has expired'
+                : `${expiredPkgs.length} packages have expired`}
+            </p>
+            <p className="text-[11px] text-red-500 leading-relaxed">
+              The following package{expiredPkgs.length !== 1 ? 's are' : ' is'} past their validity date and{' '}
+              <span className="font-semibold">should not be used for new bookings</span> until updated:{' '}
+              <span className="font-mono font-semibold">
+                {expiredPkgs.map((p: any) => p.name || 'Unnamed').join(', ')}
               </span>
-            )}
-            <span className="text-[10px] text-slate-400">{(pkg.days ?? []).length} days</span>
-          </div>
-
-          {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
-            <div className="px-5 py-4 border-b border-slate-100">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs min-w-[400px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200">
-                      <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
-                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
-                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
-                      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pkg.pricing.map((row: any, idx: number) => {
-                      const nett = Number(row.nett ?? 0);
-                      const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
-                      const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
-                      return (
-                        <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
-                          <td className="px-4 py-2.5 font-medium text-slate-700">{row.label || '—'}</td>
-                          <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
-                          <td className="px-2 py-1.5 min-w-[100px]">
-                            <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
-                          </td>
-                          <td className="px-2 py-1.5 min-w-[100px]">
-                            <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {Array.isArray(pkg.inclusions) && pkg.inclusions.length > 0 && (
-            <div className="px-5 py-4 border-b border-slate-100">
-              <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-3">What's Included</p>
-              <div className="flex flex-wrap gap-1.5">
-                {pkg.inclusions.map((inc: string, idx: number) => (
-                  <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700">
-                    <Check className="w-3 h-3" />{inc}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="divide-y divide-slate-100">
-            {(pkg.days ?? []).map((day: any, dIdx: number) => (
-              <div key={dIdx} className="px-5 py-4">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-semibold shrink-0">
-                    {day.dayNumber}
-                  </div>
-                  <span className="text-sm font-medium text-slate-800">{day.title || `Day ${day.dayNumber}`}</span>
-                </div>
-                <ul className="ml-10 space-y-1.5">
-                  {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
-                    <li key={aIdx} className="flex items-start gap-2 text-sm text-slate-600">
-                      <span className="text-slate-300 font-bold mt-0.5 shrink-0">·</span>
-                      <span>{act}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+            </p>
           </div>
         </div>
-      ))}
+      )}
+
+      {expiringSoonPkgs.length > 0 && (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Clock className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-semibold text-amber-700 mb-1">
+              {expiringSoonPkgs.length === 1
+                ? '1 package expires within 14 days'
+                : `${expiringSoonPkgs.length} packages expire within 14 days`}
+            </p>
+            <p className="text-[11px] text-amber-600 leading-relaxed">
+              <span className="font-mono font-semibold">
+                {expiringSoonPkgs.map((p: any) => p.name || 'Unnamed').join(', ')}
+              </span>
+              {' — '}consider updating these packages before they lapse.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {pkgs.map((pkg: any, pIdx: number) => {
+        const validityStatus = getPkgValidityStatus(pkg.validUntil);
+        const isExpired      = validityStatus === 'expired';
+        const isExpiringSoon = validityStatus === 'expiring-soon';
+        const hasDate        = pkg.validFrom || pkg.validUntil;
+
+        return (
+          <div
+            key={pIdx}
+            className={cn(
+              'border rounded-xl overflow-hidden bg-white',
+              isExpired      ? 'border-red-200'    :
+              isExpiringSoon ? 'border-amber-200'   :
+              'border-slate-200',
+            )}
+          >
+            {/* Package header */}
+            <div className={cn(
+              'flex flex-wrap items-center gap-2.5 px-5 py-3.5 border-b',
+              isExpired      ? 'bg-red-50 border-red-100'    :
+              isExpiringSoon ? 'bg-amber-50 border-amber-100' :
+              'bg-slate-50 border-slate-200',
+            )}>
+              <Package className={cn('w-4 h-4 shrink-0', isExpired ? 'text-red-400' : 'text-slate-400')} />
+              <span className={cn('text-sm font-semibold flex-1', isExpired ? 'text-red-800' : 'text-slate-800')}>
+                {pkg.name}
+              </span>
+
+              {/* Validity badge inline */}
+              {hasDate && (
+                <span className={cn(
+                  'inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded border',
+                  isExpired      ? 'bg-red-100 border-red-200 text-red-700'      :
+                  isExpiringSoon ? 'bg-amber-100 border-amber-200 text-amber-700' :
+                  'bg-emerald-50 border-emerald-200 text-emerald-700',
+                )}>
+                  <Calendar className="w-2.5 h-2.5" />
+                  {pkg.validFrom && pkg.validUntil
+                    ? `${fmtValidityDate(pkg.validFrom)} → ${fmtValidityDate(pkg.validUntil)}`
+                    : pkg.validFrom
+                    ? `From ${fmtValidityDate(pkg.validFrom)}`
+                    : isExpired
+                    ? `Expired ${fmtValidityDate(pkg.validUntil)}`
+                    : `Until ${fmtValidityDate(pkg.validUntil)}`
+                  }
+                </span>
+              )}
+
+              {isExpired && (
+                <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase">
+                  <AlertTriangle className="w-2.5 h-2.5" />Expired
+                </span>
+              )}
+              {isExpiringSoon && (
+                <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 text-amber-700 uppercase">
+                  <Clock className="w-2.5 h-2.5" />Expiring soon
+                </span>
+              )}
+
+              {pkg.duration && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                  {pkg.duration}
+                </span>
+              )}
+              <span className="text-[10px] text-slate-400">{(pkg.days ?? []).length} days</span>
+            </div>
+
+            {/* Pricing table */}
+            {Array.isArray(pkg.pricing) && pkg.pricing.length > 0 && (
+              <div className={cn('px-5 py-4 border-b border-slate-100', isExpired && 'opacity-60')}>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs min-w-[400px]">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200">
+                        <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
+                        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
+                        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pkg.pricing.map((row: any, idx: number) => {
+                        const nett = Number(row.nett ?? 0);
+                        const fit  = Number(row.fit  ?? 0) || (nett ? calcFIT(nett, fitMargin) : 0);
+                        const git  = Number(row.git  ?? 0) || (nett ? calcGIT(nett, gitMargin) : 0);
+                        return (
+                          <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
+                            <td className={cn('px-4 py-2.5 font-medium', isExpired ? 'text-red-400 line-through' : 'text-slate-700')}>{row.label || '—'}</td>
+                            <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                            <td className="px-2 py-1.5 min-w-[100px]">
+                              <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
+                            </td>
+                            <td className="px-2 py-1.5 min-w-[100px]">
+                              <PriceCell amount={git} currency={currency} toUsd={toUsd} colorCls="text-blue-700" borderCls="border-blue-200" bgCls="bg-blue-50" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Inclusions */}
+            {Array.isArray(pkg.inclusions) && pkg.inclusions.length > 0 && (
+              <div className="px-5 py-4 border-b border-slate-100">
+                <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-3">What's Included</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {pkg.inclusions.map((inc: string, idx: number) => (
+                    <span key={idx} className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-700">
+                      <Check className="w-3 h-3" />{inc}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Itinerary */}
+            <div className="divide-y divide-slate-100">
+              {(pkg.days ?? []).map((day: any, dIdx: number) => (
+                <div key={dIdx} className="px-5 py-4">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-semibold shrink-0">
+                      {day.dayNumber}
+                    </div>
+                    <span className="text-sm font-medium text-slate-800">{day.title || `Day ${day.dayNumber}`}</span>
+                  </div>
+                  <ul className="ml-10 space-y-1.5">
+                    {(day.activities ?? []).filter(Boolean).map((act: string, aIdx: number) => (
+                      <li key={aIdx} className="flex items-start gap-2 text-sm text-slate-600">
+                        <span className="text-slate-300 font-bold mt-0.5 shrink-0">·</span>
+                        <span>{act}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
