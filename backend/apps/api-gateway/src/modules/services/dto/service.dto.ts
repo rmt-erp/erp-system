@@ -35,6 +35,11 @@ export class CreateServiceDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
   serviceActivities?: any[];
 
+  // ── Agent Pricing ───────────────────────────────────────────────────────────
+  // Array of { id, agent, currency, markup } entries
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object)
+  agentPricing?: any[];
+
   @ApiPropertyOptional({ enum: ['active', 'inactive', 'pending'] })
   @IsOptional() @IsEnum(['active', 'inactive', 'pending'])
   status?: string;

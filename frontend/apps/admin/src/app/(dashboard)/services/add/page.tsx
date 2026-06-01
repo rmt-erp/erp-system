@@ -15,6 +15,8 @@ import {
   servicePartnerGroupApi,
   serviceInventoryApi,
   type ServiceActivityRecord,
+  type InventoryAgentItem,
+  type ServiceAgentPricingRecord,
 } from '@/lib/api/serviceApi';
 
 import {
@@ -40,6 +42,7 @@ import { GuideStaffStep } from '../components/GuideStaffStep';
 import { PermitStep }     from '../components/PermitStep';
 import { AirlineV2Step }  from '../components/Airlinev2step';
 import { ActivitiesStep } from '../components/ActivitiesStep';
+import { ServiceAgentPricingSection } from '../components/ServiceAgentPricingSection';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -345,6 +348,9 @@ export default function AddServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
   const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
+  // ── Agent pricing ─────────────────────────────────────────────────────────
+  const [inventoryAgents,   setInventoryAgents]   = useState<InventoryAgentItem[]>([]);
+  const [agentPricing,      setAgentPricing]      = useState<ServiceAgentPricingRecord[]>([]);
 
   const selectedCat         = categories.find(c => c.id === catId);
   const selectedGroup       = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -368,7 +374,7 @@ export default function AddServicePage() {
                      'Transport pricing',
   ];
 
-  // Load static inventory once
+  // Load static inventory once (including agents)
   useEffect(() => {
     Promise.all([
       fetchServiceCategories().catch(() => []),
@@ -377,13 +383,15 @@ export default function AddServicePage() {
       serviceInventoryApi.getTransportServices().catch(() => []),
       serviceInventoryApi.getAirlineSectors().catch(() => []),
       fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
-    ]).then(([cats, usd, vts, tsvcs, airSectors, fp]) => {
+      serviceInventoryApi.getAgents().catch(() => []),
+    ]).then(([cats, usd, vts, tsvcs, airSectors, fp, agents]) => {
       setCategories((cats as any[]).filter(c => c.isActive));
       setUsdRate(usd as number | null);
       setInventoryVehicleTypes((vts as any[]).filter((v: any) => v.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((s: any) => s.isActive !== false));
       setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
     });
   }, []);
 
@@ -424,6 +432,7 @@ export default function AddServicePage() {
     setAirlineSectors([]);
     setAirlineType(null);
     setServiceActivities([]);
+    setAgentPricing([]);
   };
 
   const handleAirlineTypeSelect = (t: AirlineType) => {
@@ -461,6 +470,7 @@ export default function AddServicePage() {
 
   const handleSubmit = async () => {
     setSaving(true); setError(null);
+    const agentPricingPayload = agentPricing.length ? agentPricing : undefined;
     try {
       if (isActivities) {
         const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
@@ -469,10 +479,12 @@ export default function AddServicePage() {
           setSaving(false);
           return;
         }
-        await serviceApi.create({ ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}), 
-          categoryId:       catId,
-          name:             valid.map(a => a.name).join(', '),
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          categoryId:        catId,
+          name:              valid.map(a => a.name).join(', '),
           serviceActivities: valid,
+          agentPricing:      agentPricingPayload,
         });
       } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
@@ -494,6 +506,7 @@ export default function AddServicePage() {
             markupPct:   markupPct,
             usdRate,
           }) as any,
+          agentPricing: agentPricingPayload,
         });
       } else if (isTransport) {
         const transportServiceName = transportRates.length > 0
@@ -502,18 +515,21 @@ export default function AddServicePage() {
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           ...buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }),
+          agentPricing: agentPricingPayload,
         });
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) { setError('Please add at least one guide role.'); setSaving(false); return; }
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           ...buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }),
+          agentPricing: agentPricingPayload,
         });
       } else if (isPermit) {
         if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) { setError('Please add at least one permit entry.'); setSaving(false); return; }
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           ...buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }),
+          agentPricing: agentPricingPayload,
         });
       }
       router.push('/services');
@@ -632,6 +648,17 @@ export default function AddServicePage() {
 
         {step === 2 && isPermit && (
           <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} isUsd={isUsdGroup} />
+        )}
+
+        {/* ── Agent pricing section (all non-Activities categories, step 2) ── */}
+        {step === 2 && (
+          <div className="mt-6">
+            <ServiceAgentPricingSection
+              data={agentPricing}
+              onChange={setAgentPricing}
+              inventoryAgents={inventoryAgents}
+            />
+          </div>
         )}
 
         <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">

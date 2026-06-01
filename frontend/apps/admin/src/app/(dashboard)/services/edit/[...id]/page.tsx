@@ -14,6 +14,8 @@ import {
   servicePartnerGroupApi,
   serviceInventoryApi,
   type ServiceActivityRecord,
+  type InventoryAgentItem,
+  type ServiceAgentPricingRecord,
 } from '@/lib/api/serviceApi';
 
 import {
@@ -34,6 +36,7 @@ import { GuideStaffStep }  from '../../components/GuideStaffStep';
 import { PermitStep }      from '../../components/PermitStep';
 import { AirlineV2Step }   from '../../components/Airlinev2step';
 import { ActivitiesStep }  from '../../components/ActivitiesStep';
+import { ServiceAgentPricingSection } from '../../components/ServiceAgentPricingSection';
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
   serviceType?: AirlineServiceType | null;
@@ -297,6 +300,9 @@ export default function EditServicePage() {
   const [error,             setError]             = useState<string | null>(null);
   const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
   const [initialLoadDone,   setInitialLoadDone]   = useState(false);
+  // ── Agent pricing ─────────────────────────────────────────────────────────
+  const [inventoryAgents,   setInventoryAgents]   = useState<InventoryAgentItem[]>([]);
+  const [agentPricing,      setAgentPricing]      = useState<ServiceAgentPricingRecord[]>([]);
 
   const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -328,7 +334,7 @@ export default function EditServicePage() {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
     try {
-      const [cats, svc, usd, vts, tsvcs, airSectors, fp] = await Promise.all([
+      const [cats, svc, usd, vts, tsvcs, airSectors, fp, agents] = await Promise.all([
         fetchServiceCategories().catch(() => []),
         serviceApi.get(serviceId),
         serviceInventoryApi.getUSDRate().catch(() => null),
@@ -336,6 +342,7 @@ export default function EditServicePage() {
         serviceInventoryApi.getTransportServices().catch(() => []),
         serviceInventoryApi.getAirlineSectors().catch(() => []),
         fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
+        serviceInventoryApi.getAgents().catch(() => []),
       ]);
 
       const allCats = (cats as { id: string; name: string; isActive: boolean }[]).filter(c => c.isActive);
@@ -345,6 +352,12 @@ export default function EditServicePage() {
       setInventoryTransportServices((tsvcs as any[]).filter((x: any) => x.isActive !== false));
       setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
+
+      // Hydrate saved agent pricing
+      if (Array.isArray((svc as any).agentPricing) && (svc as any).agentPricing.length > 0) {
+        setAgentPricing((svc as any).agentPricing);
+      }
 
       const svcCatName = svc.category?.name ?? '';
       const catObj     = allCats.find(c => c.name === svcCatName);
@@ -356,7 +369,6 @@ export default function EditServicePage() {
         const av2 = (svc as any).airlineV2 as AirlineV2 | null;
         resolvedAirlineType = av2?.airlineType ?? null;
         setAirlineType(resolvedAirlineType);
-        // hydrateAirlineV2Sectors already preserves markupPct and termAndCondition per sector
         setAirlineSectors(hydrateAirlineV2Sectors(av2));
       }
 
@@ -483,6 +495,7 @@ export default function EditServicePage() {
   // ── Submit ────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
     setSaving(true); setError(null);
+    const agentPricingPayload = agentPricing.length ? agentPricing : undefined;
     try {
       if (isActivities) {
         const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
@@ -495,48 +508,61 @@ export default function EditServicePage() {
           categoryId:        catId,
           name:              valid.map(a => a.name).join(', '),
           serviceActivities: valid,
+          agentPricing:      agentPricingPayload,
         } as any);
       } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) {
           setError('Please add at least one sector.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildAirlineV2ServicePayload({
-          catId,
-          partnerGroupId:   isInternational ? '' : partnerGrpId,
-          partnerGroupName: isInternational ? 'International' : (selectedGroup?.name ?? ''),
-          serviceName:
-            airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-            || (isInternational ? 'International Sector' : selectedGroup?.name)
-            || 'Airline Service',
-          airlineType:  airlineType!,
-          serviceType:  airlineServiceType,
-          sectors:      airlineSectors,
-          vatRate:      vatRate ?? 13,
-          markupPct,
-          usdRate,
-        }) as any);
+        await serviceApi.update(serviceId, {
+          ...buildAirlineV2ServicePayload({
+            catId,
+            partnerGroupId:   isInternational ? '' : partnerGrpId,
+            partnerGroupName: isInternational ? 'International' : (selectedGroup?.name ?? ''),
+            serviceName:
+              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
+              || (isInternational ? 'International Sector' : selectedGroup?.name)
+              || 'Airline Service',
+            airlineType:  airlineType!,
+            serviceType:  airlineServiceType,
+            sectors:      airlineSectors,
+            vatRate:      vatRate ?? 13,
+            markupPct,
+            usdRate,
+          }) as any,
+          agentPricing: agentPricingPayload,
+        });
       } else if (isTransport) {
         const transportServiceName = transportRates.length > 0
           ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
           : 'Transport Service';
-        await serviceApi.update(serviceId, buildTransportServicePayload({
-          catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName,
-        }));
+        await serviceApi.update(serviceId, {
+          ...buildTransportServicePayload({
+            catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName,
+          }),
+          agentPricing: agentPricingPayload,
+        });
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) {
           setError('Please add at least one guide role.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildGuideStaffServicePayload({
-          catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0,
-        }));
+        await serviceApi.update(serviceId, {
+          ...buildGuideStaffServicePayload({
+            catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0,
+          }),
+          agentPricing: agentPricingPayload,
+        });
       } else if (isPermit) {
         if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) {
           setError('Please add at least one permit entry.'); setSaving(false); return;
         }
-        await serviceApi.update(serviceId, buildPermitServicePayload({
-          catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0,
-        }));
+        await serviceApi.update(serviceId, {
+          ...buildPermitServicePayload({
+            catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0,
+          }),
+          agentPricing: agentPricingPayload,
+        });
       }
       router.push('/services');
     } catch (e: any) {
@@ -700,6 +726,17 @@ export default function EditServicePage() {
             usdRate={usdRate}
             isUsd={isUsdGroup}
           />
+        )}
+
+        {/* ── Agent pricing section (all categories, step 2) ── */}
+        {step === 2 && (
+          <div className="mt-6">
+            <ServiceAgentPricingSection
+              data={agentPricing}
+              onChange={setAgentPricing}
+              inventoryAgents={inventoryAgents}
+            />
+          </div>
         )}
 
         {/* ── Footer navigation ── */}

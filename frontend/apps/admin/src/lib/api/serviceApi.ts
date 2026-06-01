@@ -40,6 +40,29 @@ export interface ServiceActivityRecord {
   group:        string;
 }
 
+// ── Agent Pricing ─────────────────────────────────────────────────────────────
+
+export interface ServiceAgentPricingRecord {
+  /** Client-generated unique row id */
+  id:       string;
+  /** Agent name */
+  agent:    string;
+  /** Currency for this agent */
+  currency: string;
+  /** Markup percentage (e.g. 50 = 50%) */
+  markup:   number;
+}
+
+// ── Inventory Agent item (same shape as vendorApi.InventoryAgentItem) ─────────
+
+export interface InventoryAgentItem {
+  id:        string;
+  name:      string;
+  currency:  string;
+  markupPct: number;
+  isActive:  boolean;
+}
+
 // ── Service ───────────────────────────────────────────────────────────────────
 
 export interface Service {
@@ -59,6 +82,7 @@ export interface Service {
   permitRates?:          PermitRateRecord[] | null;
   airlineV2?:            AirlineV2 | null;
   serviceActivities?:    ServiceActivityRecord[] | null;
+  agentPricing?:         ServiceAgentPricingRecord[] | null;
   createdAt:        string;
   updatedAt:        string;
 }
@@ -76,6 +100,7 @@ export interface CreateServicePayload {
   permitRates?:          PermitRateRecord[];
   airlineV2?:            AirlineV2;
   serviceActivities?:    ServiceActivityRecord[];
+  agentPricing?:         ServiceAgentPricingRecord[];
   fiscalYearId?:         string;
 }
 
@@ -172,6 +197,10 @@ export const serviceInventoryApi = {
       )
       .then(r => (Array.isArray(r.data) ? r.data : []))
       .catch(() => []),
+
+  /** Fetch all active inventory agents (same endpoint as vendorApi.inventoryApi.getAgents) */
+  getAgents: (): Promise<InventoryAgentItem[]> =>
+    apiClient.get('/inventory/agents').then(r => r.data).catch(() => []),
 
   getUSDRate: async (): Promise<number | null> => {
     try {
