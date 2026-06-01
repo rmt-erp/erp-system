@@ -22,6 +22,7 @@ import { AirlineV2RatesTab } from './components/Airlinev2ratestab';
 import { ServiceHistoryTab } from './components/ServiceHistoryTab';
 import { ActivitiesTab } from './components/ActivitiesTab';
 import { fmtDateDisplay, getValidityStatus } from './components/ServiceShared';
+import { ServiceAgentTab } from './components/ServiceAgentTab';
 
 interface PartnerGroup {
   id:               string;
@@ -553,33 +554,39 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
   );
 }
 
-type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'activities' | 'margin' | 'history';
+type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'activities' | 'margin' | 'history' | 'agents';
 
 function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: React.ElementType }[] {
   const historyTab = { id: 'history' as const, label: 'History', icon: History };
+  const agentsTab  = { id: 'agents'  as const, label: 'Agents',  icon: Users   };
 
   if (name === 'Airline') return [
     { id: 'airline_v2_rates', label: 'Sector fares',      icon: Plane    },
     { id: 'margin',           label: 'Partner & margins', icon: BarChart2 },
+    agentsTab,
     historyTab,
   ];
   if (name === 'Guide / Staff') return [
     { id: 'guide_staff', label: 'Staff rates',       icon: Users    },
     { id: 'margin',      label: 'Partner & margins', icon: BarChart2 },
+    agentsTab,
     historyTab,
   ];
   if (name === 'Permit') return [
     { id: 'permit_rates', label: 'Permit rates',      icon: FileText  },
     { id: 'margin',       label: 'Partner & margins', icon: BarChart2 },
+    agentsTab,
     historyTab,
   ];
   if (name === 'Activities') return [
     { id: 'activities', label: 'Activities', icon: Activity },
+    agentsTab,
     historyTab,
   ];
   return [
     { id: 'transport_pricing', label: 'Pricing matrix',    icon: Truck    },
     { id: 'margin',            label: 'Partner & margins', icon: BarChart2 },
+    agentsTab,
     historyTab,
   ];
 }
@@ -812,6 +819,10 @@ export default function ServiceDetailPage({
 
         {activeTab === 'margin' && (
           <MarginTab group={group} catName={catName} />
+        )}
+
+        {activeTab === 'agents' && (
+          <ServiceAgentTab service={service} />
         )}
 
         {activeTab === 'history' && (

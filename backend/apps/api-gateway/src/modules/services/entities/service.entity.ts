@@ -92,6 +92,19 @@ export interface ServiceActivity {
   group:        string;
 }
 
+// ── Agent Pricing entry ───────────────────────────────────────────────────────
+
+export interface ServiceAgentPricing {
+  /** Unique row id (client-generated) */
+  id:       string;
+  /** Agent name (from inventory or manually entered) */
+  agent:    string;
+  /** Currency of this agent */
+  currency: string;
+  /** Markup percentage (e.g. 50 means 50%) */
+  markup:   number;
+}
+
 // ── Airline V2 — new dedicated structure ──────────────────────────────────────
 
 export type AirlineServiceType = 'commission' | 'non-commission';
@@ -202,6 +215,13 @@ export class Service {
 
   @Column({ name: 'service_activities', type: 'jsonb', nullable: true })
   serviceActivities: ServiceActivity[] | null;
+
+  // ── Agent Pricing ─────────────────────────────────────────────────────────────
+  // Stored as JSONB; each entry has { id, agent, currency, markup }
+  // Selling price = nett × (1 + markup / 100)
+
+  @Column({ name: 'agent_pricing', type: 'jsonb', nullable: true })
+  agentPricing: ServiceAgentPricing[] | null;
 
   // ── Meta ─────────────────────────────────────────────────────────────────────
 
