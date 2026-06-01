@@ -214,13 +214,26 @@ function transportCostPerPax(
   };
 
   // Find the smallest vehicle whose capacity >= pax (fits everyone in one vehicle).
-  // If pax exceeds all vehicle capacities, fall back to the largest available.
   const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= pax);
-  const best = fits.length > 0
-    ? fits[0]                        // smallest vehicle that fits all pax
-    : sorted[sorted.length - 1];    // overflow: use largest vehicle
+  if (fits.length > 0) {
+    return effectivePrice(fits[0]) / pax;
+  }
 
-  return effectivePrice(best) / pax;
+  // No single vehicle can fit all pax — use a greedy combination:
+  // Repeatedly pick the largest available vehicle until all pax are covered.
+  // e.g. pax=10, caps=[2,4,8] → pick 8 (rem=2) → pick 2 (rem=0) → total cost = cost(8)+cost(2)
+  const descSorted = [...sorted].reverse(); // largest first
+  let remaining = pax;
+  let totalCost = 0;
+  while (remaining > 0) {
+    // Pick the largest vehicle whose capacity <= remaining, or the smallest overall
+    const candidate =
+      descSorted.find(r => (r._inventoryCap ?? 0) <= remaining) ??
+      descSorted[descSorted.length - 1]; // smallest vehicle (fits in leftover)
+    totalCost += effectivePrice(candidate);
+    remaining -= candidate._inventoryCap ?? 1;
+  }
+  return totalCost / pax;
 }
 
 /** Original single-vehicle fallback (used when allRates has no capacity data) */

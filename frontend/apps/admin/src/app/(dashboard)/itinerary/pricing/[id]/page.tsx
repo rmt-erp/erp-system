@@ -25,6 +25,29 @@ interface PricingData {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Consolidate duplicate line items: same label → show once with "× N" and
+// multiply the costs by the repetition count.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function consolidateItems(items: LineItem[]): LineItem[] {
+  const map = new Map<string, { costs: number[]; count: number }>();
+  for (const item of items) {
+    const existing = map.get(item.label);
+    if (existing) {
+      existing.count += 1;
+      // Accumulate costs (add this occurrence's cost to running total)
+      existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+    } else {
+      map.set(item.label, { costs: [...item.costs], count: 1 });
+    }
+  }
+  return Array.from(map.entries()).map(([label, { costs, count }]) => ({
+    label: count > 1 ? `${label} × ${count}` : label,
+    costs,
+  }));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Build pricing from stored _pricing snapshots
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -114,7 +137,15 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
     }
   }
 
-  return { transport, hotels, guides, permits, airlines, activities, paxList };
+  return {
+    transport:  consolidateItems(transport),
+    hotels:     consolidateItems(hotels),
+    guides:     consolidateItems(guides),
+    permits:    consolidateItems(permits),
+    airlines:   consolidateItems(airlines),
+    activities: consolidateItems(activities),
+    paxList,
+  };
 }
 
 function sectionTotal(items: LineItem[], paxIdx: number): number {

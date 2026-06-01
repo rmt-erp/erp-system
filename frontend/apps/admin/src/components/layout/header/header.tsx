@@ -73,6 +73,8 @@ export const Header = memo(function Header() {
   // ── Handlers ───────────────────────────────────────────────────
   const handleNavEnter = useCallback(
     (id: string) => {
+      // Itinerary uses SubHeaderTabs for sub-navigation; skip hover MegaMenu for it.
+      if (id === "itinerary") return;
       if (leaveTimeoutRef.current) clearTimeout(leaveTimeoutRef.current);
       setHoveredNavId(id);
       const nav = filteredLinks.find((n) => n.id === id);

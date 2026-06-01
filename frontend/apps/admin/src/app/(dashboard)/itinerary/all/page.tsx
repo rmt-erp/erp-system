@@ -8,10 +8,784 @@ import {
   Plus, Search, Calendar, MapPin, Clock,
   Loader2, ChevronRight, Trash2, Compass,
   Mountain, TreePine, X, Users, Globe,
+  DollarSign, ChevronDown, ChevronUp,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
+import {
+  costPerPax, buildHotelPricing,
+  GitFitType, SelectionPricing,
+} from "../components/ResolvePricing";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pricing breakdown — rich data model
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface VehicleCombo { name: string; cap: number; price: number; }
+
+interface RichBreakdownItem {
+  // shared
+  type:    "transport" | "airline" | "hotel" | "guide" | "permit" | "activity";
+  day:     number;
+  label:   string;        // vendor / service name
+
+  // per-pax costs for pax = 1..groupSize
+  costs:   number[];
+
+  // ── transport ──────────────────────────────────────────────────
+  transport?: {
+    vehicleTypeName: string;
+    vehicleCap:      number | null;
+    pricePerVehicle: number;        // effective USD (after agent)
+    isReserved:      boolean;
+    qty:             number;        // vehicles needed for groupSize pax
+    combo?:          VehicleCombo[]; // set when multi-vehicle combination used
+    agentMarkup?:    number | null;
+  };
+
+  // ── airline ────────────────────────────────────────────────────
+  airline?: {
+    sector:         string;
+    pricePerPerson: number;
+  };
+
+  // ── hotel ──────────────────────────────────────────────────────
+  hotel?: {
+    vendorCurrency:    string;
+    nprPerUsd:         number;
+    gitFitType:        string;
+    agentMarkup?:      number | null;
+    singleRoom?:       { name: string; rawPrice: number; usdPrice: number };
+    doubleRoom?:       { name: string; rawPrice: number; usdPrice: number; perPax: number };
+    pricePerPax1:      number;   // 1-pax = single room
+    pricePerPax2plus:  number;   // 2+ pax = double / 2
+  };
+
+  // ── guide ──────────────────────────────────────────────────────
+  guide?: {
+    roleName:      string;
+    paxRateTable?: Array<{ pax: number; totalUsd: number }>;
+    flatPrice?:    number;
+    guidesNeeded:  number;
+    totalCost:     number;
+  };
+
+  // ── permit ─────────────────────────────────────────────────────
+  permit?: {
+    permitName:     string;
+    pricePerPerson: number;
+  };
+
+  // ── activity ───────────────────────────────────────────────────
+  activity?: {
+    pricePerPerson: number;
+  };
+}
+
+interface RichBreakdownSection {
+  title:     string;
+  typeKey:   string;
+  items:     RichBreakdownItem[];
+  subtotal:  number;   // per-pax at groupSize
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build rich breakdown
+// ─────────────────────────────────────────────────────────────────────────────
+
+function resolveAgentMarkup(
+  sel: any,
+  selectedAgentNames: string[],
+): number | null {
+  if (!selectedAgentNames.length) return null;
+  const arr: Array<{ agent: string; markup: number }> = sel.agentPricing ?? [];
+  return arr.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null;
+}
+
+function buildRichBreakdown(
+  itinerary: any,
+  nprPerUsd: number,
+  agentNames: string[],
+): RichBreakdownSection[] {
+  const groupSize = itinerary.groupSize ?? 1;
+  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : [];
+  const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
+  const days: any[] = itinerary.days ?? [];
+
+  const transportItems:  RichBreakdownItem[] = [];
+  const airlineItems:    RichBreakdownItem[] = [];
+  const hotelItems:      RichBreakdownItem[] = [];
+  const guideItems:      RichBreakdownItem[] = [];
+  const permitItems:     RichBreakdownItem[] = [];
+  const activityItems:   RichBreakdownItem[] = [];
+
+  for (const day of days) {
+
+    // ── TRANSPORT ─────────────────────────────────────────────────────────
+    for (const t of day.transportSelections ?? []) {
+      if (!t.vendorId || !t._pricing) continue;
+      const p = t._pricing as Extract<SelectionPricing, { type: "transport" }>;
+      const costs = paxList.map(px => costPerPax(p, t, px, gitFitType, resolvedAgentNames));
+
+      const agentMarkup = resolveAgentMarkup(t, resolvedAgentNames);
+      const rates = (p.allRates ?? []).filter(r => r._inventoryCap != null && r._inventoryCap > 0);
+      const sorted = [...rates].sort((a, b) => (a._inventoryCap ?? 0) - (b._inventoryCap ?? 0));
+
+      const effectiveVehiclePrice = (r: any): number => {
+        const base = r.reservationTotalUsd ?? r.totalUsd ?? 0;
+        if (resolvedAgentNames.length && r.agentTotalUsd != null) return Number(r.agentTotalUsd);
+        if (agentMarkup != null) return base * (1 + agentMarkup / 100);
+        return base;
+      };
+
+      let vehicleTypeName = t.vehicleTypeName ?? "";
+      let vehicleCap: number | null = p.vehicleCap;
+      let pricePerVehicle = p.pricePerVehicle;
+      let qty = 1;
+      let combo: VehicleCombo[] | undefined;
+
+      if (sorted.length > 0) {
+        const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= groupSize);
+        if (fits.length > 0) {
+          const best = fits[0];
+          vehicleTypeName = best.vehicleTypeName;
+          vehicleCap = best._inventoryCap;
+          pricePerVehicle = effectiveVehiclePrice(best);
+          qty = 1;
+        } else {
+          // Multi-vehicle combination
+          const descSorted = [...sorted].reverse();
+          let remaining = groupSize;
+          const pieces: VehicleCombo[] = [];
+          while (remaining > 0) {
+            const candidate = descSorted.find(r => (r._inventoryCap ?? 0) <= remaining) ?? descSorted[descSorted.length - 1];
+            pieces.push({ name: candidate.vehicleTypeName, cap: candidate._inventoryCap ?? 1, price: effectiveVehiclePrice(candidate) });
+            remaining -= candidate._inventoryCap ?? 1;
+          }
+          combo = pieces;
+          pricePerVehicle = pieces.reduce((s, v) => s + v.price, 0);
+          vehicleCap = pieces.reduce((s, v) => s + v.cap, 0);
+          qty = pieces.length;
+          vehicleTypeName = pieces.map(v => v.name).join(" + ");
+        }
+      } else if (vehicleCap && !p.isReserved) {
+        qty = Math.ceil(groupSize / vehicleCap);
+      }
+
+      transportItems.push({
+        type: "transport", day: day.dayNumber,
+        label: t.vendorName,
+        costs,
+        transport: { vehicleTypeName, vehicleCap, pricePerVehicle, isReserved: p.isReserved, qty, combo, agentMarkup },
+      });
+    }
+
+    // ── AIRLINES ──────────────────────────────────────────────────────────
+    for (const a of day.airlineSelections ?? []) {
+      if (!a.vendorId || !a._pricing) continue;
+      const p = a._pricing as Extract<SelectionPricing, { type: "airline" }>;
+      const costs = paxList.map(px => costPerPax(p, a, px, gitFitType, resolvedAgentNames));
+      airlineItems.push({
+        type: "airline", day: day.dayNumber,
+        label: a.vendorName,
+        costs,
+        airline: { sector: a.sectorName ?? "", pricePerPerson: p.pricePerPerson },
+      });
+    }
+
+    // ── HOTELS ────────────────────────────────────────────────────────────
+    for (const h of day.hotelSelections ?? []) {
+      if (!h.vendorId) continue;
+      const p = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd) as Extract<SelectionPricing, { type: "hotel" }>;
+      const costs = paxList.map(px => costPerPax(p, h, px, gitFitType, resolvedAgentNames));
+
+      const isGit = gitFitType === "git";
+      const isFit = gitFitType === "fit";
+      const isNPR = p.vendorCurrency.toUpperCase() !== "USD";
+      const rate  = p.nprPerUsd;
+      const agentMarkup = resolveAgentMarkup(h, resolvedAgentNames);
+
+      const resolvePrice = (line: any): number => {
+        let raw: number;
+        if (agentMarkup != null) {
+          raw = Math.ceil(line.nett * (1 + agentMarkup / 100));
+        } else {
+          raw = isGit && line.git > 0 ? line.git : isFit && line.fit > 0 ? line.fit : line.nett;
+        }
+        return isNPR ? raw / rate : raw;
+      };
+
+      const lines = Object.values(p.roomPrices) as any[];
+      const singleLine = lines.find(r => r.capacity === 1) ?? lines.find(r => r.capacity === 2) ?? lines[0];
+      const doubleLine = lines.find(r => r.capacity === 2) ?? lines.find(r => r.capacity >= 2) ?? lines[0];
+
+      const singleUsd = singleLine ? resolvePrice(singleLine) : 0;
+      const doubleUsd = doubleLine ? resolvePrice(doubleLine) : 0;
+
+      const tierLabel = isGit ? "GIT" : isFit ? "FIT" : "Nett";
+      const tierValue = (line: any) => agentMarkup != null
+        ? Math.ceil(line.nett * (1 + agentMarkup / 100))
+        : isGit && line.git > 0 ? line.git : isFit && line.fit > 0 ? line.fit : line.nett;
+
+      hotelItems.push({
+        type: "hotel", day: day.dayNumber,
+        label: h.vendorName,
+        costs,
+        hotel: {
+          vendorCurrency: p.vendorCurrency,
+          nprPerUsd: rate,
+          gitFitType: tierLabel,
+          agentMarkup,
+          singleRoom: singleLine ? {
+            name: singleLine.roomTypeName,
+            rawPrice: tierValue(singleLine),
+            usdPrice: singleUsd,
+          } : undefined,
+          doubleRoom: doubleLine ? {
+            name: doubleLine.roomTypeName,
+            rawPrice: tierValue(doubleLine),
+            usdPrice: doubleUsd,
+            perPax: doubleUsd / 2,
+          } : undefined,
+          pricePerPax1:     costs[0] ?? 0,
+          pricePerPax2plus: costs[Math.min(1, groupSize - 1)] ?? 0,
+        },
+      });
+    }
+
+    // ── GUIDES ────────────────────────────────────────────────────────────
+    for (const g of day.guideSelections ?? []) {
+      if (!g.serviceId || !g._pricing) continue;
+      const p = g._pricing as Extract<SelectionPricing, { type: "guide" }>;
+      const costs = paxList.map(px => costPerPax(p, g, px, gitFitType, resolvedAgentNames));
+
+      const paxRates = p.paxRates ?? [];
+      let guidesNeeded = 1;
+      let totalCost = costs[groupSize - 1] * groupSize;
+
+      if (paxRates.length > 0) {
+        const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
+        const exact = sorted.find(r => r.pax === groupSize);
+        if (exact) { totalCost = exact.totalUsd; guidesNeeded = 1; }
+        else {
+          const covering = sorted.find(r => r.pax >= groupSize);
+          if (covering) { totalCost = covering.totalUsd; guidesNeeded = 1; }
+          else {
+            const maxRow = sorted[sorted.length - 1];
+            guidesNeeded = Math.ceil(groupSize / maxRow.pax);
+            totalCost = maxRow.totalUsd * guidesNeeded;
+          }
+        }
+      }
+
+      guideItems.push({
+        type: "guide", day: day.dayNumber,
+        label: g.serviceName,
+        costs,
+        guide: {
+          roleName: g.roleName ?? "",
+          paxRateTable: paxRates.length > 0 ? paxRates : undefined,
+          flatPrice: paxRates.length === 0 ? p.pricePerGuide : undefined,
+          guidesNeeded,
+          totalCost,
+        },
+      });
+    }
+
+    // ── PERMITS ───────────────────────────────────────────────────────────
+    for (const pm of day.permitSelections ?? []) {
+      if (!pm.serviceId || !pm._pricing) continue;
+      const p = pm._pricing as Extract<SelectionPricing, { type: "permit" }>;
+      const costs = paxList.map(px => costPerPax(p, pm, px, gitFitType, resolvedAgentNames));
+      permitItems.push({
+        type: "permit", day: day.dayNumber,
+        label: pm.serviceName,
+        costs,
+        permit: { permitName: pm.permitName ?? "", pricePerPerson: p.pricePerPerson },
+      });
+    }
+
+    // ── ACTIVITIES ────────────────────────────────────────────────────────
+    for (const ac of day.activitySelections ?? []) {
+      if (!ac.activityId || !ac._pricing) continue;
+      const p = ac._pricing as Extract<SelectionPricing, { type: "activity" }>;
+      const costs = paxList.map(px => costPerPax(p, ac, px, gitFitType, resolvedAgentNames));
+      activityItems.push({
+        type: "activity", day: day.dayNumber,
+        label: ac.activityName,
+        costs,
+        activity: { pricePerPerson: p.pricePerPerson },
+      });
+    }
+  }
+
+  return [
+    { title: "Transportation", typeKey: "transport", items: transportItems, subtotal: transportItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+    { title: "Flights",        typeKey: "airline",   items: airlineItems,   subtotal: airlineItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+    { title: "Accommodation",  typeKey: "hotel",     items: hotelItems,     subtotal: hotelItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+    { title: "Guides & Staff", typeKey: "guide",     items: guideItems,     subtotal: guideItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+    { title: "Permits & Fees", typeKey: "permit",    items: permitItems,    subtotal: permitItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+    { title: "Activities",     typeKey: "activity",  items: activityItems,  subtotal: activityItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
+  ].filter(s => s.items.length > 0);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+function fmtUSD(v: number) { return `$${(v || 0).toFixed(2)}`; }
+function fmtRaw(v: number, cur: string) {
+  return cur.toUpperCase() === "USD" ? `$${v.toFixed(2)}` : `${Math.round(v).toLocaleString()} ${cur}`;
+}
+
+const SECTION_COLORS: Record<string, { accent: string; light: string; badge: string; badgeText: string }> = {
+  transport: { accent: "#EA580C", light: "#FFF7ED", badge: "#FED7AA", badgeText: "#9A3412" },
+  airline:   { accent: "#0891B2", light: "#F0F9FF", badge: "#BAE6FD", badgeText: "#0C4A6E" },
+  hotel:     { accent: "#4F46E5", light: "#EEF2FF", badge: "#C7D2FE", badgeText: "#312E81" },
+  guide:     { accent: "#16A34A", light: "#F0FDF4", badge: "#BBF7D0", badgeText: "#14532D" },
+  permit:    { accent: "#E11D48", light: "#FFF1F2", badge: "#FECDD3", badgeText: "#881337" },
+  activity:  { accent: "#7C3AED", light: "#F5F3FF", badge: "#DDD6FE", badgeText: "#4C1D95" },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Per-item detail cards
+// ─────────────────────────────────────────────────────────────────────────────
+
+function CalcRow({ label, value, sub, highlight }: { label: string; value: string; sub?: string; highlight?: boolean }) {
+  return (
+    <div className={`flex items-start justify-between gap-3 py-1.5 ${highlight ? "font-semibold" : ""}`}>
+      <span className="text-[11px] text-slate-500 leading-snug">{label}</span>
+      <div className="text-right shrink-0">
+        <span className={`text-[11px] leading-snug ${highlight ? "text-slate-900 font-bold" : "text-slate-700"}`}>{value}</span>
+        {sub && <div className="text-[10px] text-slate-400">{sub}</div>}
+      </div>
+    </div>
+  );
+}
+
+function Divider() {
+  return <div className="border-t border-dashed border-slate-200 my-1.5" />;
+}
+
+function TransportCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const t = item.transport!;
+  const perPax = item.costs[groupSize - 1] ?? 0;
+  return (
+    <div className="space-y-0.5">
+      {t.combo ? (
+        <>
+          <CalcRow label="Vehicle combination (no single vehicle fits)" value="" />
+          {t.combo.map((v, i) => (
+            <CalcRow key={i} label={`  ${v.name} (cap ${v.cap})`} value={fmtUSD(v.price)} sub="per vehicle" />
+          ))}
+          <CalcRow label="Total vehicle cost" value={fmtUSD(t.combo.reduce((s, v) => s + v.price, 0))} />
+        </>
+      ) : (
+        <>
+          <CalcRow label="Vehicle type" value={t.vehicleTypeName || "—"} />
+          {t.vehicleCap && <CalcRow label="Capacity" value={`${t.vehicleCap} pax`} />}
+          <CalcRow label="Price per vehicle" value={fmtUSD(t.pricePerVehicle)} />
+          {t.agentMarkup != null && <CalcRow label="Agent markup" value={`${t.agentMarkup}%`} />}
+          {!t.isReserved && t.vehicleCap && (
+            <CalcRow
+              label={`Vehicles needed for ${groupSize} pax`}
+              value={`${t.qty} vehicle${t.qty !== 1 ? "s" : ""}`}
+              sub={t.qty > 1 ? `⌈${groupSize} ÷ ${t.vehicleCap}⌉` : undefined}
+            />
+          )}
+          {t.isReserved && <CalcRow label="Pricing mode" value="Reserved (flat)" />}
+        </>
+      )}
+      <Divider />
+      <CalcRow
+        label={`Total cost ÷ ${groupSize} pax`}
+        value={fmtUSD(perPax)}
+        sub="per person"
+        highlight
+      />
+    </div>
+  );
+}
+
+function AirlineCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const a = item.airline!;
+  return (
+    <div className="space-y-0.5">
+      {a.sector && <CalcRow label="Sector" value={a.sector} />}
+      <CalcRow label="Economy fare per person" value={fmtUSD(a.pricePerPerson)} />
+      <Divider />
+      <CalcRow label="Per person (fixed)" value={fmtUSD(a.pricePerPerson)} highlight />
+    </div>
+  );
+}
+
+function HotelCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const h = item.hotel!;
+  const isNPR = h.vendorCurrency.toUpperCase() !== "USD";
+  return (
+    <div className="space-y-0.5">
+      <CalcRow label="Pricing tier" value={h.gitFitType} />
+      {isNPR && <CalcRow label="Exchange rate" value={`1 USD = ${h.nprPerUsd} ${h.vendorCurrency}`} />}
+      {h.agentMarkup != null && <CalcRow label="Agent markup" value={`${h.agentMarkup}%`} />}
+      {h.singleRoom && (
+        <>
+          <Divider />
+          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider pt-0.5">Single occupancy (1 pax)</div>
+          <CalcRow label={`Room: ${h.singleRoom.name}`} value={fmtRaw(h.singleRoom.rawPrice, h.vendorCurrency)} sub={`${h.gitFitType} rate`} />
+          {isNPR && <CalcRow label={`÷ ${h.nprPerUsd} (exchange)`} value={fmtUSD(h.singleRoom.usdPrice)} />}
+          <CalcRow label="Per person (1 pax)" value={fmtUSD(h.pricePerPax1)} highlight />
+        </>
+      )}
+      {h.doubleRoom && groupSize >= 2 && (
+        <>
+          <Divider />
+          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider pt-0.5">Double occupancy (2+ pax)</div>
+          <CalcRow label={`Room: ${h.doubleRoom.name}`} value={fmtRaw(h.doubleRoom.rawPrice, h.vendorCurrency)} sub={`${h.gitFitType} rate`} />
+          {isNPR && <CalcRow label={`÷ ${h.nprPerUsd} (exchange)`} value={fmtUSD(h.doubleRoom.usdPrice)} />}
+          <CalcRow label="÷ 2 (shared by 2)" value={fmtUSD(h.doubleRoom.perPax)} />
+          <CalcRow label="Per person (2+ pax)" value={fmtUSD(h.pricePerPax2plus)} highlight />
+        </>
+      )}
+    </div>
+  );
+}
+
+function GuideCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const g = item.guide!;
+  const perPax = item.costs[groupSize - 1] ?? 0;
+  return (
+    <div className="space-y-0.5">
+      {g.roleName && <CalcRow label="Role" value={g.roleName} />}
+      {g.paxRateTable ? (
+        <>
+          <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider pt-0.5">Pax-rate table</div>
+          {g.paxRateTable.map((r, i) => (
+            <CalcRow
+              key={i}
+              label={`${r.pax} pax`}
+              value={fmtUSD(r.totalUsd)}
+              sub={r.pax === groupSize ? "✓ exact match" : r.pax >= groupSize ? "✓ covers group" : undefined}
+            />
+          ))}
+          <Divider />
+          <CalcRow label={`Lookup for ${groupSize} pax → total cost`} value={fmtUSD(g.totalCost)} />
+          {g.guidesNeeded > 1 && <CalcRow label={`× ${g.guidesNeeded} guides`} value={fmtUSD(g.totalCost)} />}
+        </>
+      ) : (
+        <>
+          <CalcRow label="Rate per guide" value={fmtUSD(g.flatPrice ?? 0)} />
+          {g.guidesNeeded > 1 && <CalcRow label={`× ${g.guidesNeeded} guides`} value={fmtUSD(g.totalCost)} />}
+        </>
+      )}
+      <Divider />
+      <CalcRow label={`Total cost ÷ ${groupSize} pax`} value={fmtUSD(perPax)} sub="per person" highlight />
+    </div>
+  );
+}
+
+function PermitCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const pm = item.permit!;
+  return (
+    <div className="space-y-0.5">
+      {pm.permitName && <CalcRow label="Permit" value={pm.permitName} />}
+      <CalcRow label="Price per person" value={fmtUSD(pm.pricePerPerson)} />
+      <Divider />
+      <CalcRow label="Per person (fixed)" value={fmtUSD(pm.pricePerPerson)} highlight />
+    </div>
+  );
+}
+
+function ActivityCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+  const ac = item.activity!;
+  return (
+    <div className="space-y-0.5">
+      <CalcRow label="Selling price per person" value={fmtUSD(ac.pricePerPerson)} />
+      <Divider />
+      <CalcRow label="Per person (fixed)" value={fmtUSD(ac.pricePerPerson)} highlight />
+    </div>
+  );
+}
+
+function ItemCard({ item, groupSize, colors }: { item: RichBreakdownItem; groupSize: number; colors: typeof SECTION_COLORS[string] }) {
+  const [open, setOpen] = useState(true);
+  const perPax = item.costs[groupSize - 1] ?? 0;
+
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+      {/* Item header */}
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+      >
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full"
+              style={{ background: colors.badge, color: colors.badgeText }}
+            >
+              Day {item.day}
+            </span>
+            <span className="text-[13px] font-bold text-slate-900 truncate">{item.label}</span>
+            {item.transport?.vehicleTypeName && item.transport.vehicleTypeName !== item.label && (
+              <span className="text-[11px] text-slate-500">· {item.transport.vehicleTypeName}</span>
+            )}
+            {item.airline?.sector && (
+              <span className="text-[11px] text-slate-500">· {item.airline.sector}</span>
+            )}
+            {item.guide?.roleName && (
+              <span className="text-[11px] text-slate-500">· {item.guide.roleName}</span>
+            )}
+            {item.permit?.permitName && (
+              <span className="text-[11px] text-slate-500">· {item.permit.permitName}</span>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="text-right">
+            <div className="text-[13px] font-bold text-slate-900">{fmtUSD(perPax)}</div>
+            <div className="text-[10px] text-slate-400">per pax</div>
+          </div>
+          {open
+            ? <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            : <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          }
+        </div>
+      </button>
+
+      {/* Calculation detail */}
+      {open && (
+        <div className="px-4 pb-3 pt-0.5 border-t border-slate-100" style={{ background: colors.light }}>
+          {item.type === "transport" && <TransportCard item={item} groupSize={groupSize} />}
+          {item.type === "airline"   && <AirlineCard   item={item} groupSize={groupSize} />}
+          {item.type === "hotel"     && <HotelCard     item={item} groupSize={groupSize} />}
+          {item.type === "guide"     && <GuideCard     item={item} groupSize={groupSize} />}
+          {item.type === "permit"    && <PermitCard    item={item} groupSize={groupSize} />}
+          {item.type === "activity"  && <ActivityCard  item={item} groupSize={groupSize} />}
+
+          {/* Pax breakdown table */}
+          {groupSize > 1 && (
+            <div className="mt-2.5 pt-2 border-t border-slate-200/70">
+              <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Per-pax if group size were…</div>
+              <div className="flex flex-wrap gap-1.5">
+                {item.costs.map((c, pi) => (
+                  <span
+                    key={pi}
+                    className={`text-[10px] px-2 py-1 rounded-lg border font-medium ${pi === groupSize - 1 ? "border-slate-400 text-slate-800 bg-white" : "border-slate-200 text-slate-500 bg-white/60"}`}
+                  >
+                    {pi + 1}p → {fmtUSD(c)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Section accordion
+// ─────────────────────────────────────────────────────────────────────────────
+
+function SectionAccordion({
+  section, groupSize, open, onToggle,
+}: {
+  section: RichBreakdownSection;
+  groupSize: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const colors = SECTION_COLORS[section.typeKey] ?? SECTION_COLORS.activity;
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden">
+      <button
+        onClick={onToggle}
+        className="w-full flex items-center justify-between px-4 py-3 text-left transition-colors"
+        style={{ background: open ? colors.light : "#F8FAFC" }}
+      >
+        <div className="flex items-center gap-2.5">
+          {open
+            ? <ChevronUp className="h-3.5 w-3.5" style={{ color: colors.accent }} />
+            : <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+          }
+          <span className="text-[13px] font-bold text-slate-800">{section.title}</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-500 font-semibold">
+            {section.items.length}
+          </span>
+        </div>
+        <div className="text-right">
+          <span className="text-[13px] font-bold" style={{ color: colors.accent }}>{fmtUSD(section.subtotal)}</span>
+          <span className="text-[10px] text-slate-400 ml-1">/ pax</span>
+        </div>
+      </button>
+
+      {open && (
+        <div className="p-3 space-y-2 bg-slate-50/50 border-t border-slate-100">
+          {section.items.map((item, i) => (
+            <ItemCard key={i} item={item} groupSize={groupSize} colors={colors} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pricing breakdown drawer
+// ─────────────────────────────────────────────────────────────────────────────
+
+function PricingBreakdownDrawer({
+  itinerary,
+  onClose,
+}: {
+  itinerary: Itinerary;
+  onClose: () => void;
+}) {
+  const [fullIt, setFullIt]         = useState<any | null>(null);
+  const [loading, setLoading]       = useState(true);
+  const [nprPerUsd, setNprPerUsd]   = useState(135);
+  const [agentNames, setAgentNames] = useState<string[]>([]);
+  const [openSections, setOpenSections] = useState<Record<number, boolean>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const { apiClient }    = await import("@/lib/api/client");
+        const { inventoryApi } = await import("@/lib/api/vendorApi");
+        const [res, usdRate, allAgents] = await Promise.all([
+          apiClient.get<any>(`/itineraries/${itinerary.id}`),
+          inventoryApi.getUSDRate().catch(() => 135),
+          inventoryApi.getAgents().catch(() => []),
+        ]);
+        if (cancelled) return;
+        const itData = res.data;
+        setFullIt(itData);
+        setNprPerUsd(usdRate ?? 135);
+        const selectedIds: string[] = itData?.selectedAgentIds ?? [];
+        const names = (allAgents as any[])
+          .filter((a: any) => selectedIds.includes(a.id))
+          .map((a: any) => a.name);
+        setAgentNames(names);
+        const defaultOpen: Record<number, boolean> = {};
+        for (let i = 0; i < 6; i++) defaultOpen[i] = true;
+        setOpenSections(defaultOpen);
+      } catch (_e) {
+        // silently fail — empty state shown
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    load();
+    return () => { cancelled = true; };
+  }, [itinerary.id]);
+
+  const sections  = fullIt ? buildRichBreakdown(fullIt, nprPerUsd, agentNames) : [];
+  const groupSize = fullIt?.groupSize ?? 1;
+  const gitFitType = fullIt?.gitFitType ?? "NETT";
+  const grandTotal = sections.reduce((s, sec) => s + sec.subtotal, 0);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose]);
+
+  return (
+    <>
+      <div className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px]" onClick={onClose} />
+
+      <div className="fixed right-0 top-0 bottom-0 z-50 w-full max-w-xl bg-white shadow-2xl flex flex-col">
+        {/* Header */}
+        <div className="flex items-start justify-between px-5 py-4 border-b border-slate-200 shrink-0">
+          <div>
+            <div className="flex items-center gap-2 mb-0.5">
+              <div className="w-6 h-6 rounded-lg bg-blue-600 flex items-center justify-center">
+                <DollarSign className="h-3.5 w-3.5 text-white" />
+              </div>
+              <h2 className="text-[15px] font-bold text-slate-900">Pricing Breakdown</h2>
+            </div>
+            <p className="text-[12px] text-slate-400 ml-8 truncate max-w-xs">{itinerary.title}</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-700 transition-colors"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Meta strip */}
+        {fullIt && (
+          <div className="flex items-center flex-wrap gap-3 px-5 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 shrink-0">
+            <span><b className="text-slate-700">{fullIt.numberOfDays}</b> days</span>
+            <span className="text-slate-300">·</span>
+            <span><b className="text-slate-700">{groupSize}</b> PAX</span>
+            <span className="text-slate-300">·</span>
+            <span className={`font-bold ${gitFitType === "GIT" ? "text-green-700" : gitFitType === "FIT" ? "text-amber-600" : "text-slate-500"}`}>
+              {gitFitType}
+            </span>
+            {agentNames.length > 0 && (
+              <>
+                <span className="text-slate-300">·</span>
+                <span className="text-blue-600 font-semibold">Agent: {agentNames.join(", ")}</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+          {loading ? (
+            <div className="flex flex-col items-center justify-center py-28 gap-3">
+              <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+              <p className="text-[12px] text-slate-400">Loading pricing data…</p>
+            </div>
+          ) : sections.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-28 text-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center">
+                <DollarSign className="h-6 w-6 text-slate-300" />
+              </div>
+              <p className="text-[13px] font-semibold text-slate-500">No pricing data yet</p>
+              <p className="text-[12px] text-slate-400 max-w-xs">
+                Add services to the itinerary — each one will show a full step-by-step cost breakdown here.
+              </p>
+            </div>
+          ) : (
+            sections.map((sec, idx) => (
+              <SectionAccordion
+                key={sec.title}
+                section={sec}
+                groupSize={groupSize}
+                open={!!openSections[idx]}
+                onToggle={() => setOpenSections(prev => ({ ...prev, [idx]: !prev[idx] }))}
+              />
+            ))
+          )}
+        </div>
+
+        {/* Footer */}
+        {!loading && sections.length > 0 && (
+          <div className="shrink-0 border-t border-slate-200 px-5 py-4 bg-white">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-[10px] text-slate-400 uppercase tracking-wider font-bold mb-0.5">Grand Total</p>
+                <p className="text-[11px] text-slate-400">per person · {groupSize} PAX</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[24px] font-black text-slate-900 leading-none">{fmtUSD(grandTotal)}</p>
+                <p className="text-[11px] text-slate-400 mt-0.5">≈ ${Math.round(grandTotal)} rounded</p>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
 
 // ─── Status config ────────────────────────────────────────────────────────────
 
@@ -90,11 +864,13 @@ function TripCard({
   onOpen,
   onDelete,
   deleting,
+  onBreakdown,
 }: {
   it: Itinerary;
   onOpen: () => void;
   onDelete: (e: React.MouseEvent) => void;
   deleting: boolean;
+  onBreakdown: (e: React.MouseEvent) => void;
 }) {
   const palette = getPalette(it.title);
   const DestIcon = getDestinationIcon(it.destination ?? it.title);
@@ -192,10 +968,14 @@ function TripCard({
 
       {/* Footer */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-slate-50/50">
-        <span className="text-[11px] text-slate-400">
-          {it.reservations?.length ?? 0}{" "}
-          reservation{(it.reservations?.length ?? 0) !== 1 ? "s" : ""}
-        </span>
+        <button
+          onClick={onBreakdown}
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-700 hover:bg-blue-50 px-2 py-1 rounded-lg transition-all"
+          title="View pricing breakdown"
+        >
+          <DollarSign className="h-3 w-3" />
+          Pricing
+        </button>
         <div className="flex items-center gap-1 text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity">
           <span className="text-[11px] font-semibold">Open</span>
           <ChevronRight className="h-3.5 w-3.5" />
@@ -236,6 +1016,7 @@ export default function AllItinerariesPage() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [breakdownIt, setBreakdownIt] = useState<Itinerary | null>(null);
 
   const load = async (q = "", s = "", fyId?: string | null) => {
     setLoading(true);
@@ -407,9 +1188,19 @@ export default function AllItinerariesPage() {
                 onOpen={() => router.push(`/itinerary/plan/${it.id}`)}
                 onDelete={(e) => { e.stopPropagation(); handleDelete(it.id); }}
                 deleting={deleting === it.id}
+                onBreakdown={(e) => { e.stopPropagation(); setBreakdownIt(it); }}
               />
             ))}
           </div>
+        )}
+      </div>
+      <div>
+        {/* Pricing breakdown drawer */}
+        {breakdownIt && (
+          <PricingBreakdownDrawer
+            itinerary={breakdownIt}
+            onClose={() => setBreakdownIt(null)}
+          />
         )}
       </div>
     </div>
