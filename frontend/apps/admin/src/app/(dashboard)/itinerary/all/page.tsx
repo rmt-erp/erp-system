@@ -218,8 +218,24 @@ function buildRichBreakdown(
       };
 
       const lines = Object.values(p.roomPrices) as any[];
-      const singleLine = lines.find(r => r.capacity === 1) ?? lines.find(r => r.capacity === 2) ?? lines[0];
-      const doubleLine = lines.find(r => r.capacity === 2) ?? lines.find(r => r.capacity >= 2) ?? lines[0];
+      // Use _assignedRoomTypes to pick the exact room name (e.g. "Single EP", "Double BB")
+      // before falling back to capacity-only search. Without this, hotels with multiple
+      // rooms of the same capacity (EP/BB/MAP/AP variants) always pick the first one.
+      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      const assignedSingle = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
+      const assignedDouble = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
+      const singleLine =
+        (assignedSingle ? p.roomPrices[assignedSingle] : null) ??
+        lines.find(r => r.capacity === 1) ??
+        (assignedDouble ? p.roomPrices[assignedDouble] : null) ??
+        lines.find(r => r.capacity === 2) ??
+        lines[0];
+      const doubleLine =
+        (assignedDouble ? p.roomPrices[assignedDouble] : null) ??
+        lines.find(r => r.capacity === 2) ??
+        lines.find(r => r.capacity >= 2) ??
+        lines[0];
 
       const singleUsd = singleLine ? resolvePrice(singleLine) : 0;
       const doubleUsd = doubleLine ? resolvePrice(doubleLine) : 0;

@@ -57,7 +57,7 @@ export const navLinks: NavLink[] = [
   {
     id: "itinerary",
     name: "Itinerary",
-    href: "/itinerary",
+    href: "/itinerary/all",
     subLinks: [
       {
         id: "itinerary-all",

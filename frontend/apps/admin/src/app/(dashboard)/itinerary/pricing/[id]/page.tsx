@@ -53,7 +53,8 @@ function consolidateItems(items: LineItem[]): LineItem[] {
 
 function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): PricingData {
   const groupSize       = itinerary.groupSize ?? 1;
-  const gitFitType      = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  // >6 pax = GIT, ≤6 pax = FIT (matches plan page logic)
+  const gitFitType      = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   // agentPricing on vendors stores agent NAME (not ID) in the `agent` field.
   // Pass resolved names so the markup lookup matches correctly.
@@ -338,10 +339,9 @@ export default function PricingPage() {
     sectionTotal(pricing.activities, i)
   );
 
-  // Single supplement: computed from hotel pricing data.
-  // = sum over all hotel nights of (single room price - double room price / 2)
-  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
-  const singleSup  = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames.length > 0 ? agentNames : (itinerary.selectedAgentIds ?? []));
+  // Single supplement = accommodation cost for 1 pax minus accommodation cost for 2 pax
+  const hotelTotals = paxList.map((_, i) => sectionTotal(pricing.hotels, i));
+  const singleSup = Math.max((hotelTotals[0] ?? 0) - (hotelTotals[1] ?? 0), 0);
 
   const hasTransport  = pricing.transport.length  > 0;
   const hasAirlines   = pricing.airlines.length   > 0;
@@ -487,6 +487,16 @@ export default function PricingPage() {
                         <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
                       ))}
                       <TotalRow label="Total Permits – Per Person" items={pricing.permits} paxList={paxList} />
+                    </>
+                  )}
+
+                  {hasActivities && (
+                    <>
+                      <SectionHeader label="Activities &amp; Extras" colCount={colCount} />
+                      {pricing.activities.map((item, i) => (
+                        <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                      ))}
+                      <TotalRow label="Total Activities – Per Person" items={pricing.activities} paxList={paxList} />
                     </>
                   )}
 
