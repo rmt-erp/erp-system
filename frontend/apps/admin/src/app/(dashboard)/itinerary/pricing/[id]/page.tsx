@@ -490,16 +490,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {hasActivities && (
-                    <>
-                      <SectionHeader label="Activities &amp; Extras" colCount={colCount} />
-                      {pricing.activities.map((item, i) => (
-                        <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
-                      ))}
-                      <TotalRow label="Total Activities – Per Person" items={pricing.activities} paxList={paxList} />
-                    </>
-                  )}
-
                   {hasAny && (
                     <tr style={{ height: 5 }}>
                       <td colSpan={colCount + 1} style={{ background: "#EBEBEB", border: "none" }} />
