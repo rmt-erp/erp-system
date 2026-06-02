@@ -66,22 +66,37 @@ export function computePricingBreakdown(
       const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentIds ?? [])
         ?? (hasAgent ? (agentPricing?.[0]?.markup ?? null) : null);
 
-      // Only price the selected room; if none selected, auto-pick based on group size:
-      //   groupSize = 1 → prefer capacity-1 (single) room, fallback capacity-2
-      //   groupSize > 1 → prefer capacity-2 (double) room, fallback smallest capacity ≥ 2
+      // Pick the room to price:
+      //   1. If a specific room index was manually selected, use that.
+      //   2. Otherwise use _assignedRoomTypes (exact room names like "Single EP", "Double BB")
+      //      to find the right room by capacity — this correctly handles hotels where multiple
+      //      rooms share the same capacity (EP, BB, MAP, AP variants).
+      //   3. Final fallback: capacity-only search on hotel.rooms.
       const selectedRoomIdx: number | null = (hotel as any)._selectedRoomIdx ?? null;
       let roomsToPrice: typeof hotel.rooms;
       if (selectedRoomIdx !== null) {
         roomsToPrice = [hotel.rooms[selectedRoomIdx]].filter(Boolean);
       } else {
         const allRooms: typeof hotel.rooms = hotel.rooms ?? [];
-        if (groupSize === 1) {
+        const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+          (hotel as any)._assignedRoomTypes ?? (hotel as any)._assignedRooms ?? [];
+
+        const targetCap = groupSize === 1 ? 1 : 2;
+        // Try to find the exact assigned room name with the target capacity
+        const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+        const byName = assignedName ? allRooms.find((r: any) => r.roomTypeName === assignedName) : null;
+
+        if (byName) {
+          roomsToPrice = [byName];
+        } else if (groupSize === 1) {
+          // Single pax: prefer cap-1, fallback cap-2
           const picked =
             allRooms.find((r: any) => (r.capacity ?? 2) === 1) ??
             allRooms.find((r: any) => (r.capacity ?? 2) === 2) ??
             allRooms[0];
           roomsToPrice = picked ? [picked] : allRooms;
         } else {
+          // Multiple pax: prefer cap-2, fallback smallest cap >= 2
           const picked =
             allRooms.find((r: any) => (r.capacity ?? 2) === 2) ??
             [...allRooms].sort((a: any, b: any) => (a.capacity ?? 2) - (b.capacity ?? 2)).find((r: any) => (r.capacity ?? 2) >= 2) ??
@@ -101,7 +116,7 @@ export function computePricingBreakdown(
       const mealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
         if (!m.mandatory && !selMealIdxs.includes(mi)) return sum;
         if (hasAgentMatch) return sum + m.nettRate;
-        if (hasGitFit && groupSize >= 10 && m.gitRate > 0) return sum + m.gitRate;
+        if (hasGitFit && groupSize > 6 && m.gitRate > 0) return sum + m.gitRate;
         if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
         return sum + m.nettRate;
       }, 0);
@@ -118,7 +133,7 @@ export function computePricingBreakdown(
         const row = selPkgBasisIdx !== null ? pricingRows[selPkgBasisIdx] : null;
         if (row) {
           if (hasAgentMatch) pkgTotal = row.nett;
-          else if (hasGitFit && groupSize >= 10 && row.git > 0) pkgTotal = row.git;
+          else if (hasGitFit && groupSize > 6 && row.git > 0) pkgTotal = row.git;
           else if (hasGitFit && row.fit > 0) pkgTotal = row.fit;
           else pkgTotal = row.nett;
         }
@@ -141,7 +156,7 @@ export function computePricingBreakdown(
           roomPrice   = room.nettPayable * (1 + agentMarkupPct / 100);
           pricingType = 'agent';
         } else if (hasGitFit) {
-          if (groupSize >= 10 && room.gitPrice > 0) {
+          if (groupSize > 6 && room.gitPrice > 0) {
             roomPrice   = room.gitPrice;
             pricingType = 'git';
           } else if (room.fitPrice > 0) {

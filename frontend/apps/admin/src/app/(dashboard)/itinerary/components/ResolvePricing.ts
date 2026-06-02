@@ -413,7 +413,8 @@ function resolveRoomUsdPrice(
       isFit && line.fit > 0 ? line.fit :
       line.nett;
   }
-  return isVendorNPR ? vendorPrice / nprRate : vendorPrice;
+  // Math.ceil matches the vendor detail page which shows Math.ceil(amount * rateToUsd)
+  return isVendorNPR ? Math.ceil(vendorPrice / nprRate) : vendorPrice;
 }
 
 /**
@@ -447,20 +448,32 @@ function hotelCostPerPax(
   const lines = Object.values(pricing.roomPrices);
   if (!lines.length) return 0;
 
+  // Helper: find the assigned room line for a given capacity from _assignedRoomTypes.
+  // _assignedRoomTypes stores the exact room names chosen (e.g. "Single EP", "Double BB"),
+  // so we look up by name first before falling back to capacity-only search.
+  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
+
+  function findLineForCap(targetCap: number): RoomPriceLine {
+    // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
+    const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
+    // 2. Fall back to capacity search
+    return (
+      lines.find(r => r.capacity === targetCap) ??
+      lines.find(r => r.capacity >= targetCap) ??
+      lines[0]
+    );
+  }
+
   if (pax === 1) {
-    // Single occupancy: prefer capacity-1 room, fall back to capacity-2
-    const singleLine =
-      lines.find(r => r.capacity === 1) ??
-      lines.find(r => r.capacity === 2) ??
-      lines[0];
+    // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
+    const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
     return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
   }
 
   // pax > 1: always show per-person cost as double room price / 2
-  const doubleLine =
-    lines.find(r => r.capacity === 2) ??
-    lines.find(r => r.capacity >= 2) ??
-    lines[0];
+  const doubleLine = findLineForCap(2);
   return resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) / 2;
 }
 
@@ -562,15 +575,24 @@ export function computeSingleSupplement(
           ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
           : null;
 
+      // Use _assignedRoomTypes to find the exact room name before falling back to capacity search
+      const assignedRoomsSupp: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      const assignedSingleName = assignedRoomsSupp.find((r: any) => r.capacity === 1)?.roomTypeName;
+      const assignedDoubleName = assignedRoomsSupp.find((r: any) => r.capacity === 2)?.roomTypeName;
+
       // Single room price (capacity-1 preferred, fallback to cap-2)
       const singleLine =
+        (assignedSingleName ? pricing.roomPrices[assignedSingleName] : null) ??
         lines.find(r => r.capacity === 1) ??
+        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
         lines.find(r => r.capacity === 2) ??
         lines[0];
       const singlePrice = resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
 
       // Double room price / 2  (per-person share)
       const doubleLine =
+        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
         lines.find(r => r.capacity === 2) ??
         lines.find(r => r.capacity >= 2) ??
         lines[0];
