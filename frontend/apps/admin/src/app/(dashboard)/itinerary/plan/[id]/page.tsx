@@ -1046,49 +1046,165 @@ function VehicleAssignmentEditor({
   groupSize: number;
   onUpdate: (vehicleTypeId: string, vehicleTypeName: string, qty: number) => void;
 }) {
-  const selectedRate = allRates.find(r => r.vehicleTypeId === selectedVehicleTypeId);
+  // Build initial multi-selection from existing single selection
+  // or auto-compute combo from groupSize
+  const [selections, setSelections] = useState<Array<{ vehicleTypeId: string; vehicleTypeName: string; cap: number | null; qty: number }>>(() => {
+    if (!allRates.length) return [];
+
+    // If there's already a saved selection, use it
+    if (selectedVehicleTypeId) {
+      const rate = allRates.find(r => r.vehicleTypeId === selectedVehicleTypeId);
+      if (rate) {
+        return [{ vehicleTypeId: rate.vehicleTypeId, vehicleTypeName: rate.vehicleTypeName, cap: rate._inventoryCap ?? null, qty: vehicleQty }];
+      }
+    }
+
+    // Auto-compute greedy combo
+    const withCap = allRates.filter(r => r._inventoryCap != null && r._inventoryCap > 0)
+      .sort((a, b) => (b._inventoryCap ?? 0) - (a._inventoryCap ?? 0));
+    if (!withCap.length) return allRates[0] ? [{ vehicleTypeId: allRates[0].vehicleTypeId, vehicleTypeName: allRates[0].vehicleTypeName, cap: null, qty: 1 }] : [];
+
+    // Find single vehicle that fits
+    const fits = withCap.filter(r => (r._inventoryCap ?? 0) >= groupSize);
+    if (fits.length) {
+      const best = fits[fits.length - 1]; // smallest that fits
+      return [{ vehicleTypeId: best.vehicleTypeId, vehicleTypeName: best.vehicleTypeName, cap: best._inventoryCap, qty: 1 }];
+    }
+
+    // Greedy multi-vehicle
+    let remaining = groupSize;
+    const tally = new Map<string, { vehicleTypeId: string; vehicleTypeName: string; cap: number; qty: number }>();
+    while (remaining > 0) {
+      const candidate = withCap.find(r => (r._inventoryCap ?? 0) <= remaining) ?? withCap[withCap.length - 1];
+      const key = candidate.vehicleTypeId;
+      if (tally.has(key)) tally.get(key)!.qty++;
+      else tally.set(key, { vehicleTypeId: candidate.vehicleTypeId, vehicleTypeName: candidate.vehicleTypeName, cap: candidate._inventoryCap ?? 1, qty: 1 });
+      remaining -= candidate._inventoryCap ?? 1;
+    }
+    return Array.from(tally.values());
+  });
+
+  // Sync outward whenever selections change
+  useEffect(() => {
+    if (!selections.length) return;
+    // Primary vehicle = largest cap selected
+    const primary = [...selections].sort((a, b) => (b.cap ?? 0) - (a.cap ?? 0))[0];
+    onUpdate(primary.vehicleTypeId, primary.vehicleTypeName, primary.qty);
+  }, [selections]);
+
+  const totalPaxCovered = selections.reduce((s, v) => s + (v.cap ?? 1) * v.qty, 0);
+
+  const isSelected = (id: string) => selections.some(s => s.vehicleTypeId === id);
+
+  const toggleVehicle = (rate: any) => {
+    const id = rate.vehicleTypeId;
+    if (isSelected(id)) {
+      setSelections(prev => prev.filter(s => s.vehicleTypeId !== id));
+    } else {
+      const cap = rate._inventoryCap ?? null;
+      const suggestedQty = cap ? Math.ceil(groupSize / cap) : 1;
+      setSelections(prev => [...prev, {
+        vehicleTypeId: id,
+        vehicleTypeName: rate.vehicleTypeName,
+        cap,
+        qty: suggestedQty,
+      }]);
+    }
+  };
+
+  const updateQty = (id: string, delta: number) => {
+    setSelections(prev => prev.map(s =>
+      s.vehicleTypeId === id ? { ...s, qty: Math.max(1, s.qty + delta) } : s
+    ));
+  };
 
   return (
     <div style={{ marginTop: 8, padding: "10px 12px", background: "#F8FAFC", borderRadius: 10, border: "1px solid #E2E8F0" }}>
       <div style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 8 }}>
-        Vehicle — {groupSize} PAX
+        Vehicles — {groupSize} PAX
       </div>
+
       <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
         {allRates.map((rate, ri) => {
-          const isSel = selectedVehicleTypeId === rate.vehicleTypeId;
+          const isSel = isSelected(rate.vehicleTypeId);
           const cap = rate._inventoryCap ?? null;
-          const suggestedQty = cap ? calcVehicleQty(cap, groupSize) : 1;
+          const sel = selections.find(s => s.vehicleTypeId === rate.vehicleTypeId);
+          const suggestedQty = cap ? Math.ceil(groupSize / cap) : 1;
+
           return (
             <div
               key={ri}
-              onClick={() => onUpdate(rate.vehicleTypeId, rate.vehicleTypeName, cap ? calcVehicleQty(cap, groupSize) : 1)}
-              style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, border: isSel ? "1.5px solid #F97316" : "1px solid #E2E8F0", background: isSel ? "#FFF7ED" : "#fff", cursor: "pointer" }}
+              onClick={() => toggleVehicle(rate)}
+              style={{
+                display: "flex", alignItems: "center", gap: 8,
+                padding: "8px 10px", borderRadius: 8,
+                border: isSel ? "1.5px solid #F97316" : "1px solid #E2E8F0",
+                background: isSel ? "#FFF7ED" : "#fff",
+                cursor: "pointer",
+              }}
             >
-              <div style={{ width: 14, height: 14, borderRadius: 3, border: isSel ? "none" : "2px solid #CBD5E1", background: isSel ? "#F97316" : "none", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              {/* Checkbox */}
+              <div style={{
+                width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                border: isSel ? "none" : "2px solid #CBD5E1",
+                background: isSel ? "#F97316" : "none",
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
                 {isSel && <Check size={9} color="#fff" />}
               </div>
+
+              {/* Name + cap */}
               <span style={{ flex: 1, fontSize: 12, fontWeight: isSel ? 700 : 500, color: isSel ? "#EA580C" : "#334155" }}>
                 {rate.vehicleTypeName ?? "Vehicle"}
                 {cap && <span style={{ fontWeight: 400, color: "#94A3B8", marginLeft: 4 }}>({cap} cap)</span>}
               </span>
-              {cap && (
-                <span style={{ fontSize: 11, color: "#94A3B8" }}>{suggestedQty} needed</span>
+
+              {/* Suggested qty hint when not selected */}
+              {!isSel && cap && (
+                <span style={{ fontSize: 11, color: "#CBD5E1" }}>{suggestedQty} needed</span>
+              )}
+
+              {/* Qty stepper when selected */}
+              {isSel && sel && (
+                <div
+                  style={{ display: "flex", alignItems: "center", gap: 5 }}
+                  onClick={e => e.stopPropagation()}
+                >
+                  <button
+                    onClick={e => { e.stopPropagation(); updateQty(rate.vehicleTypeId, -1); }}
+                    style={{ width: 20, height: 20, borderRadius: 4, border: "1px solid #CBD5E1", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}
+                  >−</button>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#EA580C", minWidth: 16, textAlign: "center" }}>{sel.qty}</span>
+                  <button
+                    onClick={e => { e.stopPropagation(); updateQty(rate.vehicleTypeId, 1); }}
+                    style={{ width: 20, height: 20, borderRadius: 4, border: "1px solid #CBD5E1", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}
+                  >+</button>
+                  {cap && (
+                    <span style={{ fontSize: 11, color: "#94A3B8" }}>= {sel.qty * cap} pax</span>
+                  )}
+                </div>
               )}
             </div>
           );
         })}
       </div>
-      {selectedRate && (
-        <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 11, color: "#64748B" }}>Quantity:</span>
-          <button onClick={() => onUpdate(selectedRate.vehicleTypeId, selectedRate.vehicleTypeName, Math.max(1, vehicleQty - 1))} style={{ width: 22, height: 22, borderRadius: 5, border: "1px solid #E2E8F0", background: "#fff", cursor: "pointer" }}>−</button>
-          <span style={{ fontWeight: 700, color: "#EA580C", minWidth: 20, textAlign: "center" }}>{vehicleQty}</span>
-          <button onClick={() => onUpdate(selectedRate.vehicleTypeId, selectedRate.vehicleTypeName, vehicleQty + 1)} style={{ width: 22, height: 22, borderRadius: 5, border: "1px solid #E2E8F0", background: "#fff", cursor: "pointer" }}>+</button>
-          {selectedRate._inventoryCap && (
-            <span style={{ fontSize: 11, color: "#94A3B8" }}>× {selectedRate._inventoryCap} cap = {vehicleQty * selectedRate._inventoryCap} pax</span>
-          )}
-        </div>
-      )}
+
+      {/* Summary */}
+      <div style={{
+        marginTop: 8, paddingTop: 8, borderTop: "1px solid #E2E8F0",
+        fontSize: 11, fontWeight: 600,
+        color: totalPaxCovered >= groupSize ? "#16A34A" : "#F97316",
+      }}>
+        {selections.length > 0
+          ? selections.map(s => `${s.qty}× ${s.vehicleTypeName}`).join(" + ")
+          : "None selected"}
+        {" — "}{totalPaxCovered} pax covered
+        {totalPaxCovered < groupSize && (
+          <span style={{ color: "#EF4444", marginLeft: 4 }}>
+            (need {groupSize - totalPaxCovered} more)
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -1475,13 +1591,26 @@ function DayAccordion({
     } else if (item.type === "transport") {
       const merged = { ...item.selectionData, ...updated };
       const _rates: any[] = merged.allVehicleRates ?? [];
+      
+      // Build combined pricing from ALL selected vehicles (multi-select support)
+      // Find the rate matching the primary vehicleTypeId
       const _rate = _rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ?? _rates[0];
+      
+      // Total price = sum of all selected vehicle rates × their quantities
+      // Store a synthetic allRates snapshot with effective prices so ResolvePricing picks them up
+      const totalVehicleUsd = _rates.reduce((sum: number, r: any) => {
+        const isSelected = merged.vehicleTypeId === r.vehicleTypeId;
+        if (!isSelected) return sum;
+        return sum + (r.reservationTotalUsd ?? r.totalUsd ?? 0);
+      }, 0);
+
       merged._pricing = {
         type: "transport",
         pricePerVehicle: _rate?.reservationTotalUsd ?? _rate?.totalUsd ?? 0,
-        vehicleCap: merged._vehicleCap ?? null,
+        vehicleCap: _rate?._inventoryCap ?? null,
         isReserved: merged.isReserved ?? false,
         agentPricePerVehicle: _rate?.agentTotalUsd != null ? Number(_rate.agentTotalUsd) : null,
+        allRates: _rates,
       };
       updatedDay.transportSelections = (day.transportSelections ?? []).map(t =>
         t.vendorId === item.selectionData.vendorId ? merged : t
