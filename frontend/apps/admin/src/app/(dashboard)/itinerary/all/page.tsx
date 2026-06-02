@@ -26,7 +26,7 @@ interface VehicleCombo { name: string; cap: number; price: number; }
 
 interface RichBreakdownItem {
   // shared
-  type:    "transport" | "airline" | "hotel" | "guide" | "permit" | "activity";
+  type:    "transport" | "airline" | "hotel" | "guide" | "permit";
   day:     number;
   label:   string;        // vendor / service name
 
@@ -42,6 +42,7 @@ interface RichBreakdownItem {
     qty:             number;        // vehicles needed for groupSize pax
     combo?:          VehicleCombo[]; // set when multi-vehicle combination used
     agentMarkup?:    number | null;
+    allRates:        Array<{ vehicleTypeName: string; _inventoryCap: number | null; price: number }>; // for per-pax breakdown
   };
 
   // ── airline ────────────────────────────────────────────────────
@@ -77,10 +78,6 @@ interface RichBreakdownItem {
     pricePerPerson: number;
   };
 
-  // ── activity ───────────────────────────────────────────────────
-  activity?: {
-    pricePerPerson: number;
-  };
 }
 
 interface RichBreakdownSection {
@@ -109,7 +106,8 @@ function buildRichBreakdown(
   agentNames: string[],
 ): RichBreakdownSection[] {
   const groupSize = itinerary.groupSize ?? 1;
-  const gitFitType = (itinerary.gitFitType?.toLowerCase() ?? "nett") as GitFitType;
+  // >6 pax = GIT, ≤6 pax = FIT (matches plan page logic)
+  const gitFitType = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
   const days: any[] = itinerary.days ?? [];
@@ -119,7 +117,6 @@ function buildRichBreakdown(
   const hotelItems:      RichBreakdownItem[] = [];
   const guideItems:      RichBreakdownItem[] = [];
   const permitItems:     RichBreakdownItem[] = [];
-  const activityItems:   RichBreakdownItem[] = [];
 
   for (const day of days) {
 
@@ -178,7 +175,10 @@ function buildRichBreakdown(
         type: "transport", day: day.dayNumber,
         label: t.vendorName,
         costs,
-        transport: { vehicleTypeName, vehicleCap, pricePerVehicle, isReserved: p.isReserved, qty, combo, agentMarkup },
+        transport: {
+          vehicleTypeName, vehicleCap, pricePerVehicle, isReserved: p.isReserved, qty, combo, agentMarkup,
+          allRates: sorted.map(r => ({ vehicleTypeName: r.vehicleTypeName, _inventoryCap: r._inventoryCap ?? null, price: effectiveVehiclePrice(r) })),
+        },
       });
     }
 
@@ -214,10 +214,13 @@ function buildRichBreakdown(
         } else {
           raw = isGit && line.git > 0 ? line.git : isFit && line.fit > 0 ? line.fit : line.nett;
         }
-        return isNPR ? raw / rate : raw;
+        return isNPR ? Math.ceil(raw / rate) : raw;
       };
 
-      const lines = Object.values(p.roomPrices) as any[];
+      // Exclude Extra Bed rooms — supplements only, not primary accommodation
+      const lines = (Object.values(p.roomPrices) as any[]).filter(
+        (r: any) => !r.roomTypeName.toLowerCase().includes("extra")
+      );
       // Use _assignedRoomTypes to pick the exact room name (e.g. "Single EP", "Double BB")
       // before falling back to capacity-only search. Without this, hotels with multiple
       // rooms of the same capacity (EP/BB/MAP/AP variants) always pick the first one.
@@ -225,6 +228,7 @@ function buildRichBreakdown(
         h._assignedRoomTypes ?? h._assignedRooms ?? [];
       const assignedSingle = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
       const assignedDouble = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
+      // Extra Bed rooms excluded upfront — pick by assigned name then capacity
       const singleLine =
         (assignedSingle ? p.roomPrices[assignedSingle] : null) ??
         lines.find(r => r.capacity === 1) ??
@@ -322,19 +326,6 @@ function buildRichBreakdown(
         permit: { permitName: pm.permitName ?? "", pricePerPerson: p.pricePerPerson },
       });
     }
-
-    // ── ACTIVITIES ────────────────────────────────────────────────────────
-    for (const ac of day.activitySelections ?? []) {
-      if (!ac.activityId || !ac._pricing) continue;
-      const p = ac._pricing as Extract<SelectionPricing, { type: "activity" }>;
-      const costs = paxList.map(px => costPerPax(p, ac, px, gitFitType, resolvedAgentNames));
-      activityItems.push({
-        type: "activity", day: day.dayNumber,
-        label: ac.activityName,
-        costs,
-        activity: { pricePerPerson: p.pricePerPerson },
-      });
-    }
   }
 
   return [
@@ -343,7 +334,6 @@ function buildRichBreakdown(
     { title: "Accommodation",  typeKey: "hotel",     items: hotelItems,     subtotal: hotelItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
     { title: "Guides & Staff", typeKey: "guide",     items: guideItems,     subtotal: guideItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
     { title: "Permits & Fees", typeKey: "permit",    items: permitItems,    subtotal: permitItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
-    { title: "Activities",     typeKey: "activity",  items: activityItems,  subtotal: activityItems.reduce((s, i) => s + (i.costs[groupSize - 1] ?? 0), 0) },
   ].filter(s => s.items.length > 0);
 }
 
@@ -362,7 +352,6 @@ const SECTION_COLORS: Record<string, { accent: string; light: string; badge: str
   hotel:     { accent: "#4F46E5", light: "#EEF2FF", badge: "#C7D2FE", badgeText: "#312E81" },
   guide:     { accent: "#16A34A", light: "#F0FDF4", badge: "#BBF7D0", badgeText: "#14532D" },
   permit:    { accent: "#E11D48", light: "#FFF1F2", badge: "#FECDD3", badgeText: "#881337" },
-  activity:  { accent: "#7C3AED", light: "#F5F3FF", badge: "#DDD6FE", badgeText: "#4C1D95" },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -385,42 +374,112 @@ function Divider() {
   return <div className="border-t border-dashed border-slate-200 my-1.5" />;
 }
 
-function TransportCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
+/** Compute vehicle breakdown for a given pax count from allRates */
+function vehicleBreakdownForPax(
+  allRates: Array<{ vehicleTypeName: string; _inventoryCap: number | null; price: number }>,
+  pax: number,
+  isReserved: boolean,
+  fallbackVehicleTypeName: string,
+  fallbackPrice: number,
+  fallbackCap: number | null,
+): { vehicles: Array<{ name: string; cap: number | null; price: number; qty: number }>; total: number } {
+  const ratesWithCap = allRates.filter(r => r._inventoryCap != null && r._inventoryCap > 0);
+
+  if (ratesWithCap.length === 0 || isReserved) {
+    // Flat / reserved — one vehicle, split across pax
+    return {
+      vehicles: [{ name: fallbackVehicleTypeName, cap: fallbackCap, price: fallbackPrice, qty: 1 }],
+      total: fallbackPrice,
+    };
+  }
+
+  const sorted = [...ratesWithCap].sort((a, b) => (a._inventoryCap ?? 0) - (b._inventoryCap ?? 0));
+
+  // Single vehicle that fits all pax?
+  const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= pax);
+  if (fits.length > 0) {
+    const best = fits[0];
+    return {
+      vehicles: [{ name: best.vehicleTypeName, cap: best._inventoryCap ?? null, price: best.price, qty: 1 }],
+      total: best.price,
+    };
+  }
+
+  // Greedy combination
+  const descSorted = [...sorted].reverse();
+  let remaining = pax;
+  const tally = new Map<string, { name: string; cap: number; price: number; qty: number }>();
+  while (remaining > 0) {
+    const candidate = descSorted.find(r => (r._inventoryCap ?? 0) <= remaining) ?? descSorted[descSorted.length - 1];
+    const key = candidate.vehicleTypeName;
+    if (tally.has(key)) tally.get(key)!.qty++;
+    else tally.set(key, { name: candidate.vehicleTypeName, cap: candidate._inventoryCap ?? 0, price: candidate.price, qty: 1 });
+    remaining -= candidate._inventoryCap ?? 1;
+  }
+  const vehicles = Array.from(tally.values());
+  const total = vehicles.reduce((s, v) => s + v.price * v.qty, 0);
+  return { vehicles, total };
+}
+
+function TransportCard({ item, pax }: { item: RichBreakdownItem; pax: number }) {
   const t = item.transport!;
-  const perPax = item.costs[groupSize - 1] ?? 0;
+
   return (
     <div className="space-y-0.5">
-      {t.combo ? (
-        <>
-          <CalcRow label="Vehicle combination (no single vehicle fits)" value="" />
-          {t.combo.map((v, i) => (
-            <CalcRow key={i} label={`  ${v.name} (cap ${v.cap})`} value={fmtUSD(v.price)} sub="per vehicle" />
-          ))}
-          <CalcRow label="Total vehicle cost" value={fmtUSD(t.combo.reduce((s, v) => s + v.price, 0))} />
-        </>
-      ) : (
-        <>
-          <CalcRow label="Vehicle type" value={t.vehicleTypeName || "—"} />
-          {t.vehicleCap && <CalcRow label="Capacity" value={`${t.vehicleCap} pax`} />}
-          <CalcRow label="Price per vehicle" value={fmtUSD(t.pricePerVehicle)} />
-          {t.agentMarkup != null && <CalcRow label="Agent markup" value={`${t.agentMarkup}%`} />}
-          {!t.isReserved && t.vehicleCap && (
-            <CalcRow
-              label={`Vehicles needed for ${groupSize} pax`}
-              value={`${t.qty} vehicle${t.qty !== 1 ? "s" : ""}`}
-              sub={t.qty > 1 ? `⌈${groupSize} ÷ ${t.vehicleCap}⌉` : undefined}
-            />
-          )}
-          {t.isReserved && <CalcRow label="Pricing mode" value="Reserved (flat)" />}
-        </>
-      )}
+      {t.agentMarkup != null && <CalcRow label="Agent markup" value={`+${t.agentMarkup}%`} />}
+      {t.isReserved && <CalcRow label="Pricing mode" value="Reserved (flat cost split)" />}
       <Divider />
-      <CalcRow
-        label={`Total cost ÷ ${groupSize} pax`}
-        value={fmtUSD(perPax)}
-        sub="per person"
-        highlight
-      />
+      <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider pt-0.5 pb-1">
+        Vehicle assignment per pax
+      </div>
+      <div className="rounded-lg border border-slate-200 overflow-hidden">
+        <table className="w-full text-[10px]">
+          <thead>
+            <tr className="bg-slate-100 text-slate-500">
+              <th className="text-left px-2 py-1.5 font-semibold">Pax</th>
+              <th className="text-left px-2 py-1.5 font-semibold">Vehicle</th>
+              <th className="text-right px-2 py-1.5 font-semibold">Total cost</th>
+              <th className="text-right px-2 py-1.5 font-semibold">Per person</th>
+            </tr>
+          </thead>
+          <tbody>
+            {item.costs.map((perPaxCost, pi) => {
+              const paxCount = pi + 1;
+              const { vehicles, total } = vehicleBreakdownForPax(
+                t.allRates ?? [],
+                paxCount,
+                t.isReserved,
+                t.vehicleTypeName,
+                t.pricePerVehicle,
+                t.vehicleCap,
+              );
+              const vehicleLabel = vehicles
+                .map(v => `${v.qty > 1 ? `${v.qty}× ` : ""}${v.name}${v.cap ? ` (${v.cap})` : ""}`)
+                .join(" + ");
+              const isCurrentPax = paxCount === pax;
+              return (
+                <tr
+                  key={pi}
+                  className={isCurrentPax ? "bg-orange-50 font-semibold" : pi % 2 === 0 ? "bg-white" : "bg-slate-50/60"}
+                >
+                  <td className={`px-2 py-1.5 ${isCurrentPax ? "text-orange-700 font-bold" : "text-slate-600"}`}>
+                    {paxCount}{isCurrentPax && <span className="ml-1 text-[9px] text-orange-400">◀</span>}
+                  </td>
+                  <td className={`px-2 py-1.5 ${isCurrentPax ? "text-orange-800" : "text-slate-600"}`}>
+                    {vehicleLabel}
+                  </td>
+                  <td className={`px-2 py-1.5 text-right ${isCurrentPax ? "text-orange-800" : "text-slate-500"}`}>
+                    {fmtUSD(total)}
+                  </td>
+                  <td className={`px-2 py-1.5 text-right font-bold ${isCurrentPax ? "text-orange-900" : "text-slate-700"}`}>
+                    {fmtUSD(perPaxCost)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -513,16 +572,6 @@ function PermitCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: n
   );
 }
 
-function ActivityCard({ item, groupSize }: { item: RichBreakdownItem; groupSize: number }) {
-  const ac = item.activity!;
-  return (
-    <div className="space-y-0.5">
-      <CalcRow label="Selling price per person" value={fmtUSD(ac.pricePerPerson)} />
-      <Divider />
-      <CalcRow label="Per person (fixed)" value={fmtUSD(ac.pricePerPerson)} highlight />
-    </div>
-  );
-}
 
 function ItemCard({ item, groupSize, colors }: { item: RichBreakdownItem; groupSize: number; colors: typeof SECTION_COLORS[string] }) {
   const [open, setOpen] = useState(true);
@@ -573,12 +622,11 @@ function ItemCard({ item, groupSize, colors }: { item: RichBreakdownItem; groupS
       {/* Calculation detail */}
       {open && (
         <div className="px-4 pb-3 pt-0.5 border-t border-slate-100" style={{ background: colors.light }}>
-          {item.type === "transport" && <TransportCard item={item} groupSize={groupSize} />}
+          {item.type === "transport" && <TransportCard item={item} pax={groupSize} />}
           {item.type === "airline"   && <AirlineCard   item={item} groupSize={groupSize} />}
           {item.type === "hotel"     && <HotelCard     item={item} groupSize={groupSize} />}
           {item.type === "guide"     && <GuideCard     item={item} groupSize={groupSize} />}
           {item.type === "permit"    && <PermitCard    item={item} groupSize={groupSize} />}
-          {item.type === "activity"  && <ActivityCard  item={item} groupSize={groupSize} />}
 
           {/* Pax breakdown table */}
           {groupSize > 1 && (

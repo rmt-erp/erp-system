@@ -77,7 +77,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       if (!t.vendorId || !t._pricing) continue;
       const pricing = t._pricing as SelectionPricing;
       transport.push({
-        label: t.vendorName + (t.vehicleTypeName ? ` (${t.vehicleTypeName})` : ""),
+        label: t.vendorName,
         costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames)),
       });
     }
@@ -326,6 +326,7 @@ export default function PricingPage() {
   );
 
   const pricing    = buildPricing(itinerary, nprPerUsd, agentNames);
+  const groupSize = itinerary.groupSize ?? 1;
   const { paxList } = pricing;
   const colCount   = paxList.length;
   const year       = new Date().getFullYear();
@@ -380,7 +381,7 @@ export default function PricingPage() {
             <div>
               <div style={{ fontSize: 15, fontWeight: 700 }}>{itinerary.title}</div>
               <div style={{ fontSize: 11, opacity: 0.75 }}>
-                {itinerary.numberOfDays} days · {itinerary.groupSize} PAX · {itinerary.gitFitType?.toUpperCase() || "NETT"} · Per-Person Pricing
+                {itinerary.numberOfDays} days · {itinerary.groupSize} PAX · {(groupSize > 6 ? "GIT" : "FIT")} · Per-Person Pricing
               </div>
             </div>
           </div>
@@ -490,16 +491,6 @@ export default function PricingPage() {
                     </>
                   )}
 
-                  {hasActivities && (
-                    <>
-                      <SectionHeader label="Activities &amp; Extras" colCount={colCount} />
-                      {pricing.activities.map((item, i) => (
-                        <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
-                      ))}
-                      <TotalRow label="Total Activities – Per Person" items={pricing.activities} paxList={paxList} />
-                    </>
-                  )}
-
                   {hasAny && (
                     <tr style={{ height: 5 }}>
                       <td colSpan={colCount + 1} style={{ background: "#EBEBEB", border: "none" }} />
@@ -569,7 +560,7 @@ export default function PricingPage() {
                 <table style={{ borderCollapse: "collapse", fontSize: 11, fontFamily: "Calibri, Arial, sans-serif" }}>
                   <tbody>
                     {[
-                      ["Pricing Type",       itinerary.gitFitType?.toUpperCase() || "NETT"],
+                      ["Pricing Type", groupSize > 6 ? "GIT" : "FIT"],
                       ["Group Size",         `${itinerary.groupSize} PAX`],
                       ["Duration",           `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
                       ["Single Supplement",  `$${singleSup.toFixed(2)}`],
