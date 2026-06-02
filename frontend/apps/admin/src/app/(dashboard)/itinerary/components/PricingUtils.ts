@@ -66,11 +66,29 @@ export function computePricingBreakdown(
       const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentIds ?? [])
         ?? (hasAgent ? (agentPricing?.[0]?.markup ?? null) : null);
 
-      // Only price the selected room; fall back to all rooms if none selected
+      // Only price the selected room; if none selected, auto-pick based on group size:
+      //   groupSize = 1 → prefer capacity-1 (single) room, fallback capacity-2
+      //   groupSize > 1 → prefer capacity-2 (double) room, fallback smallest capacity ≥ 2
       const selectedRoomIdx: number | null = (hotel as any)._selectedRoomIdx ?? null;
-      const roomsToPrice = selectedRoomIdx !== null
-        ? [hotel.rooms[selectedRoomIdx]].filter(Boolean)
-        : hotel.rooms;
+      let roomsToPrice: typeof hotel.rooms;
+      if (selectedRoomIdx !== null) {
+        roomsToPrice = [hotel.rooms[selectedRoomIdx]].filter(Boolean);
+      } else {
+        const allRooms: typeof hotel.rooms = hotel.rooms ?? [];
+        if (groupSize === 1) {
+          const picked =
+            allRooms.find((r: any) => (r.capacity ?? 2) === 1) ??
+            allRooms.find((r: any) => (r.capacity ?? 2) === 2) ??
+            allRooms[0];
+          roomsToPrice = picked ? [picked] : allRooms;
+        } else {
+          const picked =
+            allRooms.find((r: any) => (r.capacity ?? 2) === 2) ??
+            [...allRooms].sort((a: any, b: any) => (a.capacity ?? 2) - (b.capacity ?? 2)).find((r: any) => (r.capacity ?? 2) >= 2) ??
+            allRooms[0];
+          roomsToPrice = picked ? [picked] : allRooms;
+        }
+      }
 
       // Whether we have a matched agent with specific pricing for this hotel
       const hasAgentMatch = agentMarkupPct != null;
