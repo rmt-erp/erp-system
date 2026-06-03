@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react";
 import { useFiscalYear } from "@/hooks/use-fiscal-year";
-import { FiscalYearSelector } from "@/components/FiscalYearSelector";
 import { useRouter } from "next/navigation";
 import {
   Plus, Search, Calendar, MapPin, Clock,
@@ -1074,7 +1073,7 @@ function NewTripCard({ onClick }: { onClick: () => void }) {
 
 export default function AllItinerariesPage() {
   const router = useRouter();
-  const { years, selectedFyId, setSelectedFyId, loading: fyLoading } = useFiscalYear();
+  const { selectedFyId, setSelectedFyId } = useFiscalYear();
   const [items, setItems] = useState<Itinerary[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -1091,7 +1090,7 @@ export default function AllItinerariesPage() {
     setLoading(false);
   };
 
-  useEffect(() => { if (!fyLoading) load("", "", selectedFyId); }, [selectedFyId, fyLoading]);
+  useEffect(() => { load("", "", selectedFyId); }, [selectedFyId]);
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this itinerary?")) return;
@@ -1142,12 +1141,6 @@ export default function AllItinerariesPage() {
 
             {/* Fiscal Year + Search + new trip */}
             <div className="flex items-center gap-2">
-              <FiscalYearSelector
-                years={years}
-                selectedFyId={selectedFyId}
-                onChange={(id) => { setSelectedFyId(id); }}
-                loading={fyLoading}
-              />
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
                 <input

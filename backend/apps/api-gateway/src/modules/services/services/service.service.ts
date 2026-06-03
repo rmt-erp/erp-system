@@ -26,20 +26,61 @@ export class ServiceService {
 
   // ── List ──────────────────────────────────────────────────────────────────────
 
-  async list(query: ServiceQueryDto = {}): Promise<Service[]> {
-    const qb = this.repo
-      .createQueryBuilder('s')
-      .leftJoinAndSelect('s.category', 'cat')
-      .where('s.deleted_at IS NULL');
+  async list(query: ServiceQueryDto = {}): Promise<{ data: Service[]; total: number; page: number; limit: number }> {
+    const page  = Math.max(1, query.page  ?? 1);
+    const limit = Math.min(200, Math.max(1, query.limit ?? 50));
 
-    if (query.fiscalYearId) qb.andWhere('s.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
-    if (query.categoryId)   qb.andWhere('s.category_id = :categoryId', { categoryId: query.categoryId });
-    if (query.status)       qb.andWhere('s.status = :status', { status: query.status });
+    // ── Step 1: paginate IDs only (no join) ──────────────────────────────────
+    // TypeORM has a known bug where .skip()/.take() combined with
+    // leftJoinAndSelect generates a broken subquery for ORDER BY.
+    // Fix: first select paginated IDs from a plain query, then fetch
+    // the full entities with relations in a second IN-query.
+    const idQb = this.repo
+      .createQueryBuilder('s')
+      .select('s.id', 'id')
+      .where('s.deleted_at IS NULL')
+      .orderBy('s.created_at', 'DESC')
+      .offset((page - 1) * limit)
+      .limit(limit);
+
+    if (query.fiscalYearId) idQb.andWhere('s.fiscal_year_id = :fyId',       { fyId: query.fiscalYearId });
+    if (query.categoryId)   idQb.andWhere('s.category_id = :categoryId',    { categoryId: query.categoryId });
+    if (query.status)       idQb.andWhere('s.status = :status',             { status: query.status });
     if (query.search) {
-      qb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });
+      idQb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });
     }
 
-    return qb.orderBy('s.created_at', 'DESC').getMany();
+    // ── Step 2: count total (reuse same filters) ─────────────────────────────
+    const countQb = this.repo
+      .createQueryBuilder('s')
+      .where('s.deleted_at IS NULL');
+
+    if (query.fiscalYearId) countQb.andWhere('s.fiscal_year_id = :fyId',    { fyId: query.fiscalYearId });
+    if (query.categoryId)   countQb.andWhere('s.category_id = :categoryId', { categoryId: query.categoryId });
+    if (query.status)       countQb.andWhere('s.status = :status',          { status: query.status });
+    if (query.search) {
+      countQb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });
+    }
+
+    const [rawIds, total] = await Promise.all([
+      idQb.getRawMany(),
+      countQb.getCount(),
+    ]);
+
+    if (rawIds.length === 0) {
+      return { data: [], total, page, limit };
+    }
+
+    // ── Step 3: fetch full entities with join using the paginated IDs ────────
+    const ids = rawIds.map((r: { id: string }) => r.id);
+    const data = await this.repo
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.category', 'cat')
+      .where('s.id IN (:...ids)', { ids })
+      .orderBy('s.created_at', 'DESC')
+      .getMany();
+
+    return { data, total, page, limit };
   }
 
   // ── Stats ─────────────────────────────────────────────────────────────────────

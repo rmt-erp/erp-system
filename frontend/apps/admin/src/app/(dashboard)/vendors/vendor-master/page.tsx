@@ -1,18 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useFiscalYear } from '@/hooks/use-fiscal-year';
-import { FiscalYearSelector } from '@/components/FiscalYearSelector';
 import { useRouter } from 'next/navigation';
 import {
-  Plus, List, Users2, Search, Building2, Mail, Phone, MapPin,
-  Trash2, Star, CreditCard, FileText, BarChart3, Truck, Plane,
-  Globe, Compass, Package, Hotel, ChevronRight, Activity,
-  ArrowUpRight, Filter, CircleDot, Check, SlidersHorizontal,
-  LayoutGrid, Network,
+  Plus, List, Users2, Search, Building2,
+  Star, Truck, Plane,
+  Globe, Compass, Package, Hotel, Activity,
+  ArrowUpRight, Network,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { vendorApi, fetchVendorCategories, partnerGroupApi } from '@/lib/api/vendorApi';
+import { vendorApi, fetchVendorCategories } from '@/lib/api/vendorApi';
 import type { Vendor, VendorCategory, CategoryStat } from '../../../types/vendor';
 import { AddVendorDialog } from '@/components/AddVendorDailog';
 import VendorDetailPage from './VendorDetailPage';
@@ -30,23 +28,23 @@ const CAT_ICON: Record<string, React.ElementType> = {
 };
 
 const CAT_COLOR: Record<string, { text: string; bg: string; border: string; dot: string }> = {
-  'Hotel / Lodge':   { text: 'text-sky-600',     bg: 'bg-sky-50',     border: 'border-sky-100',   dot: 'bg-sky-400'    },
-  'Transport':       { text: 'text-teal-600',    bg: 'bg-teal-50',    border: 'border-teal-100',  dot: 'bg-teal-400'   },
-  'Airline':         { text: 'text-indigo-600',  bg: 'bg-indigo-50',  border: 'border-indigo-100',dot: 'bg-indigo-400' },
-  'Guide / Staff':   { text: 'text-amber-600',   bg: 'bg-amber-50',   border: 'border-amber-100', dot: 'bg-amber-400'  },
-  'DMC / Receptive': { text: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-100',dot:'bg-emerald-400'},
-  'Activity':        { text: 'text-rose-600',    bg: 'bg-rose-50',    border: 'border-rose-100',  dot: 'bg-rose-400'   },
-  'Miscellaneous':   { text: 'text-slate-500',   bg: 'bg-slate-50',   border: 'border-slate-100', dot: 'bg-slate-400'  },
+  'Hotel / Lodge':   { text: 'text-sky-600',     bg: 'bg-sky-50',     border: 'border-sky-100',    dot: 'bg-sky-400'    },
+  'Transport':       { text: 'text-teal-600',    bg: 'bg-teal-50',    border: 'border-teal-100',   dot: 'bg-teal-400'   },
+  'Airline':         { text: 'text-indigo-600',  bg: 'bg-indigo-50',  border: 'border-indigo-100', dot: 'bg-indigo-400' },
+  'Guide / Staff':   { text: 'text-amber-600',   bg: 'bg-amber-50',   border: 'border-amber-100',  dot: 'bg-amber-400'  },
+  'DMC / Receptive': { text: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-100',dot: 'bg-emerald-400'},
+  'Activity':        { text: 'text-rose-600',    bg: 'bg-rose-50',    border: 'border-rose-100',   dot: 'bg-rose-400'   },
+  'Miscellaneous':   { text: 'text-slate-500',   bg: 'bg-slate-50',   border: 'border-slate-100',  dot: 'bg-slate-400'  },
 };
 
 const colorFor = (name: string) =>
   CAT_COLOR[name] ?? { text: 'text-slate-500', bg: 'bg-slate-50', border: 'border-slate-100', dot: 'bg-slate-400' };
 
 // ── Status config ──────────────────────────────────────────────────────────
-const STATUS: Record<string, { dot: string; label: string; text: string; bg: string; border: string }> = {
-  active:   { dot: 'bg-emerald-400', label: 'Active',   text: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-100' },
-  inactive: { dot: 'bg-slate-300',   label: 'Inactive', text: 'text-slate-500',   bg: 'bg-slate-50',   border: 'border-slate-100'   },
-  pending:  { dot: 'bg-amber-400',   label: 'Pending',  text: 'text-amber-700',   bg: 'bg-amber-50',   border: 'border-amber-100'   },
+const STATUS: Record<string, { dot: string; label: string; text: string }> = {
+  active:   { dot: 'bg-emerald-400', label: 'Active',   text: 'text-emerald-700' },
+  inactive: { dot: 'bg-slate-300',   label: 'Inactive', text: 'text-slate-500'   },
+  pending:  { dot: 'bg-amber-400',   label: 'Pending',  text: 'text-amber-700'   },
 };
 
 // ── Star rating ────────────────────────────────────────────────────────────
@@ -80,16 +78,14 @@ function VendorRow({ vendor, selected, checked, bulkMode, onSelect, onCheck }: {
   vendor: Vendor; selected: boolean; checked: boolean; bulkMode: boolean;
   onSelect: () => void; onCheck: (v: boolean) => void;
 }) {
-  const col   = colorFor(vendor.category?.name ?? '');
-  const Icon  = CAT_ICON[vendor.category?.name ?? ''] ?? Building2;
-  const stat  = STATUS[vendor.status] ?? STATUS.pending;
+  const col  = colorFor(vendor.category?.name ?? '');
+  const Icon = CAT_ICON[vendor.category?.name ?? ''] ?? Building2;
+  const stat = STATUS[vendor.status] ?? STATUS.pending;
 
   return (
     <div className={cn(
       'group flex items-center border-b border-slate-100 transition-all duration-100',
-      selected
-        ? 'bg-green-50 border-l-2 border-l-emerald-400'
-        : 'hover:bg-green-50/80',
+      selected ? 'bg-green-50 border-l-2 border-l-emerald-400' : 'hover:bg-green-50/80',
       checked && !selected && 'bg-blue-50/40',
     )}>
       {bulkMode && (
@@ -101,17 +97,10 @@ function VendorRow({ vendor, selected, checked, bulkMode, onSelect, onCheck }: {
           />
         </div>
       )}
-
       <button onClick={onSelect} className="flex-1 flex items-center gap-3 px-4 py-3 text-left min-w-0">
-        {/* Icon block */}
-        <div className={cn(
-          'w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 transition-colors',
-          selected ? cn(col.bg, col.border) : cn(col.bg, col.border),
-        )}>
+        <div className={cn('w-8 h-8 rounded-lg border flex items-center justify-center shrink-0', col.bg, col.border)}>
           <Icon className={cn('w-3.5 h-3.5', col.text)} />
         </div>
-
-        {/* Name + meta */}
         <div className="flex-1 min-w-0">
           <p className={cn('text-sm font-medium truncate leading-snug', selected ? 'text-slate-900' : 'text-slate-800')}>
             {vendor.name}
@@ -127,15 +116,11 @@ function VendorRow({ vendor, selected, checked, bulkMode, onSelect, onCheck }: {
             <StarRating n={vendor.starRating} />
           </div>
         </div>
-
-        {/* Right side */}
         <div className="flex flex-col items-end gap-1.5 shrink-0">
           <TierBadge tier={vendor.tier} />
           <div className="flex items-center gap-1">
             <span className={cn('w-1.5 h-1.5 rounded-full', stat.dot)} />
-            <span className={cn('text-[10px] font-medium', stat.text)}>
-              {stat.label}
-            </span>
+            <span className={cn('text-[10px] font-medium', stat.text)}>{stat.label}</span>
           </div>
         </div>
       </button>
@@ -149,7 +134,6 @@ function StatCard({ category, count, onClick }: {
 }) {
   const col  = colorFor(category.name);
   const Icon = CAT_ICON[category.name] ?? Building2;
-
   return (
     <button
       onClick={onClick}
@@ -169,11 +153,9 @@ function StatCard({ category, count, onClick }: {
 }
 
 // ── Overview panel ─────────────────────────────────────────────────────────
-function OverviewPanel({ categories, countMap, onCategoryClick }: {
-  categories: VendorCategory[]; countMap: Map<string, number>; onCategoryClick: (id: string) => void;
+function OverviewPanel({ categories, countMap, total, onCategoryClick }: {
+  categories: VendorCategory[]; countMap: Map<string, number>; total: number; onCategoryClick: (id: string) => void;
 }) {
-  const total = Array.from(countMap.values()).reduce((a, b) => a + b, 0);
-
   return (
     <div className="h-full flex flex-col p-8 gap-8">
       <div className="flex items-start justify-between pb-6 border-b border-slate-100">
@@ -193,7 +175,6 @@ function OverviewPanel({ categories, countMap, onCategoryClick }: {
           <p className="text-xs text-slate-400 font-medium mt-0.5">Total vendors</p>
         </div>
       </div>
-
       {categories.length > 0 && (
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 mb-4">By Category</p>
@@ -244,14 +225,28 @@ function BulkBar({ count, onStatus, onGroup, onPriority, onDelete, onExit }: {
   );
 }
 
+// ── Constants ──────────────────────────────────────────────────────────────
+const PAGE_LIMIT = 50;
+const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+
 // ── Main page ──────────────────────────────────────────────────────────────
 export default function VendorsPage() {
   const router = useRouter();
-  const { years, selectedFyId, setSelectedFyId, loading: fyLoading } = useFiscalYear();
+  const { selectedFyId, setSelectedFyId } = useFiscalYear();
+  
+
+  // Data state
   const [vendors,          setVendors]          = useState<Vendor[]>([]);
+  const [totalVendors,     setTotalVendors]      = useState(0);
+  const [currentPage,      setCurrentPage]      = useState(1);
+  const [hasMore,          setHasMore]          = useState(false);
+  const [loadingMore,      setLoadingMore]      = useState(false);
   const [categories,       setCategories]       = useState<VendorCategory[]>([]);
   const [stats,            setStats]            = useState<CategoryStat[]>([]);
+
+  // UI state
   const [search,           setSearch]           = useState('');
+  const [debouncedSearch,  setDebouncedSearch]  = useState('');
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [selectedVendor,   setSelectedVendor]   = useState<Vendor | null>(null);
   const [dialogOpen,       setDialogOpen]       = useState(false);
@@ -260,49 +255,115 @@ export default function VendorsPage() {
   const [bulkMode,         setBulkMode]         = useState(false);
   const [checkedIds,       setCheckedIds]       = useState<Set<string>>(new Set());
 
-  const loadData = async (fyId?: string | null) => {
-    try {
-      const [v, s, cats] = await Promise.all([
-        vendorApi.list(fyId ? { fiscalYearId: fyId } : {}), vendorApi.stats(), fetchVendorCategories(),
-      ]);
-      setVendors(v); setStats(s);
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
-      setCategories(cats.filter((c: any) => c.isActive && ALLOWED_CATS.includes(c.name)));
-      setSelectedVendor(prev => prev ? (v.find((x: any) => x.id === prev.id) ?? prev) : null);
-    } finally { setLoading(false); }
-  };
-  useEffect(() => { if (!fyLoading) loadData(selectedFyId); }, [selectedFyId, fyLoading]);
+  const listRef = useRef<HTMLDivElement>(null);
 
+  // ── Debounce search input (300 ms) ────────────────────────────────────────
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  // ── Build query params ────────────────────────────────────────────────────
+  const buildQuery = useCallback((page: number, fyId?: string | null) => ({
+    page,
+    limit: PAGE_LIMIT,
+    ...(fyId              ? { fiscalYearId: fyId }              : {}),
+    ...(activeCategoryId  ? { categoryId: activeCategoryId }   : {}),
+    ...(debouncedSearch   ? { search: debouncedSearch }        : {}),
+  }), [activeCategoryId, debouncedSearch]);
+
+  // ── Initial / filter-change load (replaces list) ──────────────────────────
+  const loadPage1 = useCallback(async (fyId?: string | null) => {
+    setLoading(true);
+    setVendors([]);
+    setCurrentPage(1);
+    try {
+      const [res, s, cats] = await Promise.all([
+        vendorApi.list(buildQuery(1, fyId)),
+        vendorApi.stats(),
+        fetchVendorCategories(),
+      ]);
+      setVendors(res.data);
+      setTotalVendors(res.total);
+      setHasMore(res.data.length < res.total);
+      setCurrentPage(1);
+      setStats(s);
+      setCategories(cats.filter((c: any) => c.isActive && ALLOWED_CATS.includes(c.name)));
+      setSelectedVendor(prev => prev ? (res.data.find((x: any) => x.id === prev.id) ?? prev) : null);
+    } finally {
+      setLoading(false);
+    }
+  }, [buildQuery]);
+
+  // ── Re-fetch page 1 when fiscal year, category filter, or debounced search changes ──
+  useEffect(() => {
+    loadPage1(selectedFyId);
+  }, [selectedFyId, activeCategoryId, debouncedSearch]);
+
+  // ── Load next page on scroll ──────────────────────────────────────────────
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+
+    const onScroll = async () => {
+      if (loadingMore || !hasMore) return;
+      if (el.scrollTop + el.clientHeight < el.scrollHeight - 100) return;
+
+      setLoadingMore(true);
+      const nextPage = currentPage + 1;
+      try {
+        const res = await vendorApi.list(buildQuery(nextPage, selectedFyId));
+        setVendors(prev => {
+          // Deduplicate by id in case of concurrent calls
+          const existingIds = new Set(prev.map(v => v.id));
+          const fresh = res.data.filter((v: Vendor) => !existingIds.has(v.id));
+          return [...prev, ...fresh];
+        });
+        setTotalVendors(res.total);
+        setCurrentPage(nextPage);
+        setHasMore(vendors.length + res.data.length < res.total);
+      } finally {
+        setLoadingMore(false);
+      }
+    };
+
+    el.addEventListener('scroll', onScroll);
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [loadingMore, hasMore, currentPage, selectedFyId, buildQuery, vendors.length]);
+
+  // ── Stats-derived data ────────────────────────────────────────────────────
   const countMap = useMemo(() => new Map(stats.map(s => [s.categoryId, s.count])), [stats]);
 
   const chips = useMemo(() => [
-    { id: null, label: 'All', count: vendors.length },
+    { id: null,  label: 'All', count: totalVendors },
     ...categories.map(cat => ({ id: cat.id, label: cat.name, count: countMap.get(cat.id) ?? 0 })),
-  ], [vendors.length, categories, countMap]);
+  ], [totalVendors, categories, countMap]);
 
-  const filtered = useMemo(() => vendors.filter(v => {
-    const matchCat    = !activeCategoryId || v.categoryId === activeCategoryId;
-    const q           = search.toLowerCase();
-    const matchSearch = !q || v.name.toLowerCase().includes(q) || v.code.toLowerCase().includes(q) || (v.city ?? '').toLowerCase().includes(q);
-    return matchCat && matchSearch;
-  }), [vendors, activeCategoryId, search]);
-
-  const allChecked = filtered.length > 0 && filtered.every(v => checkedIds.has(v.id));
-  const toggleAll  = () => allChecked ? setCheckedIds(new Set()) : setCheckedIds(new Set(filtered.map(v => v.id)));
-  const toggleOne  = (id: string, v: boolean) => { const n = new Set(checkedIds); v ? n.add(id) : n.delete(id); setCheckedIds(n); };
-  const exitBulk   = () => { setBulkMode(false); setCheckedIds(new Set()); };
+  // ── Bulk actions ──────────────────────────────────────────────────────────
+  const allChecked = vendors.length > 0 && vendors.every(v => checkedIds.has(v.id));
+  const toggleAll  = () => allChecked
+    ? setCheckedIds(new Set())
+    : setCheckedIds(new Set(vendors.map(v => v.id)));
+  const toggleOne  = (id: string, val: boolean) => {
+    const n = new Set(checkedIds);
+    val ? n.add(id) : n.delete(id);
+    setCheckedIds(n);
+  };
+  const exitBulk = () => { setBulkMode(false); setCheckedIds(new Set()); };
 
   const handleBulkDelete = async () => {
     if (!window.confirm(`Delete ${checkedIds.size} vendors?`)) return;
     await Promise.all([...checkedIds].map(id => vendorApi.remove(id)));
-    exitBulk(); loadData();
+    exitBulk();
+    loadPage1(selectedFyId);
   };
 
   const handleBulkStatus = async () => {
     const status = window.prompt('Set status (active/inactive/pending):');
     if (!status) return;
     await Promise.all([...checkedIds].map(id => vendorApi.update(id, { status: status as any })));
-    exitBulk(); loadData();
+    exitBulk();
+    loadPage1(selectedFyId);
   };
 
   return (
@@ -310,14 +371,8 @@ export default function VendorsPage() {
       {/* ── Left sidebar ── */}
       <div className="w-[340px] shrink-0 flex flex-col border-r border-slate-100 bg-white shadow-sm">
 
-        {/* Sidebar header */}
+        {/* Header */}
         <div className="px-4 py-3 border-b border-slate-100">
-          <FiscalYearSelector
-            years={years}
-            selectedFyId={selectedFyId}
-            onChange={(id) => { setSelectedFyId(id); setSelectedVendor(null); }}
-            loading={fyLoading}
-          />
           <div className="flex items-center gap-2 mb-3 mt-3">
             <div className="w-6 h-6 rounded-md bg-emerald-50 border border-emerald-100 flex items-center justify-center">
               <Building2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -325,7 +380,6 @@ export default function VendorsPage() {
             <span className="text-sm font-semibold text-slate-800">Vendor Master</span>
           </div>
 
-          {/* Toolbar */}
           {bulkMode && checkedIds.size > 0 ? (
             <BulkBar
               count={checkedIds.size}
@@ -339,7 +393,7 @@ export default function VendorsPage() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => router.push('/vendors/add')}
-                className="flex items-center gap-1.5 h-8 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg w-auto transition-colors"
+                className="flex items-center gap-1.5 h-8 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
               >
                 <Plus className="h-3.5 w-3.5" /> Vendor
               </button>
@@ -402,16 +456,16 @@ export default function VendorsPage() {
         </div>
 
         {/* Bulk select-all */}
-        {bulkMode && filtered.length > 0 && (
+        {bulkMode && vendors.length > 0 && (
           <div className="flex items-center gap-3 px-3 py-2 bg-slate-50 border-b border-slate-100">
             <input type="checkbox" checked={allChecked} onChange={toggleAll}
               className="w-4 h-4 accent-emerald-600 cursor-pointer rounded" />
-            <span className="text-xs text-slate-500 font-medium">Select all ({filtered.length})</span>
+            <span className="text-xs text-slate-500 font-medium">Select all ({vendors.length} loaded)</span>
           </div>
         )}
 
         {/* Vendor list */}
-        <div className="flex-1 overflow-y-auto">
+        <div ref={listRef} className="flex-1 overflow-y-auto">
           {loading ? (
             <div className="space-y-0">
               {Array.from({ length: 8 }).map((_, i) => (
@@ -424,28 +478,43 @@ export default function VendorsPage() {
                 </div>
               ))}
             </div>
-          ) : filtered.length === 0 ? (
+          ) : vendors.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-32 gap-2 text-slate-400">
               <Search className="w-5 h-5" />
               <span className="text-xs font-medium">No vendors found</span>
             </div>
-          ) : filtered.map(v => (
-            <VendorRow
-              key={v.id}
-              vendor={v}
-              selected={selectedVendor?.id === v.id}
-              checked={checkedIds.has(v.id)}
-              bulkMode={bulkMode}
-              onSelect={() => setSelectedVendor(v)}
-              onCheck={(val) => toggleOne(v.id, val)}
-            />
-          ))}
+          ) : (
+            <>
+              {vendors.map(v => (
+                <VendorRow
+                  key={v.id}
+                  vendor={v}
+                  selected={selectedVendor?.id === v.id}
+                  checked={checkedIds.has(v.id)}
+                  bulkMode={bulkMode}
+                  onSelect={() => setSelectedVendor(v)}
+                  onCheck={(val) => toggleOne(v.id, val)}
+                />
+              ))}
+              {loadingMore && (
+                <div className="flex items-center justify-center py-4 gap-2 text-[11px] text-slate-400">
+                  <div className="w-3 h-3 rounded-full border-2 border-slate-300 border-t-emerald-500 animate-spin" />
+                  Loading more…
+                </div>
+              )}
+              {!loadingMore && !hasMore && vendors.length > 0 && (
+                <div className="flex items-center justify-center py-3 text-[10px] text-slate-300">
+                  All {totalVendors} vendors loaded
+                </div>
+              )}
+            </>
+          )}
         </div>
 
         {/* Footer count */}
         <div className="border-t border-slate-100 px-4 py-2">
           <p className="text-[10px] text-slate-400 font-medium">
-            {filtered.length} of {vendors.length} vendors
+            {vendors.length} of {totalVendors} vendors
           </p>
         </div>
       </div>
@@ -457,12 +526,13 @@ export default function VendorsPage() {
           : <OverviewPanel
               categories={categories}
               countMap={countMap}
+              total={totalVendors}
               onCategoryClick={id => { setActiveCategoryId(id); setSelectedVendor(null); }}
             />
         }
       </div>
 
-      <AddVendorDialog open={dialogOpen} onOpenChange={setDialogOpen} onSuccess={loadData} />
+      <AddVendorDialog open={dialogOpen} onOpenChange={setDialogOpen} onSuccess={() => loadPage1(selectedFyId)} />
       <VendorPartnerGroupsModal open={groupsOpen} onClose={() => setGroupsOpen(false)} categories={categories} />
     </div>
   );

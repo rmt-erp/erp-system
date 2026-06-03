@@ -22,13 +22,26 @@ export const MegaMenu = memo(function MegaMenu({
   onHover,
   onLeave,
 }: MegaMenuProps) {
+  const subLinks = hoveredNav.subLinks ?? [];
+
   return (
+    // Positioned relative to the sticky <header> wrapper.
+    // w-full + left-0 keeps it exactly as wide as the viewport — no overflow.
     <div
-      className="absolute left-0 right-0 z-40 hidden border-t top-16 animate-megaMenuEnter border-border lg:block mega-menu-panel"
+      className={cn(
+        "absolute left-0 w-full z-40",
+        "border-t border-border",
+        "animate-megaMenuEnter mega-menu-panel",
+        // hidden on mobile/tablet — only lg+
+        "hidden lg:block",
+      )}
       onMouseEnter={() => onHover(hoveredNav.id)}
       onMouseLeave={onLeave}
     >
-      <div className="flex items-stretch max-w-full px-4 py-5 mx-auto lg:px-6">
+      {/* Inner container: matches header padding, never exceeds viewport */}
+      <div className="mx-auto flex items-stretch w-full max-w-full px-4 lg:px-6 py-5 overflow-hidden">
+
+        {/* Left panel — fixed width */}
         <div className="flex w-[200px] shrink-0 flex-col gap-4 pr-5">
           <div className="flex items-center justify-center w-10 h-10 shadow-md rounded-xl bg-primary shadow-primary/20">
             <RMTLogo collapsed />
@@ -39,8 +52,8 @@ export const MegaMenu = memo(function MegaMenu({
               {hoveredNav.name}
             </h3>
             <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-              MODULE &middot; {hoveredNav.subLinks!.length}{" "}
-              {hoveredNav.subLinks!.length === 1 ? "SECTION" : "SECTIONS"}
+              MODULE &middot; {subLinks.length}{" "}
+              {subLinks.length === 1 ? "SECTION" : "SECTIONS"}
             </p>
           </div>
 
@@ -55,31 +68,35 @@ export const MegaMenu = memo(function MegaMenu({
           </button>
         </div>
 
-        <Separator
-          orientation="vertical"
-          className="h-auto mx-4 bg-border/70"
-        />
-        <div className="grid content-start w-full grid-cols-3 grid-rows-3 pl-4 gap-x-8 gap-y-1">
-          {hoveredNav.subLinks!.map((sub) => (
+        <Separator orientation="vertical" className="h-auto mx-4 bg-border/70" />
+
+        {/* Links grid — fills remaining space, columns collapse to prevent overflow */}
+        <div
+          className={cn(
+            "grid content-start flex-1 min-w-0 pl-4 gap-x-4 gap-y-1",
+            subLinks.length <= 3
+              ? "grid-cols-1"
+              : subLinks.length <= 6
+              ? "grid-cols-2"
+              : "grid-cols-3",
+          )}
+        >
+          {subLinks.map((sub) => (
             <Link
               key={sub.id}
               href={sub.href}
               prefetch
               className={cn(
-                "group relative flex items-center gap-2.5 rounded-r-sm px-4 py-2.5 text-[13px] transition-all duration-200 surface-hover",
+                "group relative flex items-center gap-2.5 rounded-r-sm px-4 py-2.5 text-[13px] transition-all duration-200 surface-hover truncate",
                 pathname.startsWith(sub.href)
                   ? "bg-muted/70 font-semibold text-foreground shadow-sm"
                   : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
               )}
               onClick={onClose}
             >
-              {/* Left bar — visible on hover */}
-              <span className="absolute bottom-2 left-0 top-0 w-[3px] h-full rounded-full bg-primary opacity-0 transition-opacity duration-200 group-hover:opacity-100 " />
-
-              {/* Dot — turns dark on hover */}
+              <span className="absolute bottom-2 left-0 top-0 w-[3px] h-full rounded-full bg-primary opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/30 transition-colors duration-200 group-hover:bg-primary" />
-
-              {sub.name}
+              <span className="truncate">{sub.name}</span>
             </Link>
           ))}
         </div>

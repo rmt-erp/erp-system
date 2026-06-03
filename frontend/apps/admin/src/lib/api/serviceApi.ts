@@ -115,7 +115,7 @@ export interface ServiceQuery {
 
 export const serviceApi = {
   list: (query?: ServiceQuery) =>
-    apiClient.get<Service[]>('/services', { params: query }).then(r => r.data),
+    apiClient.get<{ data: Service[]; total: number; page: number; limit: number }>('/services', { params: query }).then(r => r.data),
 
   get: (id: string) =>
     apiClient.get<Service>(`/services/${id}`).then(r => r.data),
