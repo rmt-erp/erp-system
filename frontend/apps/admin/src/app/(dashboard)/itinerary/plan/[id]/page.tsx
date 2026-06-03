@@ -13,6 +13,7 @@ import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { buildSelectionPricing, buildHotelPricing } from "../../components/ResolvePricing";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
+import { fetchServiceCategories } from "@/lib/api/serviceApi";
 import { ClientItinerary } from "../../components/ClientItinerary";
 import { OfficeItinerary } from "../../components/OfficeItinerary";
 
@@ -234,10 +235,42 @@ function calcGuideQty(role: any, groupSize: number): number {
 // API helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Service category resolver (cached, fetched once)
+// Maps category name keywords → category UUID for server-side filtering
+// ─────────────────────────────────────────────────────────────────────────────
+
+let _serviceCategoryCache: { id: string; name: string }[] | null = null;
+
+async function getServiceCategories(): Promise<{ id: string; name: string }[]> {
+  if (_serviceCategoryCache) return _serviceCategoryCache;
+  try {
+    const cats = await fetchServiceCategories();
+    _serviceCategoryCache = Array.isArray(cats) ? cats : [];
+  } catch {
+    _serviceCategoryCache = [];
+  }
+  return _serviceCategoryCache;
+}
+
+async function resolveCategoryId(keyword: string): Promise<string | undefined> {
+  const cats = await getServiceCategories();
+  const match = cats.find(c => c.name.toLowerCase().includes(keyword.toLowerCase()));
+  return match?.id;
+}
+
+/** Unwrap a paginated { data: T[], total, page, limit } or plain T[] response */
+function unwrapList<T>(responseData: any): T[] {
+  if (!responseData) return [];
+  if (Array.isArray(responseData)) return responseData as T[];
+  if (Array.isArray(responseData.data)) return responseData.data as T[];
+  return [];
+}
+
 async function fetchInventoryRoomTypes(): Promise<InventoryRoomType[]> {
   try {
-    const res = await apiClient.get<any[]>("/inventory/room-types");
-    return (res.data ?? []).map((rt: any) => ({
+    const res = await apiClient.get<any>("/inventory/room-types");
+    return unwrapList<any>(res.data).map((rt: any) => ({
       id: rt.id,
       name: rt.name,
       capacity: rt.capacity != null ? Number(rt.capacity) : null,
@@ -248,6 +281,25 @@ async function fetchInventoryRoomTypes(): Promise<InventoryRoomType[]> {
   }
 }
 
+// Module-level cache for vendor category IDs
+let _vendorCategoryCache: { id: string; name: string }[] | null = null;
+
+async function getVendorCategories(): Promise<{ id: string; name: string }[]> {
+  if (_vendorCategoryCache) return _vendorCategoryCache;
+  try {
+    const res = await apiClient.get<any>("/inventory/vendor-categories");
+    _vendorCategoryCache = unwrapList<any>(res.data);
+  } catch {
+    _vendorCategoryCache = [];
+  }
+  return _vendorCategoryCache!;
+}
+
+async function resolveVendorCategoryId(keyword: string): Promise<string | undefined> {
+  const cats = await getVendorCategories();
+  return cats.find(c => c.name.toLowerCase().includes(keyword.toLowerCase()))?.id;
+}
+
 async function fetchHotels(
   search: string,
   gitFitType: "GIT" | "FIT",
@@ -255,62 +307,127 @@ async function fetchHotels(
   groupSize: number,
   inventoryRoomTypes: InventoryRoomType[],
   selectedAgentIds?: string[],
-): Promise<SelectOption[]> {
-  const res = await apiClient.get<any[]>("/vendors", { params: search ? { search } : {} });
-  const all = (res.data ?? []).filter((v: any) =>
+  page = 1,
+  limit = 20,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveVendorCategoryId("hotel");
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/vendors", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  // Fallback client-side filter if category wasn't resolved
+  const hotels = categoryId ? all : all.filter((v: any) =>
     v.category?.name?.toLowerCase().includes("hotel")
   );
-  const filtered = filterHotels(all, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds);
-  return filtered.map((v: any) => ({
-    id: v.id,
-    label: v.name,
-    badge: v.code,
-    subtitle: v.city ?? undefined,
-    raw: v,
-  }));
+  const filtered = filterHotels(hotels, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds);
+  return {
+    items: filtered.map((v: any) => ({
+      id: v.id,
+      label: v.name,
+      badge: v.code,
+      subtitle: v.city ?? undefined,
+      raw: v,
+    })),
+    total: categoryId ? total : filtered.length,
+  };
 }
 
-async function fetchVendorsByCategory(categoryKeyword: string, search = ""): Promise<SelectOption[]> {
-  const res = await apiClient.get<any[]>("/vendors", { params: search ? { search } : {} });
-  return (res.data ?? [])
-    .filter((v: any) => v.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()))
-    .map((v: any) => ({ id: v.id, label: v.name, badge: v.code, subtitle: v.city ?? undefined, raw: v }));
+async function fetchVendorsByCategory(categoryKeyword: string, search = "", page = 1, limit = 20): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveVendorCategoryId(categoryKeyword);
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/vendors", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const filtered = categoryId ? all : all.filter((v: any) => v.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()));
+  return {
+    items: filtered.map((v: any) => ({ id: v.id, label: v.name, badge: v.code, subtitle: v.city ?? undefined, raw: v })),
+    total: categoryId ? total : filtered.length,
+  };
 }
 
-async function fetchServicesByCategory(categoryKeyword: string, search = ""): Promise<SelectOption[]> {
-  const res = await apiClient.get<any[]>("/services", { params: search ? { search } : {} });
-  return (res.data ?? [])
-    .filter((s: any) => s.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()))
-    .map((s: any) => ({ id: s.id, label: s.name, badge: s.code, raw: s }));
+async function fetchServicesByCategory(categoryKeyword: string, search = "", page = 1, limit = 20): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveCategoryId(categoryKeyword);
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/services", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  // Fallback client-side filter if categoryId wasn't resolved
+  const filtered = categoryId ? all : all.filter((s: any) => s.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()));
+  return {
+    items: filtered.map((s: any) => ({ id: s.id, label: s.name, badge: s.code, raw: s })),
+    total: categoryId ? total : filtered.length,
+  };
 }
 
-async function fetchGuideServices(search = ""): Promise<SelectOption[]> {
-  const res = await apiClient.get<any[]>("/services", { params: search ? { search } : {} });
-  const guides = (res.data ?? []).filter((s: any) =>
+async function fetchGuideServices(search = "", page = 1, limit = 20): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveCategoryId("guide");
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/services", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  // Fallback: client-side filter if category wasn't resolved
+  const guides = categoryId ? all : all.filter((s: any) =>
     s.category?.name?.toLowerCase().includes("guide")
   );
-  return guides.map((s: any) => {
-    const firstRate = s.guideStaffRates?.[0];
-    return {
-      id: s.id,
-      label: s.name,
-      badge: s.code,
-      subtitle: firstRate?.roleName ? `Role: ${firstRate.roleName}` : undefined,
-      raw: s,
-    };
-  });
+  return {
+    items: guides.map((s: any) => {
+      const firstRate = s.guideStaffRates?.[0];
+      return {
+        id: s.id,
+        label: s.name,
+        badge: s.code,
+        subtitle: firstRate?.roleName ? `Role: ${firstRate.roleName}` : undefined,
+        raw: s,
+      };
+    }),
+    total: categoryId ? total : guides.length,
+  };
 }
 
-// Fetch activity services grouped by their `group` field from serviceActivities
-async function fetchActivityGroups(search = ""): Promise<{ group: string; services: SelectOption[] }[]> {
+// Fetch ALL activity services across all pages and group by their `group` field.
+// Must fetch all pages because groups are assembled client-side from serviceActivities
+// and a single page may not contain representatives of every group.
+async function fetchActivityGroups(search = ""): Promise<{ groups: { group: string; services: SelectOption[] }[]; total: number }> {
   try {
-    const res = await apiClient.get<any[]>("/services", { params: search ? { search } : {} });
-    const services = (res.data ?? []).filter(
+    const categoryId = await resolveCategoryId("activit");
+    const BATCH = 100;
+    let currentPage = 1;
+    let totalFetched = 0;
+    let grandTotal = 0;
+    const allServices: any[] = [];
+
+    while (true) {
+      const params: Record<string, any> = { page: currentPage, limit: BATCH };
+      if (search) params.search = search;
+      if (categoryId) params.categoryId = categoryId;
+      const res = await apiClient.get<any>("/services", { params });
+      const raw = res.data;
+      const batch = unwrapList<any>(raw);
+      grandTotal = raw?.total ?? batch.length;
+      allServices.push(...batch);
+      totalFetched += batch.length;
+      if (totalFetched >= grandTotal || batch.length === 0) break;
+      currentPage++;
+    }
+
+    const services_all = allServices.filter(
       (s: any) => s.serviceActivities && s.serviceActivities.length > 0
     );
 
     const groupMap = new Map<string, SelectOption[]>();
-    for (const svc of services) {
+    for (const svc of services_all) {
       for (const act of (svc.serviceActivities ?? [])) {
         const grp: string = act.group ?? "Other";
         if (search) {
@@ -322,7 +439,6 @@ async function fetchActivityGroups(search = ""): Promise<{ group: string; servic
           ) continue;
         }
         if (!groupMap.has(grp)) groupMap.set(grp, []);
-        // Use service id + activityId as unique key to avoid duplicates
         const existing = groupMap.get(grp)!;
         if (!existing.find(e => e.id === svc.id)) {
           existing.push({ id: svc.id, label: svc.name, badge: svc.code, raw: svc });
@@ -330,25 +446,28 @@ async function fetchActivityGroups(search = ""): Promise<{ group: string; servic
       }
     }
 
-    return Array.from(groupMap.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([group, services]) => ({ group, services }));
+    return {
+      groups: Array.from(groupMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([group, services]) => ({ group, services })),
+      total: grandTotal,
+    };
   } catch {
-    return [];
+    return { groups: [], total: 0 };
   }
 }
 
 async function fetchInventoryVehicleTypes(): Promise<any[]> {
   try {
-    const res = await apiClient.get<any[]>("/inventory/vehicle-types");
-    return (res.data ?? []).filter((v: any) => v.isActive !== false);
+    const res = await apiClient.get<any>("/inventory/vehicle-types");
+    return unwrapList<any>(res.data).filter((v: any) => v.isActive !== false);
   } catch { return []; }
 }
 
 async function fetchInventoryGuideRoles(): Promise<any[]> {
   try {
-    const res = await apiClient.get<any[]>("/inventory/guide-roles");
-    return (res.data ?? []).filter((r: any) => r.isActive !== false);
+    const res = await apiClient.get<any>("/inventory/guide-roles");
+    return unwrapList<any>(res.data).filter((r: any) => r.isActive !== false);
   } catch { return []; }
 }
 
@@ -401,6 +520,9 @@ function TypePickerModal({ onSelect, onClose }: { onSelect: (t: AddItemType) => 
 // ─────────────────────────────────────────────────────────────────────────────
 // Item search modal
 // ─────────────────────────────────────────────────────────────────────────────
+const PAGE_SIZE = 20;
+const ACTIVITY_VISIBLE_STEP = 20; // how many items to reveal per scroll in activity lists
+
 function ItemSearchModal({
   type, onSelect, onBack, onClose, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds,
 }: {
@@ -420,42 +542,111 @@ function ItemSearchModal({
   const [activityGroups, setActivityGroups] = useState<{ group: string; services: SelectOption[] }[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
+  // Activity-specific: how many groups / services to show (virtual scroll via slice)
+  const [visibleGroupCount, setVisibleGroupCount] = useState(ACTIVITY_VISIBLE_STEP);
+  const [visibleServiceCount, setVisibleServiceCount] = useState(ACTIVITY_VISIBLE_STEP);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async (q: string) => {
+  /** Load page 1 fresh (on mount or query change) */
+  const loadFresh = useCallback(async (q: string) => {
     setLoading(true);
+    setPage(1);
+    setItems([]);
+    setHasMore(false);
+    setVisibleGroupCount(ACTIVITY_VISIBLE_STEP);
+    setVisibleServiceCount(ACTIVITY_VISIBLE_STEP);
     try {
       if (type === "activity") {
-        const groups = await fetchActivityGroups(q);
+        const { groups } = await fetchActivityGroups(q);
         setActivityGroups(groups);
-        setItems([]);
-        // Reset group selection when search changes
         if (q) setSelectedGroup(null);
       } else {
-        let results: SelectOption[] = [];
-        if (type === "hotel")          results = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds);
-        else if (type === "transport") results = await fetchServicesByCategory("transport", q);
-        else if (type === "airline")   results = await fetchServicesByCategory("airline", q);
-        else if (type === "guide")     results = await fetchGuideServices(q);
-        else if (type === "permit")    results = await fetchServicesByCategory("permit", q);
-        setItems(results);
+        let result: { items: SelectOption[]; total: number } = { items: [], total: 0 };
+        if (type === "hotel")          result = await fetchHotels(q, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds, 1, PAGE_SIZE);
+        else if (type === "transport") result = await fetchServicesByCategory("transport", q, 1, PAGE_SIZE);
+        else if (type === "airline")   result = await fetchServicesByCategory("airline", q, 1, PAGE_SIZE);
+        else if (type === "guide")     result = await fetchGuideServices(q, 1, PAGE_SIZE);
+        else if (type === "permit")    result = await fetchServicesByCategory("permit", q, 1, PAGE_SIZE);
+        setItems(result.items);
+        setTotalCount(result.total);
+        setHasMore(result.items.length < result.total);
       }
-    } catch { setItems([]); setActivityGroups([]); }
+    } catch { setItems([]); setActivityGroups([]); setHasMore(false); }
     finally { setLoading(false); }
   }, [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds]);
 
-  useEffect(() => { load(""); }, [load]);
-  useEffect(() => {
-    const t = setTimeout(() => load(query), 300);
-    return () => clearTimeout(t);
-  }, [query, load]);
+  /** Load next page (append) — non-activity only */
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const nextPage = page + 1;
+    setLoadingMore(true);
+    try {
+      let result: { items: SelectOption[]; total: number } = { items: [], total: 0 };
+      if (type === "hotel")          result = await fetchHotels(query, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds, nextPage, PAGE_SIZE);
+      else if (type === "transport") result = await fetchServicesByCategory("transport", query, nextPage, PAGE_SIZE);
+      else if (type === "airline")   result = await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE);
+      else if (type === "guide")     result = await fetchGuideServices(query, nextPage, PAGE_SIZE);
+      else if (type === "permit")    result = await fetchServicesByCategory("permit", query, nextPage, PAGE_SIZE);
+      setItems(prev => {
+        const existingIds = new Set(prev.map(i => i.id));
+        return [...prev, ...result.items.filter(i => !existingIds.has(i.id))];
+      });
+      setPage(nextPage);
+      setTotalCount(result.total);
+      setHasMore(nextPage * PAGE_SIZE < result.total);
+    } catch { /* keep existing items */ }
+    finally { setLoadingMore(false); }
+  }, [loadingMore, hasMore, type, page, query, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds]);
 
-  // When a group is selected, show services in that group
+  // Scroll handler — works for both flat lists and activity group/service lists
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 100;
+    if (!nearBottom) return;
+
+    if (type === "activity") {
+      if (selectedGroup === null) {
+        // Group list: reveal more groups
+        setVisibleGroupCount(prev => Math.min(prev + ACTIVITY_VISIBLE_STEP, activityGroups.length));
+      } else {
+        // Service list inside a group: reveal more services
+        const groupServices = activityGroups.find(g => g.group === selectedGroup)?.services ?? [];
+        setVisibleServiceCount(prev => Math.min(prev + ACTIVITY_VISIBLE_STEP, groupServices.length));
+      }
+    } else {
+      if (!loadingMore && hasMore) loadMore();
+    }
+  }, [type, selectedGroup, activityGroups, loadMore, loadingMore, hasMore]);
+
+  // Reset visible counts when group selection changes
+  useEffect(() => {
+    setVisibleServiceCount(ACTIVITY_VISIBLE_STEP);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [selectedGroup]);
+
+  useEffect(() => { loadFresh(""); }, [loadFresh]);
+
+  useEffect(() => {
+    const t = setTimeout(() => loadFresh(query), 300);
+    return () => clearTimeout(t);
+  }, [query, loadFresh]);
+
   const groupServices = selectedGroup
     ? (activityGroups.find(g => g.group === selectedGroup)?.services ?? [])
     : [];
-
   const isActivityGroupView = type === "activity" && selectedGroup === null;
   const isActivityServiceView = type === "activity" && selectedGroup !== null;
+
+  // Sliced lists for activity virtual scroll
+  const visibleGroups = activityGroups.slice(0, visibleGroupCount);
+  const visibleServices = groupServices.slice(0, visibleServiceCount);
+  const hasMoreGroups = visibleGroupCount < activityGroups.length;
+  const hasMoreServices = visibleServiceCount < groupServices.length;
 
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 100, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,0.45)", backdropFilter: "blur(4px)" }}>
@@ -476,6 +667,16 @@ function ItemSearchModal({
               {gitFitType} · {groupSize} PAX{selectedAgentIds && selectedAgentIds.length > 0 ? ` · ${selectedAgentIds.length} Agent${selectedAgentIds.length > 1 ? "s" : ""}` : ""}
             </span>
           )}
+          {type === "activity" && isActivityGroupView && !loading && activityGroups.length > 0 && (
+            <span style={{ fontSize: 10, fontWeight: 600, color: meta.text, opacity: 0.7 }}>
+              {activityGroups.length} group{activityGroups.length !== 1 ? "s" : ""}
+            </span>
+          )}
+          {type === "activity" && isActivityServiceView && groupServices.length > 0 && (
+            <span style={{ fontSize: 10, fontWeight: 600, color: meta.text, opacity: 0.7 }}>
+              {groupServices.length} service{groupServices.length !== 1 ? "s" : ""}
+            </span>
+          )}
           <button onClick={onClose} style={{ border: "none", background: "none", cursor: "pointer", color: meta.text, display: "flex" }}>
             <X size={18} />
           </button>
@@ -493,15 +694,25 @@ function ItemSearchModal({
             />
             {loading && <Loader2 size={14} color="#94A3B8" style={{ animation: "spin 1s linear infinite" }} />}
           </div>
+          {!loading && type !== "activity" && totalCount > 0 && (
+            <div style={{ marginTop: 6, fontSize: 11, color: "#94A3B8", textAlign: "right" }}>
+              Showing {items.length} of {totalCount}
+            </div>
+          )}
+          {!loading && type === "activity" && isActivityServiceView && groupServices.length > 0 && (
+            <div style={{ marginTop: 6, fontSize: 11, color: "#94A3B8", textAlign: "right" }}>
+              Showing {Math.min(visibleServiceCount, groupServices.length)} of {groupServices.length}
+            </div>
+          )}
         </div>
 
         {/* Body */}
-        <div style={{ flex: 1, overflowY: "auto" }}>
+        <div ref={scrollRef} onScroll={handleScroll} style={{ flex: 1, overflowY: "auto" }}>
           {/* Activity: group list view */}
           {isActivityGroupView && !loading && activityGroups.length === 0 && (
             <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>No activity services found</div>
           )}
-          {isActivityGroupView && activityGroups.map(({ group, services }) => (
+          {isActivityGroupView && visibleGroups.map(({ group, services }) => (
             <button
               key={group}
               onClick={() => setSelectedGroup(group)}
@@ -517,12 +728,17 @@ function ItemSearchModal({
               <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0 }} />
             </button>
           ))}
+          {isActivityGroupView && hasMoreGroups && (
+            <div style={{ padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <span style={{ fontSize: 12, color: "#94A3B8" }}>Scroll for more ({activityGroups.length - visibleGroupCount} remaining)</span>
+            </div>
+          )}
 
           {/* Activity: service list inside a group */}
           {isActivityServiceView && groupServices.length === 0 && (
             <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>No services in this group</div>
           )}
-          {isActivityServiceView && groupServices.map(opt => (
+          {isActivityServiceView && visibleServices.map(opt => (
             <button
               key={opt.id}
               onClick={() => onSelect(opt)}
@@ -540,8 +756,18 @@ function ItemSearchModal({
               <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
             </button>
           ))}
+          {isActivityServiceView && hasMoreServices && (
+            <div style={{ padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <span style={{ fontSize: 12, color: "#94A3B8" }}>Scroll for more ({groupServices.length - visibleServiceCount} remaining)</span>
+            </div>
+          )}
+          {isActivityServiceView && !hasMoreServices && groupServices.length > ACTIVITY_VISIBLE_STEP && (
+            <div style={{ padding: "12px 18px", textAlign: "center", fontSize: 11, color: "#CBD5E1" }}>
+              All {groupServices.length} services shown
+            </div>
+          )}
 
-          {/* Non-activity flat list */}
+          {/* Non-activity flat list with infinite scroll */}
           {type !== "activity" && (
             items.length === 0 && !loading ? (
               <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
@@ -550,34 +776,49 @@ function ItemSearchModal({
                   : "No results found"}
               </div>
             ) : (
-              items.map(opt => (
-                <button
-                  key={opt.id}
-                  onClick={() => onSelect(opt)}
-                  style={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 12, padding: "12px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
-                  onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
-                  onMouseLeave={e => (e.currentTarget.style.background = "none")}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
-                    {opt.subtitle && (
-                      <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2, wordBreak: "break-word" }}>{opt.subtitle}</div>
+              <>
+                {items.map(opt => (
+                  <button
+                    key={opt.id}
+                    onClick={() => onSelect(opt)}
+                    style={{ width: "100%", display: "flex", alignItems: "flex-start", gap: 12, padding: "12px 18px", border: "none", background: "none", cursor: "pointer", borderBottom: "1px solid #F8FAFC", textAlign: "left", transition: "background 0.1s" }}
+                    onMouseEnter={e => (e.currentTarget.style.background = "#F8FAFC")}
+                    onMouseLeave={e => (e.currentTarget.style.background = "none")}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>{opt.label}</div>
+                      {opt.subtitle && (
+                        <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2, wordBreak: "break-word" }}>{opt.subtitle}</div>
+                      )}
+                    </div>
+                    {opt.badge && (
+                      <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>{opt.badge}</span>
                     )}
+                    <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
+                  </button>
+                ))}
+                {hasMore && (
+                  <div style={{ padding: "14px 18px", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+                    {loadingMore
+                      ? <><Loader2 size={14} color="#94A3B8" style={{ animation: "spin 1s linear infinite" }} /><span style={{ fontSize: 12, color: "#94A3B8" }}>Loading more…</span></>
+                      : <span style={{ fontSize: 12, color: "#CBD5E1" }}>Scroll for more</span>
+                    }
                   </div>
-                  {opt.badge && (
-                    <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 7px", borderRadius: 6, background: meta.bg, color: meta.text, flexShrink: 0 }}>{opt.badge}</span>
-                  )}
-                  <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0, marginTop: 2 }} />
-                </button>
-              ))
+                )}
+                {!hasMore && items.length > 0 && totalCount > PAGE_SIZE && (
+                  <div style={{ padding: "12px 18px", textAlign: "center", fontSize: 11, color: "#CBD5E1" }}>
+                    All {totalCount} results loaded
+                  </div>
+                )}
+              </>
             )
           )}
         </div>
       </div>
+
     </div>
   );
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Editable day title
 // ─────────────────────────────────────────────────────────────────────────────
