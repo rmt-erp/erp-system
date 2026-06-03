@@ -1,24 +1,6 @@
 'use client';
 
-/**
- * useFiscalYear
- *
- * Single source of truth for the "currently selected fiscal year" across
- * vendors, services, and itineraries.
- *
- * ── How it works ──────────────────────────────────────────────────────────
- *  • On mount it fetches all fiscal years, picks the active one as default,
- *    and persists the selection in localStorage so it survives page navigation.
- *  • Any page that needs fiscal-year-scoped data calls this hook and passes
- *    `selectedFyId` as `fiscalYearId` to its list/create API calls.
- *  • The FY selector UI component (FiscalYearSelector) is exported separately
- *    so it can be dropped into any page header.
- *
- * Usage:
- *   const { selectedFyId, selectedFy, years, setSelectedFyId, loading } = useFiscalYear();
- */
-
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { fiscalYearApi } from '@/lib/api/clientApi';
 
 export interface FiscalYearOption {
@@ -32,50 +14,104 @@ export interface FiscalYearOption {
 
 const LS_KEY = 'erp_selected_fiscal_year_id';
 
+// ── Module-level shared state ─────────────────────────────────────────────────
+// All hook instances share these, so changing FY in the navbar instantly
+// updates every page that uses useFiscalYear().
+
+let _years:   FiscalYearOption[] = [];
+let _fyId:    string | null = null;
+let _loading: boolean = true;
+let _promise: Promise<FiscalYearOption[]> | null = null;
+
+type Listener = () => void;
+const _listeners = new Set<Listener>();
+
+function notify() {
+  _listeners.forEach(fn => fn());
+}
+
+function setFyId(id: string) {
+  _fyId = id;
+  try { localStorage.setItem(LS_KEY, id); } catch {}
+  notify();
+}
+
+function fetchYears(): Promise<FiscalYearOption[]> {
+  if (_years.length > 0) return Promise.resolve(_years);
+  if (_promise) return _promise;
+
+  _promise = fiscalYearApi
+    .getAll()
+    .then((data: any[]) => {
+      _years   = data as FiscalYearOption[];
+      _loading = false;
+
+      // Restore persisted selection or default to active FY
+      const persisted = typeof window !== 'undefined' ? localStorage.getItem(LS_KEY) : null;
+      const valid     = persisted && _years.find(y => y.id === persisted);
+      if (!valid) {
+        const active   = _years.find(y => y.isActive);
+        const fallback = active ?? _years[0];
+        if (fallback) {
+          _fyId = fallback.id;
+          try { localStorage.setItem(LS_KEY, fallback.id); } catch {}
+        }
+      } else {
+        _fyId = persisted;
+      }
+
+      notify();
+      return _years;
+    })
+    .catch((e) => {
+      _loading = false;
+      _promise = null; // allow retry
+      notify();
+      throw e;
+    });
+
+  return _promise;
+}
+
+// ── Hook ──────────────────────────────────────────────────────────────────────
+
 export function useFiscalYear() {
-  const [years,          setYears]          = useState<FiscalYearOption[]>([]);
-  const [selectedFyId,   setSelectedFyIdRaw] = useState<string | null>(null);
-  const [loading,        setLoading]        = useState(true);
-  const [error,          setError]          = useState<string | null>(null);
+  const [, rerender] = useState(0);
+  const retried = useRef(false);
 
-  // Load fiscal years once on mount
+  // Subscribe to module-level changes
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fiscalYearApi.getAll()
-      .then((data: any[]) => {
-        if (cancelled) return;
-        setYears(data as FiscalYearOption[]);
+    const listener: Listener = () => rerender(n => n + 1);
+    _listeners.add(listener);
+    return () => { _listeners.delete(listener); };
+  }, []);
 
-        // Restore persisted selection, or fall back to active FY, then first FY
-        const persisted = localStorage.getItem(LS_KEY);
-        const match     = persisted && data.find((y: any) => y.id === persisted);
-        const activeFy  = data.find((y: any) => y.isActive);
-        const fallback  = activeFy ?? data[0];
-        setSelectedFyIdRaw(match ? persisted : (fallback?.id ?? null));
-      })
-      .catch((e: any) => {
-        if (!cancelled) setError(e?.message ?? 'Failed to load fiscal years');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
+  // Kick off fetch on first mount (no-op if already fetched/fetching)
+  useEffect(() => {
+    if (_years.length > 0) return;
+
+    fetchYears().catch(() => {
+      // Retry once after 2 s (token might not be ready yet)
+      if (!retried.current) {
+        retried.current = true;
+        _promise = null;
+        setTimeout(() => fetchYears().catch(() => {}), 2000);
+      }
+    });
   }, []);
 
   const setSelectedFyId = useCallback((id: string) => {
-    setSelectedFyIdRaw(id);
-    try { localStorage.setItem(LS_KEY, id); } catch {}
+    setFyId(id);
   }, []);
 
-  const selectedFy = years.find(y => y.id === selectedFyId) ?? null;
+  const selectedFy = _years.find(y => y.id === _fyId) ?? null;
 
   return {
-    years,
-    selectedFyId,
+    years:          _years,
+    selectedFyId:   _fyId,
     selectedFy,
     setSelectedFyId,
-    loading,
-    error,
+    loading:        _loading,
+    error:          null,
   };
 }

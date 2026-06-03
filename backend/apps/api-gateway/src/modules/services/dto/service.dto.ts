@@ -1,5 +1,5 @@
 import {
-  IsString, IsOptional, IsEnum, IsArray, IsUUID, IsObject,
+  IsString, IsOptional, IsEnum, IsArray, IsUUID, IsObject, IsNumber
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -54,4 +54,7 @@ export class ServiceQueryDto {
   @IsOptional() @IsUUID()    categoryId?: string;
   @IsOptional() @IsEnum(['active', 'inactive', 'pending']) status?: string;
   @IsOptional() @IsUUID()    fiscalYearId?: string;
+
+  @IsOptional() @Type(() => Number) @IsNumber() page?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() limit?: number;
 }

@@ -8,7 +8,7 @@ import type { VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs } from 
 
 export const vendorApi = {
   list: (query?: VendorQuery) =>
-    apiClient.get<Vendor[]>('/vendors', { params: query }).then(r => r.data),
+    apiClient.get<{ data: Vendor[]; total: number; page: number; limit: number }>('/vendors', { params: query }).then(r => r.data),
 
   get: (id: string) =>
     apiClient.get<Vendor>(`/vendors/${id}`).then(r => r.data),

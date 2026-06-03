@@ -64,11 +64,11 @@ services:
     container_name: travel-erp-pgbouncer
     restart: unless-stopped
     environment:
-      DATABASES_HOST: 172.17.0.1
+      DATABASES_HOST: host.docker.internal
       DATABASES_PORT: 5432
       DATABASES_DBNAME: travel_erp
-      DATABASES_USER: travel_erp
-      DATABASES_PASSWORD: travel_erp_secret_2024
+      DATABASES_USER: portgas
+      DATABASES_PASSWORD: admin
       PGBOUNCER_POOL_MODE: session
       PGBOUNCER_MAX_CLIENT_CONN: 1000
       PGBOUNCER_DEFAULT_POOL_SIZE: 25
@@ -77,9 +77,11 @@ services:
       PGBOUNCER_RESERVE_POOL_TIMEOUT: 3
       PGBOUNCER_SERVER_IDLE_TIMEOUT: 30
       PGBOUNCER_CLIENT_IDLE_TIMEOUT: 60
-    ports:
+    ports:                                     # ← 4 spaces
       - "6432:6432"
-    networks:
+    extra_hosts:                               # ← 4 spaces
+      - "host.docker.internal:host-gateway"
+    networks:                                  # ← 4 spaces
       - travel-erp-network
 
   nginx:

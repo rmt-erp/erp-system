@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, CalendarDays } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
@@ -16,6 +16,20 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/hooks/use-auth";
 import { clearAuthCookies } from "@/lib/auth";
+import { useFiscalYear } from "@/hooks/use-fiscal-year";
+import { FiscalYearSelector } from "@/components/FiscalYearSelector";
+
+function NavFiscalYearSelector() {
+  const { years, selectedFyId, setSelectedFyId, loading } = useFiscalYear();
+  return (
+    <FiscalYearSelector
+      years={years}
+      selectedFyId={selectedFyId}
+      onChange={setSelectedFyId}
+      loading={loading}
+    />
+  );
+}
 
 export function HeaderUserMenu() {
   const [mounted, setMounted] = useState(false);
@@ -42,12 +56,9 @@ export function HeaderUserMenu() {
 
   return (
     <div className="hidden md:flex items-center gap-2">
-      {/* Active fiscal year pill */}
-      <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/12 px-2.5 py-1">
-        <CalendarDays className="h-3 w-3 text-emerald-600 dark:text-emerald-300" />
-        <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-          FY 2026/27
-        </span>
+      {/* Live fiscal year switcher */}
+      <div className="hidden lg:flex items-center">
+        <NavFiscalYearSelector />
       </div>
 
       <Separator orientation="vertical" className="h-6 bg-border/80" />

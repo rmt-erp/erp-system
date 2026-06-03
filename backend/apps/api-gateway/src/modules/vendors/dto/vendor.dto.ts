@@ -98,4 +98,7 @@ export class VendorQueryDto {
   @IsOptional() @IsEnum(['active','inactive','pending']) status?: string;
   @IsOptional() @IsEnum(['Primary','Secondary','Tertiary']) tier?: string;
   @IsOptional() @IsUUID() fiscalYearId?: string;
+
+  @IsOptional() @Type(() => Number) @IsNumber() page?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() limit?: number;
 }
