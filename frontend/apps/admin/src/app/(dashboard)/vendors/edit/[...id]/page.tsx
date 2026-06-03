@@ -435,7 +435,7 @@ export default function EditVendorPage() {
     const cat = categories.find(c => c.id === catId);
     if (cat?.name === 'Transport' || cat?.name === 'Airline') {
       serviceApi.list({ categoryId: catId }).then(svcs => {
-        setInventoryServices(svcs.map(s => ({
+        setInventoryServices(svcs.data.map(s => ({
           id: s.id, name: s.name, code: s.code,
           partnerGroupId: (s as any).partnerGroupId ?? undefined,
           partnerGroupName: s.partnerGroupName ?? undefined,

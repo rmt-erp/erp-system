@@ -60,7 +60,7 @@ async function fetchHotelVendors(): Promise<Vendor[]> {
   const cats: VendorCategory[] = await fetchVendorCategories();
   const hotelCat = cats.find(c => c.name === 'Hotel / Lodge');
   if (!hotelCat) return [];
-  return vendorApi.list({ categoryId: hotelCat.id });
+  return vendorApi.list({ categoryId: hotelCat.id }).then(r => r.data);
 }
 
 function OccupancyBar({ pct }: { pct: number }) {
