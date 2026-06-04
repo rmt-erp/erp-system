@@ -340,9 +340,16 @@ export default function PricingPage() {
     sectionTotal(pricing.activities, i)
   );
 
-  // Single supplement = accommodation cost for 1 pax minus accommodation cost for 2 pax
-  const hotelTotals = paxList.map((_, i) => sectionTotal(pricing.hotels, i));
-  const singleSup = Math.max((hotelTotals[0] ?? 0) - (hotelTotals[1] ?? 0), 0);
+  // Single supplement — use computeSingleSupplement which handles both:
+  //   • Hotels with a predefined "single supplement" room type (used directly)
+  //   • Hotels without one (single price − double per-pax price)
+  // Honour the stored gitFitType field; fall back to group-size heuristic.
+  const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
+  const gitFitType: GitFitType =
+    storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
+      ? (storedGitFit as GitFitType)
+      : (itinerary.groupSize > 6 ? "git" : "fit");
+  const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
 
   const hasTransport  = pricing.transport.length  > 0;
   const hasAirlines   = pricing.airlines.length   > 0;

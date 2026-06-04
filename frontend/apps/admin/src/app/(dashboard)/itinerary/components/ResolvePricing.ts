@@ -358,35 +358,47 @@ export function costPerPax(
 }
 
 /**
+ * Extra Bed room types should never be auto-selected as a primary room.
+ * Matches: "Extra Bed", "Extra Bed Room", "Ext Bed", etc.
+ */
+function isExtraBed(roomTypeName: string): boolean {
+  return roomTypeName.toLowerCase().includes("extra");
+}
+
+/**
  * Auto-select a default room assignment from roomPrices when none are stored.
  * Mirrors the plan-page autoAssignRooms logic:
  *   - groupSize=1 → prefer capacity-1, else capacity-2, else first
  *   - otherwise   → prefer capacity-2, else smallest capacity>=2, else first
+ * Extra Bed room types are excluded from auto-selection.
  */
 function defaultAssignedRooms(
   roomPrices: Record<string, RoomPriceLine>,
   pax: number,
 ): Array<{ roomTypeName: string; capacity: number; _quantity: number }> {
-  const lines = Object.values(roomPrices);
-  if (!lines.length) return [];
+  const allLines = Object.values(roomPrices);
+  // Exclude Extra Bed room types — they are supplements, not primary room choices
+  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+  const effectiveLines = lines.length ? lines : allLines; // fall back to all if filtering leaves nothing
+  if (!effectiveLines.length) return [];
 
   if (pax === 1) {
     const room =
-      lines.find(r => r.capacity === 1) ??
-      lines.find(r => r.capacity === 2) ??
-      lines[0];
+      effectiveLines.find(r => r.capacity === 1) ??
+      effectiveLines.find(r => r.capacity === 2) ??
+      effectiveLines[0];
     return [{ roomTypeName: room.roomTypeName, capacity: room.capacity, _quantity: 1 }];
   }
 
   // Prefer capacity-2 (double room)
-  const doubleRoom = lines.find(r => r.capacity === 2);
+  const doubleRoom = effectiveLines.find(r => r.capacity === 2);
   if (doubleRoom) {
     const qty = Math.ceil(pax / 2);
     return [{ roomTypeName: doubleRoom.roomTypeName, capacity: doubleRoom.capacity, _quantity: qty }];
   }
 
   // Fallback: smallest capacity >= 2, else largest available
-  const sorted = [...lines].sort((a, b) => a.capacity - b.capacity);
+  const sorted = [...effectiveLines].sort((a, b) => a.capacity - b.capacity);
   const best = sorted.find(r => r.capacity >= 2) ?? sorted[sorted.length - 1];
   const qty = Math.ceil(pax / (best.capacity || 1));
   return [{ roomTypeName: best.roomTypeName, capacity: best.capacity, _quantity: qty }];
@@ -445,8 +457,11 @@ function hotelCostPerPax(
   const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
   const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
 
-  const lines = Object.values(pricing.roomPrices);
-  if (!lines.length) return 0;
+  const allLines = Object.values(pricing.roomPrices);
+  // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
+  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+  const effectiveLines = lines.length ? lines : allLines;
+  if (!effectiveLines.length) return 0;
 
   // Helper: find the assigned room line for a given capacity from _assignedRoomTypes.
   // _assignedRoomTypes stores the exact room names chosen (e.g. "Single EP", "Double BB"),
@@ -458,11 +473,11 @@ function hotelCostPerPax(
     // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
     const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
     if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
-    // 2. Fall back to capacity search
+    // 2. Fall back to capacity search (extra bed excluded)
     return (
-      lines.find(r => r.capacity === targetCap) ??
-      lines.find(r => r.capacity >= targetCap) ??
-      lines[0]
+      effectiveLines.find(r => r.capacity === targetCap) ??
+      effectiveLines.find(r => r.capacity >= targetCap) ??
+      effectiveLines[0]
     );
   }
 
@@ -539,13 +554,18 @@ function guideCostPerPax(
 /**
  * Compute the single supplement for an itinerary.
  *
- * nights = total number of hotel selections across all days (one hotel per day = 1 night).
+ * Two cases per hotel:
  *
- * singleRoomTotal = singleRoomPrice * nights       (one single room for the sole occupant)
- * doubleRoomTotal = doubleRoomPrice * nights / 2   (per-person share of a double room × nights)
- * singleSupplement = singleRoomTotal - doubleRoomTotal
+ * Case 1 — Hotel has a room type whose name includes "single supplement"
+ *   (e.g. "Single Supplement", "Super Single Supplement", "Deluxe Single Supplement Room")
+ *   → Use that room type's price directly as the hotel's supplement contribution.
  *
- * When multiple hotels exist, each contributes its own nightly supplement and they are summed.
+ * Case 2 — Hotel has no such room type
+ *   → supplement contribution = singleRoomPrice − (doubleRoomPrice / 2)
+ *
+ * Final result:
+ *   SUM(predefined supplement prices)
+ *   + ( SUM(single prices of hotels without supplement) − SUM(double per-pax prices of those hotels) )
  */
 export function computeSingleSupplement(
   days: any[],
@@ -553,15 +573,17 @@ export function computeSingleSupplement(
   gitFitType: GitFitType,
   selectedAgentNames?: string[] | null,
 ): number {
-  let total = 0;
+  let predefinedSupplementTotal = 0;
+  let calculatedSingleTotal = 0;
+  let calculatedDoubleTotal = 0;
 
   for (const day of days) {
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId) continue;
 
       const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
-      const lines = Object.values(pricing.roomPrices);
-      if (!lines.length) continue;
+      const allLines = Object.values(pricing.roomPrices);
+      if (!allLines.length) continue;
 
       const isGit = gitFitType === "git";
       const isFit = gitFitType === "fit";
@@ -575,33 +597,58 @@ export function computeSingleSupplement(
           ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
           : null;
 
-      // Use _assignedRoomTypes to find the exact room name before falling back to capacity search
-      const assignedRoomsSupp: Array<{ roomTypeName: string; capacity: number }> =
+      // ── Case 1: hotel has a predefined single supplement room type ──
+      // Use the supplement room price DIRECTLY — it is the supplement amount, not a room to stay in.
+      const supplementLine = allLines.find(r =>
+        r.roomTypeName.toLowerCase().includes("single supplement")
+      );
+
+      if (supplementLine) {
+        predefinedSupplementTotal += resolveRoomUsdPrice(
+          supplementLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+        );
+        continue;
+      }
+
+      // ── Case 2: no predefined supplement — accumulate single and double/2 separately ──
+      // Exclude extra-bed and supplement-named room types from the single/double lookup.
+      const usableLines = allLines.filter(r => {
+        const lower = r.roomTypeName.toLowerCase();
+        return !lower.includes("extra") && !lower.includes("single supplement");
+      });
+      const effectiveLines = usableLines.length ? usableLines : allLines;
+
+      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
         h._assignedRoomTypes ?? h._assignedRooms ?? [];
-      const assignedSingleName = assignedRoomsSupp.find((r: any) => r.capacity === 1)?.roomTypeName;
-      const assignedDoubleName = assignedRoomsSupp.find((r: any) => r.capacity === 2)?.roomTypeName;
+      const assignedSingleName = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
+      const assignedDoubleName = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
 
-      // Single room price (capacity-1 preferred, fallback to cap-2)
-      const singleLine =
-        (assignedSingleName ? pricing.roomPrices[assignedSingleName] : null) ??
-        lines.find(r => r.capacity === 1) ??
+      // Only contribute if a true capacity-1 room exists — no fallback to cap-2.
+      const singleLine: RoomPriceLine | null =
+        (assignedSingleName && pricing.roomPrices[assignedSingleName]?.capacity === 1
+          ? pricing.roomPrices[assignedSingleName]
+          : null) ??
+        effectiveLines.find(r => r.capacity === 1) ??
+        null;
+
+      if (!singleLine) continue;
+
+      const doubleLine: RoomPriceLine =
         (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
-        lines.find(r => r.capacity === 2) ??
-        lines[0];
-      const singlePrice = resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+        effectiveLines.find(r => r.capacity === 2) ??
+        effectiveLines.find(r => r.capacity >= 2) ??
+        effectiveLines[0];
 
-      // Double room price / 2  (per-person share)
-      const doubleLine =
-        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
-        lines.find(r => r.capacity === 2) ??
-        lines.find(r => r.capacity >= 2) ??
-        lines[0];
-      const doublePerPerson = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) / 2;
-
-      // Supplement for this hotel night = single price - double per-person share
-      total += singlePrice - doublePerPerson;
+      calculatedSingleTotal += resolveRoomUsdPrice(
+        singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      );
+      calculatedDoubleTotal += resolveRoomUsdPrice(
+        doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      ) / 2;
     }
   }
 
-  return Math.max(total, 0);
+  // predefined: sum of all supplement room type prices (used directly)
+  // calculated: sum of single prices minus sum of double/2 prices, for hotels without a supplement room type
+  return predefinedSupplementTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
 }
