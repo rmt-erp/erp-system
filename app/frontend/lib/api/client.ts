@@ -1,0 +1,101 @@
+import axios, { AxiosError, AxiosRequestConfig } from "axios";
+
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL;
+
+if (!RAW_API_URL || RAW_API_URL === "undefined") {
+  console.error(
+    "[ERP] CRITICAL: NEXT_PUBLIC_API_URL is not set.\n" +
+      "API calls will fall back to localhost:3001 and WILL fail in production.\n" +
+      "Add NEXT_PUBLIC_API_URL=https://your-api.example.com/api/v1 to your " +
+      "production environment variables and rebuild.",
+  );
+}
+
+const API_BASE_URL = RAW_API_URL || "http://localhost:3001/api/v1";
+
+// ── Axios instance ────────────────────────────────────────────────────────────
+export const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  headers: { "Content-Type": "application/json" },
+  // 30-second timeout prevents the app from hanging indefinitely on a
+  // slow or unreachable backend (which can look like a blank page)
+  timeout: 30_000,
+});
+
+// ── Request interceptor ───────────────────────────────────────────────────────
+apiClient.interceptors.request.use((config) => {
+  // Attach Bearer token (client-side only — document is undefined on server)
+  if (typeof document !== "undefined") {
+    const token = document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
+    if (token) {
+      config.headers.Authorization = `Bearer ${decodeURIComponent(token)}`;
+    }
+  }
+
+  if (process.env.NODE_ENV === "development") {
+    console.debug(`[ERP API →] ${config.method?.toUpperCase()} ${config.baseURL}${config.url}`);
+  }
+
+  return config;
+});
+
+// ── Response interceptor ──────────────────────────────────────────────────────
+apiClient.interceptors.response.use(
+  (res) => {
+    // Unwrap the backend envelope: { success, statusCode, data, timestamp } → data
+    if (
+      res.data &&
+      typeof res.data === "object" &&
+      "success" in res.data &&
+      "data" in res.data
+    ) {
+      res.data = res.data.data;
+    }
+    return res;
+  },
+  async (error: AxiosError) => {
+    const responseData = error.response?.data as any;
+    const status = error.response?.status;
+
+    // Structured error log — picked up by Sentry breadcrumbs, Datadog, etc.
+    console.error("[ERP API ✗]", {
+      url: error.config?.url,
+      method: error.config?.method,
+      status,
+      message: responseData?.message || error.message,
+      code: error.code,
+    });
+
+    // ── 401: token expired → clear cookies and redirect to login ─────────────
+    if (status === 401 && typeof window !== "undefined") {
+      const expired = "expires=Thu, 01 Jan 1970 00:00:00 GMT";
+      document.cookie = `token=; path=/; ${expired}`;
+      document.cookie = `refreshToken=; path=/; ${expired}`;
+      document.cookie = `auth-store=; path=/; ${expired}`;
+      // Use location.href (not router.push) so the full page reloads and
+      // the middleware re-evaluates cookies cleanly.
+      if (!window.location.pathname.startsWith("/login")) {
+        window.location.href = `/login?callbackUrl=${encodeURIComponent(window.location.pathname)}`;
+      }
+    }
+
+    // ── Network error / timeout: surface a clear message ──────────────────────
+    if (!error.response) {
+      console.error(
+        "[ERP API ✗] Network error — backend unreachable. " +
+          "Check NEXT_PUBLIC_API_URL and that the backend is running.",
+        error.message,
+      );
+    }
+
+    // Normalise error message for callers
+    const message =
+      responseData?.message ||
+      error.message ||
+      "Something went wrong";
+
+    return Promise.reject(
+      new Error(Array.isArray(message) ? message.join(", ") : message),
+    );
+  },
+);

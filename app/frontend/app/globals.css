@@ -1,0 +1,189 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
+/* @import "tw-animate-css"; */
+/* @import "shadcn/tailwind.css"; */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+    --radius: 0.75rem;
+
+    --background: 247 249 252;
+    --foreground: 26 32 44;
+
+    --card: 255 255 255;
+    --card-foreground: 26 32 44;
+    --popover: 255 255 255;
+    --popover-foreground: 26 32 44;
+
+    --primary: 22 112 235;
+    --primary-foreground: 255 255 255;
+
+    --secondary: 236 242 250;
+    --secondary-foreground: 41 50 64;
+
+    --muted: 239 243 249;
+    --muted-foreground: 99 113 132;
+
+    --accent: 227 236 247;
+    --accent-foreground: 30 43 61;
+
+    --destructive: 220 77 77;
+    --destructive-foreground: 255 255 255;
+
+    --border: 200 212 230;
+    --input: 210 220 235;
+    --ring: 22 112 235;
+
+    --sidebar: 245 248 252;
+    --sidebar-foreground: 30 43 61;
+    --sidebar-primary: 22 112 235;
+    --sidebar-primary-foreground: 255 255 255;
+    --sidebar-accent: 230 238 248;
+    --sidebar-accent-foreground: 32 45 62;
+    --sidebar-border: 214 224 237;
+    --sidebar-ring: 22 112 235;
+
+    --chart-1: 22 112 235;
+    --chart-2: 25 177 104;
+    --chart-3: 232 154 33;
+    --chart-4: 223 76 76;
+    --chart-5: 139 92 246;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    --background: 19 24 34;
+    --foreground: 225 233 245;
+
+    --card: 28 35 48;
+    --card-foreground: 225 233 245;
+    --popover: 31 39 54;
+    --popover-foreground: 225 233 245;
+
+    --primary: 97 175 239;
+    --primary-foreground: 17 24 39;
+
+    --secondary: 40 49 64;
+    --secondary-foreground: 225 233 245;
+
+    --muted: 41 51 67;
+    --muted-foreground: 156 170 191;
+
+    --accent: 53 64 82;
+    --accent-foreground: 225 233 245;
+
+    --destructive: 224 108 117;
+    --destructive-foreground: 255 255 255;
+
+    --border: 58 70 90;
+    --input: 43 54 72;
+    --ring: 97 175 239;
+
+    --sidebar: 22 29 40;
+    --sidebar-foreground: 225 233 245;
+    --sidebar-primary: 35 45 61;
+    --sidebar-primary-foreground: 225 233 245;
+    --sidebar-accent: 45 55 73;
+    --sidebar-accent-foreground: 225 233 245;
+    --sidebar-border: 59 71 91;
+    --sidebar-ring: 97 175 239;
+
+    --chart-1: 97 175 239;
+    --chart-2: 152 195 121;
+    --chart-3: 229 192 123;
+    --chart-4: 224 108 117;
+    --chart-5: 198 120 221;
+  }
+
+  html {
+    @apply overflow-x-hidden font-sans;
+  }
+
+  body {
+    font-family: "Inter", sans-serif;
+    @apply min-h-screen overflow-x-hidden antialiased;
+    background-color: rgb(var(--background));
+    color: rgb(var(--foreground));
+  }
+
+  *:focus-visible {
+    @apply outline-none ring-2 ring-ring/40 ring-offset-2 ring-offset-background;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(var(--muted-foreground), 0.28);
+    border-radius: 9999px;
+    transition: background-color 0.2s ease;
+  }
+
+  *:hover::-webkit-scrollbar-thumb,
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(var(--muted-foreground), 0.5);
+  }
+
+  /* For Firefox */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 100, 100, 0.3) transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+@layer utilities {
+  .card-shadow {
+    @apply transition-shadow duration-200 shadow-sm hover:shadow-md;
+  }
+
+  .surface-panel {
+    @apply rounded-xl border border-border bg-card shadow-sm;
+  }
+
+  .surface-hover {
+    @apply transition duration-200 hover:-translate-y-0.5 hover:shadow-md;
+  }
+
+  .tooltip-surface {
+    @apply rounded-lg border px-2.5 py-1.5 text-xs shadow-lg;
+    border-color: rgba(var(--border), 0.7);
+    background-color: rgb(var(--popover));
+    color: rgb(var(--popover-foreground));
+  }
+
+  .mega-menu-panel {
+    @apply rounded-b-2xl border border-border/60 bg-popover/95 shadow-2xl backdrop-blur-xl;
+  }
+
+  .page-enter {
+    animation: fadeIn 0.22s ease-in-out;
+  }
+
+  .card-enter {
+    animation: fadeIn 0.24s ease-in-out;
+  }
+
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+}

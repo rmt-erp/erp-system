@@ -1,0 +1,734 @@
+# ===========================================
+# Travel ERP - Roles and Permissions Configuration
+# ===========================================
+# Modules:
+#   crm        (M2) - Leads, Quotes, Packages, Customer Database
+#   bookings   (M3) - Bookings, Itineraries, Vendors
+#   finance    (M4) - Budgets, Invoices, Payments, TDS, Reconciliation
+#   guides     (M1) - Guide Profiles, Roster, Assignments, Availability
+#   operations (M5) - Vouchers, Operations
+#   reports    (M6) - Dashboards, Reports
+#   inventory       - Hotels, Vehicles, Activities
+#   documents       - Document generation & templates
+#   settings        - System settings, Users, Roles
+#
+# Run `npm run seed:permissions` to sync to database.
+# ===========================================
+
+permissions:
+
+  # ── CRM (M2) ─────────────────────────────────────────────────────────────────
+  # Leads
+  - name: crm.leads.view
+    displayName: View Leads
+    module: crm
+    action: leads.view
+  - name: crm.leads.create
+    displayName: Create Leads
+    module: crm
+    action: leads.create
+  - name: crm.leads.edit
+    displayName: Edit Leads
+    module: crm
+    action: leads.edit
+  - name: crm.leads.edit_own
+    displayName: Edit Own Leads
+    module: crm
+    action: leads.edit_own
+  - name: crm.leads.delete
+    displayName: Delete Leads
+    module: crm
+    action: leads.delete
+
+  # Customers
+  - name: crm.customers.view
+    displayName: View Customers
+    module: crm
+    action: customers.view
+  - name: crm.customers.create
+    displayName: Create Customers
+    module: crm
+    action: customers.create
+  - name: crm.customers.edit
+    displayName: Edit Customers
+    module: crm
+    action: customers.edit
+  - name: crm.customers.delete
+    displayName: Delete Customers
+    module: crm
+    action: customers.delete
+
+  # Quotations
+  - name: crm.quotations.view
+    displayName: View Quotations
+    module: crm
+    action: quotations.view
+  - name: crm.quotations.create
+    displayName: Create Quotations
+    module: crm
+    action: quotations.create
+  - name: crm.quotations.edit
+    displayName: Edit Quotations
+    module: crm
+    action: quotations.edit
+  - name: crm.quotations.edit_own
+    displayName: Edit Own Quotations
+    module: crm
+    action: quotations.edit_own
+  - name: crm.quotations.delete
+    displayName: Delete Quotations
+    module: crm
+    action: quotations.delete
+  - name: crm.quotations.approve
+    displayName: Approve Quotations
+    module: crm
+    action: quotations.approve
+
+  # Packages
+  - name: packages.view
+    displayName: View Packages
+    module: packages
+    action: view
+  - name: packages.create
+    displayName: Create Packages
+    module: packages
+    action: create
+  - name: packages.edit
+    displayName: Edit Packages
+    module: packages
+    action: edit
+  - name: packages.delete
+    displayName: Delete Packages
+    module: packages
+    action: delete
+  - name: packages.publish
+    displayName: Publish Packages
+    module: packages
+    action: publish
+  - name: packages.pricing
+    displayName: Manage Pricing
+    module: packages
+    action: pricing
+
+  # ── Bookings (M3) ────────────────────────────────────────────────────────────
+  - name: bookings.view
+    displayName: View Bookings
+    module: bookings
+    action: view
+  - name: bookings.create
+    displayName: Create Bookings
+    module: bookings
+    action: create
+  - name: bookings.edit
+    displayName: Edit Bookings
+    module: bookings
+    action: edit
+  - name: bookings.cancel
+    displayName: Cancel Bookings
+    module: bookings
+    action: cancel
+  - name: bookings.delete
+    displayName: Delete Bookings
+    module: bookings
+    action: delete
+  - name: bookings.vendors.view
+    displayName: View Booking Vendors
+    module: bookings
+    action: vendors.view
+  - name: bookings.vendors.manage
+    displayName: Manage Booking Vendors
+    module: bookings
+    action: vendors.manage
+
+  # ── Finance (M4) ─────────────────────────────────────────────────────────────
+  - name: finance.view
+    displayName: View Finance
+    module: finance
+    action: view
+  - name: finance.budgets.view
+    displayName: View Budgets
+    module: finance
+    action: budgets.view
+  - name: finance.budgets.manage
+    displayName: Manage Budgets
+    module: finance
+    action: budgets.manage
+  - name: finance.invoices.view
+    displayName: View Invoices
+    module: finance
+    action: invoices.view
+  - name: finance.invoices.manage
+    displayName: Manage Invoices
+    module: finance
+    action: invoices.manage
+  - name: finance.payments.view
+    displayName: View Payments
+    module: finance
+    action: payments.view
+  - name: finance.payments.manage
+    displayName: Manage Payments
+    module: finance
+    action: payments.manage
+  - name: finance.payments.approve
+    displayName: Approve Payments
+    module: finance
+    action: payments.approve
+  - name: finance.tds.view
+    displayName: View TDS
+    module: finance
+    action: tds.view
+  - name: finance.tds.manage
+    displayName: Manage TDS
+    module: finance
+    action: tds.manage
+  - name: finance.reconciliation.view
+    displayName: View Reconciliation
+    module: finance
+    action: reconciliation.view
+  - name: finance.reconciliation.manage
+    displayName: Manage Bank Reconciliation
+    module: finance
+    action: reconciliation.manage
+  - name: finance.receipts.enter
+    displayName: Enter Receipts
+    module: finance
+    action: receipts.enter
+  # Legacy aliases kept for backward compatibility
+  - name: bookings.payments
+    displayName: Manage Booking Payments (legacy)
+    module: bookings
+    action: payments
+  - name: bookings.refunds
+    displayName: Process Refunds (legacy)
+    module: bookings
+    action: refunds
+
+  # ── Guides (M1) ──────────────────────────────────────────────────────────────
+  - name: guides.view
+    displayName: View Guides
+    module: guides
+    action: view
+  - name: guides.create
+    displayName: Create Guide Profiles
+    module: guides
+    action: create
+  - name: guides.edit
+    displayName: Edit Guide Profiles
+    module: guides
+    action: edit
+  - name: guides.delete
+    displayName: Delete Guide Profiles
+    module: guides
+    action: delete
+  - name: guides.roster.view
+    displayName: View Guide Roster
+    module: guides
+    action: roster.view
+  - name: guides.roster.manage
+    displayName: Manage Guide Roster
+    module: guides
+    action: roster.manage
+  - name: guides.assignments.view
+    displayName: View Guide Assignments
+    module: guides
+    action: assignments.view
+  - name: guides.assignments.manage
+    displayName: Manage Guide Assignments
+    module: guides
+    action: assignments.manage
+  - name: guides.availability.view
+    displayName: View Availability Calendar
+    module: guides
+    action: availability.view
+  - name: guides.availability.manage
+    displayName: Manage Availability Calendar
+    module: guides
+    action: availability.manage
+  # Legacy inventory.guides aliases
+  - name: inventory.guides.view
+    displayName: View Guides (legacy)
+    module: inventory
+    action: guides.view
+  - name: inventory.guides.manage
+    displayName: Manage Guides (legacy)
+    module: inventory
+    action: guides.manage
+
+  # ── Operations / Vouchers (M5) ────────────────────────────────────────────────
+  - name: operations.view
+    displayName: View Operations
+    module: operations
+    action: view
+  - name: operations.manage
+    displayName: Manage Operations
+    module: operations
+    action: manage
+  - name: operations.vouchers.view
+    displayName: View Vouchers
+    module: operations
+    action: vouchers.view
+  - name: operations.vouchers.create
+    displayName: Create Vouchers
+    module: operations
+    action: vouchers.create
+  - name: operations.vouchers.edit
+    displayName: Edit Vouchers
+    module: operations
+    action: vouchers.edit
+  - name: operations.vouchers.delete
+    displayName: Delete Vouchers
+    module: operations
+    action: vouchers.delete
+
+  # ── Reports / Dashboards (M6) ────────────────────────────────────────────────
+  - name: reports.view
+    displayName: View Reports
+    module: reports
+    action: view
+  - name: reports.dashboards.view
+    displayName: View Dashboards
+    module: reports
+    action: dashboards.view
+  - name: reports.export
+    displayName: Export Reports
+    module: reports
+    action: export
+
+  # ── Inventory (Hotels, Vehicles, Activities) ──────────────────────────────────
+  - name: inventory.hotels.view
+    displayName: View Hotels
+    module: inventory
+    action: hotels.view
+  - name: inventory.hotels.manage
+    displayName: Manage Hotels
+    module: inventory
+    action: hotels.manage
+  - name: inventory.vehicles.view
+    displayName: View Vehicles
+    module: inventory
+    action: vehicles.view
+  - name: inventory.vehicles.manage
+    displayName: Manage Vehicles
+    module: inventory
+    action: vehicles.manage
+  - name: inventory.activities.view
+    displayName: View Activities
+    module: inventory
+    action: activities.view
+  - name: inventory.activities.manage
+    displayName: Manage Activities
+    module: inventory
+    action: activities.manage
+
+  # ── Vendors ───────────────────────────────────────────────────────────────────
+  - name: vendors.view
+    displayName: View Vendors
+    module: vendors
+    action: view
+  - name: vendors.create
+    displayName: Create Vendors
+    module: vendors
+    action: create
+  - name: vendors.edit
+    displayName: Edit Vendors
+    module: vendors
+    action: edit
+  - name: vendors.delete
+    displayName: Delete Vendors
+    module: vendors
+    action: delete
+  - name: vendors.po.create
+    displayName: Create Purchase Orders
+    module: vendors
+    action: po.create
+  - name: vendors.po.approve
+    displayName: Approve Purchase Orders
+    module: vendors
+    action: po.approve
+  - name: vendors.payments
+    displayName: Process Vendor Payments
+    module: vendors
+    action: payments
+
+  # ── Documents ─────────────────────────────────────────────────────────────────
+  - name: documents.view
+    displayName: View Documents
+    module: documents
+    action: view
+  - name: documents.generate
+    displayName: Generate Documents
+    module: documents
+    action: generate
+  - name: documents.templates
+    displayName: Manage Templates
+    module: documents
+    action: templates
+
+  # ── Settings & Admin ──────────────────────────────────────────────────────────
+  - name: settings.view
+    displayName: View Settings
+    module: settings
+    action: view
+  - name: settings.manage
+    displayName: Manage Settings
+    module: settings
+    action: manage
+  - name: users.view
+    displayName: View Users
+    module: users
+    action: view
+  - name: users.manage
+    displayName: Manage Users
+    module: users
+    action: manage
+  - name: roles.view
+    displayName: View Roles
+    module: roles
+    action: view
+  - name: roles.manage
+    displayName: Manage Roles
+    module: roles
+    action: manage
+
+# ===========================================
+# Role Definitions — 2.4 Access Matrix
+# ===========================================
+roles:
+
+  # ---------------------------------------------------------------------------
+  # Super Admin — All modules + Settings, full read/write
+  # ---------------------------------------------------------------------------
+  - name: super_admin
+    displayName: Super Administrator
+    description: Full system access — all modules, settings, user management and financial approvals
+    isSystem: true
+    permissions: "*"
+
+  # ---------------------------------------------------------------------------
+  # Operations Manager — M1 M2 M3 M5 (full) + M4 M6 (read)
+  # ---------------------------------------------------------------------------
+  - name: operations_manager
+    displayName: Operations Manager
+    description: Full access to guides, CRM, bookings, vouchers; read-only on finance and reports
+    isSystem: true
+    permissions:
+      # M1 - Guides (full)
+      - guides.view
+      - guides.create
+      - guides.edit
+      - guides.delete
+      - guides.roster.view
+      - guides.roster.manage
+      - guides.assignments.view
+      - guides.assignments.manage
+      - guides.availability.view
+      - guides.availability.manage
+      # M2 - CRM / Sales (full)
+      - crm.leads.view
+      - crm.leads.create
+      - crm.leads.edit
+      - crm.leads.delete
+      - crm.customers.view
+      - crm.customers.create
+      - crm.customers.edit
+      - crm.customers.delete
+      - crm.quotations.view
+      - crm.quotations.create
+      - crm.quotations.edit
+      - crm.quotations.approve
+      - packages.view
+      - packages.create
+      - packages.edit
+      - packages.publish
+      - packages.pricing
+      # M3 - Bookings (full)
+      - bookings.view
+      - bookings.create
+      - bookings.edit
+      - bookings.cancel
+      - bookings.delete
+      - bookings.vendors.view
+      - bookings.vendors.manage
+      # M4 - Finance (read only)
+      - finance.view
+      - finance.budgets.view
+      - finance.invoices.view
+      - finance.payments.view
+      - finance.tds.view
+      - finance.reconciliation.view
+      # M5 - Operations / Vouchers (full)
+      - operations.view
+      - operations.manage
+      - operations.vouchers.view
+      - operations.vouchers.create
+      - operations.vouchers.edit
+      - operations.vouchers.delete
+      # M6 - Reports (read only)
+      - reports.view
+      - reports.dashboards.view
+      # Supporting modules
+      - vendors.view
+      - vendors.create
+      - vendors.edit
+      - vendors.po.create
+      - vendors.po.approve
+      - inventory.hotels.view
+      - inventory.hotels.manage
+      - inventory.vehicles.view
+      - inventory.vehicles.manage
+      - inventory.activities.view
+      - inventory.activities.manage
+      - documents.view
+      - documents.generate
+
+  # ---------------------------------------------------------------------------
+  # Finance Manager — M4 (full) + M3 M6 (full) + others read
+  # ---------------------------------------------------------------------------
+  - name: finance_manager
+    displayName: Finance Manager
+    description: Full finance, bookings and reports; read-only on all other modules
+    isSystem: true
+    permissions:
+      # M1 - Guides (read)
+      - guides.view
+      - guides.roster.view
+      - guides.assignments.view
+      - guides.availability.view
+      # M2 - CRM (read)
+      - crm.leads.view
+      - crm.customers.view
+      - crm.quotations.view
+      - packages.view
+      # M3 - Bookings (full)
+      - bookings.view
+      - bookings.create
+      - bookings.edit
+      - bookings.cancel
+      - bookings.delete
+      - bookings.vendors.view
+      - bookings.vendors.manage
+      - bookings.payments
+      - bookings.refunds
+      # M4 - Finance (full)
+      - finance.view
+      - finance.budgets.view
+      - finance.budgets.manage
+      - finance.invoices.view
+      - finance.invoices.manage
+      - finance.payments.view
+      - finance.payments.manage
+      - finance.payments.approve
+      - finance.tds.view
+      - finance.tds.manage
+      - finance.reconciliation.view
+      - finance.reconciliation.manage
+      - finance.receipts.enter
+      # M5 - Operations (read)
+      - operations.view
+      - operations.vouchers.view
+      # M6 - Reports (full)
+      - reports.view
+      - reports.dashboards.view
+      - reports.export
+      # Supporting
+      - vendors.view
+      - vendors.payments
+      - documents.view
+      - documents.generate
+
+  # ---------------------------------------------------------------------------
+  # Sales Manager — M2 (full) + M3 M6 (read)
+  # ---------------------------------------------------------------------------
+  - name: sales_manager
+    displayName: Sales Manager
+    description: Full CRM and packages access; read-only on bookings and reports
+    isSystem: true
+    permissions:
+      # M2 - CRM / Sales (full)
+      - crm.leads.view
+      - crm.leads.create
+      - crm.leads.edit
+      - crm.leads.delete
+      - crm.customers.view
+      - crm.customers.create
+      - crm.customers.edit
+      - crm.customers.delete
+      - crm.quotations.view
+      - crm.quotations.create
+      - crm.quotations.edit
+      - crm.quotations.delete
+      - crm.quotations.approve
+      - packages.view
+      - packages.create
+      - packages.edit
+      - packages.delete
+      - packages.publish
+      - packages.pricing
+      # M3 - Bookings (read)
+      - bookings.view
+      - bookings.vendors.view
+      # M6 - Reports (read)
+      - reports.view
+      - reports.dashboards.view
+      # Supporting
+      - documents.view
+      - documents.generate
+
+  # ---------------------------------------------------------------------------
+  # Sales Agent — M2 (own records only)
+  # ---------------------------------------------------------------------------
+  - name: sales_agent
+    displayName: Sales Agent
+    description: Create and edit own leads and quotations; view packages
+    isSystem: false
+    permissions:
+      - crm.leads.view
+      - crm.leads.create
+      - crm.leads.edit_own
+      - crm.customers.view
+      - crm.quotations.view
+      - crm.quotations.create
+      - crm.quotations.edit_own
+      - packages.view
+      - bookings.view
+      - documents.view
+
+  # ---------------------------------------------------------------------------
+  # Guide Coordinator — M1 M5 (full) + M3 (read)
+  # ---------------------------------------------------------------------------
+  - name: guide_coordinator
+    displayName: Guide Coordinator
+    description: Full guide profiles, roster, assignments and operations; read-only on bookings
+    isSystem: true
+    permissions:
+      # M1 - Guides (full)
+      - guides.view
+      - guides.create
+      - guides.edit
+      - guides.delete
+      - guides.roster.view
+      - guides.roster.manage
+      - guides.assignments.view
+      - guides.assignments.manage
+      - guides.availability.view
+      - guides.availability.manage
+      # M3 - Bookings (read)
+      - bookings.view
+      - bookings.vendors.view
+      # M5 - Operations / Vouchers (full)
+      - operations.view
+      - operations.manage
+      - operations.vouchers.view
+      - operations.vouchers.create
+      - operations.vouchers.edit
+      - operations.vouchers.delete
+      # Supporting
+      - documents.view
+      - documents.generate
+
+  # ---------------------------------------------------------------------------
+  # Accountant — M4 (read + enter receipts + bank reconciliation)
+  # ---------------------------------------------------------------------------
+  - name: accountant
+    displayName: Accountant
+    description: View finance data, enter receipts and manage bank reconciliation
+    isSystem: false
+    permissions:
+      - finance.view
+      - finance.budgets.view
+      - finance.invoices.view
+      - finance.payments.view
+      - finance.tds.view
+      - finance.reconciliation.view
+      - finance.reconciliation.manage
+      - finance.receipts.enter
+      # Legacy
+      - bookings.view
+      - bookings.payments
+      - vendors.view
+      - vendors.payments
+      - reports.view
+      - reports.dashboards.view
+
+  # ---------------------------------------------------------------------------
+  # Read-Only / Reporting — M6 dashboards only
+  # ---------------------------------------------------------------------------
+  - name: read_only
+    displayName: Read-Only / Reporting
+    description: View reports and dashboards only; no editing anywhere
+    isSystem: false
+    permissions:
+      - reports.view
+      - reports.dashboards.view
+
+  # ---------------------------------------------------------------------------
+  # Admin — broad administrative access (kept from original config)
+  # ---------------------------------------------------------------------------
+  - name: admin
+    displayName: Administrator
+    description: Administrative access with user management; no financial approvals
+    isSystem: true
+    permissions:
+      - crm.leads.view
+      - crm.leads.create
+      - crm.leads.edit
+      - crm.leads.delete
+      - crm.customers.view
+      - crm.customers.create
+      - crm.customers.edit
+      - crm.customers.delete
+      - crm.quotations.view
+      - crm.quotations.create
+      - crm.quotations.edit
+      - crm.quotations.delete
+      - crm.quotations.approve
+      - packages.view
+      - packages.create
+      - packages.edit
+      - packages.delete
+      - packages.publish
+      - packages.pricing
+      - bookings.view
+      - bookings.create
+      - bookings.edit
+      - bookings.cancel
+      - bookings.delete
+      - bookings.vendors.view
+      - bookings.vendors.manage
+      - bookings.payments
+      - bookings.refunds
+      - inventory.hotels.view
+      - inventory.hotels.manage
+      - inventory.vehicles.view
+      - inventory.vehicles.manage
+      - inventory.activities.view
+      - inventory.activities.manage
+      - vendors.view
+      - vendors.create
+      - vendors.edit
+      - vendors.delete
+      - vendors.po.create
+      - vendors.po.approve
+      - vendors.payments
+      - documents.view
+      - documents.generate
+      - documents.templates
+      - reports.view
+      - reports.dashboards.view
+      - reports.export
+      - users.view
+      - users.manage
+      - roles.view
+
+  # ---------------------------------------------------------------------------
+  # Travel Agent — external agent with limited access (kept from original)
+  # ---------------------------------------------------------------------------
+  - name: agent
+    displayName: Travel Agent
+    description: External agent — view packages, create bookings, view documents
+    isSystem: false
+    permissions:
+      - packages.view
+      - bookings.view
+      - bookings.create
+      - documents.view

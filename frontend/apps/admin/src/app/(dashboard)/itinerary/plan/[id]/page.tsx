@@ -118,22 +118,26 @@ interface InventoryRoomType {
 function autoAssignRooms(roomTypes: ResolvedRoomType[], groupSize: number): AssignedRoomType[] {
   if (!roomTypes.length || groupSize < 1) return [];
 
+  // Exclude Extra Bed room types — they are supplements, not primary room choices
+  const filtered = roomTypes.filter(r => !r.roomTypeName.toLowerCase().includes("extra"));
+  const types = filtered.length ? filtered : roomTypes; // fall back to all if filtering leaves nothing
+
   if (groupSize === 1) {
-    const single = roomTypes.find(r => r.capacity === 1)
-      ?? roomTypes.find(r => r.capacity === 2)
-      ?? roomTypes[0];
+    const single = types.find(r => r.capacity === 1)
+      ?? types.find(r => r.capacity === 2)
+      ?? types[0];
     return single ? [{ roomTypeName: single.roomTypeName, capacity: single.capacity, _quantity: 1 }] : [];
   }
 
   // Prefer capacity-2
-  const doubleRoom = roomTypes.find(r => r.capacity === 2);
+  const doubleRoom = types.find(r => r.capacity === 2);
   if (doubleRoom) {
     const qty = Math.ceil(groupSize / 2);
     return [{ roomTypeName: doubleRoom.roomTypeName, capacity: doubleRoom.capacity, _quantity: qty }];
   }
 
   // Fallback: smallest capacity >= 2, else largest available
-  const sorted = [...roomTypes].sort((a, b) => a.capacity - b.capacity);
+  const sorted = [...types].sort((a, b) => a.capacity - b.capacity);
   const best = sorted.find(r => r.capacity >= 2) ?? sorted[sorted.length - 1];
   const qty = Math.ceil(groupSize / (best.capacity || 1));
   return [{ roomTypeName: best.roomTypeName, capacity: best.capacity, _quantity: qty }];
@@ -937,9 +941,13 @@ function RoomAssignmentEditor({
     assignedRoomTypes.length === 0
   ) {
     lastAutoSelectKey.current = autoSelectKey;
+    const filteredRoomTypes = availableRoomTypes.filter(
+      (r) => !r.roomTypeName.toLowerCase().includes("extra")
+    );
+    const effectiveRoomTypes = filteredRoomTypes.length ? filteredRoomTypes : availableRoomTypes;
     const defaultRoom =
-      availableRoomTypes.find((r) => r.capacity === 2) ??
-      availableRoomTypes[0];
+      effectiveRoomTypes.find((r) => r.capacity === 2) ??
+      effectiveRoomTypes[0];
     if (defaultRoom) {
       const qty = Math.ceil(groupSize / defaultRoom.capacity);
       // Schedule outside render to avoid setState-during-render warning
