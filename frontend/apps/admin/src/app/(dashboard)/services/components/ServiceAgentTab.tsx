@@ -14,7 +14,8 @@
 //   Transport   → grid of vehicle × service with per-person / reservation columns
 //   Airline V2  → sector table with economy / business nett vs selling
 //   Guide/Staff → table of role rows with nett (paymentPerDay) vs selling
-//   Permit      → table of permit entries with base price vs selling
+//   Permit      → table of permit entries with selling USD (= base × (1+svcMarkup%))
+//                 as nett, then agent markup layered on top — always in USD
 
 import React, { useState } from 'react';
 import { Users, ChevronDown, ChevronUp, Truck, Plane, FileText } from 'lucide-react';
@@ -33,12 +34,6 @@ function getCurrSymbol(currency: string): string {
     USD: '$', EUR: '€', GBP: '£', NPR: 'रू', INR: '₹', AUD: 'A$', CAD: 'C$',
   };
   return map[currency?.toUpperCase()] ?? currency ?? '';
-}
-
-function fmt(v: number, currency: string) {
-  const sym = getCurrSymbol(currency);
-  if (!v) return <span className="text-stone-300">—</span>;
-  return <span>{sym} {v.toLocaleString()}</span>;
 }
 
 // ── Cell components ───────────────────────────────────────────────────────────
@@ -206,6 +201,10 @@ function AgentGuideSection({ service, markupPct }: { service: Service; markupPct
 }
 
 // ── Permit grid ───────────────────────────────────────────────────────────────
+// Permits are always priced in USD.
+// The "nett" shown to the agent is the service's selling price (totalUsd),
+// which already incorporates the service-level markup (base × (1 + svcMarkup%)).
+// The agent markup then compounds on top of that USD amount.
 
 function AgentPermitSection({ service, markupPct }: { service: Service; markupPct: number }) {
   const rates = (service.permitRates ?? []) as any[];
@@ -219,20 +218,26 @@ function AgentPermitSection({ service, markupPct }: { service: Service; markupPc
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
-              <th className="text-left px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Permit</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base price</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
+              <th className="text-left  px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Permit</th>
+              {/* "Selling (USD)" = the service's own selling price, used as nett for agent calc */}
+              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Selling (USD)</th>
+              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling (USD)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
             {rates.map((r: any, i: number) => {
-              const nett = r.basePrice ?? 0;
-              const curr = (service as any).partnerGroup?.isUsd ? 'USD' : 'NPR';
+              // totalUsd is already the service selling price (base USD + service markup).
+              // We never touch basePrice here — that would double-count the service markup.
+              const baseUsd = r.basePrice ?? 0;
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.name ?? `Permit ${i + 1}`}</td>
-                  <td className="px-3 py-2 text-right"><NettCell value={nett} currency={curr} /></td>
-                  <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency={curr} /></td>
+                  <td className="px-3 py-2 text-right">
+                    <NettCell value={baseUsd} currency="USD" />
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    <SellingCell nett={baseUsd} markupPct={markupPct} currency="USD" />
+                  </td>
                 </tr>
               );
             })}
@@ -294,11 +299,11 @@ function AgentCard({
       {/* Card body */}
       {open && (
         <div className="px-4 pb-4 pt-1 border-t border-stone-100 bg-stone-50/30">
-          {catName === 'Transport'   && <AgentTransportSection service={service} markupPct={markupPct} />}
-          {catName === 'Airline'     && <AgentAirlineSection   service={service} markupPct={markupPct} />}
-          {catName === 'Guide / Staff' && <AgentGuideSection   service={service} markupPct={markupPct} />}
-          {catName === 'Permit'      && <AgentPermitSection    service={service} markupPct={markupPct} />}
-          {catName === 'Activities'  && (
+          {catName === 'Transport'     && <AgentTransportSection service={service} markupPct={markupPct} />}
+          {catName === 'Airline'       && <AgentAirlineSection   service={service} markupPct={markupPct} />}
+          {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} />}
+          {catName === 'Permit'        && <AgentPermitSection    service={service} markupPct={markupPct} />}
+          {catName === 'Activities'    && (
             <p className="text-xs text-stone-400 py-4 text-center">
               Agent pricing display is not applicable for Activities services.
             </p>
