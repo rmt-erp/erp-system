@@ -448,6 +448,21 @@ function hotelCostPerPax(
   const isFit = gitFitType === "fit";
   const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
 
+  // ── Package pricing path ────────────────────────────────────────────────
+  // Use package pricing when:
+  //   a) _usePackagePricing flag is explicitly set, OR
+  //   b) packages are assigned with pricing rows AND there are no room prices
+  //      (covers hotels added before the flag existed, and package-only hotels)
+  const assignedPackages: any[] = sel._assignedPackages ?? [];
+  const hasAssignedPackages = assignedPackages.some(
+    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+  );
+  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+    return packageCostPerPax(sel, pax, isGit, isFit, nprRate);
+  }
+
   const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
   const agentMarkupPct: number | null =
     selectedAgentNames?.length
@@ -490,6 +505,73 @@ function hotelCostPerPax(
   // pax > 1: always show per-person cost as double room price / 2
   const doubleLine = findLineForCap(2);
   return resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) / 2;
+}
+
+/**
+ * Package-based cost per pax.
+ *
+ * For each assigned package, sum all selected pricing rows:
+ *   - Single-basis rows (label contains "single"): use the price as-is (for 1 pax)
+ *   - Twin/double-basis rows (label contains "twin" or "double"): price is already per person
+ *     (no need to divide by 2 — the vendor already entered per-person rates for twin sharing)
+ *
+ * Returns total USD per pax across all selected packages.
+ */
+function packageCostPerPax(
+  sel: any,
+  pax: number,
+  isGit: boolean,
+  isFit: boolean,
+  nprRate: number,
+): number {
+  const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
+  const isVendorNPR = vendorCurrency !== "USD";
+
+  const assignedPackages: Array<{
+    packageId: string;
+    selectedPricingRowIds: string[];
+    pricingRows: Array<{ id: string; label: string; nett: number; fit: number; git: number }>;
+  }> = sel._assignedPackages ?? [];
+
+  let totalUsd = 0;
+
+  for (const pkg of assignedPackages) {
+    const selectedRows = pkg.pricingRows.filter(r =>
+      pkg.selectedPricingRowIds.includes(r.id),
+    );
+    if (!selectedRows.length) continue;
+
+    // Pick the right row based on pax:
+    //   pax=1 → prefer a row whose label includes "single"
+    //   pax≥2 → prefer a row whose label includes "twin" or "double"
+    // Falls back to the first selected row if no label match.
+    let row: typeof selectedRows[0];
+    if (pax === 1) {
+      row =
+        selectedRows.find(r => r.label.toLowerCase().includes("single")) ??
+        selectedRows[0];
+    } else {
+      row =
+        selectedRows.find(r =>
+          r.label.toLowerCase().includes("twin") ||
+          r.label.toLowerCase().includes("double"),
+        ) ??
+        selectedRows.find(r => !r.label.toLowerCase().includes("single")) ??
+        selectedRows[0];
+    }
+
+    const rawPrice = isGit
+      ? (row.git > 0 ? row.git : row.nett)
+      : isFit
+      ? (row.fit > 0 ? row.fit : row.nett)
+      : row.nett;
+
+    // The vendor enters per-person rates for both single and twin/double.
+    // No division needed — the price is already per person.
+    totalUsd += isVendorNPR ? rawPrice / nprRate : rawPrice;
+  }
+
+  return totalUsd;
 }
 
 /**
@@ -580,6 +662,10 @@ export function computeSingleSupplement(
   for (const day of days) {
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId) continue;
+
+      // Package-priced hotels use per-person rates that already include
+      // both single and double occupancy — no separate supplement applies.
+      if (h._usePackagePricing) continue;
 
       const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
       const allLines = Object.values(pricing.roomPrices);

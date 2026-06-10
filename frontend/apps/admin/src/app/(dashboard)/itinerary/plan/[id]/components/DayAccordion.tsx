@@ -1,0 +1,868 @@
+"use client";
+
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { Plus, ChevronDown } from "lucide-react";
+import { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { apiClient } from "@/lib/api/client";
+import {
+  buildSelectionPricing,
+  buildHotelPricing,
+} from "../../../components/ResolvePricing";
+import {
+  LocalDayItem,
+  AddItemType,
+  HotelInventorySlot,
+  AssignedRoomType,
+  ResolvedRoomType,
+  InventoryRoomType,
+  DAY_COLORS,
+} from "./types";
+import {
+  autoAssignRooms,
+  resolveRoomCapacity,
+  inferCapacityFromTierName,
+  findClosestVehicle,
+  calcVehicleQty,
+  calcGuideQty,
+  extractVendorPackages,
+} from "./planHelpers";
+import { EditableDayTitle, DayItemRow } from "./DayItemRow";
+import { TypePickerModal, ItemSearchModal } from "./Modals";
+
+interface DayAccordionProps {
+  day: ItineraryDay;
+  itinerary: Itinerary;
+  isOpen: boolean;
+  isActive: boolean;
+  onToggle: () => void;
+  onActivate: () => void;
+  onUpdateDay: (d: ItineraryDay) => void;
+  onReorderDay: (from: number, to: number) => void;
+  vehicleTypes: any[];
+  guideRoles: any[];
+  gitFitType: "GIT" | "FIT";
+  inventoryRoomTypes: InventoryRoomType[];
+  dragDayRef: React.MutableRefObject<number | null>;
+  dayWrapRef: React.MutableRefObject<Record<number, HTMLDivElement | null>>;
+  nprPerUsd: number;
+}
+
+export function DayAccordion({
+  day,
+  itinerary,
+  isOpen,
+  isActive,
+  onToggle,
+  onActivate,
+  onUpdateDay,
+  onReorderDay,
+  vehicleTypes,
+  guideRoles,
+  gitFitType,
+  inventoryRoomTypes,
+  dragDayRef,
+  dayWrapRef: externalDayWrapRef,
+  nprPerUsd,
+}: DayAccordionProps) {
+  const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
+  const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
+  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [addingType, setAddingType] = useState<AddItemType | null>(null);
+  const [isDayDragOver, setIsDayDragOver] = useState(false);
+  const internalWrapRef = useRef<HTMLDivElement>(null);
+  const dayHandleRef = useRef<HTMLDivElement>(null);
+  const skipNextRebuild = useRef(false);
+  const groupSize = itinerary.groupSize;
+
+  const [itemDragState, setItemDragState] = useState<{ draggingId: string | null }>({ draggingId: null });
+  const itemDragOrder = useRef<LocalDayItem[]>([]);
+
+  // Build local items from day data
+  useEffect(() => {
+    if (skipNextRebuild.current) {
+      skipNextRebuild.current = false;
+      return;
+    }
+
+    const items: LocalDayItem[] = [];
+
+    for (const h of day.hotelSelections ?? []) {
+      if (!h.vendorId) continue;
+      const assigned: AssignedRoomType[] =
+        (h as any)._assignedRoomTypes ?? (h as any)._assignedRooms ?? [];
+      const assignedPkgs: any[] = (h as any)._assignedPackages ?? [];
+      let summary: string;
+      if (assignedPkgs.length > 0) {
+        summary = assignedPkgs.map((p: any) => p.packageName).join(", ");
+      } else if (assigned.length > 0) {
+        summary = assigned
+          .map((r) => `${r._quantity ?? 1}× ${r.roomTypeName} (cap ${r.capacity ?? "?"})`)
+          .join(", ");
+      } else {
+        summary = "No rooms/packages assigned";
+      }
+      items.push({ id: `h-${h.vendorId}`, type: "hotel", name: h.vendorName, summary, selectionData: h });
+    }
+    for (const t of day.transportSelections ?? []) {
+      if (!t.vendorId) continue;
+      const qty = (t as any)._vehicleQty ?? 1;
+      const vName = t.vehicleTypeName ?? "Vehicle";
+      items.push({ id: `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
+    }
+    for (const a of day.airlineSelections ?? []) {
+      if (!a.vendorId) continue;
+      items.push({ id: `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
+    }
+    for (const g of day.guideSelections ?? []) {
+      if (!g.serviceId) continue;
+      const qty = (g as any)._guideQty ?? 1;
+      items.push({ id: `g-${g.serviceId}`, type: "guide", name: g.serviceName, summary: `${qty}× ${g.roleName ?? "Guide"}`, selectionData: g });
+    }
+    for (const p of day.permitSelections ?? []) {
+      if (!p.serviceId) continue;
+      items.push({ id: `p-${p.serviceId}`, type: "permit", name: p.serviceName, summary: p.permitName ?? "Permit", selectionData: p });
+    }
+    for (const ac of day.activitySelections ?? []) {
+      if (!ac.activityId) continue;
+      const desc = (ac as any).description;
+      items.push({ id: `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
+    }
+
+    const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
+    let orderedItems = items;
+    if (savedOrder && savedOrder.length > 0) {
+      const orderMap = new Map(savedOrder.map((id: string, idx: number) => [id, idx]));
+      orderedItems = [...items].sort((a, b) => {
+        const ai = orderMap.has(a.id) ? orderMap.get(a.id)! : 9999;
+        const bi = orderMap.has(b.id) ? orderMap.get(b.id)! : 9999;
+        return ai - bi;
+      });
+    }
+
+    // Deduplicate by id — guards against duplicate vendorId/serviceId entries
+    // that can appear when state updates race with each other
+    const seen = new Set<string>();
+    const dedupedItems = orderedItems.filter(item => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+
+    setLocalItems(dedupedItems);
+    itemDragOrder.current = dedupedItems;
+  }, [day]);
+
+  // Day drag handle
+  useEffect(() => {
+    const handle = dayHandleRef.current;
+    const wrap = internalWrapRef.current;
+    if (!handle || !wrap) return;
+    const onDown = () => { wrap.draggable = true; };
+    const onUp = () => { wrap.draggable = false; };
+    handle.addEventListener("mousedown", onDown);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      handle.removeEventListener("mousedown", onDown);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const handleDeleteItem = (itemId: string) => {
+    const item = localItems.find((i) => i.id === itemId);
+    if (!item) return;
+    let updated = { ...day };
+    if (item.type === "hotel")     updated.hotelSelections     = (day.hotelSelections ?? []).filter((h) => h.vendorId !== item.selectionData.vendorId);
+    if (item.type === "transport") updated.transportSelections = (day.transportSelections ?? []).filter((t) => t.vendorId !== item.selectionData.vendorId);
+    if (item.type === "airline")   updated.airlineSelections   = (day.airlineSelections ?? []).filter((a) => a.vendorId !== item.selectionData.vendorId);
+    if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g.serviceId !== item.selectionData.serviceId);
+    if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p.serviceId !== item.selectionData.serviceId);
+    if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a.activityId !== item.selectionData.activityId);
+    const prevOrder: string[] = (day as any)._itemOrder ?? [];
+    (updated as any)._itemOrder = prevOrder.filter((id) => id !== itemId);
+    onUpdateDay(updated);
+  };
+
+  const handleUpdateSelection = (item: LocalDayItem, updated: any) => {
+    let updatedDay = { ...day };
+
+    if (item.type === "hotel") {
+      const merged = { ...item.selectionData, ...updated };
+      merged._nprPerUsd = nprPerUsd;
+      merged._pricing = buildHotelPricing(merged, nprPerUsd);
+      updatedDay.hotelSelections = (day.hotelSelections ?? []).map((h) =>
+        h.vendorId === item.selectionData.vendorId ? merged : h,
+      );
+    } else if (item.type === "transport") {
+      const merged = { ...item.selectionData, ...updated };
+      const _rates: any[] = merged.allVehicleRates ?? [];
+      const _rate =
+        _rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ??
+        _rates[0];
+      merged._pricing = {
+        type: "transport",
+        pricePerVehicle: _rate?.reservationTotalUsd ?? _rate?.totalUsd ?? 0,
+        vehicleCap: _rate?._inventoryCap ?? null,
+        isReserved: merged.isReserved ?? false,
+        agentPricePerVehicle:
+          _rate?.agentTotalUsd != null ? Number(_rate.agentTotalUsd) : null,
+        allRates: _rates,
+      };
+      updatedDay.transportSelections = (day.transportSelections ?? []).map((t) =>
+        t.vendorId === item.selectionData.vendorId ? merged : t,
+      );
+    } else if (item.type === "guide") {
+      const merged = { ...item.selectionData, ...updated };
+      if (merged._pricing) {
+        merged._pricing = {
+          ...merged._pricing,
+          maxCapacity: merged._guideRole?.maxCapacity ?? null,
+        };
+      }
+      updatedDay.guideSelections = (day.guideSelections ?? []).map((g) =>
+        g.serviceId === item.selectionData.serviceId ? merged : g,
+      );
+    }
+
+    onUpdateDay(updatedDay);
+  };
+
+  // Item drag handlers
+  const handleItemDragStart = useCallback(
+    (itemId: string) => {
+      setItemDragState({ draggingId: itemId });
+      itemDragOrder.current = [...localItems];
+    },
+    [localItems],
+  );
+
+  const handleItemDragEnter = useCallback(
+    (targetId: string) => {
+      const fromId = itemDragState.draggingId;
+      if (!fromId || fromId === targetId) return;
+      setLocalItems((prev) => {
+        const arr = [...prev];
+        const fi = arr.findIndex((x) => x.id === fromId);
+        const ti = arr.findIndex((x) => x.id === targetId);
+        if (fi < 0 || ti < 0) return prev;
+        const [moved] = arr.splice(fi, 1);
+        arr.splice(ti, 0, moved);
+        itemDragOrder.current = arr;
+        return arr;
+      });
+    },
+    [itemDragState.draggingId],
+  );
+
+  const handleItemDragEnd = useCallback(() => {
+    setItemDragState({ draggingId: null });
+    const newOrder = itemDragOrder.current.map((item) => item.id);
+    skipNextRebuild.current = true;
+    onUpdateDay({ ...day, _itemOrder: newOrder } as any);
+  }, [day, onUpdateDay]);
+
+  const handleItemSelected = async (opt: any) => {
+    setAddingType(null);
+    let updated = { ...day };
+
+    if (addingType === "hotel") {
+      // Guard: skip if this hotel is already on this day
+      if ((day.hotelSelections ?? []).some(h => h.vendorId === opt.id)) return;
+      try {
+        const vRes = await apiClient.get<any>(`/vendors/${opt.id}`);
+        const v = vRes.data;
+
+        const vendorPackages = extractVendorPackages(v);
+        const hasPackages = vendorPackages.length > 0;
+        const hasRoomRates =
+          Array.isArray(v.roomTypeRates) && v.roomTypeRates.length > 0;
+
+        // ── Packages path ────────────────────────────────────────────────
+        // Use packages-only mode when: has packages AND no room TYPE rates.
+        // Note: a hotel may have hotelRooms (inventory slot names) but still
+        // have no roomTypeRates — in that case packages should be shown.
+        if (hasPackages && !hasRoomRates) {
+          const hotelSel: any = {
+            vendorId: opt.id,
+            vendorName: opt.label,
+            packages: vendorPackages,
+            _assignedPackages: [], // user will select packages from PackageSelectionEditor
+            rooms: [],
+            // Still store hotelRooms as hotelInventory so the UI can show
+            // room inventory names if needed, but no room types = no room editor
+            hotelInventory: (v.hotelRooms ?? []).map((slot: any) => ({
+              name: slot.name,
+              quantity: slot.quantity,
+              seasons: [],
+              roomTypes: [],
+            })),
+            selectedInventoryName: null,
+            _assignedRoomTypes: [],
+            _assignedRooms: [],
+            currency: "USD",
+            agentId: null,
+            agentName: null,
+            agentPricing: v.agentPricing ?? null,
+            vendorCurrency: v.currency ?? "NPR",
+          };
+          hotelSel._nprPerUsd = nprPerUsd;
+          hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
+          updated.hotelSelections = [
+            ...(day.hotelSelections ?? []),
+            hotelSel,
+          ];
+          const prevOrder: string[] = (day as any)._itemOrder ?? [];
+          (updated as any)._itemOrder = [...prevOrder, `h-${opt.id}`];
+          onUpdateDay(updated);
+          return;
+        }
+
+        // ── Room rates path (existing logic) ─────────────────────────────
+        const resolvedRoomTypes: ResolvedRoomType[] = (
+          v.roomTypeRates ?? []
+        ).map((r: any) => ({
+          roomTypeName: r.roomTypeName,
+          capacity: resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes),
+          nettPayable: r.nettPayable ?? {},
+          fit: r.fit ?? {},
+          git: r.git ?? {},
+        }));
+
+        const seasonMap = new Map<
+          string,
+          { dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }
+        >();
+
+        for (const r of v.roomTypeRates ?? []) {
+          const roomCap = resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes);
+          const hasSeasonsData = Array.isArray(r.seasons) && r.seasons.length > 0;
+
+          if (hasSeasonsData) {
+            for (const season of r.seasons) {
+              const sName: string = season.name ?? "Default";
+              if (!seasonMap.has(sName)) {
+                seasonMap.set(sName, { dateFrom: season.dateFrom, dateTo: season.dateTo, roomTypes: [] });
+              }
+              const sEntry = seasonMap.get(sName)!;
+              for (const tierName of Object.keys(season.nettPayable ?? {})) {
+                const tierCap = inferCapacityFromTierName(tierName, roomCap);
+                if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
+                  sEntry.roomTypes.push({
+                    roomTypeName: tierName,
+                    capacity: tierCap,
+                    nettPayable: { [tierName]: Number(season.nettPayable?.[tierName] ?? 0) },
+                    fit: { [tierName]: Number(season.fit?.[tierName] ?? 0) },
+                    git: { [tierName]: Number(season.git?.[tierName] ?? 0) },
+                  });
+                }
+              }
+            }
+          } else {
+            const sName = "Default";
+            if (!seasonMap.has(sName)) seasonMap.set(sName, { roomTypes: [] });
+            const sEntry = seasonMap.get(sName)!;
+            for (const tierName of Object.keys(r.nettPayable ?? {})) {
+              const tierCap = inferCapacityFromTierName(tierName, roomCap);
+              if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
+                sEntry.roomTypes.push({
+                  roomTypeName: tierName,
+                  capacity: tierCap,
+                  nettPayable: { [tierName]: Number(r.nettPayable?.[tierName] ?? 0) },
+                  fit: { [tierName]: Number(r.fit?.[tierName] ?? 0) },
+                  git: { [tierName]: Number(r.git?.[tierName] ?? 0) },
+                });
+              }
+            }
+          }
+        }
+
+        const seasons = Array.from(seasonMap.entries()).map(([name, val]) => ({
+          name,
+          dateFrom: val.dateFrom,
+          dateTo: val.dateTo,
+          roomTypes: val.roomTypes,
+        }));
+
+        const fallbackSeasons =
+          seasons.length > 0
+            ? seasons
+            : resolvedRoomTypes.length > 0
+            ? [
+                {
+                  name: "Default",
+                  roomTypes: resolvedRoomTypes.flatMap((rt) =>
+                    Object.keys(rt.nettPayable).map((tier) => ({
+                      roomTypeName: tier,
+                      capacity: inferCapacityFromTierName(tier, rt.capacity),
+                      nettPayable: { [tier]: Number(rt.nettPayable[tier] ?? 0) },
+                      fit: { [tier]: Number(rt.fit[tier] ?? 0) },
+                      git: { [tier]: Number(rt.git[tier] ?? 0) },
+                    })),
+                  ),
+                },
+              ]
+            : [];
+
+        const hotelRoomsList: Array<{ name: string; quantity: number }> =
+          v.hotelRooms ?? [];
+        const hotelInventory: HotelInventorySlot[] =
+          hotelRoomsList.length > 0
+            ? hotelRoomsList.map((slot) => ({
+                name: slot.name,
+                quantity: slot.quantity,
+                seasons: fallbackSeasons,
+                roomTypes: resolvedRoomTypes,
+              }))
+            : resolvedRoomTypes.length > 0 || fallbackSeasons.length > 0
+            ? [
+                {
+                  name: "Standard",
+                  quantity: 1,
+                  seasons: fallbackSeasons,
+                  roomTypes: resolvedRoomTypes,
+                },
+              ]
+            : [];
+
+        const selectedInventoryName = hotelInventory[0]?.name ?? null;
+        const firstSeasonRoomTypes =
+          hotelInventory[0]?.seasons[0]?.roomTypes ?? resolvedRoomTypes;
+        const autoRooms = autoAssignRooms(firstSeasonRoomTypes, groupSize);
+
+        const flatRooms = resolvedRoomTypes.map((rt) => ({
+          roomTypeName: rt.roomTypeName,
+          capacity: rt.capacity,
+          nettPayable: 0,
+          fitPrice: 0,
+          gitPrice: 0,
+        }));
+
+        const hotelSel: any = {
+          vendorId: opt.id,
+          vendorName: opt.label,
+          rooms: flatRooms,
+          hotelInventory,
+          selectedInventoryName,
+          _assignedRoomTypes: autoRooms,
+          _assignedRooms: autoRooms,
+          // attach packages too (vendor may have both)
+          packages: hasPackages ? vendorPackages : [],
+          _assignedPackages: [],
+          currency: "USD",
+          agentId: null,
+          agentName: null,
+          agentPricing: v.agentPricing ?? null,
+          vendorCurrency: v.currency ?? "NPR",
+        };
+        hotelSel._nprPerUsd = nprPerUsd;
+        hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
+        updated.hotelSelections = [...(day.hotelSelections ?? []), hotelSel];
+      } catch {
+        updated.hotelSelections = [
+          ...(day.hotelSelections ?? []),
+          {
+            vendorId: opt.id,
+            vendorName: opt.label,
+            rooms: [],
+            packages: [],
+            _assignedPackages: [],
+            hotelInventory: [],
+            selectedInventoryName: null,
+            _assignedRoomTypes: [],
+            _assignedRooms: [],
+            currency: "USD",
+            agentId: null,
+            agentName: null,
+            _pricing: { type: "hotel", roomPrices: {} },
+          } as any,
+        ];
+      }
+    }
+
+    if (addingType === "transport") {
+      if ((day.transportSelections ?? []).some(t => t.vendorId === opt.id)) return;
+      try {
+        const res = await apiClient.get<any>(`/services/${opt.id}`);
+        const rates = (res.data.transportVendorRates ?? []).map((rate: any) => {
+          const invType = vehicleTypes.find(
+            (v) =>
+              v.id === rate.vehicleTypeId ||
+              v.name?.toLowerCase() === rate.vehicleTypeName?.toLowerCase(),
+          );
+          return { ...rate, _inventoryCap: invType?.maxCapacity ?? null };
+        });
+        const closestInvType = findClosestVehicle(
+          rates
+            .map((r: any) => ({ ...r, maxCapacity: r._inventoryCap }))
+            .filter((r: any) => r.maxCapacity),
+          groupSize,
+        );
+        const bestRate = closestInvType
+          ? rates.find((r: any) => r._inventoryCap === closestInvType.maxCapacity) ?? rates[0]
+          : rates[0];
+        const cap = bestRate?._inventoryCap ?? null;
+        const qty = cap ? calcVehicleQty(cap, groupSize) : 1;
+        const transportSel: any = {
+          vendorId: opt.id,
+          vendorName: opt.label,
+          vehicleTypeId: bestRate?.vehicleTypeId ?? null,
+          vehicleTypeName: bestRate?.vehicleTypeName ?? null,
+          totalPrice: 0,
+          isReserved: false,
+          currency: "USD",
+          allVehicleRates: rates,
+          _vehicleQty: qty,
+          _vehicleCap: cap,
+          agentPricing: res.data?.agentPricing ?? null,
+        };
+        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data);
+        updated.transportSelections = [...(day.transportSelections ?? []), transportSel];
+      } catch {
+        updated.transportSelections = [
+          ...(day.transportSelections ?? []),
+          {
+            vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
+            currency: "USD", _vehicleQty: 1,
+            _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false, agentPricePerVehicle: null },
+          } as any,
+        ];
+      }
+    }
+
+    if (addingType === "airline") {
+      if ((day.airlineSelections ?? []).some(a => a.vendorId === opt.id)) return;
+      try {
+        const res = await apiClient.get<any>(`/services/${opt.id}`);
+        const sector = res.data.airlineV2?.sectors?.[0];
+        const airlineSel: any = {
+          vendorId: opt.id,
+          vendorName: opt.label,
+          sectorId: sector?.inventorySectorId ?? sector?.id,
+          sectorName: sector?.sectorName ?? null,
+          sellingPrice: 0,
+          currency: "USD",
+        };
+        airlineSel._pricing = buildSelectionPricing("airline", airlineSel, res.data);
+        updated.airlineSelections = [...(day.airlineSelections ?? []), airlineSel];
+      } catch {
+        updated.airlineSelections = [
+          ...(day.airlineSelections ?? []),
+          { vendorId: opt.id, vendorName: opt.label, sellingPrice: 0, currency: "USD", _pricing: { type: "airline", pricePerPerson: 0 } },
+        ];
+      }
+    }
+
+    if (addingType === "guide") {
+      if ((day.guideSelections ?? []).some(g => g.serviceId === opt.id)) return;
+      try {
+        const res = await apiClient.get<any>(`/services/${opt.id}`);
+        const rate = res.data.guideStaffRates?.[0];
+        const roleName: string | null = rate?.roleName ?? null;
+        const matchedRole =
+          guideRoles.find(
+            (r) =>
+              (roleName && r.name?.toLowerCase() === roleName.toLowerCase()) ||
+              (rate?.roleId && r.id === rate.roleId),
+          ) ?? null;
+        if (
+          matchedRole &&
+          matchedRole.minCapacity != null &&
+          matchedRole.minCapacity > groupSize
+        )
+          return;
+        const qty = matchedRole ? calcGuideQty(matchedRole, groupSize) : 1;
+        const guideSel: any = {
+          serviceId: opt.id,
+          serviceName: opt.label,
+          roleId: rate?.roleId ?? null,
+          roleName,
+          paymentPerDay: 0,
+          totalPrice: 0,
+          currency: "USD",
+          _guideQty: qty,
+          _guideRole: matchedRole,
+        };
+        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data);
+        (guideSel._pricing as any).maxCapacity = matchedRole?.maxCapacity ?? null;
+        updated.guideSelections = [...(day.guideSelections ?? []), guideSel];
+      } catch {
+        updated.guideSelections = [
+          ...(day.guideSelections ?? []),
+          { serviceId: opt.id, serviceName: opt.label, paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1, _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null } } as any,
+        ];
+      }
+    }
+
+    if (addingType === "permit") {
+      if ((day.permitSelections ?? []).some(p => p.serviceId === opt.id)) return;
+      try {
+        const res = await apiClient.get<any>(`/services/${opt.id}`);
+        const rate = res.data.permitRates?.[0];
+        const permitSel: any = {
+          serviceId: opt.id,
+          serviceName: opt.label,
+          permitName: rate?.name ?? null,
+          totalNpr: 0,
+          totalUsd: 0,
+        };
+        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data);
+        updated.permitSelections = [...(day.permitSelections ?? []), permitSel];
+      } catch {
+        updated.permitSelections = [
+          ...(day.permitSelections ?? []),
+          { serviceId: opt.id, serviceName: opt.label, totalNpr: 0, totalUsd: 0, _pricing: { type: "permit", pricePerPerson: 0 } },
+        ];
+      }
+    }
+
+    if (addingType === "activity") {
+      if ((day.activitySelections ?? []).some(a => a.activityId === opt.id)) return;
+      const svc = opt.raw;
+      const actSel: any = {
+        activityId: opt.id,
+        activityName: opt.label,
+        description: svc?.serviceActivities?.[0]?.description ?? null,
+        currency: "USD",
+      };
+      actSel._pricing = buildSelectionPricing("activity", actSel, svc);
+      updated.activitySelections = [...(day.activitySelections ?? []), actSel];
+    }
+
+    // Append the new item's ID to _itemOrder so insertion order is preserved.
+    // Without this, items are grouped by type (all hotels, then all transports…).
+    const newItemId =
+      addingType === "hotel"     ? `h-${opt.id}`  :
+      addingType === "transport" ? `t-${opt.id}`  :
+      addingType === "airline"   ? `a-${opt.id}`  :
+      addingType === "guide"     ? `g-${opt.id}`  :
+      addingType === "permit"    ? `p-${opt.id}`  :
+      addingType === "activity"  ? `ac-${opt.id}` : null;
+    if (newItemId) {
+      const prevOrder: string[] = (day as any)._itemOrder ?? [];
+      (updated as any)._itemOrder = [...prevOrder, newItemId];
+    }
+
+    onUpdateDay(updated);
+  };
+
+  return (
+    <>
+      <div
+        ref={(el) => {
+          (internalWrapRef as any).current = el;
+          externalDayWrapRef.current[day.dayNumber] = el;
+        }}
+        draggable={false}
+        onDragStart={(e) => {
+          if (dragDayRef.current === null) { e.preventDefault(); e.stopPropagation(); return; }
+          e.stopPropagation();
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(day.dayNumber));
+        }}
+        onDragEnd={() => {
+          dragDayRef.current = null;
+          if (internalWrapRef.current) internalWrapRef.current.draggable = false;
+          setIsDayDragOver(false);
+        }}
+        onDragOver={(e) => {
+          if (itemDragState.draggingId !== null) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setIsDayDragOver(true);
+        }}
+        onDragLeave={() => setIsDayDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDayDragOver(false);
+          if (itemDragState.draggingId !== null) return;
+          if (dragDayRef.current !== null && dragDayRef.current !== day.dayNumber) {
+            onReorderDay(dragDayRef.current, day.dayNumber);
+          }
+          dragDayRef.current = null;
+          if (internalWrapRef.current) internalWrapRef.current.draggable = false;
+        }}
+        style={{
+          border: isDayDragOver
+            ? `2px dashed ${accent}`
+            : isActive
+            ? `1.5px solid ${accent}`
+            : "1.5px solid #F1F5F9",
+          borderRadius: 16,
+          overflow: "hidden",
+          background: isDayDragOver ? bg : "#fff",
+          boxShadow: isActive && !isDayDragOver ? `0 0 0 4px ${accent}18` : "none",
+          transition: "all 0.2s",
+        }}
+      >
+        {/* Header */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "14px 16px",
+            cursor: "pointer",
+            background: isOpen ? bg : "#FAFAFA",
+            userSelect: "none",
+          }}
+          onClick={() => { onToggle(); onActivate(); }}
+        >
+          <div
+            ref={dayHandleRef}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              dragDayRef.current = day.dayNumber;
+              if (internalWrapRef.current) internalWrapRef.current.draggable = true;
+            }}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              color: "#CBD5E1",
+              display: "flex",
+              flexDirection: "column",
+              gap: 3,
+              flexShrink: 0,
+              cursor: "grab",
+              padding: "4px 3px",
+              borderRadius: 4,
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "#64748B")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "#CBD5E1")}
+          >
+            {[0, 1, 2].map((i) => (
+              <div key={i} style={{ display: "flex", gap: 3 }}>
+                <div style={{ width: 3, height: 3, borderRadius: "50%", background: "currentColor" }} />
+                <div style={{ width: 3, height: 3, borderRadius: "50%", background: "currentColor" }} />
+              </div>
+            ))}
+          </div>
+
+          <div
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 12,
+              background: accent,
+              color: "#fff",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              lineHeight: 1,
+            }}
+          >
+            <span style={{ fontSize: 16, fontWeight: 800 }}>{day.dayNumber}</span>
+            <span style={{ fontSize: 9, opacity: 0.85 }}>DAY</span>
+          </div>
+
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <EditableDayTitle
+              title={day.title ?? null}
+              fallback={`Day ${day.dayNumber}`}
+              onSave={(v) => onUpdateDay({ ...day, title: v || null })}
+            />
+            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
+              {localItems.length} item{localItems.length !== 1 ? "s" : ""}
+            </div>
+          </div>
+
+          <div
+            style={{
+              color: "#94A3B8",
+              transform: isOpen ? "rotate(180deg)" : "none",
+              transition: "transform 0.2s",
+            }}
+          >
+            <ChevronDown size={16} />
+          </div>
+        </div>
+
+        {/* Items */}
+        {isOpen && (
+          <div
+            style={{
+              padding: "12px 16px 16px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            {localItems.length === 0 && (
+              <div
+                style={{
+                  textAlign: "center",
+                  padding: "16px 0",
+                  color: "#CBD5E1",
+                  fontSize: 13,
+                }}
+              >
+                No items yet. Add one below.
+              </div>
+            )}
+
+            {localItems.map((item) => (
+              <DayItemRow
+                key={item.id}
+                item={item}
+                groupSize={groupSize}
+                gitFitType={gitFitType}
+                onDelete={() => handleDeleteItem(item.id)}
+                onUpdateSelection={(upd) => handleUpdateSelection(item, upd)}
+                dragState={itemDragState}
+                onDragStart={handleItemDragStart}
+                onDragEnter={handleItemDragEnter}
+                onDragEnd={handleItemDragEnd}
+              />
+            ))}
+
+            <button
+              onClick={() => setShowTypePicker(true)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "9px 14px",
+                borderRadius: 10,
+                border: "1.5px dashed #E2E8F0",
+                background: "none",
+                cursor: "pointer",
+                color: "#94A3B8",
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.borderColor = accent;
+                e.currentTarget.style.color = accent;
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.borderColor = "#E2E8F0";
+                e.currentTarget.style.color = "#94A3B8";
+              }}
+            >
+              <Plus size={14} /> Add item
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showTypePicker && (
+        <TypePickerModal
+          onSelect={(t) => { setAddingType(t); setShowTypePicker(false); }}
+          onClose={() => setShowTypePicker(false)}
+        />
+      )}
+      {addingType && (
+        <ItemSearchModal
+          type={addingType}
+          onSelect={handleItemSelected}
+          onBack={() => { setAddingType(null); setShowTypePicker(true); }}
+          onClose={() => setAddingType(null)}
+          gitFitType={gitFitType}
+          hasAgent={itinerary.hasAgentPricing}
+          groupSize={groupSize}
+          inventoryRoomTypes={inventoryRoomTypes}
+          selectedAgentIds={itinerary.selectedAgentIds ?? []}
+        />
+      )}
+    </>
+  );
+}

@@ -98,9 +98,16 @@ function StepIndicator({ step, catName }: { step: number; catName: string }) {
 
 // ── Classification review ─────────────────────────────────────────────────────
 
+interface InventoryActivityOption {
+  id:          string;
+  productName: string;
+  isActive:    boolean;
+}
+
 function ClassificationReview({
   catName, airlineType, partnerGroups, partnerGrpId, onGroupSelect,
   isAirline, isPermit, isActivities, groupsLoading,
+  inventoryActivities, defaultActivityId, onDefaultActivitySelect,
 }: {
   catName:       string;
   airlineType:   AirlineType | null;
@@ -111,6 +118,9 @@ function ClassificationReview({
   isPermit:      boolean;
   isActivities:  boolean;
   groupsLoading: boolean;
+  inventoryActivities:       InventoryActivityOption[];
+  defaultActivityId:         string;
+  onDefaultActivitySelect:   (id: string) => void;
 }) {
   const meta            = CAT_META[catName];
   const Icon            = meta?.icon ?? Truck;
@@ -161,16 +171,49 @@ function ClassificationReview({
         )}
       </div>
 
-      {/* ── Activities note ── */}
+      {/* ── Activities group pre-select ── */}
       {isActivities && (
-        <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
-          <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-xs font-semibold text-violet-800">No partner group required</p>
-            <p className="text-xs text-violet-600 mt-0.5">
-              Click Continue to edit the activities for this service.
+        <div>
+          <h2 className="text-sm font-semibold text-stone-900 mb-1">Activity group</h2>
+          <p className="text-xs text-stone-500 mb-4">
+            Optionally pre-select a group. Any unassigned activities in the next step will default to this group.
+          </p>
+          {inventoryActivities.length === 0 ? (
+            <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
+              No activity groups found. Add them under Settings → Inventory → Activities.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {inventoryActivities.map(act => {
+                const selected = defaultActivityId === act.id;
+                return (
+                  <button
+                    key={act.id}
+                    onClick={() => onDefaultActivitySelect(selected ? '' : act.id)}
+                    className={cn(
+                      'w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all',
+                      selected ? 'border-violet-400 bg-violet-50' : 'border-stone-200 bg-white hover:border-stone-300',
+                    )}
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-violet-100 border border-violet-200 flex items-center justify-center shrink-0">
+                      <Activity className="w-4 h-4 text-violet-600" />
+                    </div>
+                    <p className="flex-1 text-sm font-medium text-stone-900">{act.productName}</p>
+                    {selected && (
+                      <div className="w-5 h-5 rounded-full bg-violet-600 flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 text-white" />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!defaultActivityId && (
+            <p className="text-[11px] text-stone-400 mt-2">
+              No group selected — you can assign groups per activity in the next step.
             </p>
-          </div>
+          )}
         </div>
       )}
 
@@ -299,6 +342,8 @@ export default function EditServicePage() {
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
   const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
+  const [inventoryActivities,  setInventoryActivities]  = useState<InventoryActivityOption[]>([]);
+  const [defaultActivityId,    setDefaultActivityId]    = useState('');
   const [initialLoadDone,   setInitialLoadDone]   = useState(false);
   // ── Agent pricing ─────────────────────────────────────────────────────────
   const [inventoryAgents,   setInventoryAgents]   = useState<InventoryAgentItem[]>([]);
@@ -334,7 +379,7 @@ export default function EditServicePage() {
     if (!serviceId) return;
     setLoading(true); setLoadError(null);
     try {
-      const [cats, svc, usd, vts, tsvcs, airSectors, fp, agents] = await Promise.all([
+      const [cats, svc, usd, vts, tsvcs, airSectors, fp, agents, invActivities] = await Promise.all([
         fetchServiceCategories().catch(() => []),
         serviceApi.get(serviceId),
         serviceInventoryApi.getUSDRate().catch(() => null),
@@ -343,6 +388,7 @@ export default function EditServicePage() {
         serviceInventoryApi.getAirlineSectors().catch(() => []),
         fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
         serviceInventoryApi.getAgents().catch(() => []),
+        serviceInventoryApi.getActivities().catch(() => []),
       ]);
 
       const allCats = (cats as { id: string; name: string; isActive: boolean }[]).filter(c => c.isActive);
@@ -353,6 +399,7 @@ export default function EditServicePage() {
       setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
       setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
+      setInventoryActivities((invActivities as InventoryActivityOption[]).filter(a => a.isActive !== false));
 
       // Hydrate saved agent pricing
       if (Array.isArray((svc as any).agentPricing) && (svc as any).agentPricing.length > 0) {
@@ -483,7 +530,21 @@ export default function EditServicePage() {
   const goNext = () => {
     if (!canNext()) { setError('Please select a partner group.'); return; }
     setError(null);
-    if (step < 2) { setStep(s => s + 1); scrollToTop(); }
+    if (step < 2) {
+      // Pre-populate unassigned activities with the selected default group
+      if (isActivities && defaultActivityId) {
+        const inv = inventoryActivities.find(a => a.id === defaultActivityId);
+        if (inv) {
+          setServiceActivities(prev => {
+            const rows = prev.length ? prev : [{ activityId: '', activityName: '', name: '', description: null, group: '' }];
+            return rows.map(row =>
+              row.activityId ? row : { ...row, activityId: inv.id, activityName: inv.productName, group: inv.productName }
+            );
+          });
+        }
+      }
+      setStep(s => s + 1); scrollToTop();
+    }
     else handleSubmit();
   };
 
@@ -674,6 +735,9 @@ export default function EditServicePage() {
             isPermit={isPermit}
             isActivities={isActivities}
             groupsLoading={groupsLoading}
+            inventoryActivities={inventoryActivities}
+            defaultActivityId={defaultActivityId}
+            onDefaultActivitySelect={setDefaultActivityId}
           />
         )}
 

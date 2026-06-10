@@ -97,12 +97,22 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       if (!h.vendorId) continue;
       // Always rebuild _pricing from the stored hotelInventory using the live
       // nprPerUsd rate so stale DB snapshots never produce wrong values.
+      // For package-based hotels, costPerPax reads _usePackagePricing and
+      // _assignedPackages directly from `h` — no separate pricing snapshot needed.
       const pricing: SelectionPricing = buildHotelPricing(
         { ...h, _nprPerUsd: nprPerUsd },
         nprPerUsd,
       );
+      // Build label: append package name(s) if using package pricing
+      let label = h.vendorName;
+      if (h._usePackagePricing && Array.isArray(h._assignedPackages) && h._assignedPackages.length > 0) {
+        const pkgNames = (h._assignedPackages as Array<{ packageName: string }>)
+          .map(p => p.packageName)
+          .join(", ");
+        label = `${h.vendorName} – ${pkgNames}`;
+      }
       hotels.push({
-        label: h.vendorName,
+        label,
         costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames)),
       });
     }

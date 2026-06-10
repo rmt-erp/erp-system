@@ -1,0 +1,553 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Plan page helpers — room, vehicle, guide capacity utilities + API fetch fns
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { apiClient } from "@/lib/api/client";
+import { fetchServiceCategories } from "@/lib/api/serviceApi";
+import {
+  AssignedRoomType,
+  InventoryRoomType,
+  ResolvedRoomType,
+  SelectOption,
+  PAGE_SIZE,
+} from "./types";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Room helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Vendor package extraction
+//
+// Packages live in vendor.additionalProducts[] filtered by unit === "__package__".
+// Each entry has a pricing[] array whose rows may lack an `id` field — we
+// generate stable synthetic IDs from index so toggle/select logic works.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function extractVendorPackages(vendor: any): import("./types").VendorPackage[] {
+  const products: any[] = vendor?.additionalProducts ?? vendor?.packages ?? [];
+  return products
+    .filter((p: any) => p.unit === "__package__" || p.unit == null && p.pricing)
+    .map((p: any, pkgIdx: number) => {
+      const pricing = (p.pricing ?? []).map((row: any, rowIdx: number) => ({
+        id: row.id ?? `${pkgIdx}-${rowIdx}`,
+        label: row.label ?? "",
+        nett: Number(row.nett ?? 0),
+        fit:  Number(row.fit  ?? 0),
+        git:  Number(row.git  ?? 0),
+      }));
+      return {
+        id: p.id ?? String(pkgIdx),
+        name: p.name ?? `Package ${pkgIdx + 1}`,
+        duration: p.duration ?? "",
+        description: p.description ?? "",
+        inclusions: p.inclusions ?? [],
+        pricing,
+        days: (p.days ?? []).map((d: any, dIdx: number) => ({
+          id: d.id ?? String(dIdx),
+          dayNumber: d.dayNumber ?? dIdx + 1,
+          title: d.title ?? `Day ${dIdx + 1}`,
+          activities: d.activities ?? [],
+        })),
+        validFrom: p.validFrom ?? undefined,
+        validUntil: p.validUntil ?? undefined,
+      };
+    });
+}
+
+export function autoAssignRooms(
+  roomTypes: ResolvedRoomType[],
+  groupSize: number,
+): AssignedRoomType[] {
+  if (!roomTypes.length || groupSize < 1) return [];
+
+  const filtered = roomTypes.filter(
+    (r) => !r.roomTypeName.toLowerCase().includes("extra"),
+  );
+  const types = filtered.length ? filtered : roomTypes;
+
+  if (groupSize === 1) {
+    const single =
+      types.find((r) => r.capacity === 1) ??
+      types.find((r) => r.capacity === 2) ??
+      types[0];
+    return single
+      ? [{ roomTypeName: single.roomTypeName, capacity: single.capacity, _quantity: 1 }]
+      : [];
+  }
+
+  const doubleRoom = types.find((r) => r.capacity === 2);
+  if (doubleRoom) {
+    const qty = Math.ceil(groupSize / 2);
+    return [
+      { roomTypeName: doubleRoom.roomTypeName, capacity: doubleRoom.capacity, _quantity: qty },
+    ];
+  }
+
+  const sorted = [...types].sort((a, b) => a.capacity - b.capacity);
+  const best =
+    sorted.find((r) => r.capacity >= 2) ?? sorted[sorted.length - 1];
+  const qty = Math.ceil(groupSize / (best.capacity || 1));
+  return [
+    { roomTypeName: best.roomTypeName, capacity: best.capacity, _quantity: qty },
+  ];
+}
+
+/**
+ * Auto-select packages for a hotel based on group size.
+ * For 1 pax: prefer pricing rows whose label contains "single" (case-insensitive).
+ * For 2+ pax: prefer "twin" or "double" (include check).
+ * Falls back to first pricing row if no match.
+ */
+export function autoSelectPackagePricingRows(
+  pricingRows: { id: string; label: string }[],
+  groupSize: number,
+): string[] {
+  if (!pricingRows.length) return [];
+
+  if (groupSize === 1) {
+    const single = pricingRows.find((r) =>
+      r.label.toLowerCase().includes("single"),
+    );
+    return [single ? single.id : pricingRows[0].id];
+  }
+
+  // 2+ pax: prefer twin or double
+  const twin = pricingRows.find(
+    (r) =>
+      r.label.toLowerCase().includes("twin") ||
+      r.label.toLowerCase().includes("double"),
+  );
+  return [twin ? twin.id : pricingRows[0].id];
+}
+
+export function resolveRoomCapacity(
+  roomTypeName: string,
+  inventoryRoomTypes: InventoryRoomType[],
+): number {
+  if (!roomTypeName) return 2;
+  const match = inventoryRoomTypes.find(
+    (rt) => rt.name.toLowerCase() === roomTypeName.toLowerCase(),
+  );
+  return match?.capacity ?? 2;
+}
+
+export function inferCapacityFromTierName(name: string, fallback: number): number {
+  const lower = name.toLowerCase();
+  if (lower.includes("single")) return 1;
+  if (lower.includes("double")) return 2;
+  if (lower.includes("twin")) return 2;
+  if (lower.includes("triple")) return 3;
+  if (lower.includes("quad")) return 4;
+  if (lower.includes("family")) return 4;
+  return fallback;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Hotel filter
+// Hotels are included if they have:
+//   a) valid room type rates with GIT/FIT pricing, OR
+//   b) packages (vendor.packages array with at least one pricing row)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function filterHotels(
+  vendors: any[],
+  gitFitType: "GIT" | "FIT",
+  _hasAgent: boolean,
+  groupSize: number,
+  inventoryRoomTypes: InventoryRoomType[],
+  _selectedAgentIds?: string[],
+): any[] {
+  const minCap = groupSize >= 2 ? 2 : 1;
+
+  return vendors.filter((v) => {
+    const rooms: any[] = v.roomTypeRates ?? [];
+    const packages: any[] = (v.additionalProducts ?? v.packages ?? []).filter(
+      (p: any) => p.unit === "__package__",
+    );
+
+    // ── Path A: standard room rates with GIT/FIT pricing ──────────────────
+    if (rooms.length > 0) {
+      const hasValidRoom = rooms.some(
+        (r) => resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes) >= minCap,
+      );
+
+      if (hasValidRoom) {
+        const hasFitPricing = rooms.some((r: any) => {
+          const fitVal = r.fit;
+          return (
+            fitVal &&
+            (typeof fitVal === "object"
+              ? Object.values(fitVal).some((x: any) => Number(x) > 0)
+              : Number(fitVal) > 0)
+          );
+        });
+        const hasGitPricing = rooms.some((r: any) => {
+          const gitVal = r.git;
+          return (
+            gitVal &&
+            (typeof gitVal === "object"
+              ? Object.values(gitVal).some((x: any) => Number(x) > 0)
+              : Number(gitVal) > 0)
+          );
+        });
+
+        if (gitFitType === "GIT" && hasGitPricing) return true;
+        if (gitFitType === "FIT" && hasFitPricing) return true;
+        // Room rates exist but no matching GIT/FIT pricing — still fall through
+        // to check packages before rejecting
+      }
+    }
+
+    // ── Path B: package-based hotels ──────────────────────────────────────
+    // The list API endpoint often does NOT include the packages array (only the
+    // detail endpoint does). So we check two conditions:
+    //   1. packages array is present and has pricing rows  → definitely include
+    //   2. packages array is absent/empty AND no room rates at all → still include,
+    //      because the hotel may have packages that weren't returned by the list API.
+    //      The detail fetch (on selection) will reveal the actual data.
+    const hasPackagePricing = packages.some(
+      (pkg: any) => Array.isArray(pkg.pricing) && pkg.pricing.length > 0,
+    );
+    if (hasPackagePricing) return true;
+
+    // No room rates and no packages visible from list response — include anyway.
+    // Package-only hotels don't embed their packages in the list response, so we
+    // cannot reject them here. The worst case is the user selects a hotel and sees
+    // "no rooms configured" — which is handled gracefully in the UI.
+    if (rooms.length === 0) return true;
+
+    return false;
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Vehicle / Guide helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function findClosestVehicle(
+  vehicleTypes: any[],
+  groupSize: number,
+): any | null {
+  if (!vehicleTypes.length) return null;
+  const withCap = vehicleTypes.filter(
+    (v) => v.maxCapacity != null && v.maxCapacity > 0,
+  );
+  if (!withCap.length) return null;
+  const fits = withCap
+    .filter((v) => v.maxCapacity >= groupSize)
+    .sort((a, b) => a.maxCapacity - b.maxCapacity);
+  if (fits.length) return fits[0];
+  return withCap.sort((a, b) => b.maxCapacity - a.maxCapacity)[0];
+}
+
+export function calcVehicleQty(vehicleCap: number, groupSize: number): number {
+  return Math.ceil(groupSize / vehicleCap);
+}
+
+export function calcGuideQty(role: any, groupSize: number): number {
+  const cap = role?.maxCapacity;
+  if (!cap || cap <= 0) return 1;
+  return Math.ceil(groupSize / cap);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// List unwrap helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function unwrapList<T>(responseData: any): T[] {
+  if (!responseData) return [];
+  if (Array.isArray(responseData)) return responseData as T[];
+  if (Array.isArray(responseData.data)) return responseData.data as T[];
+  return [];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Service category cache
+// ─────────────────────────────────────────────────────────────────────────────
+
+let _serviceCategoryCache: { id: string; name: string }[] | null = null;
+
+async function getServiceCategories(): Promise<{ id: string; name: string }[]> {
+  if (_serviceCategoryCache) return _serviceCategoryCache;
+  try {
+    const cats = await fetchServiceCategories();
+    _serviceCategoryCache = Array.isArray(cats) ? cats : [];
+  } catch {
+    _serviceCategoryCache = [];
+  }
+  return _serviceCategoryCache;
+}
+
+export async function resolveCategoryId(
+  keyword: string,
+): Promise<string | undefined> {
+  const cats = await getServiceCategories();
+  const match = cats.find((c) =>
+    c.name.toLowerCase().includes(keyword.toLowerCase()),
+  );
+  return match?.id;
+}
+
+let _vendorCategoryCache: { id: string; name: string }[] | null = null;
+
+async function getVendorCategories(): Promise<{ id: string; name: string }[]> {
+  if (_vendorCategoryCache) return _vendorCategoryCache;
+  try {
+    const res = await apiClient.get<any>("/inventory/vendor-categories");
+    _vendorCategoryCache = unwrapList<any>(res.data);
+  } catch {
+    _vendorCategoryCache = [];
+  }
+  return _vendorCategoryCache!;
+}
+
+export async function resolveVendorCategoryId(
+  keyword: string,
+): Promise<string | undefined> {
+  const cats = await getVendorCategories();
+  return cats.find((c) => c.name.toLowerCase().includes(keyword.toLowerCase()))
+    ?.id;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// API fetch functions
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function fetchInventoryRoomTypes(): Promise<InventoryRoomType[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/room-types");
+    return unwrapList<any>(res.data).map((rt: any) => ({
+      id: rt.id,
+      name: rt.name,
+      capacity: rt.capacity != null ? Number(rt.capacity) : null,
+      sortOrder: rt.sortOrder ?? 0,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchHotels(
+  search: string,
+  gitFitType: "GIT" | "FIT",
+  hasAgent: boolean,
+  groupSize: number,
+  inventoryRoomTypes: InventoryRoomType[],
+  selectedAgentIds?: string[],
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveVendorCategoryId("hotel");
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/vendors", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const hotels = categoryId
+    ? all
+    : all.filter((v: any) =>
+        v.category?.name?.toLowerCase().includes("hotel"),
+      );
+  const filtered = filterHotels(
+    hotels,
+    gitFitType,
+    hasAgent,
+    groupSize,
+    inventoryRoomTypes,
+    selectedAgentIds,
+  );
+  return {
+    items: filtered.map((v: any) => ({
+      id: v.id,
+      label: v.name,
+      badge: v.code,
+      subtitle: v.city ?? undefined,
+      raw: v,
+    })),
+    total: filtered.length + Math.max(0, total - all.length),
+  };
+}
+
+export async function fetchVendorsByCategory(
+  categoryKeyword: string,
+  search = "",
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveVendorCategoryId(categoryKeyword);
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/vendors", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const filtered = categoryId
+    ? all
+    : all.filter((v: any) =>
+        v.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()),
+      );
+  return {
+    items: filtered.map((v: any) => ({
+      id: v.id,
+      label: v.name,
+      badge: v.code,
+      subtitle: v.city ?? undefined,
+      raw: v,
+    })),
+    total: categoryId ? total : filtered.length,
+  };
+}
+
+export async function fetchServicesByCategory(
+  categoryKeyword: string,
+  search = "",
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveCategoryId(categoryKeyword);
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/services", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const filtered = categoryId
+    ? all
+    : all.filter((s: any) =>
+        s.category?.name?.toLowerCase().includes(categoryKeyword.toLowerCase()),
+      );
+  return {
+    items: filtered.map((s: any) => ({
+      id: s.id,
+      label: s.name,
+      badge: s.code,
+      raw: s,
+    })),
+    total: categoryId ? total : filtered.length,
+  };
+}
+
+export async function fetchGuideServices(
+  search = "",
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveCategoryId("guide");
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/services", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const guides = categoryId
+    ? all
+    : all.filter((s: any) =>
+        s.category?.name?.toLowerCase().includes("guide"),
+      );
+  return {
+    items: guides.map((s: any) => {
+      const firstRate = s.guideStaffRates?.[0];
+      return {
+        id: s.id,
+        label: s.name,
+        badge: s.code,
+        subtitle: firstRate?.roleName ? `Role: ${firstRate.roleName}` : undefined,
+        raw: s,
+      };
+    }),
+    total: categoryId ? total : guides.length,
+  };
+}
+
+export async function fetchActivityGroups(
+  search = "",
+): Promise<{
+  groups: { group: string; services: SelectOption[] }[];
+  total: number;
+}> {
+  try {
+    const categoryId = await resolveCategoryId("activit");
+    const BATCH = 100;
+    let currentPage = 1;
+    let totalFetched = 0;
+    let grandTotal = 0;
+    const allServices: any[] = [];
+
+    while (true) {
+      const params: Record<string, any> = { page: currentPage, limit: BATCH };
+      if (search) params.search = search;
+      if (categoryId) params.categoryId = categoryId;
+      const res = await apiClient.get<any>("/services", { params });
+      const raw = res.data;
+      const batch = unwrapList<any>(raw);
+      grandTotal = raw?.total ?? batch.length;
+      allServices.push(...batch);
+      totalFetched += batch.length;
+      if (totalFetched >= grandTotal || batch.length === 0) break;
+      currentPage++;
+    }
+
+    const services_all = allServices.filter(
+      (s: any) => s.serviceActivities && s.serviceActivities.length > 0,
+    );
+
+    const groupMap = new Map<string, SelectOption[]>();
+    for (const svc of services_all) {
+      for (const act of svc.serviceActivities ?? []) {
+        const grp: string = act.group ?? "Other";
+        if (search) {
+          const q = search.toLowerCase();
+          if (
+            !svc.name?.toLowerCase().includes(q) &&
+            !act.activityName?.toLowerCase().includes(q) &&
+            !grp.toLowerCase().includes(q)
+          )
+            continue;
+        }
+        if (!groupMap.has(grp)) groupMap.set(grp, []);
+        const existing = groupMap.get(grp)!;
+        if (!existing.find((e) => e.id === svc.id)) {
+          existing.push({
+            id: svc.id,
+            label: svc.name,
+            badge: svc.code,
+            raw: svc,
+          });
+        }
+      }
+    }
+
+    return {
+      groups: Array.from(groupMap.entries())
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([group, services]) => ({ group, services })),
+      total: grandTotal,
+    };
+  } catch {
+    return { groups: [], total: 0 };
+  }
+}
+
+export async function fetchInventoryVehicleTypes(): Promise<any[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/vehicle-types");
+    return unwrapList<any>(res.data).filter((v: any) => v.isActive !== false);
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchInventoryGuideRoles(): Promise<any[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/guide-roles");
+    return unwrapList<any>(res.data).filter((r: any) => r.isActive !== false);
+  } catch {
+    return [];
+  }
+}
