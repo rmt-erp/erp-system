@@ -58,6 +58,7 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) additionalProducts?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) hotelRooms?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) activityVendorRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsString() selectedInventoryVendorId?: string | null;
 
   // ── Vehicle Details (Transport only) ─────────────────────────────────────────

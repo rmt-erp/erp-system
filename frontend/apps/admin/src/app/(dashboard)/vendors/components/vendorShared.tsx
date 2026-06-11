@@ -618,11 +618,11 @@ export function PricingTable({
 
 // ── STEP 1 ────────────────────────────────────────────────────────────────────
 export function Step1({
-  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline,
+  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline, isActivities,
 }: {
   categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
   partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
-  isTransport?: boolean; isAirline?: boolean;
+  isTransport?: boolean; isAirline?: boolean; isActivities?: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -660,7 +660,7 @@ export function Step1({
       </Sec>
 
         {partnerGroups.length > 0 && !isTransport && !isAirline && (
-        <Sec title="Partner Group" subtitle="Groups define the FIT & GIT margin structure applied to this vendor" icon={<Users className="w-4 h-4" />}>
+        <Sec title="Partner Group" subtitle={isActivities ? "Groups define the markup % applied to activity pricing" : "Groups define the FIT & GIT margin structure applied to this vendor"} icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
               const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
@@ -694,8 +694,14 @@ export function Step1({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 ml-4">
-                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-100">FIT {g.fitMargin ?? 0}%</span>
-                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-100">GIT {g.gitMargin ?? 0}%</span>
+                    {isActivities ? (
+                      <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 px-2 py-1 rounded border border-violet-100">Markup {g.markupPercentage ?? 0}%</span>
+                    ) : (
+                      <>
+                        <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-100">FIT {g.fitMargin ?? 0}%</span>
+                        <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-100">GIT {g.gitMargin ?? 0}%</span>
+                      </>
+                    )}
                   </div>
                 </button>
               );

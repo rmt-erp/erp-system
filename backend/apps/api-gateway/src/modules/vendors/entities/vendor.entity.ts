@@ -112,6 +112,17 @@ export interface PartnerGroup {
   code:          string;
 }
 
+export interface ActivityVendorRate {
+  serviceId:   string;
+  serviceName: string;
+  groupId:     string;
+  groupName:   string;
+  baseRate:    number;
+  totalUsd:    number;
+  markup:      number;
+}
+ 
+
 // ── Airline group service type ────────────────────────────────────────────────
 export type AirlineGroupServiceType = 'commission' | 'non-commission';
 
@@ -305,6 +316,9 @@ export class Vendor {
 
   @Column({ name: 'vehicle_consultant_name', type: 'varchar', length: 255, nullable: true })
   vehicleConsultantName: string | null;
+
+  @Column({ name: 'activity_vendor_rates', type: 'jsonb', nullable: true })
+  activityVendorRates: ActivityVendorRate[] | null;
 
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;
