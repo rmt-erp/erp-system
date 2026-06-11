@@ -63,6 +63,9 @@ export const vendorApi = {
       .get<PaginatedChangeLogs>(`/vendors/${id}/change-logs`, { params: query })
       .then(r => r.data),
 
+  getActivities: (): Promise<{ id: string; productName: string; description: string | null; isActive: boolean }[]> =>
+    apiClient.get('/inventory/activities').then(r => Array.isArray(r.data) ? r.data : []).catch(() => []),
+
   /**
    * Revert a vendor to the state captured in a specific change-log entry.
    * The backend restores `previousData` from the log and writes a new

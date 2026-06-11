@@ -8,6 +8,7 @@ import {
   AlertCircle,
   LayoutDashboard, Hotel, BedDouble, Utensils, Package,
   CreditCard, ShieldCheck, FileText, Truck, Users, History,
+  Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
@@ -15,6 +16,9 @@ import { useCurrencyConverter } from '@/app/(dashboard)/vendors/components/vendo
 import { serviceApi } from '@/lib/api/serviceApi';
 import { apiClient } from '@/lib/api/client';
 import type { Vendor, VendorChangeLog } from '../../../types/vendor';
+import { ActivityRatesTab } from '../components/ActivityTab';
+
+
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 import { VendorDetailHeader, type AnyTabId, type Tab } from '../components/vendorDetail/VendorDetailHeader';
@@ -61,6 +65,16 @@ const AIRLINE_TABS: readonly Tab[] = [
   { id: 'change-logs',  label: 'Change Logs',    icon: History         },
 ];
 
+const ACTIVITY_TABS: readonly Tab[] = [
+  { id: 'dashboard',       label: 'Dashboard',       icon: LayoutDashboard },
+  { id: 'activity_rates',  label: 'Activity Rates',  icon: Activity        },
+  { id: 'financial',       label: 'Financial',        icon: CreditCard      },
+  { id: 'policies',        label: 'Policies',         icon: ShieldCheck     },
+  { id: 'docs',            label: 'Documents',        icon: FileText        },
+  { id: 'agent',           label: 'Agent',            icon: Users           },
+  { id: 'change-logs',     label: 'Change Logs',      icon: History         },
+];
+
 const DEFAULT_TABS: readonly Tab[] = [
   { id: 'dashboard',   label: 'Dashboard',  icon: LayoutDashboard },
   { id: 'meals',       label: 'Services',   icon: Utensils        },
@@ -75,6 +89,7 @@ function getTabsForCategory(name: string): readonly Tab[] {
   if (name === 'Hotel / Lodge') return HOTEL_TABS;
   if (name === 'Transport')     return TRANSPORT_TABS;
   if (name === 'Airline')       return AIRLINE_TABS;
+  if (name === 'Activities')    return ACTIVITY_TABS;   // ← ADD
   return DEFAULT_TABS;
 }
 
@@ -303,6 +318,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           .reduce((sum: number, svc: any) => sum + ((svc.airlineV2?.sectors ?? []).length), 0)
       : 0,
     agent:       ((vendor.agentPricing ?? []) as any[]).length,
+    activity_rates: ((vendor as any).activityVendorRates ?? []).length,
     'change-logs': 0,
   };
 
@@ -429,6 +445,10 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
               currency={currency}
               linkedServiceVendor={linkedServiceVendor}
             />
+          )}
+
+          {activeTab === 'activity_rates' && (
+            <ActivityRatesTab vendor={vendor} />
           )}
 
           {activeTab === 'change-logs' && (

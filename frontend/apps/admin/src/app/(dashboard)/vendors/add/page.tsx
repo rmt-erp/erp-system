@@ -20,6 +20,7 @@ import { AgentPricingSection, Step4Hotel } from '../components/HotelStep4';
 import { Step4Airline } from '../components/AirlineStep4';
 import { Step4Transport } from '../components/TransportStep4';
 import { ServiceSelectorStep } from '../components/ServiceSelector';
+import { Step4Activity, type ActivityVendorRate } from '../components/ActivityStep4';
 
 export default function AddVendorPage() {
   const router = useRouter();
@@ -39,6 +40,7 @@ export default function AddVendorPage() {
   const [s4Hotel, setS4Hotel] = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
   const [transportRates, setTransportRates] = useState<import('../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../components/TransportStep4').TransportServiceOption[]>([]);
@@ -54,12 +56,14 @@ export default function AddVendorPage() {
 
   const selectedCat = categories.find(c => c.id === catId);
   const codePreview = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
-  const isTransport = selectedCat?.name === 'Transport';
-  const isAirline   = selectedCat?.name === 'Airline';
-  const isHotel     = selectedCat?.name === 'Hotel / Lodge';
+  const isTransport  = selectedCat?.name === 'Transport';
+  const isAirline    = selectedCat?.name === 'Airline';
+  const isHotel      = selectedCat?.name === 'Hotel / Lodge';
+  const isActivities = selectedCat?.name === 'Activities';
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
-  const fitMargin = selectedGroup?.fitMargin ?? 0;
-  const gitMargin = selectedGroup?.gitMargin ?? 0;
+  const fitMargin  = selectedGroup?.fitMargin  ?? 0;
+  const gitMargin  = selectedGroup?.gitMargin  ?? 0;
+  const markupPct  = selectedGroup?.markupPercentage ?? 0;
 
   useEffect(() => {
     Promise.all([
@@ -76,7 +80,7 @@ export default function AddVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, rcs, vcs]) => {
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activities'];
       setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name)));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
@@ -139,6 +143,7 @@ export default function AddVendorPage() {
     if (!canNext()) { setError('Please complete all required fields.'); return; }
     setError(null);
     if ((isTransport || isAirline) && step === 3) { setStep(5); scrollToTop(); return; }
+    if (isActivities && step === 4) { setStep(5); scrollToTop(); return; }
     if (isTransport && step === 5) { setStep(6); scrollToTop(); return; }
     if (step === 5 && !isTransport) { handleSubmit(); return; }
     if (step === 6) { handleSubmit(); return; }
@@ -148,6 +153,7 @@ export default function AddVendorPage() {
   const goBack = () => {
     setError(null);
     if ((isTransport || isAirline) && step === 5) { setStep(3); scrollToTop(); return; }
+    if (isActivities && step === 5) { setStep(4); scrollToTop(); return; }
     if (isTransport && step === 6) { setStep(5); scrollToTop(); return; }
     setStep(s => s - 1); scrollToTop();
   };
@@ -160,6 +166,10 @@ export default function AddVendorPage() {
         isTransport, isAirline, selectedInventoryVendorIds,
       });
       if (selectedFyId) (payload as any).fiscalYearId = selectedFyId;
+      // Attach activity rates for Activities vendors
+      if (isActivities && activityRates.length > 0) {
+        (payload as any).activityVendorRates = activityRates;
+      }
       const created = await vendorApi.create(payload);
       if (isTransport && created?.id)
         await inventoryApi.replaceTransportVendorRates(created.id, transportRates);
@@ -184,8 +194,14 @@ export default function AddVendorPage() {
           <div className="ml-4 flex items-center gap-2 px-3 py-1.5 bg-stone-50 rounded-full border border-stone-200">
             <div className="w-2.5 h-2.5 rounded-full" style={{ background: selectedGroup.color || '#6b7280' }} />
             <span className="text-xs font-semibold text-stone-600">{selectedGroup.name}</span>
-            <span className="text-[10px] text-amber-600 font-bold">FIT {fitMargin}%</span>
-            <span className="text-[10px] text-blue-600 font-bold">GIT {gitMargin}%</span>
+            {isActivities ? (
+              <span className="text-[10px] text-violet-600 font-bold">Markup {markupPct}%</span>
+            ) : (
+              <>
+                <span className="text-[10px] text-amber-600 font-bold">FIT {fitMargin}%</span>
+                <span className="text-[10px] text-blue-600 font-bold">GIT {gitMargin}%</span>
+              </>
+            )}
           </div>
         )}
         <div className="ml-auto text-xs text-stone-400 font-medium">{selectedCat?.name || 'No category selected'}</div>
@@ -205,7 +221,7 @@ export default function AddVendorPage() {
             onCatSelect={id => { setCatId(id); setPartnerGrpId(''); }}
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
-            isTransport={isTransport} isAirline={isAirline}
+            isTransport={isTransport} isAirline={isAirline} isActivities={isActivities}
           />
         )}
 
@@ -235,6 +251,14 @@ export default function AddVendorPage() {
             <Step4Airline data={s4Airline}
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
               fitMargin={fitMargin} gitMargin={gitMargin} />
+          ) : isActivities ? (
+            <Step4Activity
+              rates={activityRates}
+              onChange={setActivityRates}
+              usdRate={usdRate}
+              currency={s3.currency || 'NPR'}
+              markupPct={markupPct}
+            />
           ) : (
             <Step4Hotel data={s4Hotel}
               onChange={(k, v) => setS4Hotel(d => ({ ...d, [k]: v }))}

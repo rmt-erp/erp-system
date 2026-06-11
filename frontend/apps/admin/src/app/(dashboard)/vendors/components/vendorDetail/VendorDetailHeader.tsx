@@ -25,7 +25,7 @@ const CATEGORY_ICON: Record<string, React.ElementType> = {
 export type AnyTabId =
   | 'dashboard' | 'inventory' | 'rates' | 'meals' | 'packages'
   | 'financial' | 'policies' | 'docs' | 'transport_pricing' | 'extras'
-  | 'airline_rates' | 'change-logs' | 'agent' | 'vehicle-details';
+  | 'airline_rates' | 'activity_rates' | 'change-logs' | 'agent' | 'vehicle-details';
 
 export interface Tab { id: AnyTabId; label: string; icon: React.ElementType }
 

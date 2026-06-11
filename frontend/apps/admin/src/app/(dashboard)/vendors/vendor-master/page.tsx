@@ -227,7 +227,7 @@ function BulkBar({ count, onStatus, onGroup, onPriority, onDelete, onExit }: {
 
 // ── Constants ──────────────────────────────────────────────────────────────
 const PAGE_LIMIT = 50;
-const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline'];
+const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activities'];
 
 // ── Main page ──────────────────────────────────────────────────────────────
 export default function VendorsPage() {
