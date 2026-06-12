@@ -4,6 +4,8 @@ import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
 import { costPerPax, buildHotelPricing, computeSingleSupplement, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
+import { apiClient } from "@/lib/api/client";
+import { inventoryApi } from "@/lib/api/vendorApi";
 
 const LABEL_W = 280;
 const CELL_W  = 70;
@@ -303,8 +305,6 @@ export default function PricingPage() {
   useEffect(() => {
     async function load() {
       try {
-        const { apiClient } = await import("@/lib/api/client");
-        const { inventoryApi } = await import("@/lib/api/vendorApi");
         const [res, usdRate, allAgents] = await Promise.all([
           apiClient.get<any>(`/itineraries/${id}`),
           inventoryApi.getUSDRate().catch(() => 135),
@@ -425,7 +425,7 @@ export default function PricingPage() {
         </div>
 
         {/* ── SHEET ────────────────────────────────────────────────────── */}
-        <div>
+        <div style={{ overflowX: "auto" }}>
           <div style={{ background: "#fff", boxShadow: "0 2px 12px rgba(0,0,0,0.18)", minWidth: "fit-content" }}>
 
             {/* Title bar */}
