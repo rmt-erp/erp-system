@@ -6,12 +6,17 @@ import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from '@app/common';
 import { ResponseInterceptor } from '@app/common';
 import { join } from 'path';
+import * as express from 'express';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log', 'debug'],
   });
+
+  // ── Body size limit (must be before other middleware) ────────────────────────
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
   // ── CORS ────────────────────────────────────────────────────────────────────
   const allowedOrigins = [
