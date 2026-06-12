@@ -27,54 +27,53 @@ export interface PartnerGroup {
 
 // ── Category sets ──────────────────────────────────────────────────────────────
 
-export const VENDOR_CATEGORIES  = ['Hotel / Lodge', 'DMC / Receptive', 'Miscellaneous', 'Activities'];
+export const VENDOR_CATEGORIES  = ['Hotel / Lodge', 'DMC / Receptive', 'Miscellaneous', 'Activity Supplier'];
 export const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit'];
 
 // ── Category metadata ──────────────────────────────────────────────────────────
 
 export const CAT_ICON: Record<string, React.ElementType> = {
-  'Hotel / Lodge':   Building2,
-  'Transport':       Truck,
-  'Airline':         Plane,
-  'Guide / Staff':   Users,
-  'DMC / Receptive': Building2,
-  'Permit':          FileText,
-  'Miscellaneous':   Building2,
-  'Activities':      Activity,
+  'Hotel / Lodge':    Building2,
+  'Transport':        Truck,
+  'Airline':          Plane,
+  'Guide / Staff':    Users,
+  'DMC / Receptive':  Building2,
+  'Permit':           FileText,
+  'Miscellaneous':    Building2,
+  'Activity Supplier': Activity,
 };
 
 export const CAT_BADGE: Record<string, string> = {
-  'Hotel / Lodge':   'bg-blue-50 text-blue-700 border-blue-100',
-  'Transport':       'bg-teal-50 text-teal-700 border-teal-100',
-  'Airline':         'bg-indigo-50 text-indigo-700 border-indigo-100',
-  'Guide / Staff':   'bg-amber-50 text-amber-700 border-amber-100',
-  'DMC / Receptive': 'bg-teal-50 text-teal-700 border-teal-100',
-  'Permit':          'bg-rose-50 text-rose-700 border-rose-100',
-  'Miscellaneous':   'bg-stone-100 text-stone-600 border-stone-200',
-  'Activities':      'bg-violet-50 text-violet-700 border-violet-100',
+  'Hotel / Lodge':    'bg-blue-50 text-blue-700 border-blue-100',
+  'Transport':        'bg-teal-50 text-teal-700 border-teal-100',
+  'Airline':          'bg-indigo-50 text-indigo-700 border-indigo-100',
+  'Guide / Staff':    'bg-amber-50 text-amber-700 border-amber-100',
+  'DMC / Receptive':  'bg-teal-50 text-teal-700 border-teal-100',
+  'Permit':           'bg-rose-50 text-rose-700 border-rose-100',
+  'Miscellaneous':    'bg-stone-100 text-stone-600 border-stone-200',
+  'Activity Supplier': 'bg-violet-50 text-violet-700 border-violet-100',
 };
 
 export const CAT_ACTIVE: Record<string, string> = {
-  'Hotel / Lodge':   'border-stone-900 text-stone-900',
-  'Transport':       'border-stone-900 text-stone-900',
-  'Airline':         'border-stone-900 text-stone-900',
-  'Guide / Staff':   'border-stone-900 text-stone-900',
-  'DMC / Receptive': 'border-stone-900 text-stone-900',
-  'Permit':          'border-stone-900 text-stone-900',
-  'Miscellaneous':   'border-stone-900 text-stone-900',
-  'Activities':      'border-stone-900 text-stone-900',
+  'Hotel / Lodge':    'border-stone-900 text-stone-900',
+  'Transport':        'border-stone-900 text-stone-900',
+  'Airline':          'border-stone-900 text-stone-900',
+  'Guide / Staff':    'border-stone-900 text-stone-900',
+  'DMC / Receptive':  'border-stone-900 text-stone-900',
+  'Permit':           'border-stone-900 text-stone-900',
+  'Miscellaneous':    'border-stone-900 text-stone-900',
+  'Activity Supplier': 'border-stone-900 text-stone-900',
 };
 
 export const PREFIXES: Record<string, string> = {
-  'Hotel / Lodge':   'HTL',
-  'Transport':       'TRN',
-  'Airline':         'AIR',
-  'Guide / Staff':   'GDE',
-  'DMC / Receptive': 'DMC',
-  'Activity':        'ACT',
-  'Permit':          'PMT',
-  'Miscellaneous':   'MSC',
-  'Activities':      'ACT',
+  'Hotel / Lodge':    'HTL',
+  'Transport':        'TRN',
+  'Airline':          'AIR',
+  'Guide / Staff':    'GDE',
+  'DMC / Receptive':  'DMC',
+  'Activity Supplier': 'ACT',
+  'Permit':           'PMT',
+  'Miscellaneous':    'MSC',
 };
 
 export const AIRLINE_PREFIXES: Record<AirlineType, string> = {
@@ -159,12 +158,12 @@ export function AirlineSubTabs({
 // ── Column header row ──────────────────────────────────────────────────────────
 
 export function GroupTableHeader({ catName }: { catName: string }) {
-  const isAirline    = catName === 'Airline';
-  const isTransport  = catName === 'Transport';
-  const isGuide      = catName === 'Guide / Staff';
-  const isPermit     = catName === 'Permit';
-  const isActivities = catName === 'Activities';
-  const isDefault    = !isAirline && !isTransport && !isGuide && !isPermit && !isActivities;
+  const isAirline          = catName === 'Airline';
+  const isTransport        = catName === 'Transport';
+  const isGuide            = catName === 'Guide / Staff';
+  const isPermit           = catName === 'Permit';
+  const isActivitySupplier = catName === 'Activity Supplier';
+  const isDefault          = !isAirline && !isTransport && !isGuide && !isPermit && !isActivitySupplier;
 
   return (
     <div className="grid gap-0 px-4 py-2 bg-stone-50 border-b border-stone-100"
@@ -177,7 +176,7 @@ export function GroupTableHeader({ catName }: { catName: string }) {
           <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">GIT</span>
         </>
       )}
-      {(isGuide || isPermit || isActivities) && (
+      {(isGuide || isPermit || isActivitySupplier) && (
         <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Markup</span>
       )}
       {isTransport && (
@@ -198,11 +197,11 @@ export function GroupTableHeader({ catName }: { catName: string }) {
 }
 
 function getGridTemplate(catName: string): string {
-  if (catName === 'Airline')        return '180px 1fr 220px 80px 28px';
-  if (catName === 'Transport')      return '180px 1fr 150px 80px 28px';
-  if (catName === 'Guide / Staff')  return '180px 1fr 80px 28px';
-  if (catName === 'Permit')         return '180px 1fr 80px 28px';
-  if (catName === 'Activities')     return '180px 1fr 80px 28px';
+  if (catName === 'Airline')           return '180px 1fr 220px 80px 28px';
+  if (catName === 'Transport')         return '180px 1fr 150px 80px 28px';
+  if (catName === 'Guide / Staff')     return '180px 1fr 80px 28px';
+  if (catName === 'Permit')            return '180px 1fr 80px 28px';
+  if (catName === 'Activity Supplier') return '180px 1fr 80px 28px';
   return '180px 1fr 72px 72px 28px';
 }
 
@@ -254,7 +253,7 @@ function CategoryCells({ catName, group, onUpdate }: {
     );
   }
 
-  if (catName === 'Guide / Staff' || catName === 'Permit' || catName === 'Activities') {
+  if (catName === 'Guide / Staff' || catName === 'Permit' || catName === 'Activity Supplier') {
     return <PercentInput value={group.markupPercentage ?? 0} onChange={v => onUpdate('markupPercentage', v)} />;
   }
 

@@ -89,7 +89,7 @@ function getTabsForCategory(name: string): readonly Tab[] {
   if (name === 'Hotel / Lodge') return HOTEL_TABS;
   if (name === 'Transport')     return TRANSPORT_TABS;
   if (name === 'Airline')       return AIRLINE_TABS;
-  if (name === 'Activities')    return ACTIVITY_TABS;   // ← ADD
+  if (name === 'Activity Supplier')    return ACTIVITY_TABS;   // ← ADD
   return DEFAULT_TABS;
 }
 

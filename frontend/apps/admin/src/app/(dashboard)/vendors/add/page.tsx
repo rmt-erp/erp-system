@@ -41,6 +41,7 @@ export default function AddVendorPage() {
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
+  const [activityAgentPricing, setActivityAgentPricing] = useState<import('../components/ActivityStep4').ActivityAgentPricing[]>([]);
   const [transportRates, setTransportRates] = useState<import('../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../components/TransportStep4').TransportServiceOption[]>([]);
@@ -59,7 +60,7 @@ export default function AddVendorPage() {
   const isTransport  = selectedCat?.name === 'Transport';
   const isAirline    = selectedCat?.name === 'Airline';
   const isHotel      = selectedCat?.name === 'Hotel / Lodge';
-  const isActivities = selectedCat?.name === 'Activities';
+  const isActivities = selectedCat?.name === 'Activity Supplier';
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
   const fitMargin  = selectedGroup?.fitMargin  ?? 0;
   const gitMargin  = selectedGroup?.gitMargin  ?? 0;
@@ -80,7 +81,7 @@ export default function AddVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, rcs, vcs]) => {
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activities'];
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
       setCategories((cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name)));
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (policy?.tdsRate) setS3(prev => ({ ...prev, tdsFromPolicy: policy.tdsRate }));
@@ -170,6 +171,11 @@ export default function AddVendorPage() {
       if (isActivities && activityRates.length > 0) {
         (payload as any).activityVendorRates = activityRates;
       }
+      if (isActivities && activityAgentPricing.length > 0) {
+        (payload as any).agentPricing = activityAgentPricing
+          .filter(a => a.agent.trim())
+          .map(({ id: _id, ...rest }) => rest);
+      }
       const created = await vendorApi.create(payload);
       if (isTransport && created?.id)
         await inventoryApi.replaceTransportVendorRates(created.id, transportRates);
@@ -258,6 +264,8 @@ export default function AddVendorPage() {
               usdRate={usdRate}
               currency={s3.currency || 'NPR'}
               markupPct={markupPct}
+              agentPricing={activityAgentPricing}
+              onAgentPricingChange={setActivityAgentPricing}
             />
           ) : (
             <Step4Hotel data={s4Hotel}

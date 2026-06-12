@@ -3,12 +3,25 @@
 /**
  * ActivityTab
  * ───────────
- * Detail-page tab for "Activities" vendors — shows the saved activity rates table.
+ * Detail-page tab for "Activity Supplier" vendors.
+ * Displays the saved activity rates table.
  */
 
-import { Activity, DollarSign } from 'lucide-react';
+import { Activity, DollarSign, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { ActivityVendorRate } from './ActivityStep4';
+
+function fmtDate(d?: string) {
+  if (!d) return '—';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return d;
+  return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function fmtValidity(from?: string, to?: string) {
+  if (!from && !to) return '—';
+  return `${fmtDate(from)} – ${fmtDate(to)}`;
+}
 
 export function ActivityRatesTab({ vendor }: { vendor: any }) {
   const rates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
@@ -27,14 +40,7 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
     );
   }
 
-  // Group by groupName for display
-  const grouped: Record<string, ActivityVendorRate[]> = {};
-  for (const r of rates) {
-    if (!grouped[r.groupName]) grouped[r.groupName] = [];
-    grouped[r.groupName].push(r);
-  }
-
-  const totalUsd = rates.reduce((s, r) => s + r.totalUsd, 0);
+  const totalUsd = rates.reduce((s, r) => s + (r.totalUsd ?? 0), 0);
 
   return (
     <div className="space-y-5">
@@ -44,8 +50,10 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
           <Activity className="w-4 h-4 text-violet-600" />
         </div>
         <div className="flex-1">
-          <p className="text-sm font-semibold text-violet-900">{rates.length} activity service{rates.length !== 1 ? 's' : ''} contracted</p>
-          <p className="text-xs text-violet-600 mt-0.5">{Object.keys(grouped).length} group{Object.keys(grouped).length !== 1 ? 's' : ''}</p>
+          <p className="text-sm font-semibold text-violet-900">
+            {rates.length} activit{rates.length !== 1 ? 'ies' : 'y'} contracted
+          </p>
+          <p className="text-xs text-violet-600 mt-0.5">Selling prices include partner group markup</p>
         </div>
         <div className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg">
           <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
@@ -54,72 +62,107 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
         </div>
       </div>
 
-      {/* Per-group tables */}
-      {Object.entries(grouped).map(([groupName, groupRates]) => (
-        <div key={groupName} className="border border-stone-200 rounded-xl overflow-hidden">
-          {/* Group header */}
-          <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-100">
-            <Activity className="w-3.5 h-3.5 text-violet-500" />
-            <span className="text-xs font-semibold text-stone-700">{groupName}</span>
-            <span className="ml-auto text-[10px] text-stone-400">
-              {groupRates.length} service{groupRates.length !== 1 ? 's' : ''}
+      {/* Table */}
+      <div className="border border-stone-200 rounded-xl overflow-hidden">
+        {/* Column headers */}
+        <div
+          className="grid gap-0 px-4 py-2.5 bg-stone-50 border-b border-stone-100"
+          style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+        >
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Activity</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-center">Valid From – To</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Selling Price</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">USD</span>
+        </div>
+
+        {/* Rows */}
+        {rates.map((row, idx) => (
+          <div
+            key={row._key ?? idx}
+            className={cn(
+              'grid gap-0 px-4 py-3 items-center',
+              idx < rates.length - 1 && 'border-b border-stone-100',
+              idx % 2 === 1 && 'bg-stone-50/40',
+            )}
+            style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+          >
+            {/* Name + markup */}
+            <div className="min-w-0 pr-4">
+              <p className="text-sm font-medium text-stone-800 truncate">{row.name}</p>
+              {row.markup > 0 && (
+                <p className="text-[10px] text-stone-400 mt-0.5">+{row.markup}% markup applied</p>
+              )}
+            </div>
+
+            {/* Validity */}
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1 text-[11px] text-stone-500 bg-stone-100 border border-stone-200 rounded px-2 py-0.5 font-mono whitespace-nowrap">
+                <Calendar className="w-3 h-3" />
+                {fmtValidity(row.validFrom, row.validTo)}
+              </span>
+            </div>
+
+            {/* Base rate */}
+            <div className="flex items-center justify-end">
+              {row.baseRate > 0 ? (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded-lg">
+                  <span className="text-xs font-semibold text-stone-600 tabular-nums">
+                    {row.baseRate.toLocaleString()}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-stone-300">—</span>
+              )}
+            </div>
+
+            {/* Selling rate */}
+            <div className="flex items-center justify-end">
+              {(row.sellingRate ?? 0) > 0 ? (
+                <div className="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-lg">
+                  <span className="text-sm font-bold text-violet-700 tabular-nums">
+                    {(row.sellingRate ?? 0).toLocaleString()}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-stone-300">—</span>
+              )}
+            </div>
+
+            {/* USD */}
+            <div className="flex items-center justify-end">
+              {row.totalUsd > 0 ? (
+                <div className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg">
+                  <span className="text-[10px] font-semibold text-emerald-500">$</span>
+                  <span className="text-sm font-bold text-emerald-700 tabular-nums">
+                    {row.totalUsd.toLocaleString()}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-stone-300">—</span>
+              )}
+            </div>
+          </div>
+        ))}
+
+        {/* Footer */}
+        <div
+          className="grid gap-0 px-4 py-2.5 bg-stone-50 border-t border-stone-100"
+          style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+        >
+          <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-widest">
+            {rates.length} activit{rates.length !== 1 ? 'ies' : 'y'}
+          </span>
+          <span />
+          <span />
+          <span />
+          <div className="flex items-center justify-end">
+            <span className="text-xs font-bold text-emerald-700 tabular-nums">
+              ${totalUsd.toLocaleString()} total
             </span>
           </div>
-
-          {/* Column headers */}
-          <div className="grid grid-cols-[1fr_130px_120px] gap-0 px-4 py-2 bg-white border-b border-stone-100">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Service</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Rate</span>
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">USD</span>
-          </div>
-
-          {/* Rows */}
-          {groupRates.map((row, idx) => (
-            <div
-              key={row.serviceId}
-              className={cn(
-                'grid grid-cols-[1fr_130px_120px] gap-0 px-4 py-3 items-center',
-                idx < groupRates.length - 1 && 'border-b border-stone-100',
-                idx % 2 === 1 && 'bg-stone-50/40',
-              )}
-            >
-              <div className="min-w-0 pr-4">
-                <p className="text-sm font-medium text-stone-800 truncate">{row.serviceName}</p>
-                {row.markup > 0 && (
-                  <p className="text-[10px] text-stone-400 mt-0.5">+{row.markup}% markup applied</p>
-                )}
-              </div>
-
-              {/* Base rate */}
-              <div className="flex items-center justify-end gap-1">
-                {row.baseRate > 0 ? (
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded-lg">
-                    <span className="text-xs font-semibold text-stone-600 tabular-nums">
-                      {row.baseRate.toLocaleString()}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-xs text-stone-300">—</span>
-                )}
-              </div>
-
-              {/* USD */}
-              <div className="flex items-center justify-end">
-                {row.totalUsd > 0 ? (
-                  <div className="flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-lg">
-                    <span className="text-[10px] font-semibold text-emerald-500">$</span>
-                    <span className="text-sm font-bold text-emerald-700 tabular-nums">
-                      {row.totalUsd.toLocaleString()}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-xs text-stone-300">—</span>
-                )}
-              </div>
-            </div>
-          ))}
         </div>
-      ))}
+      </div>
     </div>
   );
 }
