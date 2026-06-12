@@ -662,9 +662,28 @@ function lookupGuidePaxRate(paxRates: GuidePaxRate[], pax: number): number {
 
 /**
  * Guide pricing:
- *   - Exact row match → return that price directly
- *   - Row with pax >= requested pax exists → use the smallest covering row directly
- *   - Overflow (pax exceeds all table rows) → maxRow.totalUsd × ceil(pax / maxRow.pax) / pax
+ *
+ * The paxRates table stores the price for exactly N pax handled by ONE guide.
+ * The highest entry's pax count is treated as the guide's max capacity.
+ *
+ * Rules:
+ *   - pax has an exact row  → use that row's totalUsd directly (already per-pax)
+ *   - pax has a covering row (smallest row whose pax >= requested) → use that directly
+ *   - pax exceeds all rows (overflow) →
+ *       guidesNeeded = ceil(pax / maxRow.pax)
+ *       rawCost      = guidesNeeded × maxRow.totalUsd   ← total cost for all guides
+ *       perPax       = ceil(rawCost / pax)              ← divide total by pax, round up
+ *
+ * Examples (table: 1pax=$50, 2pax=$100 → maxCap=2):
+ *   pax=1  → exact $50                            → $50.00 / pax
+ *   pax=2  → exact $100                           → $100.00 / pax (already per-pax in table)
+ *   pax=3  → overflow: ceil(3/2)=2 guides, 2×$100=200, ceil(200/3)=$67 per pax
+ *   pax=4  → overflow: ceil(4/2)=2 guides, 2×$100=200, ceil(200/4)=$50 per pax
+ *   pax=5  → overflow: ceil(5/2)=3 guides, 3×$100=300, ceil(300/5)=$60 per pax
+ *
+ * Note: totalUsd in the table is the TOTAL cost for one guide serving N pax,
+ * NOT per-person. The pricing page divides by pax itself to show per-person,
+ * so we return the total-cost-for-this-pax value (not yet divided by pax).
  */
 function guideCostPerPax(
   pricing: Extract<SelectionPricing, { type: "guide" }>,
@@ -676,20 +695,23 @@ function guideCostPerPax(
   const paxRates = pricing.paxRates ?? [];
 
   if (paxRates.length > 0) {
-    // Exact match → use directly
-    const exact = paxRates.find(r => r.pax === pax);
+    const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
+
+    // Exact match → use directly (totalUsd is the total for 1 guide serving this many pax)
+    const exact = sorted.find(r => r.pax === pax);
     if (exact) return exact.totalUsd;
 
-    // A covering row exists (pax >= requested) → use the smallest one
-    const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
+    // Covering row exists (smallest row whose pax >= requested) → use it directly
     const covering = sorted.find(r => r.pax >= pax);
     if (covering) return covering.totalUsd;
 
-    // Overflow: pax exceeds all table entries
-    // e.g. table max is pax=2 ($2), requested pax=3 → 2 guides needed → $2×2/3 = $1.33
+    // Overflow: pax exceeds all table entries.
+    // maxRow.pax is the max capacity of one guide.
+    // Spin up enough guides to cover all pax, multiply total cost, divide by pax, ceil.
     const maxRow = sorted[sorted.length - 1];
     const guidesNeeded = Math.ceil(pax / maxRow.pax);
-    return (maxRow.totalUsd * guidesNeeded) / pax;
+    const totalCost = guidesNeeded * maxRow.totalUsd;
+    return Math.round((totalCost / pax) * 100) / 100;
   }
 
   // Fallback: no pax-rate table — use flat pricePerGuide with quantity logic

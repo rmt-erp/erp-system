@@ -25,6 +25,7 @@ interface RowData {
   guide:         string;
   airline:       string;
   permits:       string;
+  activitySupplier: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -65,6 +66,11 @@ function getProgram(day: ItineraryDay): string {
     parts.push(ac.activityName ?? "Activity");
   }
 
+  for (const sup of (day as any).activitySupplierSelections ?? []) {
+    if (!sup.vendorId) continue;
+    parts.push(sup.activityName ? `${sup.activityName} (${sup.vendorName})` : sup.vendorName);
+  }
+
   return parts.join(" | ") || `Day ${day.dayNumber}`;
 }
 
@@ -90,6 +96,14 @@ function getPermitText(day: ItineraryDay): string {
   const permits = (day.permitSelections ?? []).filter(p => p.serviceId);
   if (!permits.length) return "";
   return permits.map(p => p.permitName ?? p.serviceName).join(", ");
+}
+
+function getActivitySupplierText(day: ItineraryDay): string {
+  const suppliers = ((day as any).activitySupplierSelections ?? []).filter((s: any) => s.vendorId);
+  if (!suppliers.length) return "";
+  return suppliers
+    .map((s: any) => (s.activityName ? `${s.activityName} (${s.vendorName})` : s.vendorName))
+    .join(", ");
 }
 
 function getTransportType(day: ItineraryDay): TransportType {
@@ -129,6 +143,7 @@ function buildRows(itinerary: Itinerary): RowData[] {
     guide:         getGuideText(day),
     airline:       getAirlineText(day),
     permits:       getPermitText(day),
+    activitySupplier: getActivitySupplierText(day),
   }));
 }
 
@@ -330,6 +345,7 @@ export function OfficeItinerary({ itinerary }: OfficeItineraryProps) {
                 "GUIDE / STAFF",
                 "FLIGHT / AIRLINE",
                 "PERMITS",
+                "ACTIVITY SUPPLIER",
               ].map(h => (
                 <th key={h} style={thStyle}>{h}</th>
               ))}
@@ -406,6 +422,13 @@ export function OfficeItinerary({ itinerary }: OfficeItineraryProps) {
                 <td style={{ ...tdBase, maxWidth: 140 }}>
                   {row.permits
                     ? <span style={{ fontSize: 11, color: "#7C3AED", fontWeight: 600 }}>{row.permits}</span>
+                    : <span style={{ fontSize: 11, color: "#CBD5E1" }}>—</span>}
+                </td>
+
+                {/* Activity Supplier */}
+                <td style={{ ...tdBase, maxWidth: 160 }}>
+                  {row.activitySupplier
+                    ? <span style={{ fontSize: 11, color: "#EA580C", fontWeight: 600 }}>{row.activitySupplier}</span>
                     : <span style={{ fontSize: 11, color: "#CBD5E1" }}>—</span>}
                 </td>
               </tr>
