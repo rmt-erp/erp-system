@@ -22,6 +22,7 @@ import {
   fetchServicesByCategory,
   fetchGuideServices,
   fetchActivityGroups,
+  fetchActivitySupplierVendors,
 } from "./planHelpers";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -211,6 +212,8 @@ export function ItemSearchModal({
             result = await fetchGuideServices(q, 1, PAGE_SIZE);
           else if (type === "permit")
             result = await fetchServicesByCategory("permit", q, 1, PAGE_SIZE);
+          else if (type === "activitySupplier")
+            result = await fetchActivitySupplierVendors(q, 1, PAGE_SIZE);
           setItems(result.items);
           setTotalCount(result.total);
           setHasMore(result.items.length < result.total);
@@ -254,6 +257,8 @@ export function ItemSearchModal({
         result = await fetchGuideServices(query, nextPage, PAGE_SIZE);
       else if (type === "permit")
         result = await fetchServicesByCategory("permit", query, nextPage, PAGE_SIZE);
+      else if (type === "activitySupplier")
+        result = await fetchActivitySupplierVendors(query, nextPage, PAGE_SIZE);
       setItems((prev) => {
         const existingIds = new Set(prev.map((i) => i.id));
         return [...prev, ...result.items.filter((i) => !existingIds.has(i.id))];

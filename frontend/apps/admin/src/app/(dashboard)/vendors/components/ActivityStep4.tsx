@@ -22,6 +22,7 @@ export interface ActivityVendorRate {
   /** Client-side stable key (not persisted) */
   _key:        string;
   name:        string;
+  description?: string; // optional notes/details about the activity
   validFrom:   string;   // ISO date, e.g. "2025-01-01"
   validTo:     string;   // ISO date, e.g. "2025-12-31"
   baseRate:    number;   // price entered by user (NPR)
@@ -64,13 +65,14 @@ function fmtValidity(from: string, to: string) {
 // ── Component ──────────────────────────────────────────────────────────────────
 
 interface InputState {
-  name:      string;
-  price:     string;
-  validFrom: string;
-  validTo:   string;
+  name:        string;
+  description: string;
+  price:       string;
+  validFrom:   string;
+  validTo:     string;
 }
 
-const EMPTY_INPUT: InputState = { name: '', price: '', validFrom: '', validTo: '' };
+const EMPTY_INPUT: InputState = { name: '', description: '', price: '', validFrom: '', validTo: '' };
 
 export function Step4Activity({
   rates,
@@ -108,6 +110,7 @@ export function Step4Activity({
     const newRow: ActivityVendorRate = {
       _key:        crypto.randomUUID(),
       name,
+      description: input.description.trim() || undefined,
       validFrom:   input.validFrom,
       validTo:     input.validTo,
       baseRate:    priceRaw,
@@ -253,6 +256,20 @@ export function Step4Activity({
           </button>
         </div>
 
+        {/* Description (optional) */}
+        <div className="mt-3 space-y-1">
+          <label className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">
+            Description <span className="text-stone-300 font-normal normal-case">(optional)</span>
+          </label>
+          <textarea
+            rows={2}
+            placeholder="Additional details about this activity (e.g. inclusions, duration, notes)…"
+            value={input.description}
+            onChange={e => setInput(p => ({ ...p, description: e.target.value }))}
+            className="w-full px-3 py-2.5 rounded-lg border border-stone-200 bg-white text-sm placeholder:text-stone-300 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-400 transition-all resize-none"
+          />
+        </div>
+
         {/* Validation error */}
         {error && (
           <p className="mt-2 flex items-center gap-1.5 text-xs text-red-600">
@@ -330,6 +347,9 @@ export function Step4Activity({
                 {/* Name */}
                 <div className="min-w-0 pr-4">
                   <p className="text-sm font-medium text-stone-800 truncate">{row.name}</p>
+                  {row.description && (
+                    <p className="text-[11px] text-stone-400 mt-0.5 truncate" title={row.description}>{row.description}</p>
+                  )}
                   {row.markup > 0 && (
                     <p className="text-[10px] text-stone-400 mt-0.5">+{row.markup}% markup</p>
                   )}

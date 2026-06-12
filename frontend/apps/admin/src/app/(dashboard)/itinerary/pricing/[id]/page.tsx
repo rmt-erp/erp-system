@@ -21,6 +21,7 @@ interface PricingData {
   permits:    LineItem[];
   airlines:   LineItem[];
   activities: LineItem[];
+  activitySuppliers: LineItem[];
   paxList:    number[]; // [1, 2, 3, … groupSize]
 }
 
@@ -69,6 +70,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
   const permits:    LineItem[] = [];
   const airlines:   LineItem[] = [];
   const activities: LineItem[] = [];
+  const activitySuppliers: LineItem[] = [];
 
   for (const day of days) {
 
@@ -146,6 +148,15 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
         costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames)),
       });
     }
+    // ── Activity Suppliers ────────────────────────────────────────────────
+    for (const sup of day.activitySupplierSelections ?? []) {
+      if (!sup.vendorId || !sup._pricing) continue;
+      const pricing = sup._pricing as SelectionPricing;
+      activitySuppliers.push({
+        label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
+        costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+      });
+    }
   }
 
   return {
@@ -155,6 +166,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
     permits:    consolidateItems(permits),
     airlines:   consolidateItems(airlines),
     activities: consolidateItems(activities),
+    activitySuppliers: consolidateItems(activitySuppliers),
     paxList,
   };
 }
@@ -347,7 +359,8 @@ export default function PricingPage() {
     sectionTotal(pricing.hotels,     i) +
     sectionTotal(pricing.guides,     i) +
     sectionTotal(pricing.permits,    i) +
-    sectionTotal(pricing.activities, i)
+    sectionTotal(pricing.activities, i) +
+    sectionTotal(pricing.activitySuppliers, i)
   );
 
   // Single supplement — use computeSingleSupplement which handles both:
@@ -367,7 +380,8 @@ export default function PricingPage() {
   const hasGuides     = pricing.guides.length     > 0;
   const hasPermits    = pricing.permits.length    > 0;
   const hasActivities = pricing.activities.length > 0;
-  const hasAny = hasTransport || hasAirlines || hasHotels || hasGuides || hasPermits || hasActivities;
+  const hasActivitySuppliers = pricing.activitySuppliers.length > 0;
+  const hasAny = hasTransport || hasAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
 
   return (
     <>
@@ -505,6 +519,16 @@ export default function PricingPage() {
                         <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
                       ))}
                       <TotalRow label="Total Permits – Per Person" items={pricing.permits} paxList={paxList} />
+                    </>
+                  )}
+
+                  {hasActivitySuppliers && (
+                    <>
+                      <SectionHeader label="Activity Suppliers" colCount={colCount} />
+                      {pricing.activitySuppliers.map((item, i) => (
+                        <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                      ))}
+                      <TotalRow label="Total Activity Suppliers – Per Person" items={pricing.activitySuppliers} paxList={paxList} />
                     </>
                   )}
 

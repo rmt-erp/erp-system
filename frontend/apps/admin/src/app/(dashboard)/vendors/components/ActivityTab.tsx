@@ -90,6 +90,9 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
             {/* Name + markup */}
             <div className="min-w-0 pr-4">
               <p className="text-sm font-medium text-stone-800 truncate">{row.name}</p>
+              {row.description && (
+                <p className="text-[11px] text-stone-400 mt-0.5 truncate" title={row.description}>{row.description}</p>
+              )}
               {row.markup > 0 && (
                 <p className="text-[10px] text-stone-400 mt-0.5">+{row.markup}% markup applied</p>
               )}

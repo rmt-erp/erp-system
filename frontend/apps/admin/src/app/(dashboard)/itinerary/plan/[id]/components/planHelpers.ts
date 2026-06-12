@@ -534,6 +534,39 @@ export async function fetchActivityGroups(
   }
 }
 
+export async function fetchActivitySupplierVendors(
+  search = "",
+  page = 1,
+  limit = PAGE_SIZE,
+): Promise<{ items: SelectOption[]; total: number }> {
+  const categoryId = await resolveVendorCategoryId("activity");
+  const params: Record<string, any> = { page, limit };
+  if (search) params.search = search;
+  if (categoryId) params.categoryId = categoryId;
+  const res = await apiClient.get<any>("/vendors", { params });
+  const raw = res.data;
+  const all = unwrapList<any>(raw);
+  const total: number = raw?.total ?? all.length;
+  const filtered = categoryId
+    ? all
+    : all.filter((v: any) =>
+        v.category?.name?.toLowerCase().includes("activity"),
+      );
+  return {
+    items: filtered.map((v: any) => {
+      const rate = (v.activityVendorRates ?? [])[0];
+      return {
+        id: v.id,
+        label: v.name,
+        badge: v.code,
+        subtitle: rate?.name ?? undefined,
+        raw: v,
+      };
+    }),
+    total: categoryId ? total : filtered.length,
+  };
+}
+
 export async function fetchInventoryVehicleTypes(): Promise<any[]> {
   try {
     const res = await apiClient.get<any>("/inventory/vehicle-types");
