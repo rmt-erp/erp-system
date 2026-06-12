@@ -115,6 +115,7 @@ export interface PartnerGroup {
 export interface ActivityVendorRate {
   _key?:       string;   // client-side stable key (ignored on read)
   name:        string;   // activity name entered by user
+  description?: string;  // optional notes/details about the activity
   validFrom:   string;   // ISO date, e.g. "2025-01-01"
   validTo:     string;   // ISO date, e.g. "2025-12-31"
   baseRate:    number;   // price entered in vendor currency (NPR)

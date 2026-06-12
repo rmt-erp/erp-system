@@ -166,6 +166,19 @@ export interface ItineraryActivitySelection {
   _pricing?: any;
 }
 
+export interface ItineraryActivitySupplierSelection {
+  vendorId: string;
+  vendorName: string;
+  activityName?: string | null;
+  totalUsd: number;
+  agentPrice?: number | null;
+  currency?: string;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
+}
+
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;
@@ -177,6 +190,7 @@ export interface ItineraryDay {
   guideSelections?: ItineraryGuideSelection[];
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
+  activitySupplierSelections?: ItineraryActivitySupplierSelection[];
   // UI-only runtime fields
   _itemOrder?: string[] | null;
 }

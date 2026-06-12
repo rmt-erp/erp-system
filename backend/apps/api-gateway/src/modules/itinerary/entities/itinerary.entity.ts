@@ -35,6 +35,7 @@ export interface ItineraryDay {
   guideSelections?: ItineraryGuideSelection[];
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
+  activitySupplierSelections?: ItineraryActivitySupplierSelection[];
 }
 
 // ── Hotel selection for a day ─────────────────────────────────────────────────
@@ -125,6 +126,19 @@ export interface ItineraryActivitySelection {
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
+  notes?: string | null;
+}
+
+// ── Activity Supplier selection ───────────────────────────────────────────────
+
+export interface ItineraryActivitySupplierSelection {
+  vendorId: string;
+  vendorName: string;
+  activityName?: string | null;
+  totalUsd: number;
+  agentPrice?: number | null;
+  currency?: string;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
   notes?: string | null;
 }
 

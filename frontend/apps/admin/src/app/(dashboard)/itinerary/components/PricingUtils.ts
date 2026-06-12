@@ -7,6 +7,7 @@ import type {
   GuidePricingRow,
   PermitPricingRow,
   ActivityPricingRow,
+  ActivitySupplierPricingRow,
 } from "./types";
 
 export function normalizeTransportPricingType(raw?: string | null): string | undefined {
@@ -57,6 +58,7 @@ export function computePricingBreakdown(
   const guides: GuidePricingRow[]     = [];
   const permits: PermitPricingRow[]   = [];
   const activities: ActivityPricingRow[] = [];
+  const activitySuppliers: ActivitySupplierPricingRow[] = [];
 
   for (const day of days) {
     // ── Hotels ────────────────────────────────────────────────────────────────
@@ -325,9 +327,28 @@ export function computePricingBreakdown(
         currency: activity.currency ?? 'NPR',
       });
     }
+
+    // ── Activity Suppliers ─────────────────────────────────────────────────────
+    for (const sup of day.activitySupplierSelections ?? []) {
+      const agentPricingArr = (sup as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+      const supAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const effectiveTotalUsd =
+        supAgentMarkup != null && (sup as any).agentPrice != null
+          ? (sup as any).agentPrice
+          : sup.totalUsd;
+
+      activitySuppliers.push({
+        dayNumber: day.dayNumber,
+        vendorName: sup.vendorName,
+        activityName: sup.activityName ?? null,
+        totalUsd: effectiveTotalUsd,
+        agentPrice: supAgentMarkup != null ? (sup as any).agentPrice ?? null : (hasAgent ? (sup as any).agentPrice ?? null : null),
+        currency: 'USD',
+      });
+    }
   }
 
-  return { hotels, transports, airlines, guides, permits, activities };
+  return { hotels, transports, airlines, guides, permits, activities, activitySuppliers };
 }
 
 export function fmtCurrency(amount: number, currency = 'NPR'): string {

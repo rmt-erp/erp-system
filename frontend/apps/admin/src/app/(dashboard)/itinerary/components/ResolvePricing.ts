@@ -38,7 +38,8 @@ export type SelectionPricing =
   | { type: "airline";   pricePerPerson: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
   | { type: "permit";    pricePerPerson: number }
-  | { type: "activity";  pricePerPerson: number };
+  | { type: "activity";  pricePerPerson: number }
+  | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Build pricing snapshot at add-time
@@ -52,7 +53,7 @@ export type SelectionPricing =
  *                   don't fetch per item.
  */
 export function buildSelectionPricing(
-  type: "hotel" | "transport" | "airline" | "guide" | "permit" | "activity",
+  type: "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier",
   sel: any,
   rawApiData: any,
   nprPerUsd?: number | null,
@@ -64,6 +65,7 @@ export function buildSelectionPricing(
     case "guide":     return buildGuidePricing(rawApiData, nprPerUsd);
     case "permit":    return buildPermitPricing(rawApiData, nprPerUsd);
     case "activity":  return buildActivityPricing(rawApiData);
+    case "activitySupplier": return buildActivitySupplierPricing(rawApiData, nprPerUsd);
   }
 }
 
@@ -333,6 +335,49 @@ function buildActivityPricing(
   return { type: "activity", pricePerPerson: Number(rawActivity?.sellingPrice ?? 0) };
 }
 
+// ── Activity Supplier ─────────────────────────────────────────────────────
+
+/**
+ * Activity Supplier pricing (vendor-based, flat — same NPR price for all pax sizes,
+ * converted to USD using the live nprPerUsd rate):
+ *   - sellingRate (NPR) -> USD, used by default.
+ *   - agentPrice = baseRate * (1 + agent markup%) -> USD, used ONLY when the
+ *     itinerary's selected agent matches one of vendor.agentPricing[].agent
+ *     (checked in costPerPax). If it doesn't match, agent pricing is ignored.
+ *
+ * Picks the first activityVendorRates[] entry on the vendor.
+ */
+export function buildActivitySupplierPricing(
+  rawVendor: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "activitySupplier" }> {
+  const rates: any[] = rawVendor?.activityVendorRates ?? [];
+  const rate = rates[0];
+
+  const vendorCurrency: string = (rawVendor?.currency ?? "NPR").toUpperCase();
+
+  const sellingPrice = Number(rate?.sellingRate ?? 0);
+  const pricePerPersonRaw = toUSD(sellingPrice, vendorCurrency, nprPerUsd);
+  const pricePerPerson = Math.ceil(pricePerPersonRaw);
+
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawVendor?.agentPricing ?? null;
+
+  let agentPricePerPerson: number | null = null;
+
+  if (agentPricingArr && agentPricingArr.length > 0 && rate) {
+    const markup = agentPricingArr[0].markup ?? 0;
+    const baseRate = Number(rate.baseRate ?? 0);
+
+    const agentPrice = baseRate * (1 + markup / 100);
+    const agentPriceRaw = toUSD(agentPrice, vendorCurrency, nprPerUsd);
+
+    agentPricePerPerson = Math.ceil(agentPriceRaw);
+  }
+
+  return { type: "activitySupplier", pricePerPerson, agentPricePerPerson };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Cost calculation (used by pricing page)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -354,7 +399,33 @@ export function costPerPax(
     case "guide":     return guideCostPerPax(pricing, sel, pax);
     case "permit":    return pricing.pricePerPerson;
     case "activity":  return pricing.pricePerPerson;
+    case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
   }
+}
+
+/**
+ * Activity Supplier: flat price for all pax sizes. Uses the agent-converted
+ * price only if the itinerary's selected agent matches one of
+ * vendor.agentPricing[].agent (matched by name); otherwise falls back to the
+ * selling price converted to USD.
+ */
+function activitySupplierCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "activitySupplier" }>,
+  sel: any,
+  selectedAgentNames?: string[] | null,
+): number {
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    sel?.agentPricing ?? null;
+
+  const agentMatches =
+    !!selectedAgentNames?.length &&
+    !!agentPricingArr?.length &&
+    agentPricingArr.some(ap => selectedAgentNames.includes(ap.agent));
+
+  if (agentMatches && pricing.agentPricePerPerson != null) {
+    return pricing.agentPricePerPerson;
+  }
+  return pricing.pricePerPerson;
 }
 
 /**

@@ -127,6 +127,10 @@ export function DayAccordion({
       const desc = (ac as any).description;
       items.push({ id: `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
     }
+    for (const sup of day.activitySupplierSelections ?? []) {
+      if (!sup.vendorId) continue;
+      items.push({ id: `as-${sup.vendorId}`, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
+    }
 
     const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
     let orderedItems = items;
@@ -177,6 +181,7 @@ export function DayAccordion({
     if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g.serviceId !== item.selectionData.serviceId);
     if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p.serviceId !== item.selectionData.serviceId);
     if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a.activityId !== item.selectionData.activityId);
+    if (item.type === "activitySupplier") updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s) => s.vendorId !== item.selectionData.vendorId);
     const prevOrder: string[] = (day as any)._itemOrder ?? [];
     (updated as any)._itemOrder = prevOrder.filter((id) => id !== itemId);
     onUpdateDay(updated);
@@ -627,6 +632,31 @@ export function DayAccordion({
       updated.activitySelections = [...(day.activitySelections ?? []), actSel];
     }
 
+    if (addingType === "activitySupplier") {
+      if ((day.activitySupplierSelections ?? []).some(s => s.vendorId === opt.id)) return;
+      try {
+        const res = await apiClient.get<any>(`/vendors/${opt.id}`);
+        const v = res.data;
+        const rate = (v.activityVendorRates ?? [])[0];
+        const supSel: any = {
+          vendorId: opt.id,
+          vendorName: opt.label,
+          activityName: rate?.name ?? null,
+          totalUsd: 0,
+          currency: "USD",
+          agentPricing: v.agentPricing ?? null,
+        };
+        supSel._pricing = buildSelectionPricing("activitySupplier", supSel, v, nprPerUsd);
+        supSel.totalUsd = supSel._pricing.pricePerPerson;
+        updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), supSel];
+      } catch {
+        updated.activitySupplierSelections = [
+          ...(day.activitySupplierSelections ?? []),
+          { vendorId: opt.id, vendorName: opt.label, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
+        ];
+      }
+    }
+
     // Append the new item's ID to _itemOrder so insertion order is preserved.
     // Without this, items are grouped by type (all hotels, then all transports…).
     const newItemId =
@@ -635,7 +665,8 @@ export function DayAccordion({
       addingType === "airline"   ? `a-${opt.id}`  :
       addingType === "guide"     ? `g-${opt.id}`  :
       addingType === "permit"    ? `p-${opt.id}`  :
-      addingType === "activity"  ? `ac-${opt.id}` : null;
+      addingType === "activity"  ? `ac-${opt.id}` :
+      addingType === "activitySupplier" ? `as-${opt.id}` : null;
     if (newItemId) {
       const prevOrder: string[] = (day as any)._itemOrder ?? [];
       (updated as any)._itemOrder = [...prevOrder, newItemId];
