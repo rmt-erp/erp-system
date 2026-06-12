@@ -204,6 +204,7 @@ export default function EditVendorPage() {
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
+  const [activityAgentPricing, setActivityAgentPricing] = useState<import('../../components/ActivityStep4').ActivityAgentPricing[]>([]);
   const [transportRates, setTransportRates] = useState<import('../../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
@@ -235,7 +236,7 @@ export default function EditVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates, rcs, vcs]) => {
-      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activities'];
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
       const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name));
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
@@ -308,10 +309,11 @@ export default function EditVendorPage() {
           commissionPct: Number((vendor as any).commissionPct ?? 0),
           additionalProducts: hydrateAirlineAdditionalProducts(rawAdditional),
         });
-      } else if (catName === 'Activities') {
+      } else if (catName === 'Activity Supplier') {
         // Hydrate existing activity rates
         const savedRates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
         setActivityRates(savedRates);
+        setActivityAgentPricing(hydrateAgentPricing((vendor as any).agentPricing ?? []));
       } else {
         const hydratedAgent = hydrateAgentPricing((vendor as any).agentPricing ?? []);
         setS4Hotel({
@@ -370,7 +372,7 @@ export default function EditVendorPage() {
   const isTransport   = selectedCat?.name === 'Transport';
   const isAirline     = selectedCat?.name === 'Airline';
   const isHotel       = selectedCat?.name === 'Hotel / Lodge';
-  const isActivities  = selectedCat?.name === 'Activities';
+  const isActivities  = selectedCat?.name === 'Activity Supplier';
   const fitMargin     = selectedGroup?.fitMargin  ?? 0;
   const gitMargin     = selectedGroup?.gitMargin  ?? 0;
   const markupPct     = selectedGroup?.markupPercentage ?? 0;
@@ -443,6 +445,11 @@ export default function EditVendorPage() {
       });
       if (isActivities && activityRates.length > 0) {
         (payload as any).activityVendorRates = activityRates;
+      }
+      if (isActivities) {
+        (payload as any).agentPricing = activityAgentPricing
+          .filter(a => a.agent.trim())
+          .map(({ id: _id, ...rest }) => rest);
       }
       await vendorApi.update(vendorId, payload);
       if (isTransport) await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
@@ -567,6 +574,8 @@ export default function EditVendorPage() {
               usdRate={usdRate}
               currency={s3.currency || 'NPR'}
               markupPct={markupPct}
+              agentPricing={activityAgentPricing}
+              onAgentPricingChange={setActivityAgentPricing}
             />
           ) : (
             <Step4Hotel data={s4Hotel}

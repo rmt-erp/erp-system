@@ -21,7 +21,7 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Airline':         'AIR',
   'Guide / Staff':   'GDE',
   'DMC / Receptive': 'DMC',
-  'Activity':        'ACT',
+  'Activity Supplier':        'ACT',
   'Miscellaneous':   'MSC',
 };
 

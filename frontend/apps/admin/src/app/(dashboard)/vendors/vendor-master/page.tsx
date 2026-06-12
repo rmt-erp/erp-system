@@ -23,7 +23,7 @@ const CAT_ICON: Record<string, React.ElementType> = {
   'Airline':         Plane,
   'Guide / Staff':   Compass,
   'DMC / Receptive': Globe,
-  'Activity':        Activity,
+  'Activity Supplier':        Activity,
   'Miscellaneous':   Package,
 };
 
@@ -33,7 +33,7 @@ const CAT_COLOR: Record<string, { text: string; bg: string; border: string; dot:
   'Airline':         { text: 'text-indigo-600',  bg: 'bg-indigo-50',  border: 'border-indigo-100', dot: 'bg-indigo-400' },
   'Guide / Staff':   { text: 'text-amber-600',   bg: 'bg-amber-50',   border: 'border-amber-100',  dot: 'bg-amber-400'  },
   'DMC / Receptive': { text: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-100',dot: 'bg-emerald-400'},
-  'Activity':        { text: 'text-rose-600',    bg: 'bg-rose-50',    border: 'border-rose-100',   dot: 'bg-rose-400'   },
+  'Activity Supplier':        { text: 'text-rose-600',    bg: 'bg-rose-50',    border: 'border-rose-100',   dot: 'bg-rose-400'   },
   'Miscellaneous':   { text: 'text-slate-500',   bg: 'bg-slate-50',   border: 'border-slate-100',  dot: 'bg-slate-400'  },
 };
 
@@ -227,7 +227,7 @@ function BulkBar({ count, onStatus, onGroup, onPriority, onDelete, onExit }: {
 
 // ── Constants ──────────────────────────────────────────────────────────────
 const PAGE_LIMIT = 50;
-const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activities'];
+const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
 
 // ── Main page ──────────────────────────────────────────────────────────────
 export default function VendorsPage() {

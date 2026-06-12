@@ -140,13 +140,13 @@ export const CATEGORY_META: Record<string, { icon: React.ComponentType<any>; acc
   'Airline':         { icon: Plane,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Guide / Staff':   { icon: Compass,    accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'DMC / Receptive': { icon: Globe,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
-  'Activity':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Activity Supplier':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Miscellaneous':   { icon: Layers,     accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
 };
 
 export const PREFIXES: Record<string, string> = {
   'Hotel / Lodge': 'HTL', 'Transport': 'TRN', 'Airline': 'AIR',
-  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity': 'ACT', 'Miscellaneous': 'MSC',
+  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity Supplier': 'ACT', 'Miscellaneous': 'MSC',
 };
 
 export const VEHICLE_TYPES = [

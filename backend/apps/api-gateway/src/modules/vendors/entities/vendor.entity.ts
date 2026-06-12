@@ -113,13 +113,14 @@ export interface PartnerGroup {
 }
 
 export interface ActivityVendorRate {
-  serviceId:   string;
-  serviceName: string;
-  groupId:     string;
-  groupName:   string;
-  baseRate:    number;
-  totalUsd:    number;
-  markup:      number;
+  _key?:       string;   // client-side stable key (ignored on read)
+  name:        string;   // activity name entered by user
+  validFrom:   string;   // ISO date, e.g. "2025-01-01"
+  validTo:     string;   // ISO date, e.g. "2025-12-31"
+  baseRate:    number;   // price entered in vendor currency (NPR)
+  sellingRate: number;   // baseRate + markup%
+  totalUsd:    number;   // sellingRate converted to USD (ceiled)
+  markup:      number;   // markup % snapshot from partner group
 }
  
 

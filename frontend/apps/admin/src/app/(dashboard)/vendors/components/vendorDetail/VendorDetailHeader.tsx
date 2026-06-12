@@ -18,7 +18,7 @@ const CATEGORY_ICON: Record<string, React.ElementType> = {
   'Airline':         Plane,
   'Guide / Staff':   Compass,
   'DMC / Receptive': Globe,
-  'Activity':        Zap,
+  'Activity Supplier':        Zap,
   'Miscellaneous':   Package,
 };
 
