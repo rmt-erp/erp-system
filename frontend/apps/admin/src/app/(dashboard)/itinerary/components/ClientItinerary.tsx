@@ -58,6 +58,15 @@ function getActivityLines(day: ItineraryDay): string[] {
     lines.push(`Activity: ${ac.activityName ?? "Activity"}`);
   }
 
+  // Activity Suppliers
+  for (const sup of (day as any).activitySupplierSelections ?? []) {
+    if (!sup.vendorId) continue;
+    const label = sup.activityName
+      ? `${sup.activityName} (${sup.vendorName})`
+      : sup.vendorName;
+    lines.push(`Activity Supplier: ${label}`);
+  }
+
   // Guides
   for (const g of day.guideSelections ?? []) {
     if (!g.serviceId) continue;
