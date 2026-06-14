@@ -68,6 +68,10 @@ export interface ItineraryHotelSelection {
   currency?: string;
   vendorCurrency?: string;
   notes?: string | null;
+  // Partner group the hotel vendor belongs to (e.g. "Group A"). Drives
+  // special multi-room/pax pricing for hotels assigned to that group.
+  partnerGroupId?: string | null;
+  partnerGroupName?: string | null;
   agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;

@@ -45,6 +45,45 @@ export function resolveAgentMarkup(
   return null;
 }
 
+// Hotels assigned to this partner group use a different room-cost
+// calculation (see calcGroupARoomPrice below). Match is case-insensitive
+// and ignores surrounding whitespace.
+const PARTNER_GROUP_A_NAME = 'group a';
+
+export function isPartnerGroupA(partnerGroupName?: string | null): boolean {
+  return (partnerGroupName ?? '').trim().toLowerCase() === PARTNER_GROUP_A_NAME;
+}
+
+/**
+ * Partner Group A room pricing:
+ *   - 1 pax  -> 1 room  (single room price)
+ *   - 2 pax  -> 1 room  (room of capacity 2)
+ *   - 3 pax  -> 2 rooms (2 x room of capacity 2)
+ *   - 4 pax  -> 2 rooms
+ *   - 5 pax  -> 3 rooms
+ *   - 6 pax  -> 3 rooms
+ *   - 7 pax  -> 4 rooms
+ *   ... i.e. roomsNeeded = ceil(groupSize / roomCapacity), minimum 1
+ *
+ * The total room cost (roomPrice * roomsNeeded) is then split across all
+ * pax to get the per-person room price.
+ *   e.g. roomPrice = 100, groupSize = 3, capacity = 2
+ *        -> roomsNeeded = ceil(3 / 2) = 2
+ *        -> total = 100 * 2 = 200
+ *        -> perPerson = 200 / 3 = 66.667
+ */
+export function calcGroupARoomPrice(
+  roomPrice: number,
+  groupSize: number,
+  roomCapacity: number,
+): { totalRoomPrice: number; perPersonPrice: number; roomsNeeded: number } {
+  const cap = Math.max(roomCapacity, 1);
+  const pax = Math.max(groupSize, 1);
+  const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
+  const totalRoomPrice = roomPrice * roomsNeeded;
+  return { totalRoomPrice, perPersonPrice: totalRoomPrice / pax, roomsNeeded };
+}
+
 export function computePricingBreakdown(
   days: ItineraryDay[],
   groupSize: number,
@@ -172,7 +211,18 @@ export function computePricingBreakdown(
         }
 
         // Total = room + meals + package
-        const totalRoomPrice = roomPrice + mealTotal + pkgTotal;
+        let totalRoomPrice = roomPrice + mealTotal + pkgTotal;
+        let perPersonPrice = totalRoomPrice / cap;
+
+        // Partner Group A hotels: room cost is based on how many rooms of
+        // this capacity are actually needed for the group size, then split
+        // across all pax. Meals/packages stay as-is (added once, not per room).
+        const partnerGroupName = (hotel as any).partnerGroupName as string | null | undefined;
+        if (isPartnerGroupA(partnerGroupName)) {
+          const groupA = calcGroupARoomPrice(roomPrice, groupSize, cap);
+          totalRoomPrice = groupA.totalRoomPrice + mealTotal + pkgTotal;
+          perPersonPrice = totalRoomPrice / Math.max(groupSize, 1);
+        }
 
         hotels.push({
           dayNumber:          day.dayNumber,
@@ -184,13 +234,14 @@ export function computePricingBreakdown(
           gitPrice:           room.gitPrice,
           agentPriceOverride: room.agentPriceOverride ?? null,
           totalRoomPrice,
-          perPersonPrice:     totalRoomPrice / cap,
+          perPersonPrice,
           pricingType,
           currency:           hotel.currency ?? 'USD',
           agentPricing:       (hotel as any).agentPricing   ?? null,
           mealLines:          (hotel as any).mealLines       ?? null,
           productLines:       (hotel as any).productLines    ?? null,
           packageLines:       (hotel as any).packageLines    ?? null,
+          partnerGroupName:   partnerGroupName ?? null,
         });
       }
     }
