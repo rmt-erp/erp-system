@@ -308,6 +308,8 @@ export function DayAccordion({
             agentName: null,
             agentPricing: v.agentPricing ?? null,
             vendorCurrency: v.currency ?? "NPR",
+            partnerGroupId: v.partnerGroupId ?? null,
+            partnerGroupName: v.partnerGroupName ?? null,
           };
           hotelSel._nprPerUsd = nprPerUsd;
           hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -457,6 +459,8 @@ export function DayAccordion({
           agentName: null,
           agentPricing: v.agentPricing ?? null,
           vendorCurrency: v.currency ?? "NPR",
+          partnerGroupId: v.partnerGroupId ?? null,
+          partnerGroupName: v.partnerGroupName ?? null,
         };
         hotelSel._nprPerUsd = nprPerUsd;
         hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);

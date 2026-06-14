@@ -187,6 +187,8 @@ export interface HotelPricingRow {
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;
   packageLines?: ItineraryHotelPackageLine[] | null;
+  // Partner group the hotel vendor belongs to (e.g. "Group A"), if any
+  partnerGroupName?: string | null;
 }
 
 export interface TransportPricingRow {

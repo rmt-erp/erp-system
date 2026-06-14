@@ -573,9 +573,22 @@ function hotelCostPerPax(
     return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
   }
 
-  // pax > 1: always show per-person cost as double room price / 2
   const doubleLine = findLineForCap(2);
-  return resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) / 2;
+  const doubleRoomPrice = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+
+  // Partner Group A hotels: rooms needed scale with group size
+  // (roomsNeeded = ceil(pax / roomCapacity)), and the total room cost
+  // is split across all pax — e.g. 3 pax in capacity-2 rooms needs 2
+  // rooms, so perPerson = (roomPrice * 2) / 3.
+  const partnerGroupName: string | null | undefined = sel.partnerGroupName;
+  if ((partnerGroupName ?? '').trim().toLowerCase() === 'group a') {
+    const cap = Math.max(doubleLine?.capacity ?? 2, 1);
+    const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
+    return (doubleRoomPrice * roomsNeeded) / pax;
+  }
+
+  // pax > 1 (other hotels): always show per-person cost as double room price / 2
+  return doubleRoomPrice / 2;
 }
 
 /**
