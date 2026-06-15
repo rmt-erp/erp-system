@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
 import { costPerPax, buildHotelPricing, computeSingleSupplement, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
 import { apiClient } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/vendorApi";
+import { itineraryApi } from "@/lib/api/itineraryApi";
 
 const LABEL_W = 280;
 const CELL_W  = 70;
@@ -13,7 +14,10 @@ const ROW_H   = 21;
 
 interface LineItem {
   label: string;
-  costs: number[]; // index = paxIdx (0-based), value = per-person cost for that group size
+  costs: number[];
+  // tracks which guide selection in which day this item came from
+  _dayIndex?: number;
+  _selIndex?: number;
 }
 
 interface PricingData {
@@ -24,43 +28,32 @@ interface PricingData {
   airlines:   LineItem[];
   activities: LineItem[];
   activitySuppliers: LineItem[];
-  paxList:    number[]; // [1, 2, 3, … groupSize]
+  paxList:    number[];
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Consolidate duplicate line items: same label → show once with "× N" and
-// multiply the costs by the repetition count.
-// ─────────────────────────────────────────────────────────────────────────────
-
 function consolidateItems(items: LineItem[]): LineItem[] {
-  const map = new Map<string, { costs: number[]; count: number }>();
+  const map = new Map<string, { costs: number[]; count: number; _dayIndex?: number; _selIndex?: number }>();
   for (const item of items) {
     const existing = map.get(item.label);
     if (existing) {
       existing.count += 1;
-      // Accumulate costs (add this occurrence's cost to running total)
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
     } else {
-      map.set(item.label, { costs: [...item.costs], count: 1 });
+      map.set(item.label, { costs: [...item.costs], count: 1, _dayIndex: item._dayIndex, _selIndex: item._selIndex });
     }
   }
-  return Array.from(map.entries()).map(([label, { costs, count }]) => ({
+  return Array.from(map.entries()).map(([label, { costs, count, _dayIndex, _selIndex }]) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
+    _dayIndex,
+    _selIndex,
   }));
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Build pricing from stored _pricing snapshots
-// ─────────────────────────────────────────────────────────────────────────────
-
 function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): PricingData {
   const groupSize       = itinerary.groupSize ?? 1;
-  // >6 pax = GIT, ≤6 pax = FIT (matches plan page logic)
   const gitFitType      = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
-  // agentPricing on vendors stores agent NAME (not ID) in the `agent` field.
-  // Pass resolved names so the markup lookup matches correctly.
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
 
   const days: any[] = itinerary.days ?? [];
@@ -74,9 +67,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
   const activities: LineItem[] = [];
   const activitySuppliers: LineItem[] = [];
 
-  for (const day of days) {
-
-    // ── Transport ──────────────────────────────────────────────────────────
+  days.forEach((day, dayIndex) => {
     for (const t of day.transportSelections ?? []) {
       if (!t.vendorId || !t._pricing) continue;
       const pricing = t._pricing as SelectionPricing;
@@ -86,7 +77,6 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
-    // ── Airlines ───────────────────────────────────────────────────────────
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
@@ -96,18 +86,12 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
-    // ── Hotels ─────────────────────────────────────────────────────────────
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId) continue;
-      // Always rebuild _pricing from the stored hotelInventory using the live
-      // nprPerUsd rate so stale DB snapshots never produce wrong values.
-      // For package-based hotels, costPerPax reads _usePackagePricing and
-      // _assignedPackages directly from `h` — no separate pricing snapshot needed.
       const pricing: SelectionPricing = buildHotelPricing(
         { ...h, _nprPerUsd: nprPerUsd },
         nprPerUsd,
       );
-      // Build label: append package name(s) if using package pricing
       let label = h.vendorName;
       if (h._usePackagePricing && Array.isArray(h._assignedPackages) && h._assignedPackages.length > 0) {
         const pkgNames = (h._assignedPackages as Array<{ packageName: string }>)
@@ -121,17 +105,23 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
-    // ── Guides ─────────────────────────────────────────────────────────────
-    for (const g of day.guideSelections ?? []) {
-      if (!g.serviceId || !g._pricing) continue;
+    (day.guideSelections ?? []).forEach((g: any, selIndex: number) => {
+      if (!g.serviceId || !g._pricing) return;
       const pricing = g._pricing as SelectionPricing;
+      // Apply stored _pricingOverrides (null = use computed, 0 = zeroed)
+      const overrides: (number | null)[] = g._pricingOverrides ?? [];
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)),
+        costs: paxList.map((pax, paxIdx) =>
+          overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
+            ? (overrides[paxIdx] as number)
+            : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)
+        ),
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
       });
-    }
+    });
 
-    // ── Permits ────────────────────────────────────────────────────────────
     for (const p of day.permitSelections ?? []) {
       if (!p.serviceId || !p._pricing) continue;
       const pricing = p._pricing as SelectionPricing;
@@ -141,7 +131,6 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
-    // ── Activities ─────────────────────────────────────────────────────────
     for (const ac of day.activitySelections ?? []) {
       if (!ac.activityId || !ac._pricing) continue;
       const pricing = ac._pricing as SelectionPricing;
@@ -150,7 +139,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
         costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames)),
       });
     }
-    // ── Activity Suppliers ────────────────────────────────────────────────
+
     for (const sup of day.activitySupplierSelections ?? []) {
       if (!sup.vendorId || !sup._pricing) continue;
       const pricing = sup._pricing as SelectionPricing;
@@ -159,7 +148,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
         costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
       });
     }
-  }
+  });
 
   return {
     transport:  consolidateItems(transport),
@@ -177,10 +166,6 @@ function sectionTotal(items: LineItem[], paxIdx: number): number {
   return items.reduce((s, item) => s + (item.costs[paxIdx] ?? 0), 0);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Styles
-// ─────────────────────────────────────────────────────────────────────────────
-
 const STYLE = {
   white:   { bg: "#FFFFFF", text: "#000000", border: "#D0D0D0" },
   alt:     { bg: "#F5F5F5", text: "#000000", border: "#D0D0D0" },
@@ -190,10 +175,6 @@ const STYLE = {
   header:  { bg: "#1F4E79", text: "#FFFFFF", border: "#17375E" },
   paxRow:  { bg: "#4472C4", text: "#FFFFFF", border: "#2F5496" },
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Table primitives
-// ─────────────────────────────────────────────────────────────────────────────
 
 function fmtUSD(val: number): string {
   if (!val || isNaN(val)) return "$0.00";
@@ -233,19 +214,84 @@ function XCell({
   );
 }
 
-function DataRow({ label, costs, paxList, alt, indent }: {
-  label: string; costs: number[]; paxList: number[]; alt?: boolean; indent?: boolean;
+function DataRow({
+  label, costs, paxList, alt, indent,
+  onDeleteCell, hoveredCellIdx, onHoverCell,
+}: {
+  label: string;
+  costs: number[];
+  paxList: number[];
+  alt?: boolean;
+  indent?: boolean;
+  onDeleteCell?: (paxIdx: number) => void;
+  hoveredCellIdx?: number | null;
+  onHoverCell?: (paxIdx: number | null) => void;
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
+
   return (
     <tr>
       <XCell w={LABEL_W} bg={s.bg} color={s.text} border={s.border} align="left" indent={indent ? 16 : 4}>
         {label}
       </XCell>
       {paxList.map((_, i) => (
-        <XCell key={i} bg={s.bg} color={s.text} border={s.border}>
-          {fmtUSD(costs[i] ?? 0)}
-        </XCell>
+        <td
+          key={i}
+          onMouseEnter={() => onHoverCell?.(i)}
+          onMouseLeave={() => onHoverCell?.(null)}
+          style={{
+            width: CELL_W,
+            minWidth: CELL_W,
+            height: ROW_H,
+            minHeight: ROW_H,
+            padding: "0 5px",
+            border: `1px solid ${s.border}`,
+            background: hoveredCellIdx === i && onDeleteCell ? "#FFF0F0" : s.bg,
+            color: s.text,
+            fontSize: 11,
+            fontFamily: "Calibri, Arial, sans-serif",
+            textAlign: "right" as const,
+            whiteSpace: "nowrap" as const,
+            verticalAlign: "middle" as const,
+            boxSizing: "border-box" as const,
+            position: "relative" as const,
+            cursor: onDeleteCell ? "pointer" : "default",
+            transition: "background 0.1s",
+          }}
+        >
+          {hoveredCellIdx === i && onDeleteCell ? (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
+              <span style={{ fontSize: 11, color: "#999" }}>{fmtUSD(costs[i] ?? 0)}</span>
+              <button
+                onClick={() => {
+                  onDeleteCell(i);
+                  onHoverCell?.(null);
+                }}
+                title="Set to $0"
+                style={{
+                  background: "#EF4444",
+                  border: "none",
+                  borderRadius: 3,
+                  color: "#fff",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 16,
+                  height: 16,
+                  padding: 0,
+                  flexShrink: 0,
+                }}
+              >
+                <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
+                  <path d="M1 1l6 6M7 1L1 7" stroke="#fff" strokeWidth="1.5" strokeLinecap="round"/>
+                </svg>
+              </button>
+            </div>
+          ) : (
+            fmtUSD(costs[i] ?? 0)
+          )}
+        </td>
       ))}
     </tr>
   );
@@ -286,21 +332,19 @@ function SectionHeader({ label, colCount }: { label: string; colCount: number })
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main page
-// ─────────────────────────────────────────────────────────────────────────────
-
 export default function PricingPage() {
   const { id }  = useParams<{ id: string }>();
   const router  = useRouter();
 
-  const [itinerary, setItinerary] = useState<any | null>(null);
-  const [loading, setLoading]     = useState(true);
-  const [error, setError]         = useState<string | null>(null);
-
-
-  const [nprPerUsd, setNprPerUsd] = useState<number>(135);
+  const [itinerary, setItinerary]   = useState<any | null>(null);
+  const [loading, setLoading]       = useState(true);
+  const [error, setError]           = useState<string | null>(null);
+  const [nprPerUsd, setNprPerUsd]   = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
+  const [saving, setSaving]         = useState(false);
+
+  // Hover state: [guideItemIndex, paxIdx] or null — lifted here to avoid hook-count issues
+  const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -313,7 +357,6 @@ export default function PricingPage() {
         const itData = res.data;
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);
-        // Resolve selected agent IDs → names so markup lookup matches vendor agentPricing[].agent
         const selectedIds: string[] = itData?.selectedAgentIds ?? [];
         const names = (allAgents as any[])
           .filter((a: any) => selectedIds.includes(a.id))
@@ -327,6 +370,41 @@ export default function PricingPage() {
     }
     load();
   }, [id]);
+
+  // Persist a zero override for a specific guide cell.
+  // Writes _pricingOverrides directly onto the guideSelection in the days array,
+  // then patches the backend via PATCH /itineraries/:id/plan (saves the whole days blob).
+  const handleDeleteGuideCell = useCallback(async (item: LineItem, paxIdx: number) => {
+    if (!itinerary) return;
+    const { _dayIndex, _selIndex } = item;
+    if (_dayIndex === undefined || _selIndex === undefined) return;
+
+    // Deep-clone days to avoid mutating state directly
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const guide = newDays[_dayIndex]?.guideSelections?.[_selIndex];
+    if (!guide) return;
+
+    // _pricingOverrides is parallel to paxList: index = paxIdx, value = override (0 = zero out)
+    if (!Array.isArray(guide._pricingOverrides)) {
+      guide._pricingOverrides = [];
+    }
+    guide._pricingOverrides[paxIdx] = 0;
+
+    // Optimistic update
+    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+
+    // Persist to backend
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: newDays });
+    } catch (e) {
+      console.error("Failed to save pricing override", e);
+      // Revert on failure
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary]);
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#E8E8E8" }}>
@@ -348,25 +426,21 @@ export default function PricingPage() {
   );
 
   const pricing    = buildPricing(itinerary, nprPerUsd, agentNames);
-  const groupSize = itinerary.groupSize ?? 1;
+  const groupSize  = itinerary.groupSize ?? 1;
   const { paxList } = pricing;
   const colCount   = paxList.length;
   const year       = new Date().getFullYear();
 
   const grandTotals = paxList.map((_, i) =>
-    sectionTotal(pricing.transport,  i) +
-    sectionTotal(pricing.airlines,   i) +
-    sectionTotal(pricing.hotels,     i) +
-    sectionTotal(pricing.guides,     i) +
-    sectionTotal(pricing.permits,    i) +
-    sectionTotal(pricing.activities, i) +
+    sectionTotal(pricing.transport,         i) +
+    sectionTotal(pricing.airlines,          i) +
+    sectionTotal(pricing.hotels,            i) +
+    sectionTotal(pricing.guides,            i) +
+    sectionTotal(pricing.permits,           i) +
+    sectionTotal(pricing.activities,        i) +
     sectionTotal(pricing.activitySuppliers, i)
   );
 
-  // Single supplement — use computeSingleSupplement which handles both:
-  //   • Hotels with a predefined "single supplement" room type (used directly)
-  //   • Hotels without one (single price − double per-pax price)
-  // Honour the stored gitFitType field; fall back to group-size heuristic.
   const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
   const gitFitType: GitFitType =
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
@@ -374,12 +448,12 @@ export default function PricingPage() {
       : (itinerary.groupSize > 6 ? "git" : "fit");
   const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
 
-  const hasTransport  = pricing.transport.length  > 0;
-  const hasAirlines   = pricing.airlines.length   > 0;
-  const hasHotels     = pricing.hotels.length     > 0;
-  const hasGuides     = pricing.guides.length     > 0;
-  const hasPermits    = pricing.permits.length    > 0;
-  const hasActivities = pricing.activities.length > 0;
+  const hasTransport         = pricing.transport.length  > 0;
+  const hasAirlines          = pricing.airlines.length   > 0;
+  const hasHotels            = pricing.hotels.length     > 0;
+  const hasGuides            = pricing.guides.length     > 0;
+  const hasPermits           = pricing.permits.length    > 0;
+  const hasActivities        = pricing.activities.length > 0;
   const hasActivitySuppliers = pricing.activitySuppliers.length > 0;
   const hasAny = hasTransport || hasAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
 
@@ -416,12 +490,20 @@ export default function PricingPage() {
               </div>
             </div>
           </div>
-          <button
-            onClick={() => window.print()}
-            style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.3)", color: "#fff", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
-          >
-            <Printer size={14} /> Print / PDF
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {saving && (
+              <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, opacity: 0.8 }}>
+                <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+                Saving…
+              </div>
+            )}
+            <button
+              onClick={() => window.print()}
+              style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.3)", color: "#fff", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+            >
+              <Printer size={14} /> Print / PDF
+            </button>
+          </div>
         </div>
 
         {/* ── SHEET ────────────────────────────────────────────────────── */}
@@ -506,7 +588,17 @@ export default function PricingPage() {
                     <>
                       <SectionHeader label="Guide &amp; Staff" colCount={colCount} />
                       {pricing.guides.map((item, i) => (
-                        <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                        <DataRow
+                          key={i}
+                          label={item.label}
+                          costs={item.costs}
+                          paxList={paxList}
+                          alt={i % 2 === 1}
+                          indent
+                          hoveredCellIdx={hoveredGuideCell?.[0] === i ? hoveredGuideCell[1] : null}
+                          onHoverCell={(paxIdx) => setHoveredGuideCell(paxIdx === null ? null : [i, paxIdx])}
+                          onDeleteCell={(paxIdx) => handleDeleteGuideCell(item, paxIdx)}
+                        />
                       ))}
                       <TotalRow label="Total Staff Charge – Per Person" items={pricing.guides} paxList={paxList} />
                     </>
@@ -572,7 +664,6 @@ export default function PricingPage() {
                       ${singleSup.toFixed(2)}
                     </td>
                     <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
-
                     </td>
                   </tr>
                 </tbody>
@@ -601,10 +692,10 @@ export default function PricingPage() {
                 <table style={{ borderCollapse: "collapse", fontSize: 11, fontFamily: "Calibri, Arial, sans-serif" }}>
                   <tbody>
                     {[
-                      ["Pricing Type", groupSize > 6 ? "GIT" : "FIT"],
-                      ["Group Size",         `${itinerary.groupSize} PAX`],
-                      ["Duration",           `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
-                      ["Single Supplement",  `$${singleSup.toFixed(2)}`],
+                      ["Pricing Type",     groupSize > 6 ? "GIT" : "FIT"],
+                      ["Group Size",        `${itinerary.groupSize} PAX`],
+                      ["Duration",          `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
+                      ["Single Supplement", `$${singleSup.toFixed(2)}`],
                     ].map(([k, v]) => (
                       <tr key={k}>
                         <td style={{ padding: "2px 12px 2px 6px", border: "1px solid #D0D0D0", background: "#F0F0F0", fontWeight: 600 }}>{k}</td>

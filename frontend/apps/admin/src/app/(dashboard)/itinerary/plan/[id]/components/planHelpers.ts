@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { apiClient } from "@/lib/api/client";
-import { fetchServiceCategories } from "@/lib/api/serviceApi";
+import { fetchServiceCategories, servicePartnerGroupApi } from "@/lib/api/serviceApi";
 import {
   AssignedRoomType,
   InventoryRoomType,
@@ -407,11 +407,13 @@ export async function fetchServicesByCategory(
   search = "",
   page = 1,
   limit = PAGE_SIZE,
+  partnerGroupId?: string | null,
 ): Promise<{ items: SelectOption[]; total: number }> {
   const categoryId = await resolveCategoryId(categoryKeyword);
   const params: Record<string, any> = { page, limit };
   if (search) params.search = search;
   if (categoryId) params.categoryId = categoryId;
+  if (partnerGroupId) params.partnerGroupId = partnerGroupId;
   const res = await apiClient.get<any>("/services", { params });
   const raw = res.data;
   const all = unwrapList<any>(raw);
@@ -430,6 +432,33 @@ export async function fetchServicesByCategory(
     })),
     total: categoryId ? total : filtered.length,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Airline partner groups
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Fetch airline partner groups (Service > Partner Group > Airline module).
+ * Each group is tagged with `airlineType`: 'local' (domestic) or 'foreigner'.
+ * Groups with no tag default to 'local' so legacy groups still display.
+ */
+export async function fetchAirlinePartnerGroups(): Promise<
+  { id: string; name: string; airlineType: "local" | "foreigner"; code?: string | null }[]
+> {
+  try {
+    const categoryId = await resolveCategoryId("airline");
+    if (!categoryId) return [];
+    const groups: any[] = await servicePartnerGroupApi.listByCat(categoryId);
+    return groups.map((g) => ({
+      id: g.id,
+      name: g.name,
+      airlineType: g.airlineType === "foreigner" ? "foreigner" : "local",
+      code: g.code ?? null,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchGuideServices(

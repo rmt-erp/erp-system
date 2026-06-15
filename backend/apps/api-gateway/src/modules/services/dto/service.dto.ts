@@ -52,6 +52,7 @@ export class UpdateServiceDto extends PartialType(CreateServiceDto) {}
 export class ServiceQueryDto {
   @IsOptional() @IsString()  search?: string;
   @IsOptional() @IsUUID()    categoryId?: string;
+  @IsOptional() @IsUUID()    partnerGroupId?: string;
   @IsOptional() @IsEnum(['active', 'inactive', 'pending']) status?: string;
   @IsOptional() @IsUUID()    fiscalYearId?: string;
 

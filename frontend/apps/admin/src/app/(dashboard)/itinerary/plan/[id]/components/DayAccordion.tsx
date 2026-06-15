@@ -539,6 +539,8 @@ export function DayAccordion({
 
     if (addingType === "airline") {
       if ((day.airlineSelections ?? []).some(a => a.vendorId === opt.id)) return;
+      const selectedAirlineType: "local" | "foreigner" =
+        opt.raw?._selectedAirlineType ?? "local";
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const sector = res.data.airlineV2?.sectors?.[0];
@@ -549,13 +551,23 @@ export function DayAccordion({
           sectorName: sector?.sectorName ?? null,
           sellingPrice: 0,
           currency: "USD",
+          partnerGroupId: res.data?.partnerGroupId ?? null,
+          partnerGroupName: res.data?.partnerGroupName ?? null,
+          _selectedAirlineType: selectedAirlineType,
         };
         airlineSel._pricing = buildSelectionPricing("airline", airlineSel, res.data);
         updated.airlineSelections = [...(day.airlineSelections ?? []), airlineSel];
       } catch {
         updated.airlineSelections = [
           ...(day.airlineSelections ?? []),
-          { vendorId: opt.id, vendorName: opt.label, sellingPrice: 0, currency: "USD", _pricing: { type: "airline", pricePerPerson: 0 } },
+          {
+            vendorId: opt.id,
+            vendorName: opt.label,
+            sellingPrice: 0,
+            currency: "USD",
+            _selectedAirlineType: selectedAirlineType,
+            _pricing: { type: "airline", pricePerPerson: 0, airlineType: selectedAirlineType },
+          },
         ];
       }
     }

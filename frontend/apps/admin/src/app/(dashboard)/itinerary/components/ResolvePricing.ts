@@ -35,7 +35,7 @@ export interface GuidePaxRate {
 export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[] }
-  | { type: "airline";   pricePerPerson: number }
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
   | { type: "permit";    pricePerPerson: number }
   | { type: "activity";  pricePerPerson: number }
@@ -61,7 +61,7 @@ export function buildSelectionPricing(
   switch (type) {
     case "hotel":     return buildHotelPricing(sel, nprPerUsd);
     case "transport": return buildTransportPricing(sel, rawApiData, nprPerUsd);
-    case "airline":   return buildAirlinePricing(rawApiData, nprPerUsd);
+    case "airline":   return buildAirlinePricing(sel, rawApiData, nprPerUsd);
     case "guide":     return buildGuidePricing(rawApiData, nprPerUsd);
     case "permit":    return buildPermitPricing(rawApiData, nprPerUsd);
     case "activity":  return buildActivityPricing(rawApiData);
@@ -272,9 +272,27 @@ function transportCostSingleVehicle(
 // ── Airline ────────────────────────────────────────────────────────────────
 
 function buildAirlinePricing(
+  sel: any,
   rawService: any,
   nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "airline" }> {
+  // Determine domestic ("local") vs "foreigner" airline type.
+  // Priority: explicit selection-time flag (set when picking from a partner
+  // group in the modal) > service's own airlineV2.airlineType > service's
+  // partner group tag carried on the raw service > default to "local".
+  const airlineType: "local" | "foreigner" =
+    sel?._selectedAirlineType ??
+    sel?.raw?._selectedAirlineType ??
+    rawService?._selectedAirlineType ??
+    rawService?.airlineV2?.airlineType ??
+    rawService?.partnerGroupAirlineType ??
+    "local";
+
+  // Foreigner groups: never fetch/use pricing — show 0 and skip costing.
+  if (airlineType === "foreigner") {
+    return { type: "airline", pricePerPerson: 0, airlineType: "foreigner" };
+  }
+
   const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
   const sector         = sectors[0];
 
@@ -285,7 +303,23 @@ function buildAirlinePricing(
     sector?.economySellingNPR    != null ? toUSD(Number(sector.economySellingNPR), "NPR", nprPerUsd) :
     0;
 
-  return { type: "airline", pricePerPerson };
+  return { type: "airline", pricePerPerson, airlineType: "local" };
+}
+
+/**
+ * Airline cost per pax:
+ *  - Foreigner groups: pricing is never fetched/used → always 0.
+ *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
+ *    the booking, divided evenly across the group size — 2 pax → /2,
+ *    3 pax → /3, and so on.
+ */
+function airlineCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "airline" }>,
+  pax: number,
+): number {
+  if (pricing.airlineType === "foreigner") return 0;
+  if (pax <= 0) return 0;
+  return pricing.pricePerPerson / pax;
 }
 
 // ── Guide ──────────────────────────────────────────────────────────────────
@@ -395,9 +429,9 @@ export function costPerPax(
   switch (pricing.type) {
     case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentNames);
     case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames);
-    case "airline":   return pricing.pricePerPerson;
+    case "airline":   return airlineCostPerPax(pricing, pax);
     case "guide":     return guideCostPerPax(pricing, sel, pax);
-    case "permit":    return pricing.pricePerPerson;
+    case "permit":    return pricing.pricePerPerson / pax;
     case "activity":  return pricing.pricePerPerson;
     case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
   }
