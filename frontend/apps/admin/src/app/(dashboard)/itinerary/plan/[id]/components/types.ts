@@ -14,6 +14,14 @@ export interface SelectOption {
   raw?: any;
 }
 
+// Airline partner group (Service > Partner Group > Airline module)
+export interface AirlinePartnerGroup {
+  id: string;
+  name: string;
+  airlineType: "local" | "foreigner";
+  code?: string | null;
+}
+
 // Hotel room types resolved from inventory
 export interface ResolvedRoomType {
   roomTypeName: string;

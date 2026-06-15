@@ -13,6 +13,7 @@ import {
   AddItemType,
   SelectOption,
   InventoryRoomType,
+  AirlinePartnerGroup,
   TYPE_META,
   PAGE_SIZE,
   ACTIVITY_VISIBLE_STEP,
@@ -23,6 +24,7 @@ import {
   fetchGuideServices,
   fetchActivityGroups,
   fetchActivitySupplierVendors,
+  fetchAirlinePartnerGroups,
 } from "./planHelpers";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -166,6 +168,9 @@ export function ItemSearchModal({
     { group: string; services: SelectOption[] }[]
   >([]);
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [airlineGroups, setAirlineGroups] = useState<AirlinePartnerGroup[]>([]);
+  const [selectedAirlineGroup, setSelectedAirlineGroup] = useState<AirlinePartnerGroup | null>(null);
+  const [loadingGroups, setLoadingGroups] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [page, setPage] = useState(1);
@@ -188,6 +193,15 @@ export function ItemSearchModal({
           const { groups } = await fetchActivityGroups(q);
           setActivityGroups(groups);
           if (q) setSelectedGroup(null);
+        } else if (type === "airline" && !selectedAirlineGroup) {
+          // Step 1: show airline partner groups (local / foreigner), not services yet.
+          setLoadingGroups(true);
+          const groups = await fetchAirlinePartnerGroups();
+          const filtered = q
+            ? groups.filter((g) => g.name.toLowerCase().includes(q.toLowerCase()))
+            : groups;
+          setAirlineGroups(filtered);
+          setLoadingGroups(false);
         } else {
           let result: { items: SelectOption[]; total: number } = {
             items: [],
@@ -207,7 +221,7 @@ export function ItemSearchModal({
           else if (type === "transport")
             result = await fetchServicesByCategory("transport", q, 1, PAGE_SIZE);
           else if (type === "airline")
-            result = await fetchServicesByCategory("airline", q, 1, PAGE_SIZE);
+            result = await fetchServicesByCategory("airline", q, 1, PAGE_SIZE, selectedAirlineGroup?.id);
           else if (type === "guide")
             result = await fetchGuideServices(q, 1, PAGE_SIZE);
           else if (type === "permit")
@@ -221,12 +235,14 @@ export function ItemSearchModal({
       } catch {
         setItems([]);
         setActivityGroups([]);
+        setAirlineGroups([]);
         setHasMore(false);
       } finally {
         setLoading(false);
+        setLoadingGroups(false);
       }
     },
-    [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds],
+    [type, gitFitType, hasAgent, groupSize, inventoryRoomTypes, selectedAgentIds, selectedAirlineGroup],
   );
 
   const loadMore = useCallback(async () => {
@@ -252,7 +268,7 @@ export function ItemSearchModal({
       else if (type === "transport")
         result = await fetchServicesByCategory("transport", query, nextPage, PAGE_SIZE);
       else if (type === "airline")
-        result = await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE);
+        result = await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE, selectedAirlineGroup?.id);
       else if (type === "guide")
         result = await fetchGuideServices(query, nextPage, PAGE_SIZE);
       else if (type === "permit")
@@ -282,6 +298,7 @@ export function ItemSearchModal({
     groupSize,
     inventoryRoomTypes,
     selectedAgentIds,
+    selectedAirlineGroup,
   ]);
 
   const handleScroll = useCallback(() => {
@@ -312,6 +329,10 @@ export function ItemSearchModal({
   }, [selectedGroup]);
 
   useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [selectedAirlineGroup]);
+
+  useEffect(() => {
     loadFresh("");
   }, [loadFresh]);
 
@@ -325,6 +346,8 @@ export function ItemSearchModal({
     : [];
   const isActivityGroupView = type === "activity" && selectedGroup === null;
   const isActivityServiceView = type === "activity" && selectedGroup !== null;
+  const isAirlineGroupView = type === "airline" && selectedAirlineGroup === null;
+  const isAirlineServiceView = type === "airline" && selectedAirlineGroup !== null;
   const visibleGroups = activityGroups.slice(0, visibleGroupCount);
   const visibleServices = groupServices.slice(0, visibleServiceCount);
   const hasMoreGroups = visibleGroupCount < activityGroups.length;
@@ -368,7 +391,11 @@ export function ItemSearchModal({
         >
           <button
             onClick={
-              isActivityServiceView ? () => setSelectedGroup(null) : onBack
+              isActivityServiceView
+                ? () => setSelectedGroup(null)
+                : isAirlineServiceView
+                ? () => setSelectedAirlineGroup(null)
+                : onBack
             }
             style={{
               border: "none",
@@ -393,7 +420,13 @@ export function ItemSearchModal({
               flex: 1,
             }}
           >
-            {isActivityServiceView ? selectedGroup : `Select ${meta.label}`}
+            {isActivityServiceView
+              ? selectedGroup
+              : isAirlineServiceView
+              ? selectedAirlineGroup?.name
+              : isAirlineGroupView
+              ? "Select Airline Group"
+              : `Select ${meta.label}`}
           </span>
           {type === "hotel" && (
             <span
@@ -421,6 +454,25 @@ export function ItemSearchModal({
           {type === "activity" && isActivityServiceView && groupServices.length > 0 && (
             <span style={{ fontSize: 10, fontWeight: 600, color: meta.text, opacity: 0.7 }}>
               {groupServices.length} service{groupServices.length !== 1 ? "s" : ""}
+            </span>
+          )}
+          {isAirlineGroupView && !loadingGroups && airlineGroups.length > 0 && (
+            <span style={{ fontSize: 10, fontWeight: 600, color: meta.text, opacity: 0.7 }}>
+              {airlineGroups.length} group{airlineGroups.length !== 1 ? "s" : ""}
+            </span>
+          )}
+          {isAirlineServiceView && selectedAirlineGroup && (
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                padding: "2px 8px",
+                borderRadius: 6,
+                background: selectedAirlineGroup.airlineType === "foreigner" ? "#FEF3C7" : "#DCFCE7",
+                color: selectedAirlineGroup.airlineType === "foreigner" ? "#D97706" : "#16A34A",
+              }}
+            >
+              {selectedAirlineGroup.airlineType === "foreigner" ? "Foreigner" : "Domestic"}
             </span>
           )}
           <button
@@ -465,7 +517,7 @@ export function ItemSearchModal({
                 outline: "none",
               }}
             />
-            {loading && (
+            {(loading || (isAirlineGroupView && loadingGroups)) && (
               <Loader2
                 size={14}
                 color="#94A3B8"
@@ -473,7 +525,7 @@ export function ItemSearchModal({
               />
             )}
           </div>
-          {!loading && type !== "activity" && totalCount > 0 && (
+          {!loading && type !== "activity" && !isAirlineGroupView && totalCount > 0 && (
             <div style={{ marginTop: 6, fontSize: 11, color: "#94A3B8", textAlign: "right" }}>
               Showing {items.length} of {totalCount}
             </div>
@@ -586,8 +638,58 @@ export function ItemSearchModal({
             </div>
           )}
 
-          {/* Non-activity flat list */}
+          {/* Airline: partner group list */}
+          {isAirlineGroupView && !loadingGroups && airlineGroups.length === 0 && (
+            <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
+              No airline partner groups found
+            </div>
+          )}
+          {isAirlineGroupView &&
+            airlineGroups.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => setSelectedAirlineGroup(g)}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 12,
+                  padding: "13px 18px",
+                  border: "none",
+                  background: "none",
+                  cursor: "pointer",
+                  borderBottom: "1px solid #F8FAFC",
+                  textAlign: "left",
+                  transition: "background 0.1s",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = "#F8FAFC")}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{g.name}</div>
+                  <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
+                    {g.airlineType === "foreigner" ? "Foreigner airlines" : "Domestic airlines"}
+                  </div>
+                </div>
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontWeight: 700,
+                    padding: "2px 8px",
+                    borderRadius: 6,
+                    background: g.airlineType === "foreigner" ? "#FEF3C7" : "#DCFCE7",
+                    color: g.airlineType === "foreigner" ? "#D97706" : "#16A34A",
+                  }}
+                >
+                  {g.airlineType === "foreigner" ? "Foreigner" : "Domestic"}
+                </span>
+                <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0 }} />
+              </button>
+            ))}
+
+          {/* Non-activity, non-airline-group flat list */}
           {type !== "activity" &&
+            !isAirlineGroupView &&
             (items.length === 0 && !loading ? (
               <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
                 {type === "hotel"
@@ -599,7 +701,13 @@ export function ItemSearchModal({
                 {items.map((opt) => (
                   <button
                     key={opt.id}
-                    onClick={() => onSelect(opt)}
+                    onClick={() =>
+                      onSelect(
+                        type === "airline" && selectedAirlineGroup
+                          ? { ...opt, raw: { ...opt.raw, _selectedAirlineType: selectedAirlineGroup.airlineType } }
+                          : opt,
+                      )
+                    }
                     style={{
                       width: "100%",
                       display: "flex",

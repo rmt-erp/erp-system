@@ -125,8 +125,11 @@ export interface ItineraryAirlineSelection {
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  partnerGroupId?: string | null;
+  partnerGroupName?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  _selectedAirlineType?: "local" | "foreigner";
 }
 
 export interface ItineraryGuideSelection {
