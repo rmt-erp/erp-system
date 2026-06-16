@@ -135,9 +135,9 @@ function ClassificationReview({
   const airlineTypeLabel = airlineType === 'international'
     ? 'International Sector'
     : airlineType === 'local'
-      ? 'Domestic Fare Base'
+      ? 'NPR Fare'
       : airlineType === 'foreigner'
-        ? 'Foreigner Fare Base'
+        ? 'USD Fare'
         : null;
 
   return (

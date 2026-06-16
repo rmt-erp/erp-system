@@ -689,10 +689,10 @@ export function AirlineV2Step({
         <div className="space-y-1">
           <p className="text-[11px] text-stone-600 font-semibold leading-none">
             {isForeigner
-              ? 'Foreigner Airline'
+              ? 'USD Fare'
               : isIntl
                 ? 'International Sector'
-                : 'Local Airline'
+                : 'NPR Fare'
             }{' · '}
             {isIntl
               ? <span className="text-sky-600">Base (USD) + Markup% = Selling (USD)</span>

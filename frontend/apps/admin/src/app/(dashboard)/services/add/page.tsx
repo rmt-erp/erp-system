@@ -111,8 +111,8 @@ function AirlineTypeSelector({
   value, onChange,
 }: { value: AirlineType | null; onChange: (t: AirlineType) => void }) {
   const options: { label: string; sub: string; value: AirlineType }[] = [
-    { label: 'Local airline',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
-    { label: 'Foreigner airline',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
+    { label: 'NPR Fare',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
+    { label: 'USD Fare',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
     { label: 'International',      sub: 'International sectors — no partner group',     value: 'international' as AirlineType },
   ];
   return (
@@ -625,9 +625,9 @@ export default function AddServicePage() {
             {isAirline && airlineType && (
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
                 {airlineType === 'local'
-                  ? 'Local Airline'
+                  ? 'NPR FARE'
                   : airlineType === 'foreigner'
-                    ? 'Foreigner Airline'
+                    ? 'USD Fare'
                     : 'International Sector'}
               </span>
             )}
