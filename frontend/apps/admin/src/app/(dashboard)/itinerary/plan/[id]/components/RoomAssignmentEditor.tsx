@@ -11,17 +11,20 @@ import {
 interface RoomAssignmentEditorProps {
   hotelInventory: HotelInventorySlot[];
   selectedInventoryName: string | null;
+  selectedSeasonName?: string | null;   // ← NEW: restore previously saved season
   assignedRoomTypes: AssignedRoomType[];
   groupSize: number;
   onUpdate: (
     selectedInventoryName: string | null,
     assignedRoomTypes: AssignedRoomType[],
+    selectedSeasonName: string | null,   // ← NEW: propagate season on every update
   ) => void;
 }
 
 export function RoomAssignmentEditor({
   hotelInventory,
   selectedInventoryName,
+  selectedSeasonName: savedSeasonName,   // ← renamed to avoid shadowing local state
   assignedRoomTypes,
   groupSize,
   onUpdate,
@@ -34,9 +37,10 @@ export function RoomAssignmentEditor({
     hotelInventory[0] ??
     null;
 
+  // ← FIX: initialise from saved season (prop), fall back to seasons[0]
   const [selectedSeasonName, setSelectedSeasonName] = React.useState<
     string | null
-  >(() => currentSlot?.seasons[0]?.name ?? null);
+  >(() => savedSeasonName ?? currentSlot?.seasons[0]?.name ?? null);
 
   const currentSeason =
     currentSlot?.seasons.find((s) => s.name === selectedSeasonName) ??
@@ -67,13 +71,11 @@ export function RoomAssignmentEditor({
     if (defaultRoom) {
       const qty = Math.ceil(groupSize / defaultRoom.capacity);
       Promise.resolve().then(() => {
-        onUpdate(effectiveName, [
-          {
-            roomTypeName: defaultRoom.roomTypeName,
-            capacity: defaultRoom.capacity,
-            _quantity: qty,
-          },
-        ]);
+        onUpdate(
+          effectiveName,
+          [{ roomTypeName: defaultRoom.roomTypeName, capacity: defaultRoom.capacity, _quantity: qty }],
+          selectedSeasonName,
+        );
       });
     }
   }
@@ -82,14 +84,15 @@ export function RoomAssignmentEditor({
     if (slotName === effectiveName) return;
     const slot = hotelInventory.find((s) => s.name === slotName);
     if (!slot) return;
-    setSelectedSeasonName(slot.seasons[0]?.name ?? null);
-    onUpdate(slotName, []);
+    const newSeasonName = slot.seasons[0]?.name ?? null;
+    setSelectedSeasonName(newSeasonName);
+    onUpdate(slotName, [], newSeasonName);
   };
 
   const selectSeason = (seasonName: string) => {
     if (seasonName === selectedSeasonName) return;
     setSelectedSeasonName(seasonName);
-    onUpdate(effectiveName, []);
+    onUpdate(effectiveName, [], seasonName);   // ← FIX: pass new season, clear rooms
   };
 
   const isRoomTypeSelected = (rtName: string) =>
@@ -103,12 +106,14 @@ export function RoomAssignmentEditor({
       onUpdate(
         effectiveName,
         assignedRoomTypes.filter((r) => r.roomTypeName !== rt.roomTypeName),
+        selectedSeasonName,
       );
     } else {
-      onUpdate(effectiveName, [
-        ...assignedRoomTypes,
-        { roomTypeName: rt.roomTypeName, capacity: rt.capacity, _quantity: 1 },
-      ]);
+      onUpdate(
+        effectiveName,
+        [...assignedRoomTypes, { roomTypeName: rt.roomTypeName, capacity: rt.capacity, _quantity: 1 }],
+        selectedSeasonName,
+      );
     }
   };
 
@@ -118,7 +123,7 @@ export function RoomAssignmentEditor({
         ? { ...r, _quantity: Math.max(1, (r._quantity ?? 1) + delta) }
         : r,
     );
-    onUpdate(effectiveName, updated);
+    onUpdate(effectiveName, updated, selectedSeasonName);
   };
 
   const totalPaxCovered = assignedRoomTypes.reduce(

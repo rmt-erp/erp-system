@@ -431,7 +431,7 @@ export function costPerPax(
     case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames);
     case "airline":   return airlineCostPerPax(pricing, pax);
     case "guide":     return guideCostPerPax(pricing, sel, pax);
-    case "permit":    return pricing.pricePerPerson / pax;
+    case "permit":    return pricing.pricePerPerson;
     case "activity":  return pricing.pricePerPerson;
     case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
   }

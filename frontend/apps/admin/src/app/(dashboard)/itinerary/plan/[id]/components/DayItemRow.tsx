@@ -428,14 +428,16 @@ export function DayItemRow({
                       : []
                   }
                   selectedInventoryName={sel.selectedInventoryName ?? null}
+                  selectedSeasonName={(sel as any)._selectedSeasonName ?? null}
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes) =>
+                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName) =>
                     onUpdateSelection({
                       ...sel,
                       selectedInventoryName: newInventoryName,
                       _assignedRoomTypes: newAssignedRoomTypes,
                       _assignedRooms: newAssignedRoomTypes,
+                      _selectedSeasonName: newSeasonName,
                       // Clear package selection when switching to rooms
                       _usePackagePricing: false,
                     })
