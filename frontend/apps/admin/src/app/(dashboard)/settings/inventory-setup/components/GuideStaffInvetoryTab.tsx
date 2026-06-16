@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Plus, X, Trash2, Upload, FileText, Loader2, Phone, Mail,
   Hash, Building2, ChevronRight, Check, User, Users, DollarSign,
-  ChevronDown, Shield, Banknote, ExternalLink, AlertCircle,
+  ChevronDown, Shield, Banknote, ExternalLink, AlertCircle, Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { apiClient } from '@/lib/api/client';
@@ -142,10 +142,66 @@ async function uploadGuideResources(files: File[]): Promise<string[]> {
   throw new Error('Upload succeeded but no URLs were returned.');
 }
 
+// Backend caps /services at 200 per page (see service.service.ts). We loop
+// pages — same contract the Service Master page (serviceApi.list) relies on
+// { data, total, page, limit } — until everything matching the filters is in.
+const SERVICES_PAGE_LIMIT = 200;
+
+async function fetchAllServicesPaginated(params?: Record<string, string>): Promise<any[]> {
+  const all: any[] = [];
+  let page = 1;
+  // Safety cap so an unexpected backend response can't loop forever.
+  for (let i = 0; i < 50; i++) {
+    const r = await apiClient.get<any>('/services', { params: { ...params, page, limit: SERVICES_PAGE_LIMIT } });
+    const data: any[] = Array.isArray(r.data) ? r.data : (Array.isArray(r.data?.data) ? r.data.data : []);
+    const total: number = typeof r.data?.total === 'number' ? r.data.total : all.length + data.length;
+    all.push(...data);
+    if (data.length === 0 || all.length >= total) break;
+    page += 1;
+  }
+  return all;
+}
+
+// Resolves the "Guide / Staff" vendor-category id — same source the Service
+// Master page uses (fetchServiceCategories / /inventory/vendor-categories) —
+// so we can filter server-side via categoryId instead of pulling every
+// service across every category down to the browser.
+async function fetchGuideStaffCategoryId(): Promise<string | null> {
+  try {
+    const r = await apiClient.get<any[]>('/inventory/vendor-categories');
+    const cats = Array.isArray(r.data) ? r.data : [];
+    const guideCat = cats.find((c: any) => {
+      const n = (c.name ?? '').toLowerCase().trim();
+      return n === 'guide / staff' || n === 'guide/staff' || n === 'guide staff';
+    });
+    return guideCat?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function fetchAllServices(): Promise<ServiceOption[]> {
   try {
-    const r = await apiClient.get<any[]>('/services');
-    return (r.data ?? []).map((s: any) => ({
+    const raw = await fetchAllServicesPaginated();
+    return raw.map((s: any) => ({
+      id: s.id, name: s.name,
+      guideStaffRates: s.guideStaffRates ?? s.guide_staff_rates ?? null,
+    }));
+  } catch { return []; }
+}
+
+// All services under the Guide / Staff category, fetched server-side-filtered
+// and fully paginated — scales to however many guide services exist.
+async function fetchAllGuideServices(): Promise<ServiceOption[]> {
+  try {
+    const categoryId = await fetchGuideStaffCategoryId();
+    const raw = categoryId
+      ? await fetchAllServicesPaginated({ categoryId })
+      : (await fetchAllServicesPaginated()).filter((s: any) => {
+          const n = (s.category?.name ?? '').toLowerCase().trim();
+          return n === 'guide / staff' || n === 'guide/staff' || n === 'guide staff';
+        });
+    return raw.map((s: any) => ({
       id: s.id, name: s.name,
       guideStaffRates: s.guideStaffRates ?? s.guide_staff_rates ?? null,
     }));
@@ -356,6 +412,129 @@ function ServicePricingPanel({ serviceIds }: { serviceIds: string[] }) {
   );
 }
 
+// ── Service Multi-Select Dropdown ─────────────────────────────────────────────
+// Closed by default. Opens into a searchable checklist so picking from a large
+// pool of Guide / Staff services doesn't mean scrolling a giant always-open list.
+
+function ServiceMultiSelect({
+  services, loading, selectedIds, onToggle, disabled,
+}: {
+  services: SelectOption[];
+  loading: boolean;
+  selectedIds: string[];
+  onToggle: (id: string) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, [open]);
+
+  useEffect(() => { if (!open) setSearch(''); }, [open]);
+
+  const filtered = services.filter(s => s.name.toLowerCase().includes(search.toLowerCase()));
+  const selected = services.filter(s => selectedIds.includes(s.id));
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen(o => !o)}
+        className={cn(
+          'w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl border text-left transition-all disabled:opacity-50',
+          open ? 'border-slate-400 bg-white ring-2 ring-slate-100' : 'border-slate-200 bg-white hover:border-slate-300',
+        )}
+      >
+        <span className="flex-1 min-w-0 truncate">
+          {selectedIds.length === 0 ? (
+            <span className="text-sm text-slate-400">{loading ? 'Loading services…' : 'Select services…'}</span>
+          ) : (
+            <span className="text-sm font-medium text-slate-900">
+              Select Service
+            </span>
+          )}
+        </span>
+        {loading
+          ? <Loader2 className="w-3.5 h-3.5 text-slate-300 animate-spin shrink-0" />
+          : <ChevronDown className={cn('w-4 h-4 text-slate-400 transition-transform shrink-0', open && 'rotate-180')} />}
+      </button>
+
+      {open && (
+        <div className="absolute z-30 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden">
+          <div className="p-2 border-b border-slate-100">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+              <input
+                autoFocus
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search services…"
+                className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-slate-200 focus:border-slate-400"
+              />
+            </div>
+          </div>
+          <div className="max-h-60 overflow-y-auto p-1.5">
+            {loading ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-xs text-slate-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading services…
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="flex items-center gap-2 px-3 py-4 text-xs text-slate-400">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-slate-300" strokeWidth={1.75} />
+                {search ? 'No services match your search.' : 'No Guide / Staff services found.'}
+              </div>
+            ) : (
+              filtered.map(svc => {
+                const checked = selectedIds.includes(svc.id);
+                return (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    onClick={() => onToggle(svc.id)}
+                    className={cn(
+                      'w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left transition-colors',
+                      checked ? 'bg-slate-50' : 'hover:bg-slate-50',
+                    )}
+                  >
+                    <span className={cn('w-4 h-4 rounded border-2 flex items-center justify-center shrink-0', checked ? 'bg-slate-900 border-slate-900' : 'border-slate-300')}>
+                      {checked && <Check className="w-2.5 h-2.5 text-white" />}
+                    </span>
+                    <span className={cn('text-sm flex-1 truncate', checked ? 'font-medium text-slate-900' : 'text-slate-600')}>{svc.name}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {selected.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {selected.map(svc => (
+            <span key={svc.id} className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-600">
+              {svc.name}
+              {!disabled && (
+                <button type="button" onClick={() => onToggle(svc.id)} className="text-slate-400 hover:text-red-500">
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Guide Form Drawer ─────────────────────────────────────────────────────────
 
 function GuideFormDrawer({
@@ -367,6 +546,7 @@ function GuideFormDrawer({
   const canManage = usePermission('settings.manage');
   const [form, setForm] = useState<GuideStaffMember>({ ...EMPTY_GUIDE });
   const [guideServices, setGuideServices] = useState<SelectOption[]>([]);
+  const [guideServicesLoading, setGuideServicesLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [resourceUploading, setResourceUploading] = useState(false);
   const fileRef   = useRef<HTMLInputElement>(null);
@@ -375,21 +555,13 @@ function GuideFormDrawer({
 
   useEffect(() => {
     if (!open) return;
-    Promise.all([apiClient.get<any[]>('/services'), apiClient.get<any[]>('/inventory/vendor-categories')])
-      .then(([svcsRes, catsRes]) => {
-        const allServices   = Array.isArray(svcsRes.data) ? svcsRes.data : [];
-        const allCategories = Array.isArray(catsRes.data) ? catsRes.data : [];
-        const guideCat = allCategories.find(
-          (c: any) => c.name?.toLowerCase() === 'guide / staff' || c.name?.toLowerCase() === 'guide/staff'
-        );
-        if (!guideCat) {
-          setGuideServices(allServices.map((s: any) => ({ id: s.id, name: s.name })));
-          return;
-        }
-        const filtered = allServices.filter((s: any) => s.categoryId === guideCat.id);
-        setGuideServices(filtered.map((s: any) => ({ id: s.id, name: s.name })));
-      })
-      .catch(() => {});
+    let cancelled = false;
+    setGuideServicesLoading(true);
+    fetchAllGuideServices()
+      .then(svcs => { if (!cancelled) setGuideServices(svcs.map(s => ({ id: s.id, name: s.name }))); })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setGuideServicesLoading(false); });
+    return () => { cancelled = true; };
   }, [open]);
 
   useEffect(() => {
@@ -545,38 +717,13 @@ function GuideFormDrawer({
           {/* Assigned Services */}
           <div>
             <SectionLabel icon={Users} label="Assigned Services" />
-            {guideServices.length === 0 ? (
-              <div className="flex items-center gap-2.5 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-400">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-slate-300" strokeWidth={1.75} />
-                No Guide / Staff services found. Add them in the Services module first.
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {guideServices.map(svc => {
-                  const checked = form.serviceIds.includes(svc.id);
-                  return (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      disabled={!canManage}
-                      onClick={() => toggleService(svc.id)}
-                      className={cn(
-                        'w-full flex items-center gap-3 px-4 py-2.5 rounded-xl border text-left transition-all disabled:opacity-50',
-                        checked ? 'border-slate-900 bg-slate-50' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50',
-                      )}
-                    >
-                      <span className={cn('w-4 h-4 rounded border-2 flex items-center justify-center shrink-0', checked ? 'bg-slate-900 border-slate-900' : 'border-slate-300')}>
-                        {checked && <Check className="w-2.5 h-2.5 text-white" />}
-                      </span>
-                      <span className={cn('text-sm font-medium', checked ? 'text-slate-900' : 'text-slate-600')}>{svc.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {form.serviceIds.length > 0 && (
-              <p className="text-xs text-slate-400 mt-2 pl-1">{form.serviceIds.length} service{form.serviceIds.length > 1 ? 's' : ''} selected</p>
-            )}
+            <ServiceMultiSelect
+              services={guideServices}
+              loading={guideServicesLoading}
+              selectedIds={form.serviceIds}
+              onToggle={toggleService}
+              disabled={!canManage}
+            />
           </div>
 
           {/* Licenses */}
