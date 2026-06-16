@@ -359,10 +359,8 @@ export function Step4Transport({
   const marginNum = parseFloat(margin) || 0;
 
   const validLocalServices = localServices.filter(s => {
-    if (!s.serviceName.trim()) return false;
-    const hasPP  = parseFloat(s.perPersonBaseRate) > 0;
-    const hasRes = parseFloat(s.reservationBaseRate) > 0;
-    return hasPP || hasRes;
+    // Only service name is required; rates are optional
+    return !!s.serviceName.trim();
   });
 
   const activeVehicleTypes = !isLocalVehicle
@@ -642,7 +640,7 @@ export function Step4Transport({
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-sky-400 shrink-0" />
-                      <p className="text-[10px] font-bold text-sky-700 uppercase tracking-wider">Per Person Rate</p>
+                      <p className="text-[10px] font-bold text-sky-700 uppercase tracking-wider">Per Person Rate <span className="normal-case font-normal text-stone-400">(optional)</span></p>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="relative">
@@ -670,7 +668,7 @@ export function Step4Transport({
                   <div className="space-y-1.5">
                     <div className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-violet-400 shrink-0" />
-                      <p className="text-[10px] font-bold text-violet-700 uppercase tracking-wider">Vehicle Reservation Rate</p>
+                      <p className="text-[10px] font-bold text-violet-700 uppercase tracking-wider">Vehicle Reservation Rate <span className="normal-case font-normal text-stone-400">(optional)</span></p>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="relative">

@@ -26,6 +26,8 @@ export interface ItineraryDay {
   activities: ItineraryDayActivity[];
   notes?: string | null;
 
+  _itemOrder?: string[] | null;
+
   // Selections per day (stored as references to be resolved at render time)
   hotelSelections?: ItineraryHotelSelection[];
   transportSelections?: ItineraryTransportSelection[];
@@ -33,6 +35,7 @@ export interface ItineraryDay {
   guideSelections?: ItineraryGuideSelection[];
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
+  activitySupplierSelections?: ItineraryActivitySupplierSelection[];
 }
 
 // ── Hotel selection for a day ─────────────────────────────────────────────────
@@ -126,6 +129,19 @@ export interface ItineraryActivitySelection {
   notes?: string | null;
 }
 
+// ── Activity Supplier selection ───────────────────────────────────────────────
+
+export interface ItineraryActivitySupplierSelection {
+  vendorId: string;
+  vendorName: string;
+  activityName?: string | null;
+  totalUsd: number;
+  agentPrice?: number | null;
+  currency?: string;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  notes?: string | null;
+}
+
 // ── Agent pricing override ────────────────────────────────────────────────────
 
 export interface ItineraryAgentOverride {
@@ -172,6 +188,9 @@ export class Itinerary {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
+
   @Column({ type: 'varchar', length: 255 })
   title: string;
 
@@ -192,9 +211,16 @@ export class Itinerary {
   @Column({ name: 'has_git_fit_pricing', type: 'boolean', default: false })
   hasGitFitPricing: boolean;
 
+  @Column({ name: 'git_fit_type', type: 'varchar', length: 10, nullable: true })
+  gitFitType: 'git' | 'fit' | 'nett' | null;
+
   /** Whether agent pricing is enabled */
   @Column({ name: 'has_agent_pricing', type: 'boolean', default: false })
   hasAgentPricing: boolean;
+
+  /** IDs of selected agents for this itinerary (used for agent-specific pricing) */
+  @Column({ name: 'selected_agent_ids', type: 'jsonb', nullable: true, default: [] })
+  selectedAgentIds: string[];
 
   // ── Dates (optional, for calendar/booking features) ─────────────────────────
 

@@ -59,6 +59,16 @@ export class AuditLogService {
       query.andWhere("audit_log.role = :role", { role: rest.role });
     }
 
+    if (rest.entityId) {
+      query.andWhere("audit_log.entityId = :entityId", {
+        entityId: rest.entityId,
+      });
+    }
+
+    if (rest.userId) {
+      query.andWhere("audit_log.userId = :userId", { userId: rest.userId });
+    }
+
     if (dateFrom) {
       query.andWhere("audit_log.createdAt >= :dateFrom", {
         dateFrom: new Date(dateFrom),

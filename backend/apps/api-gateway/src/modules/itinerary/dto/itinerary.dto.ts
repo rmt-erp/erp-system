@@ -1,6 +1,6 @@
 import {
   IsString, IsOptional, IsArray, IsIn, IsInt,
-  IsDateString, IsBoolean, Min, IsObject,
+  IsDateString, IsBoolean, Min, IsObject, IsUUID,
 } from 'class-validator';
 import { PartialType } from '@nestjs/mapped-types';
 import type {
@@ -17,7 +17,9 @@ export class CreateItineraryDto {
   @IsString()
   destination?: string;
 
-  // ── NEW required fields ─────────────────────────────────────────────────────
+  @IsOptional()
+  @IsUUID()
+  fiscalYearId?: string;
 
   @IsInt()
   @Min(1)
@@ -30,10 +32,16 @@ export class CreateItineraryDto {
   @IsBoolean()
   hasGitFitPricing: boolean;
 
+  @IsOptional()
+  @IsIn(['git', 'fit', 'nett'])
+  gitFitType?: 'git' | 'fit' | 'nett';
+
   @IsBoolean()
   hasAgentPricing: boolean;
 
-  // ── Optional date-based fields ──────────────────────────────────────────────
+  @IsOptional()
+  @IsArray()
+  selectedAgentIds?: string[];
 
   @IsOptional()
   @IsDateString()
@@ -56,8 +64,6 @@ export class CreateItineraryDto {
   @IsOptional()
   @IsIn(['draft', 'confirmed', 'cancelled'])
   status?: 'draft' | 'confirmed' | 'cancelled';
-
-  // ── Plan content ────────────────────────────────────────────────────────────
 
   @IsOptional()
   @IsArray()
@@ -110,4 +116,8 @@ export class ItineraryQueryDto {
   @IsOptional()
   @IsString()
   endDate?: string;
+
+  @IsOptional()
+  @IsUUID()
+  fiscalYearId?: string;
 }

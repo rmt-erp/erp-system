@@ -77,11 +77,14 @@ export interface HotelRoomInventory {
 }
 
 export interface AdditionalProduct {
-  name:     string;
-  unit:     string;
-  currency: string;
-  fitRate:  number;
-  gitRate:  number;
+  name:      string;
+  unit:      string;
+  currency:  string;
+  fitRate:   number;
+  gitRate:   number;
+  /** Package-only: pricing validity window */
+  validFrom?:  string | null;
+  validUntil?: string | null;
 }
 
 export interface TransportVendorRate {
@@ -109,6 +112,19 @@ export interface PartnerGroup {
   code:          string;
 }
 
+export interface ActivityVendorRate {
+  _key?:       string;   // client-side stable key (ignored on read)
+  name:        string;   // activity name entered by user
+  description?: string;  // optional notes/details about the activity
+  validFrom:   string;   // ISO date, e.g. "2025-01-01"
+  validTo:     string;   // ISO date, e.g. "2025-12-31"
+  baseRate:    number;   // price entered in vendor currency (NPR)
+  sellingRate: number;   // baseRate + markup%
+  totalUsd:    number;   // sellingRate converted to USD (ceiled)
+  markup:      number;   // markup % snapshot from partner group
+}
+ 
+
 // ── Airline group service type ────────────────────────────────────────────────
 export type AirlineGroupServiceType = 'commission' | 'non-commission';
 
@@ -118,6 +134,9 @@ export type AirlineType = 'local' | 'foreigner';
 export class Vendor {
   @PrimaryGeneratedColumn('uuid')
   id: string;
+
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
 
   // ── Classification ──────────────────────────────────────────────────────────
   @Column({ name: 'category_id', type: 'uuid' })
@@ -277,6 +296,9 @@ export class Vendor {
   @Column({ name: 'vehicle_type_name', type: 'varchar', length: 255, nullable: true })
   vehicleTypeName: string | null;
 
+  @Column({ name: 'vehicles', type: 'jsonb', nullable: true })
+  vehicles: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string; roadCaptainId?: string; roadCaptainName?: string }[] | null;
+
   // Road Captain
   @Column({ name: 'road_captain_id', type: 'varchar', length: 100, nullable: true })
   roadCaptainId: string | null;
@@ -284,12 +306,21 @@ export class Vendor {
   @Column({ name: 'road_captain_name', type: 'varchar', length: 255, nullable: true })
   roadCaptainName: string | null;
 
+  @Column({ name: 'road_captain_ids', type: 'jsonb', nullable: true })
+  roadCaptainIds: string[] | null;
+
+  @Column({ name: 'road_captain_names', type: 'jsonb', nullable: true })
+  roadCaptainNames: string[] | null;
+
   // Vehicle Consultant
   @Column({ name: 'vehicle_consultant_id', type: 'varchar', length: 100, nullable: true })
   vehicleConsultantId: string | null;
 
   @Column({ name: 'vehicle_consultant_name', type: 'varchar', length: 255, nullable: true })
   vehicleConsultantName: string | null;
+
+  @Column({ name: 'activity_vendor_rates', type: 'jsonb', nullable: true })
+  activityVendorRates: ActivityVendorRate[] | null;
 
   // ── Compliance ──────────────────────────────────────────────────────────────
   @Column({ name: 'doc_pan_vat',          type: 'varchar', length: 500, nullable: true }) docPanVat: string | null;

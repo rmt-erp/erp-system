@@ -716,6 +716,110 @@ export function AgentTab({
 }) {
   const agentPricing = (vendor.agentPricing ?? []) as any[];
   const catName      = vendor.category?.name ?? '';
+
+  // ── Activity Supplier ────────────────────────────────────────────────────────
+  if (catName === 'Activity Supplier') {
+    const rates = ((vendor as any).activityVendorRates ?? []) as any[];
+
+    if (agentPricing.length === 0) {
+      return (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Users className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-xs font-semibold text-amber-800">No agent pricing configured</p>
+            <p className="text-[11px] text-amber-600 mt-0.5">
+              Add agents in the vendor edit form to see calculated selling prices here.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (rates.length === 0) {
+      return (
+        <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
+          <Package className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-xs font-semibold text-amber-800">No activity pricing yet</p>
+            <p className="text-[11px] text-amber-600 mt-0.5">
+              Add activities in the vendor edit form to see agent prices here.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        {agentPricing.map((agent: any, idx: number) => {
+          const markupPct = Number(agent.markup ?? 0);
+          const sym = getCurrSymbol(agent.currency || currency);
+          return (
+            <div key={idx} className="border border-stone-200 rounded-xl overflow-hidden bg-white">
+              <div className="flex items-center justify-between px-4 py-2.5 bg-stone-50 border-b border-stone-100">
+                <div className="flex items-center gap-2">
+                  <Users className="w-3.5 h-3.5 text-violet-500" />
+                  <span className="text-sm font-semibold text-stone-800">{agent.agent || `Agent ${idx + 1}`}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-stone-400">{agent.currency || currency}</span>
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-200">
+                    +{markupPct}% markup
+                  </span>
+                </div>
+              </div>
+              <div
+                className="grid gap-0 px-4 py-2.5 bg-stone-50 border-b border-stone-100"
+                style={{ gridTemplateColumns: '1fr 130px 130px' }}
+              >
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Activity</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Agent Price</span>
+              </div>
+              {rates.map((row: any, rIdx: number) => {
+                const baseNpr = Number(row.baseRate ?? 0);
+                const agentCurrency = (agent.currency || currency || '').toUpperCase();
+                const useUsd = agentCurrency === 'USD';
+
+                // Vendor's base price is always in NPR (vendor currency) — shown as-is.
+                // If the agent is priced in USD, convert NPR → USD before applying markup.
+                const baseForCalc = useUsd ? (toUsd(baseNpr) ?? 0) : baseNpr;
+                const agentPrice  = calcAgentPrice(baseForCalc, markupPct);
+                const agentSym    = useUsd ? '$' : sym;
+
+                return (
+                  <div
+                    key={row._key ?? rIdx}
+                    className={cn(
+                      'grid gap-0 px-4 py-2.5 items-center',
+                      rIdx < rates.length - 1 && 'border-b border-stone-100',
+                      rIdx % 2 === 1 && 'bg-stone-50/40',
+                    )}
+                    style={{ gridTemplateColumns: '1fr 130px 130px' }}
+                  >
+                    <span className="text-sm font-medium text-stone-800 truncate pr-4">{row.name}</span>
+                    <div className="flex items-center justify-end">
+                      <span className="text-xs font-semibold text-stone-500 tabular-nums">
+                        NPR {baseNpr.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-end">
+                      <div className="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-lg">
+                        <span className="text-sm font-bold text-violet-700 tabular-nums">
+                          {agentSym}{agentPrice.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   const isHotel      = catName === 'Hotel / Lodge';
   const isTransport  = catName === 'Transport';
   const isAirline    = catName === 'Airline';

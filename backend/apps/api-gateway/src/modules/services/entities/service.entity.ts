@@ -59,8 +59,10 @@ export interface GuideStaffRate {
   totalUsd:         number;
   roleId?:          string | null;
   roleName?:        string | null;
-  validFrom?:         string | null;
-  validUntil?:        string | null;
+  validFrom?:       string | null;
+  validUntil?:      string | null;
+  /** Number of people (pax) this rate applies to */
+  pax?:             number | null;
 }
 
 export interface PermitRate {
@@ -88,6 +90,19 @@ export interface ServiceActivity {
   description:  string | null;
   /** The group / category label (e.g. "Trekking", "Cultural") */
   group:        string;
+}
+
+// ── Agent Pricing entry ───────────────────────────────────────────────────────
+
+export interface ServiceAgentPricing {
+  /** Unique row id (client-generated) */
+  id:       string;
+  /** Agent name (from inventory or manually entered) */
+  agent:    string;
+  /** Currency of this agent */
+  currency: string;
+  /** Markup percentage (e.g. 50 means 50%) */
+  markup:   number;
 }
 
 // ── Airline V2 — new dedicated structure ──────────────────────────────────────
@@ -154,6 +169,9 @@ export class Service {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ name: 'fiscal_year_id', type: 'uuid', nullable: true })
+  fiscalYearId: string | null;
+
   @Column({ name: 'category_id', type: 'uuid' })
   categoryId: string;
 
@@ -197,6 +215,13 @@ export class Service {
 
   @Column({ name: 'service_activities', type: 'jsonb', nullable: true })
   serviceActivities: ServiceActivity[] | null;
+
+  // ── Agent Pricing ─────────────────────────────────────────────────────────────
+  // Stored as JSONB; each entry has { id, agent, currency, markup }
+  // Selling price = nett × (1 + markup / 100)
+
+  @Column({ name: 'agent_pricing', type: 'jsonb', nullable: true })
+  agentPricing: ServiceAgentPricing[] | null;
 
   // ── Meta ─────────────────────────────────────────────────────────────────────
 

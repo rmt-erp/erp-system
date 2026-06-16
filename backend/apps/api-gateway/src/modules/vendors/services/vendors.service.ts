@@ -21,7 +21,7 @@ const CATEGORY_PREFIXES: Record<string, string> = {
   'Airline':         'AIR',
   'Guide / Staff':   'GDE',
   'DMC / Receptive': 'DMC',
-  'Activity':        'ACT',
+  'Activity Supplier':        'ACT',
   'Miscellaneous':   'MSC',
 };
 
@@ -70,6 +70,9 @@ function normalizeAdditionalProducts(arr: any[]): any[] {
           git:   Number(r.git   ?? r.gitRate ?? r.git_rate ?? 0),
         }));
       }
+      // ── Preserve validity dates ──────────────────────────────────────────
+      if (p.validFrom  != null) base.validFrom  = p.validFrom  || null;
+      if (p.validUntil != null) base.validUntil = p.validUntil || null;
     }
     return base;
   });
@@ -190,24 +193,68 @@ export class VendorService {
 
   // ── Read methods ──────────────────────────────────────────────────────────
 
-  async list(query: VendorQueryDto = {}): Promise<Vendor[]> {
-    const qb = this.vendorRepo
-      .createQueryBuilder('v')
-      .leftJoinAndSelect('v.category', 'cat')
-      .where('v.deleted_at IS NULL')
-      .orderBy('v.created_at', 'DESC');
+  async list(query: VendorQueryDto = {}): Promise<{ data: Vendor[]; total: number; page: number; limit: number }> {
+    const page  = Math.max(1, query.page  ?? 1);
+    const limit = Math.min(200, Math.max(1, query.limit ?? 50));
 
-    if (query.categoryId) qb.andWhere('v.category_id = :cid', { cid: query.categoryId });
-    if (query.status)     qb.andWhere('v.status = :status', { status: query.status });
-    if (query.tier)       qb.andWhere('v.tier = :tier', { tier: query.tier });
+    // ── Step 1: paginate IDs only (no join) ──────────────────────────────────
+    // TypeORM has a known bug where .skip()/.take() combined with
+    // leftJoinAndSelect generates a broken subquery for ORDER BY.
+    // Fix: paginate IDs first, then fetch full entities by ID in a second query.
+    const idQb = this.vendorRepo
+      .createQueryBuilder('v')
+      .select('v.id', 'id')
+      .where('v.deleted_at IS NULL')
+      .orderBy('v.created_at', 'DESC')
+      .offset((page - 1) * limit)
+      .limit(limit);
+
+    if (query.fiscalYearId) idQb.andWhere('v.fiscal_year_id = :fyId',  { fyId: query.fiscalYearId });
+    if (query.categoryId)   idQb.andWhere('v.category_id = :cid',      { cid: query.categoryId });
+    if (query.status)       idQb.andWhere('v.status = :status',        { status: query.status });
+    if (query.tier)         idQb.andWhere('v.tier = :tier',            { tier: query.tier });
     if (query.search) {
-      qb.andWhere(
+      idQb.andWhere(
         '(v.name ILIKE :q OR v.code ILIKE :q OR v.city ILIKE :q)',
         { q: `%${query.search}%` },
       );
     }
-    const vendors = await qb.getMany();
-    return vendors.map(normalizeVendor);
+
+    // ── Step 2: count total (reuse same filters) ─────────────────────────────
+    const countQb = this.vendorRepo
+      .createQueryBuilder('v')
+      .where('v.deleted_at IS NULL');
+
+    if (query.fiscalYearId) countQb.andWhere('v.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
+    if (query.categoryId)   countQb.andWhere('v.category_id = :cid',     { cid: query.categoryId });
+    if (query.status)       countQb.andWhere('v.status = :status',       { status: query.status });
+    if (query.tier)         countQb.andWhere('v.tier = :tier',           { tier: query.tier });
+    if (query.search) {
+      countQb.andWhere(
+        '(v.name ILIKE :q OR v.code ILIKE :q OR v.city ILIKE :q)',
+        { q: `%${query.search}%` },
+      );
+    }
+
+    const [rawIds, total] = await Promise.all([
+      idQb.getRawMany(),
+      countQb.getCount(),
+    ]);
+
+    if (rawIds.length === 0) {
+      return { data: [], total, page, limit };
+    }
+
+    // ── Step 3: fetch full entities with join using the paginated IDs ────────
+    const ids = rawIds.map((r: { id: string }) => r.id);
+    const vendors = await this.vendorRepo
+      .createQueryBuilder('v')
+      .leftJoinAndSelect('v.category', 'cat')
+      .where('v.id IN (:...ids)', { ids })
+      .orderBy('v.created_at', 'DESC')
+      .getMany();
+
+    return { data: vendors.map(normalizeVendor), total, page, limit };
   }
 
   async stats() {
@@ -265,9 +312,10 @@ export class VendorService {
 
     const vendor = this.vendorRepo.create({
       ...dto,
+      fiscalYearId: (dto as any).fiscalYearId ?? null,
       agentPricing,
       code,
-      name: dto.name?.trim() || `TRN-${code}`,
+      name:   dto.name?.trim() || `TRN-${code}`,
       status: (dto.status ?? 'pending') as VendorStatus,
       tier:   (dto.tier   ?? 'Primary') as VendorTier,
     });
@@ -284,6 +332,35 @@ export class VendorService {
     });
 
     return created;
+  }
+
+  async importFromFiscalYear(
+    sourceFiscalYearId: string,
+    targetFiscalYearId: string,
+  ): Promise<{ imported: number }> {
+    const sources = await this.vendorRepo.find({
+      where: { fiscalYearId: sourceFiscalYearId },
+      relations: ['category'],
+      withDeleted: false,
+    });
+
+    if (sources.length === 0) return { imported: 0 };
+
+    let imported = 0;
+    for (const src of sources) {
+      const newCode = await this.generateCode(src.category?.name ?? 'Vendor');
+      const { id: _id, createdAt: _ca, updatedAt: _ua, deletedAt: _da, code: _code, ...rest } = src;
+      const copy = this.vendorRepo.create({
+        ...rest,
+        fiscalYearId: targetFiscalYearId,
+        code:         newCode,
+        status:       'pending' as VendorStatus,
+      });
+      await this.vendorRepo.save(copy);
+      imported++;
+    }
+
+    return { imported };
   }
 
   async update(id: string, dto: UpdateVendorDto, userId?: string | null): Promise<Vendor> {
@@ -336,7 +413,14 @@ export class VendorService {
     const vendor      = await this.findOne(id);
     const oldSnapshot = sanitizeVendorSnapshot(vendor as any);
 
-    await this.vendorRepo.softDelete(id);
+    /**
+     * Must use softRemove(entity) instead of softDelete(id).
+     * softDelete() goes through the QueryBuilder path and does NOT fire
+     * TypeORM subscriber hooks (afterSoftRemove). softRemove() uses the
+     * entity-manager path and DOES fire the hook, which is what
+     * AuditLogSubscriber listens to for logging DELETE actions.
+     */
+    await this.vendorRepo.softRemove(vendor);
 
     await this.writeLog({
       vendorId:     id,
@@ -406,7 +490,7 @@ export class VendorService {
 
     // 5. Apply the snapshot
     Object.assign(current, restorable);
-    const saved   = await this.vendorRepo.save(current);
+    const saved    = await this.vendorRepo.save(current);
     const reverted = await this.findOne(saved.id);
 
     // 6. Compute what changed in this revert
@@ -422,7 +506,7 @@ export class VendorService {
       previousData: beforeRevertSnapshot,
       newData:      {
         ...afterRevertSnapshot,
-        __revertOf: logId,          // marker so the UI can display "Reverted"
+        __revertOf: logId,
         __revertedAt: new Date().toISOString(),
       },
     });
@@ -451,7 +535,7 @@ export class VendorService {
       .createQueryBuilder('log')
       .leftJoinAndSelect('log.changedByUser', 'user')
       .where('log.vendor_id = :vendorId', { vendorId })
-      .orderBy('log.createdAt', 'DESC');  // ← camelCase, not snake_case
+      .orderBy('log.createdAt', 'DESC');
 
     if (changeType) qb.andWhere('log.change_type = :changeType', { changeType });
     if (startDate)  qb.andWhere('log.createdAt >= :startDate', { startDate: new Date(startDate) });

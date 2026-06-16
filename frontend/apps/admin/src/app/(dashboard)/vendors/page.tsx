@@ -46,7 +46,7 @@ const CATEGORY_EMOJI: Record<string, string> = {
   'Airline':         '✈️',
   'Guide / Staff':   '🧭',
   'DMC / Receptive': '🌐',
-  'Activity':        '🎯',
+  'Activity Supplier':        '🎯',
   'Miscellaneous':   '📦',
 };
 

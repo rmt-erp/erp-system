@@ -14,6 +14,8 @@ import { CurrencyFiscalYear } from "../../currency/entities/currency-fiscal-year
 import { CurrencyExchangeRate } from "../../currency/entities/exchange-rate.entity";
 import { FinancialPolicy } from "../../financial-policy/entities/financial-policy.entity";
 import { Currency } from "../../currency/entities/currency.entity";
+import { AuditLogService } from "../../audit-log/audit-log.service";
+import { AuditActionType } from "../../audit-log/audit-log.entity";
 
 @Injectable()
 export class FiscalYearService {
@@ -22,6 +24,7 @@ export class FiscalYearService {
   constructor(
     @InjectRepository(FiscalYear)
     private readonly fiscalYearRepo: Repository<FiscalYear>,
+    private readonly auditLogService: AuditLogService,
   ) {}
 
   // ── CREATE ──────────────────────────────────────────────────────────────
@@ -62,6 +65,7 @@ export class FiscalYearService {
         isActive,
       });
 
+      // manager.save fires afterInsert on the subscriber automatically
       return manager.save(fiscalYear);
     });
   }
@@ -138,6 +142,7 @@ export class FiscalYearService {
     }
 
     Object.assign(fiscalYear, dto);
+    // repo.save fires afterUpdate on the subscriber automatically
     return this.fiscalYearRepo.save(fiscalYear);
   }
 
@@ -150,10 +155,25 @@ export class FiscalYearService {
     if (fiscalYear.isClosed)
       throw new BadRequestException("Cannot activate closed fiscal year");
 
+    /**
+     * manager.update() goes through the QueryBuilder path and does NOT fire
+     * TypeORM subscriber hooks. We write the audit log explicitly here so that
+     * the APPROVE action (activating a fiscal year) appears in the audit page.
+     */
     await this.fiscalYearRepo.manager.transaction(async (manager) => {
       await manager.update(FiscalYear, { isActive: true }, { isActive: false });
       await manager.update(FiscalYear, { id }, { isActive: true });
     });
+
+    await this.auditLogService.createLog({
+      actionType: AuditActionType.APPROVE,
+      entityType: "FiscalYear",
+      entityId: id,
+      beforeState: { isActive: false, name: fiscalYear.name },
+      afterState: { isActive: true, name: fiscalYear.name },
+    }).catch((err) =>
+      this.logger.error("Failed to write audit log for FiscalYear activate", err),
+    );
   }
 
   // ── CLOSE ────────────────────────────────────────────────────────────────
@@ -168,14 +188,31 @@ export class FiscalYearService {
     if (fiscalYear.isClosed)
       throw new BadRequestException("Fiscal year already closed");
 
+    const beforeState = { isActive: fiscalYear.isActive, isClosed: fiscalYear.isClosed, name: fiscalYear.name };
+
     fiscalYear.isClosed = true;
     fiscalYear.isActive = false;
 
+    // repo.save fires afterUpdate on the subscriber automatically
     await this.fiscalYearRepo.save(fiscalYear);
+
+    /**
+     * Also write an explicit REJECT log to represent the "close" action
+     * so it appears distinctly in the audit page alongside the UPDATE.
+     */
+    await this.auditLogService.createLog({
+      actionType: AuditActionType.REJECT,
+      entityType: "FiscalYear",
+      entityId: id,
+      beforeState,
+      afterState: { isActive: false, isClosed: true, name: fiscalYear.name },
+      metadata: { action: "close" },
+    }).catch((err) =>
+      this.logger.error("Failed to write audit log for FiscalYear close", err),
+    );
   }
 
-
-  // u2500u2500 DELETE u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500u2500
+  // ── DELETE ────────────────────────────────────────────────────────────────
   async delete(id: string): Promise<void> {
     const fiscalYear = await this.fiscalYearRepo.findOne({ where: { id } });
 
@@ -191,12 +228,28 @@ export class FiscalYearService {
       throw new BadRequestException("Cannot delete a closed fiscal year");
     }
 
+    const beforeState = { name: fiscalYear.name, startDateAd: fiscalYear.startDateAd, endDateAd: fiscalYear.endDateAd };
+
+    /**
+     * manager.delete() goes through the QueryBuilder path and does NOT fire
+     * TypeORM subscriber hooks. We write the audit log explicitly before the
+     * transaction so the DELETE action appears in the audit page.
+     */
     await this.fiscalYearRepo.manager.transaction(async (manager) => {
       await manager.delete(CurrencyExchangeRate, { fiscalYearId: id });
       await manager.delete(CurrencyFiscalYear, { fiscalYearId: id });
       await manager.delete(FinancialPolicy, { fiscalYearId: id });
       await manager.delete(FiscalYear, { id });
     });
+
+    await this.auditLogService.createLog({
+      actionType: AuditActionType.DELETE,
+      entityType: "FiscalYear",
+      entityId: id,
+      beforeState,
+    }).catch((err) =>
+      this.logger.error("Failed to write audit log for FiscalYear delete", err),
+    );
 
     this.logger.log(`Deleted planned fiscal year: ${fiscalYear.name} (${id})`);
   }
@@ -227,7 +280,9 @@ export class FiscalYearService {
       `Plan FY request received: name=${name}, fiscalYearId=${fiscalYearId ?? "new"}, currencyCount=${currencies.length}`,
     );
 
-    return this.fiscalYearRepo.manager.transaction(async (manager) => {
+    const isUpdate = Boolean(fiscalYearId);
+
+    const fiscalYear = await this.fiscalYearRepo.manager.transaction(async (manager) => {
       const fiscalYearRepository = manager.getRepository(FiscalYear);
       const currencyRepository = manager.getRepository(Currency);
 
@@ -308,7 +363,7 @@ export class FiscalYearService {
         );
       }
 
-      let fiscalYear: FiscalYear;
+      let savedFiscalYear: FiscalYear;
 
       if (existingFyId) {
         // UPDATE existing FY:
@@ -321,7 +376,7 @@ export class FiscalYearService {
             endDateAd: new Date(endDateAd),
           });
         }
-        fiscalYear = await manager.findOneOrFail(FiscalYear, {
+        savedFiscalYear = await manager.findOneOrFail(FiscalYear, {
           where: { id: existingFyId },
         });
 
@@ -360,22 +415,22 @@ export class FiscalYearService {
         }
 
         this.logger.log(
-          `Updated planned FY base record: ${fiscalYear.name} (${fiscalYear.id})`,
+          `Updated planned FY base record: ${savedFiscalYear.name} (${savedFiscalYear.id})`,
         );
       } else {
-        // CREATE new FY
-        fiscalYear = manager.create(FiscalYear, {
+        // CREATE new FY — manager.save fires afterInsert on the subscriber
+        savedFiscalYear = manager.create(FiscalYear, {
           name,
           startDateAd: new Date(startDateAd),
           endDateAd: new Date(endDateAd),
           isActive: false,
           isClosed: false,
         });
-        fiscalYear = await manager.save(fiscalYear);
+        savedFiscalYear = await manager.save(savedFiscalYear);
 
         // INSERT FinancialPolicy for new FY
         const policyEntity = manager.create(FinancialPolicy, {
-          fiscalYearId: fiscalYear.id,
+          fiscalYearId: savedFiscalYear.id,
           tdsRate: policy.tdsRate,
           vatRate: policy.vatRate,
           paymentTermsDays: policy.paymentTermsDays,
@@ -384,11 +439,11 @@ export class FiscalYearService {
         await manager.save(policyEntity);
 
         this.logger.log(
-          `Created new planned FY: ${fiscalYear.name} (${fiscalYear.id})`,
+          `Created new planned FY: ${savedFiscalYear.name} (${savedFiscalYear.id})`,
         );
       }
 
-      const fyId = fiscalYear.id;
+      const fyId = savedFiscalYear.id;
 
       // Bulk-insert CurrencyFiscalYear mappings (excluding base currency)
       if (nonBaseCurrencies.length > 0) {
@@ -421,7 +476,32 @@ export class FiscalYearService {
         `Plan FY transaction committed: fyId=${fyId}, currencies=${nonBaseCurrencies.length}`,
       );
 
-      return fiscalYear;
+      return savedFiscalYear;
     });
+
+    /**
+     * Write an explicit audit log for planFiscalYear because the transaction
+     * uses manager.update() (QueryBuilder path) which does NOT fire the
+     * TypeORM subscriber. The CREATE path fires afterInsert automatically via
+     * manager.save(), but we log it explicitly here for a consistent,
+     * descriptive entry covering both the FY and its policy/currencies.
+     */
+    await this.auditLogService.createLog({
+      actionType: isUpdate ? AuditActionType.UPDATE : AuditActionType.CREATE,
+      entityType: "FiscalYear",
+      entityId: fiscalYear.id,
+      afterState: {
+        name: fiscalYear.name,
+        startDateAd: fiscalYear.startDateAd,
+        endDateAd: fiscalYear.endDateAd,
+        policy,
+        currencyCount: currencies.length,
+      },
+      metadata: { action: "plan", userId },
+    }).catch((err) =>
+      this.logger.error("Failed to write audit log for FiscalYear plan", err),
+    );
+
+    return fiscalYear;
   }
 }

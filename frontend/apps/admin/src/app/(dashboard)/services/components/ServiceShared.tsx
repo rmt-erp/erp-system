@@ -100,6 +100,8 @@ export interface GuideStaffRow {
   paymentPerDay: number;
   validFrom?:    string | null;
   validUntil?:   string | null;
+  /** Number of people (pax) this rate applies to */
+  pax?:          number | null;
 }
 
 export interface S4GuideStaff {
@@ -162,20 +164,12 @@ export function calcGIT(nett: number, gitMargin: number): number {
 export function calcPermitTotals(opts: {
   basePrice:        number;
   markupPercentage: number;
-  usdRate:          number;
-  /** When true, basePrice is already in USD — no NPR→USD conversion */
-  isUsd?:           boolean;
+  usdRate?:         number;   // kept for signature compat but unused
+  isUsd?:           boolean;  // kept for signature compat but unused
 }): { totalNpr: number; totalUsd: number } {
-  const { basePrice, markupPercentage, usdRate, isUsd } = opts;
-  if (isUsd) {
-    // Price is already in USD — markup is applied directly on the USD amount
-    const totalUsd = Math.ceil(basePrice * (1 + markupPercentage / 100));
-    // Store totalNpr as 0 to signal "no NPR base" (or store converted back if needed)
-    return { totalNpr: 0, totalUsd };
-  }
-  const totalNpr = basePrice + (basePrice * markupPercentage / 100);
-  const totalUsd = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
-  return { totalNpr, totalUsd };
+  const { basePrice, markupPercentage } = opts;
+  const totalUsd = Math.ceil(basePrice * (1 + markupPercentage / 100));
+  return { totalNpr: 0, totalUsd };
 }
 
 export function uid(): string {
@@ -287,10 +281,11 @@ export function buildGuideStaffServicePayload(opts: {
         totalUsd,
         validFrom:  r.validFrom  ?? null,
         validUntil: r.validUntil ?? null,
+        pax:        r.pax        ?? null,
       };
     });
 
-  const roleNames   = guideStaffRates.map(r => r.roleName).filter(Boolean).join(', ');
+  const roleNames   = guideStaffRates[0]?.roleName ?? '';
   const serviceName = roleNames || (grp?.name ? `${grp.name} Guide/Staff` : 'Guide/Staff Service');
 
   return {
@@ -336,6 +331,7 @@ export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
     paymentPerDay: Number(r.paymentPerDay ?? 0),
     validFrom:     r.validFrom     ?? null,
     validUntil:    r.validUntil    ?? null,
+    pax:           r.pax != null ? Number(r.pax) : null,
   }));
 }
 
@@ -369,25 +365,20 @@ export function buildPermitServicePayload(opts: {
   const permitRates = s4Permit.rows
     .filter(r => r.name.trim() && r.basePrice > 0)
     .map(r => {
-      const { totalNpr, totalUsd } = calcPermitTotals({
-        basePrice:        r.basePrice,
-        markupPercentage: r.markupPercentage,
-        usdRate,
-        isUsd,
-      });
-      return {
-        id:               r.id,
-        name:             r.name.trim(),
-        shortDescription: r.shortDescription || null,
-        basePrice:        r.basePrice,
-        markupPercentage: r.markupPercentage,
-        totalNpr,
-        totalUsd,
-        isUsd,
-        validFrom:  r.validFrom  ?? null,
-        validUntil: r.validUntil ?? null,
-      };
-    });
+  const totalUsd = Math.ceil(r.basePrice * (1 + r.markupPercentage / 100));
+  return {
+    id:               r.id,
+    name:             r.name.trim(),
+    shortDescription: r.shortDescription || null,
+    basePrice:        r.basePrice,
+    markupPercentage: r.markupPercentage,
+    totalNpr:         0,
+    totalUsd,
+    isUsd:            true,   // always true for permits
+    validFrom:        r.validFrom  ?? null,
+    validUntil:       r.validUntil ?? null,
+  };
+});
 
   const serviceNames = permitRates.map(r => r.name).filter(Boolean).join(', ');
 

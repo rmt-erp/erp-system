@@ -66,16 +66,25 @@ export interface ItineraryHotelSelection {
   agentId?: string | null;
   agentName?: string | null;
   currency?: string;
-  vendorCurrency?: string;   // original currency from vendor (e.g. NPR)
+  vendorCurrency?: string;
   notes?: string | null;
+  // Partner group the hotel vendor belongs to (e.g. "Group A"). Drives
+  // special multi-room/pax pricing for hotels assigned to that group.
+  partnerGroupId?: string | null;
+  partnerGroupName?: string | null;
   agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
-  // Full vendor pricing data for display in overview / pricing tabs
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;
   packageLines?: ItineraryHotelPackageLine[] | null;
+  // UI-only runtime fields
+  _pricing?: any;
+  _assignedRoomTypes?: Array<{ roomTypeName: string; capacity: number; _quantity: number }> | null;
+  _assignedRooms?: Array<{ roomTypeName: string; capacity: number; _quantity: number }> | null;
+  hotelInventory?: any[] | null;
+  selectedInventoryName?: string | null;
+  _selectedSeasonName?: string | null;
 }
 
-// itineraryApi.ts — lines ~42–55
 export interface ItineraryTransportSelection {
   vendorId: string;
   vendorName: string;
@@ -89,16 +98,21 @@ export interface ItineraryTransportSelection {
   perPersonPrice?: number | null;
   currency?: string;
   notes?: string | null;
-  /** All vehicle-type rates from the service, stored locally for UI vehicle selection */
   allVehicleRates?: Array<{
     vehicleTypeId: string;
     vehicleTypeName: string;
     serviceId?: string;
     serviceName?: string;
     totalUsd: number;
+    reservationTotalUsd?: number | null;
     pricingType?: string | null;
     description?: string | null;
+    _inventoryCap?: number | null;
   }> | null;
+  // UI-only runtime fields
+  _pricing?: any;
+  _vehicleQty?: number | null;
+  _vehicleCap?: number | null;
 }
 
 export interface ItineraryAirlineSelection {
@@ -111,6 +125,11 @@ export interface ItineraryAirlineSelection {
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  partnerGroupId?: string | null;
+  partnerGroupName?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
+  _selectedAirlineType?: "local" | "foreigner";
 }
 
 export interface ItineraryGuideSelection {
@@ -123,6 +142,10 @@ export interface ItineraryGuideSelection {
   perPersonPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
+  _guideQty?: number | null;
+  _guideRole?: any | null;
 }
 
 export interface ItineraryPermitSelection {
@@ -133,15 +156,34 @@ export interface ItineraryPermitSelection {
   totalUsd: number;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
 }
 
 export interface ItineraryActivitySelection {
   activityId: string;
   activityName: string;
+  productName?: string | null;
+  description?: string | null;
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
+}
+
+export interface ItineraryActivitySupplierSelection {
+  vendorId: string;
+  vendorName: string;
+  activityName?: string | null;
+  totalUsd: number;
+  agentPrice?: number | null;
+  currency?: string;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  notes?: string | null;
+  // UI-only runtime fields
+  _pricing?: any;
 }
 
 export interface ItineraryDay {
@@ -155,6 +197,9 @@ export interface ItineraryDay {
   guideSelections?: ItineraryGuideSelection[];
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
+  activitySupplierSelections?: ItineraryActivitySupplierSelection[];
+  // UI-only runtime fields
+  _itemOrder?: string[] | null;
 }
 
 export interface ItineraryAgentOverride {
@@ -198,6 +243,8 @@ export interface Itinerary {
   groupSize: number;
   hasGitFitPricing: boolean;
   hasAgentPricing: boolean;
+  selectedAgentIds?: string[] | null;
+  gitFitType?: 'git' | 'fit' | 'nett' | null;
   startDate: string | null;
   endDate: string | null;
   totalDays: number;
@@ -210,9 +257,11 @@ export interface Itinerary {
   agentOverride: ItineraryAgentOverride | null;
   currency: string;
   notes: string | null;
+  fiscalYearId: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
+  singleSupplement?: number | null;
 }
 
 export interface CreateItineraryPayload {
@@ -222,6 +271,7 @@ export interface CreateItineraryPayload {
   groupSize: number;
   hasGitFitPricing: boolean;
   hasAgentPricing: boolean;
+  selectedAgentIds?: string[];
   startDate?: string;
   endDate?: string;
   status?: 'draft' | 'confirmed' | 'cancelled';
@@ -229,6 +279,8 @@ export interface CreateItineraryPayload {
   reservations?: ItineraryReservation[];
   currency?: string;
   notes?: string;
+  gitFitType: 'git' | 'fit' | 'nett';
+  fiscalYearId?: string;
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;
@@ -243,6 +295,7 @@ export interface ItineraryQuery {
   status?: string;
   startDate?: string;
   endDate?: string;
+  fiscalYearId?: string;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -254,8 +307,8 @@ export const itineraryApi = {
   get: (id: string) =>
     apiClient.get<Itinerary>(`/itineraries/${id}`).then(r => r.data),
 
-  stats: () =>
-    apiClient.get<{ status: string; count: number }[]>('/itineraries/stats').then(r => r.data),
+  stats: (fiscalYearId?: string) =>
+    apiClient.get<{ status: string; count: number }[]>('/itineraries/stats', { params: fiscalYearId ? { fiscalYearId } : undefined }).then(r => r.data),
 
   create: (payload: CreateItineraryPayload) =>
     apiClient.post<Itinerary>('/itineraries', payload).then(r => r.data),
@@ -266,6 +319,9 @@ export const itineraryApi = {
   /** Save only the plan (days + agentOverride) without touching the header. */
   savePlan: (id: string, payload: SavePlanPayload) =>
     apiClient.patch<Itinerary>(`/itineraries/${id}/plan`, payload).then(r => r.data),
+
+  importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
+    apiClient.post<{ imported: number }>('/itineraries/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),

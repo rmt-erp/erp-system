@@ -1,5 +1,6 @@
 'use client';
 
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -14,6 +15,8 @@ import {
   servicePartnerGroupApi,
   serviceInventoryApi,
   type ServiceActivityRecord,
+  type InventoryAgentItem,
+  type ServiceAgentPricingRecord,
 } from '@/lib/api/serviceApi';
 
 import {
@@ -39,6 +42,7 @@ import { GuideStaffStep } from '../components/GuideStaffStep';
 import { PermitStep }     from '../components/PermitStep';
 import { AirlineV2Step }  from '../components/Airlinev2step';
 import { ActivitiesStep } from '../components/ActivitiesStep';
+import { ServiceAgentPricingSection } from '../components/ServiceAgentPricingSection';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -107,8 +111,8 @@ function AirlineTypeSelector({
   value, onChange,
 }: { value: AirlineType | null; onChange: (t: AirlineType) => void }) {
   const options: { label: string; sub: string; value: AirlineType }[] = [
-    { label: 'Local airline',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
-    { label: 'Foreigner airline',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
+    { label: 'NPR Fare',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
+    { label: 'USD Fare',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
     { label: 'International',      sub: 'International sectors — no partner group',     value: 'international' as AirlineType },
   ];
   return (
@@ -143,13 +147,20 @@ function AirlineTypeSelector({
 
 // ── Classification step ───────────────────────────────────────────────────────
 
+interface InventoryActivityOption {
+  id:          string;
+  productName: string;
+  isActive:    boolean;
+}
+
 function ClassificationStep({
   categories, catId, onCatSelect,
   airlineType, onAirlineTypeSelect,
   partnerGroups, partnerGrpId, onGroupSelect,
   isAirline, isPermit, isActivities, groupsLoading,
+  inventoryActivities, defaultActivityId, onDefaultActivitySelect,
 }: {
-  categories:          { id: string; name: string; isActive: boolean }[];
+  categories:                { id: string; name: string; isActive: boolean }[];
   catId:               string;
   onCatSelect:         (id: string) => void;
   airlineType:         AirlineType | null;
@@ -161,6 +172,9 @@ function ClassificationStep({
   isPermit:            boolean;
   isActivities:        boolean;
   groupsLoading:       boolean;
+  inventoryActivities:       InventoryActivityOption[];
+  defaultActivityId:         string;
+  onDefaultActivitySelect:   (id: string) => void;
 }) {
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
   const showGroupSection = catId && !isActivities && (!isAirline || (airlineType !== null && airlineType !== 'international'));
@@ -212,16 +226,49 @@ function ClassificationStep({
         <AirlineTypeSelector value={airlineType} onChange={onAirlineTypeSelect} />
       )}
 
-      {/* Activities info note */}
+      {/* Activities group pre-select */}
       {isActivities && catId && (
-        <div className="flex items-start gap-3 p-4 bg-violet-50 border border-violet-200 rounded-xl">
-          <Activity className="w-4 h-4 text-violet-500 mt-0.5 shrink-0" />
-          <div>
-            <p className="text-xs font-semibold text-violet-800">No partner group required</p>
-            <p className="text-xs text-violet-600 mt-0.5">
-              Click Continue to add activities. Each activity references a group from your inventory.
+        <div>
+          <h2 className="text-sm font-semibold text-stone-900 mb-1">Activity group</h2>
+          <p className="text-xs text-stone-500 mb-4">
+            Optionally pre-select a group from inventory. All activities added in the next step will default to this group.
+          </p>
+          {inventoryActivities.length === 0 ? (
+            <div className="p-4 bg-stone-50 border border-stone-200 rounded-xl text-xs text-stone-400 text-center">
+              No activity groups found. Add them under Settings → Inventory → Activities.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {inventoryActivities.map(act => {
+                const selected = defaultActivityId === act.id;
+                return (
+                  <button
+                    key={act.id}
+                    onClick={() => onDefaultActivitySelect(selected ? '' : act.id)}
+                    className={cn(
+                      'w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition-all',
+                      selected ? 'border-violet-400 bg-violet-50' : 'border-stone-200 bg-white hover:border-stone-300',
+                    )}
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-violet-100 border border-violet-200 flex items-center justify-center shrink-0">
+                      <Activity className="w-4 h-4 text-violet-600" />
+                    </div>
+                    <p className="flex-1 text-sm font-medium text-stone-900">{act.productName}</p>
+                    {selected && (
+                      <div className="w-5 h-5 rounded-full bg-violet-600 flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 text-white" />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {!defaultActivityId && (
+            <p className="text-[11px] text-stone-400 mt-2">
+              No group selected — you can assign groups per activity in the next step.
             </p>
-          </div>
+          )}
         </div>
       )}
 
@@ -324,6 +371,7 @@ function ClassificationStep({
 export default function AddServicePage() {
   const router = useRouter();
 
+  const { selectedFyId } = useFiscalYear();
   const [step,              setStep]              = useState(1);
   const [categories,        setCategories]        = useState<{ id: string; name: string; isActive: boolean }[]>([]);
   const [partnerGroups,     setPartnerGroups]     = useState<AirlinePartnerGroup[]>([]);
@@ -342,7 +390,12 @@ export default function AddServicePage() {
   const [vatRate,           setVatRate]           = useState<number | null>(null);
   const [saving,            setSaving]            = useState(false);
   const [error,             setError]             = useState<string | null>(null);
-  const [serviceActivities, setServiceActivities] = useState<ServiceActivityRecord[]>([]);
+  const [serviceActivities,    setServiceActivities]    = useState<ServiceActivityRecord[]>([]);
+  const [inventoryActivities,  setInventoryActivities]  = useState<InventoryActivityOption[]>([]);
+  const [defaultActivityId,    setDefaultActivityId]    = useState('');
+  // ── Agent pricing ─────────────────────────────────────────────────────────
+  const [inventoryAgents,   setInventoryAgents]   = useState<InventoryAgentItem[]>([]);
+  const [agentPricing,      setAgentPricing]      = useState<ServiceAgentPricingRecord[]>([]);
 
   const selectedCat         = categories.find(c => c.id === catId);
   const selectedGroup       = partnerGroups.find(g => g.id === partnerGrpId) as AirlinePartnerGroup | undefined;
@@ -366,7 +419,7 @@ export default function AddServicePage() {
                      'Transport pricing',
   ];
 
-  // Load static inventory once
+  // Load static inventory once (including agents)
   useEffect(() => {
     Promise.all([
       fetchServiceCategories().catch(() => []),
@@ -375,13 +428,17 @@ export default function AddServicePage() {
       serviceInventoryApi.getTransportServices().catch(() => []),
       serviceInventoryApi.getAirlineSectors().catch(() => []),
       fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
-    ]).then(([cats, usd, vts, tsvcs, airSectors, fp]) => {
+      serviceInventoryApi.getAgents().catch(() => []),
+      serviceInventoryApi.getActivities().catch(() => []),
+    ]).then(([cats, usd, vts, tsvcs, airSectors, fp, agents, invActivities]) => {
       setCategories((cats as any[]).filter(c => c.isActive));
       setUsdRate(usd as number | null);
       setInventoryVehicleTypes((vts as any[]).filter((v: any) => v.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter((s: any) => s.isActive !== false));
       setInventorySectors(airSectors as InventoryAirlineSector[]);
       if (fp?.vatRate) setVatRate(Number(fp.vatRate));
+      setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
+      setInventoryActivities((invActivities as InventoryActivityOption[]).filter(a => a.isActive !== false));
     });
   }, []);
 
@@ -422,6 +479,8 @@ export default function AddServicePage() {
     setAirlineSectors([]);
     setAirlineType(null);
     setServiceActivities([]);
+    setAgentPricing([]);
+    setDefaultActivityId('');
   };
 
   const handleAirlineTypeSelect = (t: AirlineType) => {
@@ -448,7 +507,21 @@ export default function AddServicePage() {
       return;
     }
     setError(null);
-    if (step < 2) { setStep(s => s + 1); scrollToTop(); }
+    if (step < 2) {
+      // Pre-populate activities with the selected default group
+      if (isActivities && defaultActivityId) {
+        const inv = inventoryActivities.find(a => a.id === defaultActivityId);
+        if (inv) {
+          setServiceActivities(prev => {
+            const rows = prev.length ? prev : [{ activityId: '', activityName: '', name: '', description: null, group: '' }];
+            return rows.map(row =>
+              row.activityId ? row : { ...row, activityId: inv.id, activityName: inv.productName, group: inv.productName }
+            );
+          });
+        }
+      }
+      setStep(s => s + 1); scrollToTop();
+    }
     else handleSubmit();
   };
 
@@ -459,6 +532,7 @@ export default function AddServicePage() {
 
   const handleSubmit = async () => {
     setSaving(true); setError(null);
+    const agentPricingPayload = agentPricing.length ? agentPricing : undefined;
     try {
       if (isActivities) {
         const valid = serviceActivities.filter(a => a.name.trim() && a.activityId);
@@ -468,39 +542,57 @@ export default function AddServicePage() {
           return;
         }
         await serviceApi.create({
-          categoryId:       catId,
-          name:             valid.map(a => a.name).join(', '),
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          categoryId:        catId,
+          name:              valid.map(a => a.name).join(', '),
           serviceActivities: valid,
+          agentPricing:      agentPricingPayload,
         });
       } else if (isAirline) {
         const validSectors = airlineSectors.filter(s => s.inventorySectorId);
         if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
-        await serviceApi.create(buildAirlineV2ServicePayload({
-          catId,
-          partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
-          partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
-          serviceName:
-            airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-            || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
-            || 'Airline Service',
-          airlineType: airlineType!,
-          serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
-          sectors:     airlineSectors,
-          vatRate:     vatRate ?? 13,
-          markupPct:   markupPct,
-          usdRate,
-        }) as any);
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildAirlineV2ServicePayload({
+            catId,
+            partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
+            partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
+            serviceName:
+              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
+              || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
+              || 'Airline Service',
+            airlineType: airlineType!,
+            serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
+            sectors:     airlineSectors,
+            vatRate:     vatRate ?? 13,
+            markupPct:   markupPct,
+            usdRate,
+          }) as any,
+          agentPricing: agentPricingPayload,
+        });
       } else if (isTransport) {
         const transportServiceName = transportRates.length > 0
           ? [...new Set(transportRates.map((r: any) => r.serviceName).filter(Boolean))].join(', ')
           : 'Transport Service';
-        await serviceApi.create(buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildTransportServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, transportRates, serviceName: transportServiceName }),
+          agentPricing: agentPricingPayload,
+        });
       } else if (isGuideStaff) {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) { setError('Please add at least one guide role.'); setSaving(false); return; }
-        await serviceApi.create(buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }),
+          agentPricing: agentPricingPayload,
+        });
       } else if (isPermit) {
         if (!s4Permit.rows.filter(r => r.name && r.basePrice > 0).length) { setError('Please add at least one permit entry.'); setSaving(false); return; }
-        await serviceApi.create(buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }));
+        await serviceApi.create({
+          ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
+          ...buildPermitServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Permit, usdRate: usdRate ?? 0 }),
+          agentPricing: agentPricingPayload,
+        });
       }
       router.push('/services');
     } catch (e: any) {
@@ -533,9 +625,9 @@ export default function AddServicePage() {
             {isAirline && airlineType && (
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded border bg-indigo-50 text-indigo-700 border-indigo-200">
                 {airlineType === 'local'
-                  ? 'Local Airline'
+                  ? 'NPR FARE'
                   : airlineType === 'foreigner'
-                    ? 'Foreigner Airline'
+                    ? 'USD Fare'
                     : 'International Sector'}
               </span>
             )}
@@ -577,6 +669,9 @@ export default function AddServicePage() {
             isPermit={isPermit}
             isActivities={isActivities}
             groupsLoading={groupsLoading}
+            inventoryActivities={inventoryActivities}
+            defaultActivityId={defaultActivityId}
+            onDefaultActivitySelect={setDefaultActivityId}
           />
         )}
 
@@ -618,6 +713,17 @@ export default function AddServicePage() {
 
         {step === 2 && isPermit && (
           <PermitStep data={s4Permit} onChange={setS4Permit} markupPercentage={markupPct} usdRate={usdRate} isUsd={isUsdGroup} />
+        )}
+
+        {/* ── Agent pricing section (all non-Activities categories, step 2) ── */}
+        {step === 2 && (
+          <div className="mt-6">
+            <ServiceAgentPricingSection
+              data={agentPricing}
+              onChange={setAgentPricing}
+              inventoryAgents={inventoryAgents}
+            />
+          </div>
         )}
 
         <div className="flex items-center justify-between mt-8 pt-6 border-t border-stone-200">

@@ -180,6 +180,7 @@ export const useVehicleTypes      = () => useQuery<VehicleType[]>({ queryKey: ['
 export const useCreateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; markupPercentage?: number; minCapacity?: number; maxCapacity?: number; }) => post<VehicleType>(`${BASE}/vehicle-types`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 export const useUpdateVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<VehicleType>) => patch<VehicleType>(`${BASE}/vehicle-types/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 export const useDeleteVehicleType = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/vehicle-types/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
+export const useReorderVehicleTypes = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (items: { id: string; sortOrder: number }[]) => patch<VehicleType[]>(`${BASE}/vehicle-types/reorder`, { items }), onSuccess: () => qc.invalidateQueries({ queryKey: ['vehicle-types'] }) }); };
 
 // ── Transport Services ────────────────────────────────────────────────────────
 export const useTransportServices      = () => useQuery<TransportService[]>({ queryKey: ['transport-services'], queryFn: () => get(`${BASE}/transport-services`) });

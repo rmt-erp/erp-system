@@ -26,12 +26,13 @@ import {
 import { AgentPricingSection, Step4Hotel } from '../../components/HotelStep4';
 import { Step4Airline } from '../../components/AirlineStep4';
 import { Step4Transport } from '../../components/TransportStep4';
-
 import { serviceApi } from '@/lib/api/serviceApi';
 import type { InventoryServiceItem } from '../../components/vendorShared';
 import { ServiceSelectorStep } from '../../components/ServiceSelector';
+import { Step4Activity, type ActivityVendorRate } from '../../components/ActivityStep4';
 
-// ── Hydration helpers — raw API data → typed form state ───────────────────────
+// ── Hydration helpers ─────────────────────────────────────────────────────────
+
 function hydrateHotelRooms(raw: any[]): HotelRoomInventory[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(r => ({ id: uid(), name: r.name || '', quantity: r.quantity || 1 }));
@@ -55,25 +56,13 @@ function hydrateRoomTypes(raw: any[]): RoomTypeEntry[] {
     } else {
       const nettPayable = r.nettPayable || r.nett_payable || {};
       seasons = [{
-        id: uid(),
-        name: 'Default Season',
-        dateFrom: '',
-        dateTo: '',
-        nettPayable,
-        fit: r.fit || {},
-        git: r.git || {},
+        id: uid(), name: 'Default Season', dateFrom: '', dateTo: '',
+        nettPayable, fit: r.fit || {}, git: r.git || {},
         tiers: Object.keys(nettPayable),
       }];
     }
     const name = r.roomTypeName || r.room_type_name || '';
-    return {
-      id: uid(),
-      roomTypeName: name,
-      description: r.description || '',
-      isCustom: true,
-      seasons,
-      detectedInclusions: detectInclusions(name),
-    };
+    return { id: uid(), roomTypeName: name, description: r.description || '', isCustom: true, seasons, detectedInclusions: detectInclusions(name) };
   });
 }
 
@@ -85,9 +74,7 @@ function hydrateMealServices(raw: any[]): MealService[] {
     return {
       id: uid(), name, emoji: m.emoji || tmpl?.emoji || '🍴',
       unit: m.unit || tmpl?.unit || 'Per Person',
-      nettRate: m.nettRate || m.nett_rate || 0,
-      fitRate: m.fitRate || m.fit_rate || 0,
-      gitRate: m.gitRate || m.git_rate || 0,
+      nettRate: m.nettRate || 0, fitRate: m.fitRate || 0, gitRate: m.gitRate || 0,
       mandatory: m.mandatory ?? false, isCustom: !tmpl,
     };
   });
@@ -100,7 +87,7 @@ function hydrateTransportRates(mealExtraServices: any[]): VehicleRateGrid {
     let vehicleKey: string | undefined = row.vehicleType;
     if (!routeKey || !vehicleKey) {
       const [routeRaw = '', vehicleRaw = ''] = (row.name || '').split('/').map((s: string) => s.trim());
-      routeKey = ROUTE_TYPES.find(r => routeRaw.toLowerCase().includes(r.label.toLowerCase()))?.key;
+      routeKey  = ROUTE_TYPES.find(r  => routeRaw.toLowerCase().includes(r.label.toLowerCase()))?.key;
       vehicleKey = VEHICLE_TYPES.find(v => vehicleRaw.toLowerCase().includes(v.label.toLowerCase()))?.key;
     }
     if (!routeKey || !vehicleKey) continue;
@@ -124,11 +111,8 @@ function hydrateAirlineSectors(mealExtraServices: any[]): AirlineSector[] {
     const [, from, to, cls] = match;
     const key = `${from}-${to}`;
     if (!map[key]) map[key] = { id: uid(), from, to, economyNett: 0, economyFIT: 0, economyGIT: 0, businessNett: 0, businessFIT: 0, businessGIT: 0 };
-    if (cls.toLowerCase() === 'economy') {
-      map[key].economyNett = Number(row.nettRate ?? 0); map[key].economyFIT = Number(row.fitRate ?? 0); map[key].economyGIT = Number(row.gitRate ?? 0);
-    } else {
-      map[key].businessNett = Number(row.nettRate ?? 0); map[key].businessFIT = Number(row.fitRate ?? 0); map[key].businessGIT = Number(row.gitRate ?? 0);
-    }
+    if (cls.toLowerCase() === 'economy') { map[key].economyNett = Number(row.nettRate ?? 0); map[key].economyFIT = Number(row.fitRate ?? 0); map[key].economyGIT = Number(row.gitRate ?? 0); }
+    else { map[key].businessNett = Number(row.nettRate ?? 0); map[key].businessFIT = Number(row.fitRate ?? 0); map[key].businessGIT = Number(row.gitRate ?? 0); }
   }
   return Object.values(map);
 }
@@ -140,10 +124,7 @@ function hydrateAirlineAdditionalProducts(raw: any[]): AirlineAdditionalProduct[
 
 function hydratePackages(rawAdditional: any[]): VendorPackage[] {
   return rawAdditional.filter((p: any) => p.unit === '__package__').map((p: any) => ({
-    id: uid(),
-    name: p.name || '',
-    duration: p.duration || '',
-    description: p.description || '',
+    id: uid(), name: p.name || '', duration: p.duration || '', description: p.description || '',
     inclusions: Array.isArray(p.inclusions) ? p.inclusions : [],
     pricing: Array.isArray(p.pricing) && p.pricing.length > 0
       ? p.pricing.map((r: any) => ({ id: uid(), label: r.label || '', nett: Number(r.nett ?? 0), fit: Number(r.fit ?? 0), git: Number(r.git ?? 0) }))
@@ -155,6 +136,7 @@ function hydratePackages(rawAdditional: any[]): VendorPackage[] {
           { id: uid(), label: 'Single Supplement Surcharge', nett: 0, fit: 0, git: 0 },
         ],
     days: (p.days ?? []).map((d: any) => ({ ...d, id: d.id || uid(), activities: Array.isArray(d.activities) ? d.activities : [''] })),
+    validFrom: p.validFrom || '', validUntil: p.validUntil || '',
   }));
 }
 
@@ -162,8 +144,8 @@ function hydrateChildPolicies(raw: any[]): ChildBracket[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(c => ({
     id: uid(), label: c.label || '',
-    ageFrom: c.ageFrom ?? c.age_from ?? 0, ageTo: c.ageTo ?? c.age_to ?? 12,
-    chargeType: c.chargeType ?? c.charge_type ?? 'percent',
+    ageFrom: c.ageFrom ?? 0, ageTo: c.ageTo ?? 12,
+    chargeType: c.chargeType ?? 'percent',
     fitValue: c.fitValue ?? c.fitPct ?? 0, gitValue: c.gitValue ?? c.gitPct ?? 0,
     withExtraBed: c.withExtraBed ?? false,
   }));
@@ -172,8 +154,8 @@ function hydrateChildPolicies(raw: any[]): ChildBracket[] {
 function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(t => ({
-    id: uid(), daysBeforeArrival: t.daysBeforeArrival ?? t.days_before_arrival ?? 0,
-    chargeType: t.chargeType ?? t.charge_type ?? 'percent',
+    id: uid(), daysBeforeArrival: t.daysBeforeArrival ?? 0,
+    chargeType: t.chargeType ?? 'percent',
     chargeValue: t.chargeValue ?? t.chargePct ?? 0, note: t.note ?? '',
   }));
 }
@@ -181,10 +163,9 @@ function hydrateCancellationPolicies(raw: any[]): CancellationTier[] {
 function hydratePaymentConditions(raw: any[]): PaymentCondition[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(p => ({
-    id: uid(),
-    event: p.event ?? 'invoice_date',
-    daysAfterInvoice:   p.daysAfterInvoice   ?? 0,
-    daysBeforeCheckIn:  p.daysBeforeCheckIn  ?? 0,
+    id: uid(), event: p.event ?? 'invoice_date',
+    daysAfterInvoice: p.daysAfterInvoice ?? 0,
+    daysBeforeCheckIn: p.daysBeforeCheckIn ?? 0,
     daysBeforeCheckOut: p.daysBeforeCheckOut ?? 0,
     note: p.note ?? '',
   }));
@@ -196,15 +177,16 @@ function hydrateAgentPricing(raw: any[]): { id: string; agent: string; currency:
 }
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
+
 export default function EditVendorPage() {
   const router = useRouter();
   const params = useParams();
   const vendorId = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
 
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading,    setLoading]    = useState(true);
+  const [loadError,  setLoadError]  = useState<string | null>(null);
   const [vendorCode, setVendorCode] = useState('');
-  const [step, setStep] = useState(1);
+  const [step,       setStep]       = useState(1);
   const [categories, setCategories] = useState<VendorCategory[]>([]);
   const [partnerGroups, setPartnerGroups] = useState<PartnerGroup[]>([]);
   const [inventoryRoomTypes, setInvRooms] = useState<RoomTypeInventory[]>([]);
@@ -221,19 +203,21 @@ export default function EditVendorPage() {
   const [s4Hotel, setS4Hotel] = useState<S4Hotel>({ ...EMPTY_S4_HOTEL });
   const [s4Transport, setS4Transport] = useState<S4Transport>({ ...EMPTY_S4_TRANSPORT });
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
+  const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
+  const [activityAgentPricing, setActivityAgentPricing] = useState<import('../../components/ActivityStep4').ActivityAgentPricing[]>([]);
   const [transportRates, setTransportRates] = useState<import('../../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
   const [s5, setS5] = useState<S5>({ ...EMPTY_S5 });
   const [s6, setS6] = useState<S6>({ ...EMPTY_S6 });
-  // Road captains and vehicle consultants with full contact details
   const [roadCaptains, setRoadCaptains] = useState<{ id: string; name: string; phone?: string; email?: string }[]>([]);
   const [vehicleConsultants, setVehicleConsultants] = useState<{ id: string; name: string; phone?: string; email?: string }[]>([]);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error,  setError]  = useState<string | null>(null);
   const [usdRate, setUsdRate] = useState<number | null>(null);
 
   // ── Load vendor + bootstrap ────────────────────────────────────────────────
+
   useEffect(() => {
     if (!vendorId) { setLoadError('No vendor ID provided.'); setLoading(false); return; }
     Promise.all([
@@ -252,7 +236,8 @@ export default function EditVendorPage() {
       inventoryApi.getRoadCaptains().catch(() => []),
       inventoryApi.getVehicleConsultants().catch(() => []),
     ]).then(([{ vendor, partnerGroup }, cats, rts, policy, usd, units, mealPlans, packageBases, agents, vts, tsvcs, tRates, rcs, vcs]) => {
-      const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive);
+      const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplier'];
+      const activeCats = (cats as VendorCategory[]).filter((c: VendorCategory) => c.isActive && ALLOWED_CATS.includes(c.name));
       setCategories(activeCats);
       setInvRooms((rts as RoomTypeInventory[]).filter((r: RoomTypeInventory) => r.isActive));
       if (usd) setUsdRate(usd);
@@ -263,24 +248,9 @@ export default function EditVendorPage() {
       setInventoryAgents((agents as InventoryAgentItem[]).filter(a => a.isActive !== false));
       setInventoryVehicleTypes((vts as any[]).filter(v => v.isActive !== false));
       setInventoryTransportServices((tsvcs as any[]).filter(s => s.isActive !== false));
+      setRoadCaptains((rcs as any[]).map((rc: any) => ({ id: rc.id, name: rc.name, phone: rc.phone ?? undefined, email: rc.email ?? undefined })));
+      setVehicleConsultants((vcs as any[]).map((vc: any) => ({ id: vc.id, name: vc.name, phone: vc.phone ?? undefined, email: vc.email ?? undefined })));
 
-      // Road captains with full contact details
-      setRoadCaptains((rcs as any[]).map((rc: any) => ({
-        id: rc.id,
-        name: rc.name,
-        phone: rc.phone ?? undefined,
-        email: rc.email ?? undefined,
-      })));
-
-      // Vehicle consultants with full contact details
-      setVehicleConsultants((vcs as any[]).map((vc: any) => ({
-        id: vc.id,
-        name: vc.name,
-        phone: vc.phone ?? undefined,
-        email: vc.email ?? undefined,
-      })));
-
-      // Load existing transport rates for edit
       if (Array.isArray(tRates) && tRates.length > 0) {
         setTransportRates(tRates.map((r: any) => ({ ...r, id: r.id ?? `trow_${Math.random()}` })));
       }
@@ -302,38 +272,27 @@ export default function EditVendorPage() {
 
       // Step 2
       setS2({
-        name: vendor.name ?? '',
-        businessName: vendor.businessName ?? '',
-        description: vendor.description ?? '',
-        contactPerson: vendor.contactPerson ?? '',
-        position: vendor.position ?? '',
-        phone: vendor.phone ?? '',
-        whatsapp: vendor.whatsapp ?? '',
-        email: vendor.email ?? '',
+        name: vendor.name ?? '', businessName: vendor.businessName ?? '',
+        description: vendor.description ?? '', contactPerson: vendor.contactPerson ?? '',
+        position: vendor.position ?? '', phone: vendor.phone ?? '',
+        whatsapp: vendor.whatsapp ?? '', email: vendor.email ?? '',
         salesEmail: (vendor as any).salesEmail ?? '',
-        city: vendor.city ?? '',
-        address: vendor.address ?? '',
+        city: vendor.city ?? '', address: vendor.address ?? '',
         starRating: vendor.starRating ?? 0,
         hotelRooms: hydrateHotelRooms((vendor as any).hotelRooms ?? []),
-        checkInTime:  (vendor as any).checkInTime ?? '',
+        checkInTime: (vendor as any).checkInTime ?? '',
         checkOutTime: (vendor as any).checkOutTime ?? '',
       });
 
       // Step 3
       setS3({
-        vatPan: vendor.vatPan ?? '',
-        tdsApplicable: vendor.tdsApplicable ?? false,
-        tdsRateOverride: vendor.tdsRateOverride ?? 0,
-        tdsFromPolicy: policy?.tdsRate ?? 0,
-        bankName: vendor.bankName ?? '',
-        accountNumber: vendor.accountNumber ?? '',
-        contractStart: vendor.contractStart ?? '',
-        contractEnd: vendor.contractEnd ?? '',
-        currency: vendor.currency ?? 'NPR',
-        internalRating: vendor.internalRating ?? 0,
+        vatPan: vendor.vatPan ?? '', tdsApplicable: vendor.tdsApplicable ?? false,
+        tdsRateOverride: vendor.tdsRateOverride ?? 0, tdsFromPolicy: policy?.tdsRate ?? 0,
+        bankName: vendor.bankName ?? '', accountNumber: vendor.accountNumber ?? '',
+        contractStart: vendor.contractStart ?? '', contractEnd: vendor.contractEnd ?? '',
+        currency: vendor.currency ?? 'NPR', internalRating: vendor.internalRating ?? 0,
       });
 
-      // Step 4 — branch on category
       const catName = vendor.category?.name ?? activeCats.find(c => c.id === resolvedCatId)?.name ?? '';
       const mealExtraServices = (vendor.mealExtraServices ?? []) as any[];
       const rawAdditional = (vendor as any).additionalProducts ?? [];
@@ -350,6 +309,11 @@ export default function EditVendorPage() {
           commissionPct: Number((vendor as any).commissionPct ?? 0),
           additionalProducts: hydrateAirlineAdditionalProducts(rawAdditional),
         });
+      } else if (catName === 'Activity Supplier') {
+        // Hydrate existing activity rates
+        const savedRates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
+        setActivityRates(savedRates);
+        setActivityAgentPricing(hydrateAgentPricing((vendor as any).agentPricing ?? []));
       } else {
         const hydratedAgent = hydrateAgentPricing((vendor as any).agentPricing ?? []);
         setS4Hotel({
@@ -361,7 +325,7 @@ export default function EditVendorPage() {
         });
       }
 
-      // Step 5 — include agentPricing for transport/airline
+      // Step 5
       const rawAgentP = hydrateAgentPricing((vendor as any).agentPricing ?? []);
       setS5({
         childPolicies: hydrateChildPolicies((vendor as any).childPricing ?? []),
@@ -377,15 +341,23 @@ export default function EditVendorPage() {
           docBusinessLicense: (vendor as any).docBusinessLicense || undefined,
           docInsurance:       (vendor as any).docInsurance       || undefined,
         },
+        docFiles: {},
       });
 
       // Step 6 — Vehicle details (Transport only)
+      const rawVehicles = (vendor as any).vehicles;
+      const parsedVehicles: any[] = Array.isArray(rawVehicles) && rawVehicles.length > 0
+        ? rawVehicles
+        : [{ vehicleNumber: (vendor as any).vehicleNumber ?? '', vehicleTypeId: (vendor as any).vehicleTypeId ?? '', vehicleTypeName: (vendor as any).vehicleTypeName ?? '' }];
+      const rawRcIds: string[]   = Array.isArray((vendor as any).roadCaptainIds)   ? (vendor as any).roadCaptainIds   : (vendor as any).roadCaptainId   ? [(vendor as any).roadCaptainId]   : [];
+      const rawRcNames: string[] = Array.isArray((vendor as any).roadCaptainNames) ? (vendor as any).roadCaptainNames : (vendor as any).roadCaptainName ? [(vendor as any).roadCaptainName] : [];
+      const vehiclesWithIds = parsedVehicles.map((v: any, i: number) => ({
+        id: `v${i}_${Date.now()}`, ...v,
+        roadCaptainId:   v.roadCaptainId   || rawRcIds[i]   || '',
+        roadCaptainName: v.roadCaptainName || rawRcNames[i] || '',
+      }));
       setS6({
-        vehicleNumber:        (vendor as any).vehicleNumber        ?? '',
-        vehicleTypeId:        (vendor as any).vehicleTypeId        ?? '',
-        vehicleTypeName:      (vendor as any).vehicleTypeName      ?? '',
-        roadCaptainId:        (vendor as any).roadCaptainId        ?? '',
-        roadCaptainName:      (vendor as any).roadCaptainName      ?? '',
+        vehicles: vehiclesWithIds, roadCaptainIds: rawRcIds, roadCaptainNames: rawRcNames,
         vehicleConsultantId:  (vendor as any).vehicleConsultantId  ?? '',
         vehicleConsultantName:(vendor as any).vehicleConsultantName ?? '',
       });
@@ -394,15 +366,16 @@ export default function EditVendorPage() {
       .finally(() => setLoading(false));
   }, [vendorId]);
 
-  const selectedCat = categories.find(c => c.id === catId);
+  const selectedCat   = categories.find(c => c.id === catId);
   const selectedGroup = partnerGroups.find(g => g.id === partnerGrpId);
-  const codePreview = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
-  const isTransport = selectedCat?.name === 'Transport';
-  const transportPartnerType = (selectedGroup?.partnerType ?? 'FLAT_RATE') as import('../../components/TransportStep4').TransportPartnerType;
-  const isAirline = selectedCat?.name === 'Airline';
-  const isHotel = selectedCat?.name === 'Hotel / Lodge';
-  const fitMargin = selectedGroup?.fitMargin ?? 0;
-  const gitMargin = selectedGroup?.gitMargin ?? 0;
+  const codePreview   = selectedCat ? `${PREFIXES[selectedCat.name] ?? 'MSC'}-???` : '';
+  const isTransport   = selectedCat?.name === 'Transport';
+  const isAirline     = selectedCat?.name === 'Airline';
+  const isHotel       = selectedCat?.name === 'Hotel / Lodge';
+  const isActivities  = selectedCat?.name === 'Activity Supplier';
+  const fitMargin     = selectedGroup?.fitMargin  ?? 0;
+  const gitMargin     = selectedGroup?.gitMargin  ?? 0;
+  const markupPct     = selectedGroup?.markupPercentage ?? 0;
 
   useEffect(() => {
     if (!catId) { setPartnerGroups([]); setPartnerGrpId(''); return; }
@@ -414,7 +387,7 @@ export default function EditVendorPage() {
     const cat = categories.find(c => c.id === catId);
     if (cat?.name === 'Transport' || cat?.name === 'Airline') {
       serviceApi.list({ categoryId: catId }).then(svcs => {
-        setInventoryServices(svcs.map(s => ({
+        setInventoryServices(svcs.data.map(s => ({
           id: s.id, name: s.name, code: s.code,
           partnerGroupId: (s as any).partnerGroupId ?? undefined,
           partnerGroupName: s.partnerGroupName ?? undefined,
@@ -426,17 +399,15 @@ export default function EditVendorPage() {
     }
   }, [catId, categories]);
 
-  // Re-compute transport FIT/GIT when partner group changes
   useEffect(() => {
     if (!isTransport) return;
     setS4Transport(prev => {
       const updatedRates = { ...prev.vehicleRates };
-      for (const routeKey of Object.keys(updatedRates)) {
-        for (const vehicleKey of Object.keys(updatedRates[routeKey])) {
-          const nett = updatedRates[routeKey][vehicleKey].nett;
-          updatedRates[routeKey][vehicleKey] = { nett, fit: calcFIT(nett, fitMargin), git: calcGIT(nett, gitMargin) };
+      for (const rk of Object.keys(updatedRates))
+        for (const vk of Object.keys(updatedRates[rk])) {
+          const nett = updatedRates[rk][vk].nett;
+          updatedRates[rk][vk] = { nett, fit: calcFIT(nett, fitMargin), git: calcGIT(nett, gitMargin) };
         }
-      }
       return { ...prev, vehicleRates: updatedRates };
     });
   }, [fitMargin, gitMargin, isTransport]);
@@ -450,31 +421,19 @@ export default function EditVendorPage() {
   const goNext = () => {
     if (!canNext()) { setError('Please complete all required fields.'); return; }
     setError(null);
-
-    // Skip step 4 for transport and airline
     if ((isTransport || isAirline) && step === 3) { setStep(5); scrollToTop(); return; }
-
-    // Transport: after step 5 go to step 6
+    if (isActivities && step === 4) { setStep(5); scrollToTop(); return; }
     if (isTransport && step === 5) { setStep(6); scrollToTop(); return; }
-
-    // Final submit
     if (step === 6 || (step === 5 && !isTransport)) { handleSubmit(); return; }
-
-    setStep(s => s + 1);
-    scrollToTop();
+    setStep(s => s + 1); scrollToTop();
   };
 
   const goBack = () => {
     setError(null);
-
-    // Skip back over step 4
     if ((isTransport || isAirline) && step === 5) { setStep(3); scrollToTop(); return; }
-
-    // Back from step 6 to step 5
+    if (isActivities && step === 5) { setStep(4); scrollToTop(); return; }
     if (isTransport && step === 6) { setStep(5); scrollToTop(); return; }
-
-    setStep(s => s - 1);
-    scrollToTop();
+    setStep(s => s - 1); scrollToTop();
   };
 
   const handleSubmit = async () => {
@@ -484,20 +443,24 @@ export default function EditVendorPage() {
         catId, partnerGroups, partnerGrpId, s2, s3, s4Hotel, s4Transport, s4Airline, s5, s6,
         isTransport, isAirline, selectedInventoryVendorIds,
       });
-      await vendorApi.update(vendorId, payload);
-      // Save transport rates to isolated table
-      if (isTransport) {
-        await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
+      if (isActivities && activityRates.length > 0) {
+        (payload as any).activityVendorRates = activityRates;
       }
+      if (isActivities) {
+        (payload as any).agentPricing = activityAgentPricing
+          .filter(a => a.agent.trim())
+          .map(({ id: _id, ...rest }) => rest);
+      }
+      await vendorApi.update(vendorId, payload);
+      if (isTransport) await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
       router.push('/vendors/vendor-master');
     } catch (e: any) {
       setError(e instanceof Error ? e.message : 'Failed to save vendor.');
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   // ── Loading / error states ─────────────────────────────────────────────────
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center">
@@ -529,7 +492,6 @@ export default function EditVendorPage() {
 
   return (
     <div className="min-h-screen bg-[#f5f4f0]">
-      {/* Sticky Header */}
       <div className="bg-white border-b border-stone-200 px-8 py-4 flex items-center gap-4 sticky top-0 z-10 shadow-sm">
         <button onClick={() => router.back()}
           className="flex items-center gap-1.5 text-stone-500 hover:text-stone-800 transition-colors text-sm font-medium group">
@@ -547,13 +509,17 @@ export default function EditVendorPage() {
           <div className="ml-4 flex items-center gap-2 px-3 py-1.5 bg-stone-50 rounded-full border border-stone-200">
             <div className="w-2.5 h-2.5 rounded-full" style={{ background: selectedGroup.color || '#6b7280' }} />
             <span className="text-xs font-semibold text-stone-600">{selectedGroup.name}</span>
-            <span className="text-[10px] text-amber-600 font-bold">FIT {fitMargin}%</span>
-            <span className="text-[10px] text-blue-600 font-bold">GIT {gitMargin}%</span>
+            {isActivities ? (
+              <span className="text-[10px] text-violet-600 font-bold">Markup {markupPct}%</span>
+            ) : (
+              <>
+                <span className="text-[10px] text-amber-600 font-bold">FIT {fitMargin}%</span>
+                <span className="text-[10px] text-blue-600 font-bold">GIT {gitMargin}%</span>
+              </>
+            )}
           </div>
         )}
-        <div className="ml-auto text-xs text-stone-400 font-medium">
-          {selectedCat?.name || 'No category selected'}
-        </div>
+        <div className="ml-auto text-xs text-stone-400 font-medium">{selectedCat?.name || 'No category selected'}</div>
       </div>
 
       <div className="max-w-3xl mx-auto px-6 py-8">
@@ -568,12 +534,13 @@ export default function EditVendorPage() {
         {step === 1 && (
           <Step1
             categories={categories} catId={catId}
-            isTransport={isTransport}
             onCatSelect={id => { setCatId(id); setPartnerGrpId(''); }}
             partnerGroups={partnerGroups} partnerGrpId={partnerGrpId}
             onGroupSelect={setPartnerGrpId}
+            isTransport={isTransport} isAirline={isAirline} isActivities={isActivities}
           />
         )}
+
         {step === 2 && (isTransport || isAirline) && (
           <div className="space-y-5">
             <ServiceSelectorStep
@@ -590,14 +557,26 @@ export default function EditVendorPage() {
           <Step2 data={s2} autoCode={codePreview} vendorCode={vendorCode}
             onChange={(k, v) => setS2(d => ({ ...d, [k]: v }))} isHotel={isHotel} />
         )}
+
         {step === 3 && (
           <Step3 data={s3} onChange={(k, v) => setS3(d => ({ ...d, [k]: v }))} />
         )}
+
         {step === 4 && (
           isAirline ? (
             <Step4Airline data={s4Airline}
               onChange={(k, v) => setS4Airline(d => ({ ...d, [k]: v }))}
               fitMargin={fitMargin} gitMargin={gitMargin} />
+          ) : isActivities ? (
+            <Step4Activity
+              rates={activityRates}
+              onChange={setActivityRates}
+              usdRate={usdRate}
+              currency={s3.currency || 'NPR'}
+              markupPct={markupPct}
+              agentPricing={activityAgentPricing}
+              onAgentPricingChange={setActivityAgentPricing}
+            />
           ) : (
             <Step4Hotel data={s4Hotel}
               onChange={(k, v) => setS4Hotel(d => ({ ...d, [k]: v }))}
@@ -611,6 +590,7 @@ export default function EditVendorPage() {
               onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))} />
           )
         )}
+
         {step === 5 && (
           <>
             <Step5 data={s5} onChange={(k, v) => setS5(d => ({ ...d, [k]: v }))}
@@ -632,7 +612,6 @@ export default function EditVendorPage() {
           </>
         )}
 
-        {/* Step 6 — Vehicle Details (Transport only) */}
         {step === 6 && isTransport && (
           <Step6
             data={s6}
@@ -643,7 +622,6 @@ export default function EditVendorPage() {
           />
         )}
 
-        {/* Navigation */}
         <div className="flex items-center justify-between mt-6 pt-6 border-t border-stone-200">
           {step > 1 ? (
             <button type="button" onClick={() => goBack()}
@@ -651,7 +629,6 @@ export default function EditVendorPage() {
               <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" /> Back
             </button>
           ) : <div />}
-
           {(isTransport ? step < STEPS.length : step < STEPS.length - 1) ? (
             <button type="button" onClick={() => goNext()} disabled={!canNext()}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-colors group">
@@ -660,11 +637,9 @@ export default function EditVendorPage() {
           ) : (
             <button type="button" onClick={handleSubmit} disabled={saving}
               className="flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-40 shadow-sm transition-colors">
-              {saving ? (
-                <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
-              ) : (
-                <><Check className="w-4 h-4" /> Save Changes</>
-              )}
+              {saving
+                ? <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Saving…</>
+                : <><Check className="w-4 h-4" /> Save Changes</>}
             </button>
           )}
         </div>

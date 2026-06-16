@@ -6,6 +6,8 @@ import { Type } from 'class-transformer';
 import { PartialType, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateVendorDto {
+  @ApiPropertyOptional() @IsOptional() @IsUUID() fiscalYearId?: string;
+
   // ── Classification ──────────────────────────────────────────────────────────
   @ApiProperty()  @IsUUID()  categoryId: string;
   @ApiPropertyOptional() @IsOptional() @IsString() partnerGroupId?: string;
@@ -56,14 +58,18 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) additionalProducts?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) hotelRooms?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) transportVendorRates?: any[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) activityVendorRates?: any[];
   @ApiPropertyOptional() @IsOptional() @IsString() selectedInventoryVendorId?: string | null;
 
   // ── Vehicle Details (Transport only) ─────────────────────────────────────────
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleNumber?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleTypeName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) vehicles?: { vehicleNumber?: string; vehicleTypeId?: string; vehicleTypeName?: string; roadCaptainId?: string; roadCaptainName?: string }[];
   @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() roadCaptainName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsArray() roadCaptainIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() roadCaptainNames?: string[];
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() vehicleConsultantName?: string;
 
@@ -92,4 +98,8 @@ export class VendorQueryDto {
   @IsOptional() @IsUUID()    categoryId?: string;
   @IsOptional() @IsEnum(['active','inactive','pending']) status?: string;
   @IsOptional() @IsEnum(['Primary','Secondary','Tertiary']) tier?: string;
+  @IsOptional() @IsUUID() fiscalYearId?: string;
+
+  @IsOptional() @Type(() => Number) @IsNumber() page?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() limit?: number;
 }

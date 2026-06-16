@@ -9,6 +9,7 @@ import type {
   ItineraryGuideSelection,
   ItineraryPermitSelection,
   ItineraryActivitySelection,
+  ItineraryActivitySupplierSelection,
   ItineraryAgentOverride,
   ItineraryHotelMealLine,
   ItineraryHotelProductLine,
@@ -28,6 +29,7 @@ export type {
   ItineraryGuideSelection,
   ItineraryPermitSelection,
   ItineraryActivitySelection,
+  ItineraryActivitySupplierSelection,
   ItineraryAgentOverride,
 };
 
@@ -48,6 +50,17 @@ export interface VendorForPlan {
   // Hotel
   roomTypeRates?: RoomTypeRate[] | null;
   agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  currency?: string;
+  // Activity Supplier
+  activityVendorRates?: Array<{
+    name: string;
+    validFrom?: string | null;
+    validTo?: string | null;
+    baseRate: number;
+    sellingRate: number;
+    totalUsd: number;
+    markup: number;
+  }> | null;
   // Transport
   transportVendorRates?: Array<{
     vehicleTypeId: string;
@@ -174,6 +187,8 @@ export interface HotelPricingRow {
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;
   packageLines?: ItineraryHotelPackageLine[] | null;
+  // Partner group the hotel vendor belongs to (e.g. "Group A"), if any
+  partnerGroupName?: string | null;
 }
 
 export interface TransportPricingRow {
@@ -230,6 +245,15 @@ export interface ActivityPricingRow {
   currency: string;
 }
 
+export interface ActivitySupplierPricingRow {
+  dayNumber: number;
+  vendorName: string;
+  activityName: string | null;
+  totalUsd: number;
+  agentPrice: number | null;
+  currency: string;
+}
+
 export interface PricingBreakdown {
   hotels: HotelPricingRow[];
   transports: TransportPricingRow[];
@@ -237,4 +261,5 @@ export interface PricingBreakdown {
   guides: GuidePricingRow[];
   permits: PermitPricingRow[];
   activities: ActivityPricingRow[];
+  activitySuppliers: ActivitySupplierPricingRow[];
 }

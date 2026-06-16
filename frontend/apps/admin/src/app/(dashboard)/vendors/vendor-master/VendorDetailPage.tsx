@@ -8,6 +8,7 @@ import {
   AlertCircle,
   LayoutDashboard, Hotel, BedDouble, Utensils, Package,
   CreditCard, ShieldCheck, FileText, Truck, Users, History,
+  Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
@@ -15,6 +16,9 @@ import { useCurrencyConverter } from '@/app/(dashboard)/vendors/components/vendo
 import { serviceApi } from '@/lib/api/serviceApi';
 import { apiClient } from '@/lib/api/client';
 import type { Vendor, VendorChangeLog } from '../../../types/vendor';
+import { ActivityRatesTab } from '../components/ActivityTab';
+
+
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 import { VendorDetailHeader, type AnyTabId, type Tab } from '../components/vendorDetail/VendorDetailHeader';
@@ -61,6 +65,16 @@ const AIRLINE_TABS: readonly Tab[] = [
   { id: 'change-logs',  label: 'Change Logs',    icon: History         },
 ];
 
+const ACTIVITY_TABS: readonly Tab[] = [
+  { id: 'dashboard',       label: 'Dashboard',       icon: LayoutDashboard },
+  { id: 'activity_rates',  label: 'Activity Rates',  icon: Activity        },
+  { id: 'financial',       label: 'Financial',        icon: CreditCard      },
+  { id: 'policies',        label: 'Policies',         icon: ShieldCheck     },
+  { id: 'docs',            label: 'Documents',        icon: FileText        },
+  { id: 'agent',           label: 'Agent',            icon: Users           },
+  { id: 'change-logs',     label: 'Change Logs',      icon: History         },
+];
+
 const DEFAULT_TABS: readonly Tab[] = [
   { id: 'dashboard',   label: 'Dashboard',  icon: LayoutDashboard },
   { id: 'meals',       label: 'Services',   icon: Utensils        },
@@ -75,6 +89,7 @@ function getTabsForCategory(name: string): readonly Tab[] {
   if (name === 'Hotel / Lodge') return HOTEL_TABS;
   if (name === 'Transport')     return TRANSPORT_TABS;
   if (name === 'Airline')       return AIRLINE_TABS;
+  if (name === 'Activity Supplier')    return ACTIVITY_TABS;   // ← ADD
   return DEFAULT_TABS;
 }
 
@@ -131,7 +146,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const [activeTab,               setActiveTab]               = useState<AnyTabId>('dashboard');
   const [recentLogs,              setRecentLogs]              = useState<VendorChangeLog[]>([]);
   const [linkedServiceVendor,     setLinkedServiceVendor]     = useState<any | null>(null);
-  const [roadCaptainDetail,       setRoadCaptainDetail]       = useState<any | null>(null);
+  const [roadCaptainDetails,      setRoadCaptainDetails]      = useState<any[]>([]);
   const [vehicleConsultantDetail, setVehicleConsultantDetail] = useState<any | null>(null);
 
   const load = useCallback(async () => {
@@ -164,18 +179,20 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         setLinkedServiceVendor(null);
       }
 
-      // Load road captain & vehicle consultant details
-      const rcId = (v as any).roadCaptainId;
+      // Load road captain(s) & vehicle consultant details
+      const rawRcIds: string[] = Array.isArray((v as any).roadCaptainIds) ? (v as any).roadCaptainIds
+        : (v as any).roadCaptainId ? [(v as any).roadCaptainId] : [];
       const vcId = (v as any).vehicleConsultantId;
-      if (rcId || vcId) {
+      if (rawRcIds.length > 0 || vcId) {
         const [rcList, vcList] = await Promise.allSettled([
-          rcId ? apiClient.get('/inventory/road-captains').then(r => r.data as any[]) : Promise.resolve([]),
+          rawRcIds.length > 0 ? apiClient.get('/inventory/road-captains').then(r => r.data as any[]) : Promise.resolve([]),
           vcId ? apiClient.get('/inventory/sales-persons').then(r => r.data as any[]) : Promise.resolve([]),
         ]);
-        setRoadCaptainDetail(
-          rcId && rcList.status === 'fulfilled'
-            ? (rcList.value.find((x: any) => x.id === rcId) ?? null)
-            : null,
+        const allRcs = rcList.status === 'fulfilled' ? rcList.value : [];
+        setRoadCaptainDetails(
+          rawRcIds.length > 0
+            ? rawRcIds.map(id => allRcs.find((x: any) => x.id === id)).filter(Boolean)
+            : [],
         );
         setVehicleConsultantDetail(
           vcId && vcList.status === 'fulfilled'
@@ -183,7 +200,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             : null,
         );
       } else {
-        setRoadCaptainDetail(null);
+        setRoadCaptainDetails([]);
         setVehicleConsultantDetail(null);
       }
     } catch (e: any) {
@@ -291,7 +308,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         : (linkedServiceVendor?.transportVendorRates?.length ?? 0)
     ),
     'vehicle-details': (
+      (Array.isArray((vendor as any).vehicles) ? (vendor as any).vehicles.length : 0) ||
       (vendor as any).vehicleNumber || (vendor as any).vehicleTypeName ||
+      (Array.isArray((vendor as any).roadCaptainIds) ? (vendor as any).roadCaptainIds.length : 0) ||
       (vendor as any).roadCaptainName || (vendor as any).vehicleConsultantName
     ) ? 1 : 0,
     airline_rates: linkedServiceVendor
@@ -299,6 +318,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           .reduce((sum: number, svc: any) => sum + ((svc.airlineV2?.sectors ?? []).length), 0)
       : 0,
     agent:       ((vendor.agentPricing ?? []) as any[]).length,
+    activity_rates: ((vendor as any).activityVendorRates ?? []).length,
     'change-logs': 0,
   };
 
@@ -384,7 +404,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           {activeTab === 'vehicle-details' && (
             <VehicleDetailsTab
               vendor={vendor}
-              roadCaptainDetail={roadCaptainDetail}
+              roadCaptainDetails={roadCaptainDetails}
               vehicleConsultantDetail={vehicleConsultantDetail}
             />
           )}
@@ -425,6 +445,10 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
               currency={currency}
               linkedServiceVendor={linkedServiceVendor}
             />
+          )}
+
+          {activeTab === 'activity_rates' && (
+            <ActivityRatesTab vendor={vendor} />
           )}
 
           {activeTab === 'change-logs' && (

@@ -8,7 +8,7 @@ import type { VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs } from 
 
 export const vendorApi = {
   list: (query?: VendorQuery) =>
-    apiClient.get<Vendor[]>('/vendors', { params: query }).then(r => r.data),
+    apiClient.get<{ data: Vendor[]; total: number; page: number; limit: number }>('/vendors', { params: query }).then(r => r.data),
 
   get: (id: string) =>
     apiClient.get<Vendor>(`/vendors/${id}`).then(r => r.data),
@@ -27,6 +27,21 @@ export const vendorApi = {
 
   create: (payload: CreateVendorPayload) =>
     apiClient.post<Vendor>('/vendors', payload).then(r => r.data),
+
+  /**
+   * Upload a single compliance document.
+   * Returns { path, originalName, size } where `path` is the relative server path
+   * to store in the vendor's doc field (e.g. "uploads/vendor/docs/1234.pdf").
+   */
+  uploadDoc: (file: File): Promise<{ path: string; originalName: string; size: number }> => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiClient
+      .post<{ path: string; originalName: string; size: number }>('/vendors/upload-doc', form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then(r => r.data);
+  },
 
   update: (id: string, payload: UpdateVendorPayload) =>
     apiClient.patch<Vendor>(`/vendors/${id}`, payload).then(r => r.data),
@@ -48,6 +63,9 @@ export const vendorApi = {
       .get<PaginatedChangeLogs>(`/vendors/${id}/change-logs`, { params: query })
       .then(r => r.data),
 
+  getActivities: (): Promise<{ id: string; productName: string; description: string | null; isActive: boolean }[]> =>
+    apiClient.get('/inventory/activities').then(r => Array.isArray(r.data) ? r.data : []).catch(() => []),
+
   /**
    * Revert a vendor to the state captured in a specific change-log entry.
    * The backend restores `previousData` from the log and writes a new
@@ -59,6 +77,9 @@ export const vendorApi = {
     apiClient
       .post<Vendor>(`/vendors/${vendorId}/change-logs/${logId}/revert`)
       .then(r => r.data),
+
+  importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
+    apiClient.post<{ imported: number }>('/vendors/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
 };
 
 /** Shape returned by GET /vendors/:id/with-group */

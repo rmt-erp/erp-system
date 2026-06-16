@@ -19,10 +19,26 @@ import { useAuth } from "@/hooks/use-auth";
 import { clearAuthCookies } from "@/lib/auth";
 import { NavLink } from "@/app/types/types";
 
+import { useFiscalYear } from '@/hooks/use-fiscal-year';
+import { FiscalYearSelector } from '@/components/FiscalYearSelector';
+
 interface MobileNavProps {
   filteredLinks: NavLink[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+function FiscalYearSwitcherMobile() {
+  const { years, selectedFyId, setSelectedFyId, loading } = useFiscalYear();
+  return (
+    <FiscalYearSelector
+      years={years}
+      selectedFyId={selectedFyId}
+      onChange={setSelectedFyId}
+      loading={loading}
+      className="w-full"
+    />
+  );
 }
 
 export function MobileNav({
@@ -73,6 +89,11 @@ export function MobileNav({
             Navigation
           </SheetTitle>
         </SheetHeader>
+
+        {/* Fiscal year switcher for mobile */}
+        <div className="px-4 py-2 border-b border-border shrink-0">
+          <FiscalYearSwitcherMobile />
+        </div>
 
         <ScrollArea className="flex-1">
           <nav className="flex flex-col gap-0.5 p-3">

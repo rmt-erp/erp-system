@@ -2,12 +2,14 @@
 
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import {
-  MapPin, Hash, Users, BarChart2, UserCheck,
-  Loader2, ChevronRight, AlertCircle, Check,
+  MapPin, Hash, Users, UserCheck,
+  Loader2, ChevronRight, ChevronDown, AlertCircle, Check, X, Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { itineraryApi, CreateItineraryPayload } from "@/lib/api/itineraryApi";
+import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -16,16 +18,20 @@ interface FormValues {
   destination: string;
   numberOfDays: string;
   groupSize: string;
-  hasGitFitPricing: "yes" | "no" | "";
-  hasAgentPricing: "yes" | "no" | "";
+  selectedAgentIds: string[];
 }
 
 interface FormErrors {
   title?: string;
   numberOfDays?: string;
   groupSize?: string;
-  hasGitFitPricing?: string;
-  hasAgentPricing?: string;
+}
+
+// GIT = group size > 6, FIT = group size <= 6
+function deriveGitFit(groupSize: string): "GIT" | "FIT" | null {
+  const pax = parseInt(groupSize, 10);
+  if (isNaN(pax) || pax < 1) return null;
+  return pax > 6 ? "GIT" : "FIT";
 }
 
 // ── Validation ────────────────────────────────────────────────────────────────
@@ -57,61 +63,7 @@ function validate(values: FormValues): FormErrors {
     errors.groupSize = "Maximum 999 persons";
   }
 
-  if (!values.hasGitFitPricing) {
-    errors.hasGitFitPricing = "Please select an option";
-  }
-
-  if (!values.hasAgentPricing) {
-    errors.hasAgentPricing = "Please select an option";
-  }
-
   return errors;
-}
-
-// ── Select Option Component ───────────────────────────────────────────────────
-
-function SelectOption({
-  value,
-  selected,
-  label,
-  description,
-  onClick,
-}: {
-  value: string;
-  selected: boolean;
-  label: string;
-  description?: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "relative flex items-center gap-3 w-full px-4 py-3 rounded-xl border-2 text-left transition-all duration-150",
-        selected
-          ? "border-blue-500 bg-blue-50"
-          : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
-      )}
-    >
-      <div
-        className={cn(
-          "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 transition-all",
-          selected ? "border-blue-500 bg-blue-500" : "border-slate-300"
-        )}
-      >
-        {selected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
-      </div>
-      <div>
-        <p className={cn("text-[13px] font-semibold", selected ? "text-blue-700" : "text-slate-700")}>
-          {label}
-        </p>
-        {description && (
-          <p className="text-[11px] text-slate-400 mt-0.5">{description}</p>
-        )}
-      </div>
-    </button>
-  );
 }
 
 // ── Field Wrapper ─────────────────────────────────────────────────────────────
@@ -121,12 +73,14 @@ function Field({
   required,
   icon: Icon,
   error,
+  hint,
   children,
 }: {
   label: string;
   required?: boolean;
   icon?: React.ElementType;
   error?: string;
+  hint?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -137,12 +91,255 @@ function Field({
         {required && <span className="text-red-400 ml-0.5">*</span>}
       </label>
       {children}
+      {hint && !error && (
+        <p className="text-[11px] text-slate-400">{hint}</p>
+      )}
       {error && (
         <div className="flex items-center gap-1.5 text-[12px] text-red-500">
           <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
           {error}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── GIT/FIT Display Badge ─────────────────────────────────────────────────────
+
+function GitFitBadge({ type }: { type: "GIT" | "FIT" | null }) {
+  if (!type) {
+    return (
+      <div className="flex items-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50">
+        <div className="w-4 h-4 rounded-full border-2 border-slate-300" />
+        <span className="text-[13px] text-slate-400">Auto-assigned from group size</span>
+      </div>
+    );
+  }
+
+  const isGit = type === "GIT";
+  return (
+    <div className={cn(
+      "flex items-center gap-3 px-4 py-3 rounded-xl border-2 transition-all",
+      isGit ? "border-green-500 bg-green-50" : "border-amber-500 bg-amber-50"
+    )}>
+      <div className={cn(
+        "w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0",
+        isGit ? "border-green-500 bg-green-500" : "border-amber-500 bg-amber-500"
+      )}>
+        <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />
+      </div>
+      <div className="flex-1">
+        <p className={cn("text-[13px] font-bold", isGit ? "text-green-700" : "text-amber-700")}>
+          {type}
+          <span className={cn("ml-2 text-[11px] font-normal", isGit ? "text-green-600" : "text-amber-600")}>
+            {isGit ? "Group > 6 pax — Group Inclusive Tour" : "Group ≤ 6 pax — Fully Independent Tour"}
+          </span>
+        </p>
+      </div>
+      <span className={cn(
+        "text-[10px] font-bold px-2 py-0.5 rounded-full",
+        isGit ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"
+      )}>
+        AUTO
+      </span>
+    </div>
+  );
+}
+
+// ── Agent Accordion ───────────────────────────────────────────────────────────
+
+function AgentAccordion({
+  agents,
+  selectedIds,
+  loading,
+  onChange,
+}: {
+  agents: InventoryAgentItem[];
+  selectedIds: string[];
+  loading: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="space-y-1.5">
+      {/* Header row — always visible, acts as toggle */}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          "w-full flex items-center gap-2 px-4 py-3 rounded-xl border-2 transition-all text-left",
+          open
+            ? "border-blue-300 bg-blue-50"
+            : "border-slate-200 bg-slate-50 hover:border-slate-300 hover:bg-slate-100"
+        )}
+      >
+        <UserCheck className={cn("w-4 h-4 flex-shrink-0", open ? "text-blue-500" : "text-slate-400")} />
+        <span className={cn("text-[12px] font-semibold uppercase tracking-wide flex-1", open ? "text-blue-700" : "text-slate-600")}>
+          Agents
+        </span>
+
+        {/* Selected count badge */}
+        {selectedIds.length > 0 && (
+          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-600">
+            {selectedIds.length} selected
+          </span>
+        )}
+
+        <ChevronDown
+          className={cn(
+            "w-4 h-4 transition-transform duration-200 flex-shrink-0",
+            open ? "rotate-180 text-blue-500" : "text-slate-400"
+          )}
+        />
+      </button>
+
+      {/* Collapsible body */}
+      {open && (
+        <div className="pt-1">
+          <AgentMultiSelect
+            agents={agents}
+            selectedIds={selectedIds}
+            loading={loading}
+            onChange={onChange}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Agent Multi-Select ────────────────────────────────────────────────────────
+
+function AgentMultiSelect({
+  agents,
+  selectedIds,
+  loading,
+  onChange,
+}: {
+  agents: InventoryAgentItem[];
+  selectedIds: string[];
+  loading: boolean;
+  onChange: (ids: string[]) => void;
+}) {
+  const [search, setSearch] = useState("");
+
+  const filtered = agents.filter(
+    (a) =>
+      a.isActive &&
+      a.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const toggle = (id: string) => {
+    onChange(
+      selectedIds.includes(id)
+        ? selectedIds.filter((x) => x !== id)
+        : [...selectedIds, id]
+    );
+  };
+
+  const selectedAgents = agents.filter((a) => selectedIds.includes(a.id));
+
+  return (
+    <div className="space-y-2">
+      {/* Selected agent chips */}
+      {selectedAgents.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {selectedAgents.map((a) => (
+            <span
+              key={a.id}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-100 text-blue-700 text-[12px] font-semibold border border-blue-200"
+            >
+              {a.name}
+              <button
+                type="button"
+                onClick={() => toggle(a.id)}
+                className="text-blue-400 hover:text-blue-700 transition-colors"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Search + list */}
+      <div className="border-2 border-slate-200 rounded-xl overflow-hidden bg-white">
+        {/* Search bar */}
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-100">
+          <Search className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search agents…"
+            className="flex-1 text-[13px] text-slate-700 placeholder:text-slate-400 focus:outline-none bg-transparent"
+          />
+        </div>
+
+        {/* Agent list */}
+        <div className="max-h-48 overflow-y-auto">
+          {loading ? (
+            <div className="flex items-center justify-center py-6">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-5 text-center text-[12px] text-slate-400">
+              {search ? "No agents match your search" : "No active agents found"}
+            </div>
+          ) : (
+            filtered.map((agent) => {
+              const isSelected = selectedIds.includes(agent.id);
+              return (
+                <button
+                  key={agent.id}
+                  type="button"
+                  onClick={() => toggle(agent.id)}
+                  className={cn(
+                    "w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors border-b border-slate-50 last:border-0",
+                    isSelected
+                      ? "bg-blue-50 hover:bg-blue-100"
+                      : "hover:bg-slate-50"
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 transition-all",
+                      isSelected
+                        ? "border-blue-500 bg-blue-500"
+                        : "border-slate-300"
+                    )}
+                  >
+                    {isSelected && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className={cn(
+                      "text-[13px] font-semibold truncate",
+                      isSelected ? "text-blue-700" : "text-slate-700"
+                    )}>
+                      {agent.name}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      {agent.currency} · {agent.markupPct > 0 ? `+${agent.markupPct}% markup` : "No markup"}
+                    </p>
+                  </div>
+                  {isSelected && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-600">
+                      SELECTED
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      <p className="text-[11px] text-slate-400">
+        {selectedIds.length === 0
+          ? "No agents selected — standard pricing will be used"
+          : `${selectedIds.length} agent${selectedIds.length > 1 ? "s" : ""} selected — agent-specific pricing will be applied where available`}
+      </p>
     </div>
   );
 }
@@ -154,19 +351,32 @@ export default function ItineraryCreatePage() {
   const searchParams = useSearchParams();
   const editId = searchParams.get("edit");
 
+  const { selectedFyId } = useFiscalYear();
+
   const [values, setValues] = useState<FormValues>({
     title: "",
     destination: "",
     numberOfDays: "",
     groupSize: "",
-    hasGitFitPricing: "",
-    hasAgentPricing: "",
+    selectedAgentIds: [],
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(!!editId);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Agents
+  const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+
+  // Load agents
+  useEffect(() => {
+    inventoryApi.getAgents()
+      .then(setAgents)
+      .catch(() => setAgents([]))
+      .finally(() => setAgentsLoading(false));
+  }, []);
 
   // Load existing itinerary for edit mode
   useEffect(() => {
@@ -178,8 +388,7 @@ export default function ItineraryCreatePage() {
           destination: it.destination ?? "",
           numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
           groupSize: String(it.groupSize ?? 1),
-          hasGitFitPricing: it.hasGitFitPricing ? "yes" : "no",
-          hasAgentPricing: it.hasAgentPricing ? "yes" : "no",
+          selectedAgentIds: it.selectedAgentIds ?? [],
         });
       })
       .catch(() => setSubmitError("Failed to load itinerary"))
@@ -198,7 +407,7 @@ export default function ItineraryCreatePage() {
     setErrors(visibleErrs);
   }, [values, touched]);
 
-  const set = (key: keyof FormValues) => (val: string) => {
+  const set = (key: keyof FormValues) => (val: any) => {
     setValues((p) => ({ ...p, [key]: val }));
     setTouched((p) => ({ ...p, [key]: true }));
   };
@@ -208,7 +417,6 @@ export default function ItineraryCreatePage() {
   ) => set(key)(e.target.value);
 
   const handleSubmit = async () => {
-    // Mark all fields as touched
     const allTouched = Object.keys(values).reduce(
       (a, k) => ({ ...a, [k]: true }),
       {} as Record<string, boolean>
@@ -222,13 +430,19 @@ export default function ItineraryCreatePage() {
     setLoading(true);
     setSubmitError(null);
 
+    const gitFit = deriveGitFit(values.groupSize);
+    const hasAgents = values.selectedAgentIds.length > 0;
+
     const payload: CreateItineraryPayload = {
       title: values.title.trim(),
       destination: values.destination.trim() || undefined,
       numberOfDays: parseInt(values.numberOfDays, 10),
       groupSize: parseInt(values.groupSize, 10),
-      hasGitFitPricing: values.hasGitFitPricing === "yes",
-      hasAgentPricing: values.hasAgentPricing === "yes",
+      hasGitFitPricing: true,
+      gitFitType: gitFit?.toLowerCase() as "git" | "fit" | "nett",
+      hasAgentPricing: hasAgents,
+      selectedAgentIds: values.selectedAgentIds,
+      fiscalYearId: selectedFyId ?? undefined,
     };
 
     try {
@@ -257,6 +471,7 @@ export default function ItineraryCreatePage() {
 
   const isEdit = !!editId;
   const formIsValid = Object.keys(validate(values)).length === 0;
+  const gitFit = deriveGitFit(values.groupSize);
 
   return (
     <div className="min-h-screen bg-[#f7f8fc]">
@@ -292,12 +507,7 @@ export default function ItineraryCreatePage() {
           <div className="p-8 space-y-8">
 
             {/* Title */}
-            <Field
-              label="Title"
-              required
-              icon={MapPin}
-              error={errors.title}
-            >
+            <Field label="Dossier" required icon={MapPin} error={errors.title}>
               <input
                 type="text"
                 value={values.title}
@@ -313,7 +523,7 @@ export default function ItineraryCreatePage() {
               />
             </Field>
 
-            {/* Destination (optional) */}
+            {/* Destination */}
             <Field label="Destination" icon={MapPin}>
               <input
                 type="text"
@@ -324,14 +534,9 @@ export default function ItineraryCreatePage() {
               />
             </Field>
 
-            {/* Number of Days + Group Size (side by side) */}
+            {/* Number of Days + Group Size */}
             <div className="grid grid-cols-2 gap-4">
-              <Field
-                label="Number of Days"
-                required
-                icon={Hash}
-                error={errors.numberOfDays}
-              >
+              <Field label="Number of Days" required icon={Hash} error={errors.numberOfDays}>
                 <input
                   type="number"
                   min={1}
@@ -349,12 +554,7 @@ export default function ItineraryCreatePage() {
                 />
               </Field>
 
-              <Field
-                label="Group Size (PAX)"
-                required
-                icon={Users}
-                error={errors.groupSize}
-              >
+              <Field label="Group Size (PAX)" required icon={Users} error={errors.groupSize}>
                 <input
                   type="number"
                   min={1}
@@ -373,55 +573,25 @@ export default function ItineraryCreatePage() {
               </Field>
             </div>
 
-            {/* GIT/FIT Pricing */}
+            {/* GIT / FIT — auto-assigned display */}
             <Field
-              label="Has GIT/FIT Pricing"
-              required
-              icon={BarChart2}
-              error={errors.hasGitFitPricing}
+              label="GIT / FIT Type"
+              hint={
+                !gitFit
+                  ? "Enter a valid group size — GIT or FIT will be auto-assigned"
+                  : `Auto-assigned: ${parseInt(values.groupSize, 10)} pax ${gitFit === "GIT" ? "> 6 → GIT" : "≤ 6 → FIT"}`
+              }
             >
-              <div className="grid grid-cols-2 gap-3">
-                <SelectOption
-                  value="yes"
-                  selected={values.hasGitFitPricing === "yes"}
-                  label="Yes"
-                  description="Enable GIT and FIT pricing tiers"
-                  onClick={() => set("hasGitFitPricing")("yes")}
-                />
-                <SelectOption
-                  value="no"
-                  selected={values.hasGitFitPricing === "no"}
-                  label="No"
-                  description="Use standard pricing only"
-                  onClick={() => set("hasGitFitPricing")("no")}
-                />
-              </div>
+              <GitFitBadge type={gitFit} />
             </Field>
 
-            {/* Agent Pricing */}
-            <Field
-              label="Has Agent Pricing"
-              required
-              icon={UserCheck}
-              error={errors.hasAgentPricing}
-            >
-              <div className="grid grid-cols-2 gap-3">
-                <SelectOption
-                  value="yes"
-                  selected={values.hasAgentPricing === "yes"}
-                  label="Yes"
-                  description="Enable per-agent price overrides"
-                  onClick={() => set("hasAgentPricing")("yes")}
-                />
-                <SelectOption
-                  value="no"
-                  selected={values.hasAgentPricing === "no"}
-                  label="No"
-                  description="No agent-specific pricing"
-                  onClick={() => set("hasAgentPricing")("no")}
-                />
-              </div>
-            </Field>
+            {/* Agent Selection — collapsible */}
+            <AgentAccordion
+              agents={agents}
+              selectedIds={values.selectedAgentIds}
+              loading={agentsLoading}
+              onChange={(ids) => set("selectedAgentIds")(ids)}
+            />
 
             {/* Submit error */}
             {submitError && (
@@ -468,7 +638,6 @@ export default function ItineraryCreatePage() {
           </div>
         </div>
 
-        {/* Helper text */}
         <p className="text-[12px] text-slate-400 text-center mt-4">
           You can edit these settings at any time from the plan page.
         </p>

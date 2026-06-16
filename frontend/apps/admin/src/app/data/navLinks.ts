@@ -57,17 +57,17 @@ export const navLinks: NavLink[] = [
   {
     id: "itinerary",
     name: "Itinerary",
-    href: "/itinerary",
+    href: "/itinerary/all",
     subLinks: [
-      {
-        id: "itinerary-new",
-        name: "Plan a Trip",
-        href: "/itinerary",
-      },
       {
         id: "itinerary-all",
         name: "All Itineraries",
         href: "/itinerary/all",
+      },
+      {
+        id: "itinerary-new",
+        name: "Plan Itinerary",
+        href: "/itinerary",
       },
     ],
   },
@@ -159,84 +159,84 @@ export const navLinks: NavLink[] = [
   },
 
   // ── STAFF / GUIDES ───────────────────────────────────────────────────────
-  {
-    id: "staff",
-    name: "Staff",
-    href: "/staff/duty-roster",
-    requiredPermission: "staff.view",
-    subLinks: [
-      {
-        id: "duty-roster",
-        name: "Duty Roster",
-        href: "/staff/duty-roster",
-        requiredPermission: "staff.view",
-      },
-      {
-        id: "staff-profiles",
-        name: "Staff Profiles",
-        href: "/staff/staff-profiles",
-        requiredPermission: "staff.view",
-      },
-      {
-        id: "assignment",
-        name: "Assignment",
-        href: "/staff/assignment",
-        requiredPermission: "staff.assign",
-      },
-      {
-        id: "payment",
-        name: "Payment",
-        href: "/staff/payment",
-        requiredPermission: "staff.payments",
-      },
-      {
-        id: "availability",
-        name: "Availability",
-        href: "/staff/availability",
-        requiredPermission: "staff.availability.view",
-      },
-    ],
-  },
+  // {
+  //   id: "staff",
+  //   name: "Staff",
+  //   href: "/staff/duty-roster",
+  //   requiredPermission: "staff.view",
+  //   subLinks: [
+  //     {
+  //       id: "duty-roster",
+  //       name: "Duty Roster",
+  //       href: "/staff/duty-roster",
+  //       requiredPermission: "staff.view",
+  //     },
+  //     {
+  //       id: "staff-profiles",
+  //       name: "Staff Profiles",
+  //       href: "/staff/staff-profiles",
+  //       requiredPermission: "staff.view",
+  //     },
+  //     {
+  //       id: "assignment",
+  //       name: "Assignment",
+  //       href: "/staff/assignment",
+  //       requiredPermission: "staff.assign",
+  //     },
+  //     {
+  //       id: "payment",
+  //       name: "Payment",
+  //       href: "/staff/payment",
+  //       requiredPermission: "staff.payments",
+  //     },
+  //     {
+  //       id: "availability",
+  //       name: "Availability",
+  //       href: "/staff/availability",
+  //       requiredPermission: "staff.availability.view",
+  //     },
+  //   ],
+  // },
 
-  // ── DOCUMENTS / REPORTS / ANALYTICS ─────────────────────────────────────
-  {
-    id: "documents",
-    name: "Documents",
-    href: "/documents/vouchers",
-    requiredPermission: "documents.view",
-    subLinks: [
-      {
-        id: "vouchers",
-        name: "Vouchers",
-        href: "/documents/vouchers",
-        requiredPermission: "documents.view",
-      },
-      {
-        id: "invoice-receipts",
-        name: "Invoice & Receipts",
-        href: "/documents/invoice-receipts",
-        requiredPermission: "documents.view",
-      },
-      {
-        id: "itineraries-doc",
-        name: "Itineraries",
-        href: "/documents/itineraries",
-        requiredPermission: "documents.generate",
-      },
-      {
-        id: "reports",
-        name: "Reports",
-        href: "/documents/reports",
-        requiredPermission: "reports.view",
-      },
-      {
-        id: "analytics",
-        name: "Analytics",
-        href: "/documents/analytics",
-        requiredPermission: "analytics.view",
-      },
-    ],
-  },
+  // // ── DOCUMENTS / REPORTS / ANALYTICS ─────────────────────────────────────
+  // {
+  //   id: "documents",
+  //   name: "Documents",
+  //   href: "/documents/vouchers",
+  //   requiredPermission: "documents.view",
+  //   subLinks: [
+  //     {
+  //       id: "vouchers",
+  //       name: "Vouchers",
+  //       href: "/documents/vouchers",
+  //       requiredPermission: "documents.view",
+  //     },
+  //     {
+  //       id: "invoice-receipts",
+  //       name: "Invoice & Receipts",
+  //       href: "/documents/invoice-receipts",
+  //       requiredPermission: "documents.view",
+  //     },
+  //     {
+  //       id: "itineraries-doc",
+  //       name: "Itineraries",
+  //       href: "/documents/itineraries",
+  //       requiredPermission: "documents.generate",
+  //     },
+  //     {
+  //       id: "reports",
+  //       name: "Reports",
+  //       href: "/documents/reports",
+  //       requiredPermission: "reports.view",
+  //     },
+  //     {
+  //       id: "analytics",
+  //       name: "Analytics",
+  //       href: "/documents/analytics",
+  //       requiredPermission: "analytics.view",
+  //     },
+  //   ],
+  // },
 
   // ── SETTINGS ─────────────────────────────────────────────────────────────
   {

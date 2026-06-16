@@ -481,5 +481,17 @@ export class UpdateGuideRoleDto {
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
 }
 
+export class ReorderItemDto {
+    @IsString() id: string;
+    @Transform(({ value }) => Number(value)) @IsInt() @Min(0) sortOrder: number;
+}
+
+export class ReorderDto {
+    @IsArray()
+    @ValidateNested({ each: true })
+    @Type(() => ReorderItemDto)
+    items: ReorderItemDto[];
+}
+
 // ── Transport Partners ────────────────────────────────────────────────────────
 const TRANSPORT_PARTNER_TYPES = ['FLAT_RATE', 'RATE_WITH_KM', 'LOCAL_VEHICLE'] as const;

@@ -246,25 +246,35 @@ function LinkedServiceBanner({ vendor }: { vendor: any }) {
 // ── Vehicle Details Tab ───────────────────────────────────────────────────────
 interface VehicleDetailsTabProps {
   vendor: Vendor;
+  roadCaptainDetails?: any[];
+  /** @deprecated use roadCaptainDetails */
   roadCaptainDetail?: any | null;
   vehicleConsultantDetail?: any | null;
 }
 
 export function VehicleDetailsTab({
   vendor,
+  roadCaptainDetails,
   roadCaptainDetail,
   vehicleConsultantDetail,
 }: VehicleDetailsTabProps) {
-  const vehicleNumber     = (vendor as any).vehicleNumber;
-  const vehicleTypeName   = (vendor as any).vehicleTypeName;
-  const roadCaptainName   = (vendor as any).roadCaptainName;
-  const roadCaptainPhone  = (vendor as any).roadCaptainPhone;
+  // Multi-vehicle support
+  // Multi-vehicle support
+  const vehicles: { vehicleNumber?: string; vehicleTypeName?: string; roadCaptainId?: string; roadCaptainName?: string }[] =
+    Array.isArray((vendor as any).vehicles) && (vendor as any).vehicles.length > 0
+      ? (vendor as any).vehicles
+      : (vendor as any).vehicleNumber || (vendor as any).vehicleTypeName
+      ? [{ vehicleNumber: (vendor as any).vehicleNumber, vehicleTypeName: (vendor as any).vehicleTypeName }]
+      : [];
+
+  // All resolved RC detail objects (from API), used to enrich per-vehicle RC display
+  const allRcDetails = roadCaptainDetails ?? (roadCaptainDetail ? [roadCaptainDetail] : []);
+
   const vehicleConsultantName = (vendor as any).vehicleConsultantName;
+  const hasVehicles = vehicles.length > 0;
+  const hasCrew     = vehicleConsultantName || vehicleConsultantDetail;
 
-  const hasVehicle = vehicleNumber || vehicleTypeName;
-  const hasCrew    = roadCaptainName || vehicleConsultantName || roadCaptainDetail || vehicleConsultantDetail;
-
-  if (!hasVehicle && !hasCrew) {
+  if (!hasVehicles && !hasCrew) {
     return (
       <EmptyState
         icon={<Truck className="w-8 h-8" />}
@@ -275,51 +285,57 @@ export function VehicleDetailsTab({
 
   return (
     <div className="space-y-4">
-      {/* Vehicle information */}
-      {hasVehicle && (
+      {/* Vehicle information — with Road Captain per vehicle */}
+      {hasVehicles && (
         <SectionCard
-          title="Vehicle Information"
+          title={`Vehicle Information${vehicles.length > 1 ? ` (${vehicles.length})` : ''}`}
           icon={<Car className="w-3.5 h-3.5" />}
         >
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-            {vehicleNumber && <KV label="Vehicle Number" value={vehicleNumber} mono />}
-            {vehicleTypeName && <KV label="Vehicle Type" value={vehicleTypeName} />}
-            {(vendor as any).vehicleCapacity && (
-              <KV label="Capacity" value={`${(vendor as any).vehicleCapacity} pax`} />
-            )}
-            {(vendor as any).vehicleYear && (
-              <KV label="Year" value={(vendor as any).vehicleYear} />
-            )}
-            {(vendor as any).vehiclePlate && (
-              <KV label="Plate No." value={(vendor as any).vehiclePlate} mono />
-            )}
-          </div>
-        </SectionCard>
-      )}
+          <div className="divide-y divide-slate-100 -mx-4">
+            {vehicles.map((v, idx) => {
+              // Resolve road captain for this vehicle: prefer full detail object, fall back to name
+              const rcDetail = v.roadCaptainId
+                ? allRcDetails.find((d: any) => d?.id === v.roadCaptainId)
+                : null;
+              const rcName = rcDetail
+                ? ([rcDetail.firstName, rcDetail.lastName].filter(Boolean).join(' ') || rcDetail.name)
+                : v.roadCaptainName;
+              const rcPhone = rcDetail?.phone ?? rcDetail?.mobile;
+              const rcEmail = rcDetail?.email ?? rcDetail?.workEmail;
 
-      {/* Road Captain */}
-      {(roadCaptainName || roadCaptainDetail) && (
-        <SectionCard
-          title="Road Captain"
-          icon={<User className="w-3.5 h-3.5" />}
-        >
-          {roadCaptainDetail ? (
-            <PersonCard person={roadCaptainDetail} phone={roadCaptainPhone} />
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
-              {roadCaptainName && <KV label="Name" value={roadCaptainName} />}
-              {roadCaptainPhone && (
-                <KV
-                  label="Phone"
-                  value={
-                    <a href={`tel:${roadCaptainPhone}`} className="hover:text-slate-600 transition-colors">
-                      {roadCaptainPhone}
-                    </a>
-                  }
-                />
-              )}
-            </div>
-          )}
+              return (
+                <div key={idx} className="px-4 py-3 first:pt-0">
+                  {vehicles.length > 1 && (
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Vehicle {idx + 1}</p>
+                  )}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-4">
+                    {v.vehicleNumber && <KV label="Vehicle Number" value={v.vehicleNumber} mono />}
+                    {v.vehicleTypeName && <KV label="Vehicle Type" value={v.vehicleTypeName} />}
+                    {idx === 0 && (vendor as any).vehicleCapacity && (
+                      <KV label="Capacity" value={`${(vendor as any).vehicleCapacity} pax`} />
+                    )}
+                    {idx === 0 && (vendor as any).vehicleYear && (
+                      <KV label="Year" value={(vendor as any).vehicleYear} />
+                    )}
+                    {idx === 0 && (vendor as any).vehiclePlate && (
+                      <KV label="Plate No." value={(vendor as any).vehiclePlate} mono />
+                    )}
+                  </div>
+
+                  {/* Road Captain inline — shown only if assigned */}
+                  {rcName && (
+                    <div className="mt-3 pt-3 border-t border-slate-100">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400 mb-2">Road Captain</p>
+                      <PersonCard
+                        person={rcDetail ?? { name: rcName, phone: rcPhone }}
+                        phone={rcPhone}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </SectionCard>
       )}
 

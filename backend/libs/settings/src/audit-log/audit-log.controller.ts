@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Param,
   Post,
   Query,
   UsePipes,
@@ -45,5 +46,12 @@ export class AuditLogController {
   @RequirePermission(PERMISSIONS.SETTINGS.VIEW)
   getStats() {
     return this.auditLogService.getStats();
+  }
+
+  @Get(":id")
+  @ApiOperation({ summary: "Fetch a single audit log entry by ID" })
+  @RequirePermission(PERMISSIONS.SETTINGS.VIEW)
+  getById(@Param("id") id: string) {
+    return this.auditLogService.getById(id);
   }
 }

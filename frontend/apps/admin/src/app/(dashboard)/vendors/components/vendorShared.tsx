@@ -1,16 +1,17 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Check, ChevronRight, Plus, X,
   Building2, FileText, Package, ShieldCheck,
   Info, BedDouble, CalendarRange,
   BadgePercent, Users, Ban, Truck, Hotel, CreditCard, Plane,
   Star, MapPin, Phone, Mail, Landmark, Globe, Activity,
-  Navigation, Compass, Layers, Tag, Hash,
+  Navigation, Compass, Layers, Tag, Hash, Loader2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
+import { vendorApi } from '@/lib/api/vendorApi';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
@@ -39,6 +40,8 @@ export interface PackagePricingRow { id: string; label: string; nett: number; fi
 export interface VendorPackage {
   id: string; name: string; duration: string; description: string;
   inclusions: string[]; pricing: PackagePricingRow[]; days: PackageDay[];
+  validFrom?: string;
+  validUntil?: string;
 }
 export interface ChildBracket {
   id: string; label: string; ageFrom: number; ageTo: number;
@@ -95,16 +98,27 @@ export interface S5 {
   childPolicies: ChildBracket[];
   paymentConditions: PaymentCondition[];
   cancellationPolicies: CancellationTier[];
-  docs: Partial<Record<DocKey, string>>;
+  docs: Partial<Record<DocKey, string>>;        // saved paths (returned from server)
+  docFiles: Partial<Record<DocKey, File>>;      // pending File objects awaiting upload
   agentPricingEnabled?: boolean;
   agentPricing?: { id: string; agent: string; currency: string; markup: number }[];
 }
-export interface S6 {
+export interface VehicleEntry {
+  id: string;
   vehicleNumber: string;
   vehicleTypeId: string;
   vehicleTypeName: string;
   roadCaptainId: string;
   roadCaptainName: string;
+}
+
+export interface S6 {
+  // Multi-vehicle support
+  vehicles: VehicleEntry[];
+  // Multi-road-captain support
+  roadCaptainIds: string[];
+  roadCaptainNames: string[];
+  // Vehicle consultant (single)
   vehicleConsultantId: string;
   vehicleConsultantName: string;
 }
@@ -126,13 +140,13 @@ export const CATEGORY_META: Record<string, { icon: React.ComponentType<any>; acc
   'Airline':         { icon: Plane,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Guide / Staff':   { icon: Compass,    accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'DMC / Receptive': { icon: Globe,      accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
-  'Activity':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
+  'Activity Supplier':        { icon: Activity,   accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
   'Miscellaneous':   { icon: Layers,     accent: 'text-slate-700', bg: 'bg-slate-50',  border: 'border-slate-200' },
 };
 
 export const PREFIXES: Record<string, string> = {
   'Hotel / Lodge': 'HTL', 'Transport': 'TRN', 'Airline': 'AIR',
-  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity': 'ACT', 'Miscellaneous': 'MSC',
+  'Guide / Staff': 'GDE', 'DMC / Receptive': 'DMC', 'Activity Supplier': 'ACT', 'Miscellaneous': 'MSC',
 };
 
 export const VEHICLE_TYPES = [
@@ -227,14 +241,12 @@ export const EMPTY_S4_HOTEL: S4Hotel = {
 export const EMPTY_S4_TRANSPORT: S4Transport = { vehicleRates: {}, additionalProducts: [] };
 export const EMPTY_S5: S5 = {
   childPolicies: [], paymentConditions: [], cancellationPolicies: [],
-  docs: {}, agentPricingEnabled: false, agentPricing: [],
+  docs: {}, docFiles: {}, agentPricingEnabled: false, agentPricing: [],
 };
 export const EMPTY_S6: S6 = {
-  vehicleNumber: '',
-  vehicleTypeId: '',
-  vehicleTypeName: '',
-  roadCaptainId: '',
-  roadCaptainName: '',
+  vehicles: [{ id: 'v1', vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '', roadCaptainId: '', roadCaptainName: '' }],
+  roadCaptainIds: [],
+  roadCaptainNames: [],
   vehicleConsultantId: '',
   vehicleConsultantName: '',
 };
@@ -427,8 +439,6 @@ export function PriceCell({
   );
 }
 
-import { useRef } from 'react';
-
 function TierComboInput({
   availableTiers, activeTiers, onAdd,
 }: {
@@ -608,11 +618,11 @@ export function PricingTable({
 
 // ── STEP 1 ────────────────────────────────────────────────────────────────────
 export function Step1({
-  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline,
+  categories, catId, onCatSelect, partnerGroups, partnerGrpId, onGroupSelect, isTransport, isAirline, isActivities,
 }: {
   categories: VendorCategory[]; catId: string; onCatSelect: (id: string) => void;
   partnerGroups: PartnerGroup[]; partnerGrpId: string; onGroupSelect: (id: string) => void;
-  isTransport?: boolean; isAirline?: boolean;
+  isTransport?: boolean; isAirline?: boolean; isActivities?: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -649,8 +659,8 @@ export function Step1({
         </div>
       </Sec>
 
-      {partnerGroups.length > 0 && !isTransport && (
-        <Sec title="Partner Group" subtitle="Groups define the FIT & GIT margin structure applied to this vendor" icon={<Users className="w-4 h-4" />}>
+        {partnerGroups.length > 0 && !isTransport && !isAirline && (
+        <Sec title="Partner Group" subtitle={isActivities ? "Groups define the markup % applied to activity pricing" : "Groups define the FIT & GIT margin structure applied to this vendor"} icon={<Users className="w-4 h-4" />}>
           <div className="space-y-2">
             {[...partnerGroups].sort((a, b) => {
               const numA = parseInt(a.code.split('-G')[1] ?? '0', 10);
@@ -684,8 +694,14 @@ export function Step1({
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 ml-4">
-                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-100">FIT {g.fitMargin ?? 0}%</span>
-                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-100">GIT {g.gitMargin ?? 0}%</span>
+                    {isActivities ? (
+                      <span className="text-[10px] font-semibold text-violet-700 bg-violet-50 px-2 py-1 rounded border border-violet-100">Markup {g.markupPercentage ?? 0}%</span>
+                    ) : (
+                      <>
+                        <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-1 rounded border border-amber-100">FIT {g.fitMargin ?? 0}%</span>
+                        <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-1 rounded border border-blue-100">GIT {g.gitMargin ?? 0}%</span>
+                      </>
+                    )}
                   </div>
                 </button>
               );
@@ -951,6 +967,79 @@ export function Step3({ data, onChange }: { data: S3; onChange: (k: keyof S3, v:
   );
 }
 
+// ── DocUploadRow ──────────────────────────────────────────────────────────────
+function DocUploadRow({
+  docKey, label, icon: DocIcon, savedPath, pendingFile, onUploadComplete, onFileSelect,
+}: {
+  docKey: DocKey;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  savedPath?: string;
+  pendingFile?: File;
+  onUploadComplete: (path: string) => void;
+  onFileSelect: (file: File) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    onFileSelect(file); // track the File object
+    setUploading(true);
+    try {
+      const result = await vendorApi.uploadDoc(file);
+      onUploadComplete(result.path);
+    } catch (err: any) {
+      setError(err?.response?.data?.message ?? err?.message ?? 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const displayName = savedPath
+    ? savedPath.split('/').pop()?.slice(0, 24)
+    : pendingFile?.name?.slice(0, 24);
+
+  return (
+    <div className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
+      <div className="flex items-center gap-3">
+        <div className="w-7 h-7 rounded-md bg-stone-100 flex items-center justify-center shrink-0">
+          <DocIcon className="w-3.5 h-3.5 text-stone-500" />
+        </div>
+        <div>
+          <span className="text-sm text-stone-700 font-medium">{label}</span>
+          {error && <p className="text-[10px] text-red-500 mt-0.5">{error}</p>}
+        </div>
+      </div>
+      <label className="cursor-pointer flex items-center gap-2">
+        {uploading ? (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 px-3 py-1.5 rounded-md">
+            <Loader2 className="w-3 h-3 animate-spin" />Uploading…
+          </span>
+        ) : savedPath ? (
+          <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-md">
+            <Check className="w-3 h-3" />{displayName}{displayName && displayName.length >= 24 ? '…' : ''}
+          </span>
+        ) : (
+          <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-md hover:border-slate-300 transition-colors">
+            Choose File…
+          </span>
+        )}
+        <input
+          ref={inputRef}
+          type="file"
+          className="hidden"
+          accept=".pdf,.jpg,.jpeg,.png"
+          onChange={handleChange}
+        />
+      </label>
+    </div>
+  );
+}
+
 // ── STEP 5 ────────────────────────────────────────────────────────────────────
 export function Step5({
   data, onChange, fitMargin, gitMargin, usdRate, currency, isTransport, isAirline, inventoryAgents,
@@ -1129,30 +1218,16 @@ export function Step5({
         </div>
         <div className="border border-stone-200 rounded-lg overflow-hidden divide-y divide-stone-100">
           {COMPLIANCE_DOCS.map(({ key, label, icon: DocIcon }) => (
-            <div key={key} className="flex items-center justify-between px-4 py-3.5 hover:bg-stone-50/60 transition-colors">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-md bg-stone-100 flex items-center justify-center shrink-0">
-                  <DocIcon className="w-3.5 h-3.5 text-stone-500" />
-                </div>
-                <div>
-                  <span className="text-sm text-stone-700 font-medium">{label}</span>
-                  {key === 'docInsurance' && (
-                    <p className="text-[10px] text-stone-400 mt-0.5">Required for all vendor types</p>
-                  )}
-                </div>
-              </div>
-              <label className="cursor-pointer flex items-center gap-2">
-                {data.docs[key] ? (
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-md">
-                    <Check className="w-3 h-3" />{data.docs[key]?.split('/').pop()?.slice(0, 20)}…
-                  </span>
-                ) : (
-                  <span className="text-xs text-stone-400 hover:text-slate-700 border border-stone-200 px-3 py-1.5 rounded-md hover:border-slate-300 transition-colors">Choose File…</span>
-                )}
-                <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={e => { const f = e.target.files?.[0]; if (f) onChange('docs', { ...data.docs, [key]: f.name }); }} />
-              </label>
-            </div>
+            <DocUploadRow
+              key={key}
+              docKey={key}
+              label={label}
+              icon={DocIcon}
+              savedPath={data.docs[key]}
+              pendingFile={data.docFiles?.[key]}
+              onUploadComplete={(path) => onChange('docs', { ...data.docs, [key]: path })}
+              onFileSelect={(file) => onChange('docFiles', { ...(data.docFiles ?? {}), [key]: file })}
+            />
           ))}
         </div>
       </Sec>
@@ -1168,28 +1243,50 @@ export function Step6({
   onChange: (k: keyof S6, v: any) => void;
   vehicleTypes: { id: string; name: string }[];
   roadCaptains: { id: string; name: string; phone?: string; email?: string }[];
-  vehicleConsultants: { id: string; name: string; phone?: string; email?: string }[];
+  vehicleConsultants?: { id: string; name: string; phone?: string; email?: string }[];
 }) {
-  const handleVehicleTypeSelect = (id: string) => {
-    const vt = vehicleTypes.find(v => v.id === id);
-    onChange('vehicleTypeId', id);
-    onChange('vehicleTypeName', vt?.name ?? '');
+  // ── Vehicle helpers ──────────────────────────────────────────────────────
+  const addVehicle = () => {
+    onChange('vehicles', [
+      ...data.vehicles,
+      { id: `v${Date.now()}`, vehicleNumber: '', vehicleTypeId: '', vehicleTypeName: '', roadCaptainId: '', roadCaptainName: '' },
+    ]);
   };
 
-  const handleRoadCaptainSelect = (id: string) => {
-    const rc = roadCaptains.find(r => r.id === id);
-    onChange('roadCaptainId', id);
-    onChange('roadCaptainName', rc?.name ?? '');
+  const removeVehicle = (id: string) => {
+    if (data.vehicles.length <= 1) return;
+    onChange('vehicles', data.vehicles.filter(v => v.id !== id));
   };
 
-  const handleConsultantSelect = (id: string) => {
-    const vc = vehicleConsultants.find(c => c.id === id);
-    onChange('vehicleConsultantId', id);
-    onChange('vehicleConsultantName', vc?.name ?? '');
+  const updateVehicle = (id: string, field: keyof VehicleEntry, value: string) => {
+    onChange('vehicles', data.vehicles.map(v => {
+      if (v.id !== id) return v;
+      if (field === 'vehicleTypeId') {
+        const vt = vehicleTypes.find(x => x.id === value);
+        return { ...v, vehicleTypeId: value, vehicleTypeName: vt?.name ?? '' };
+      }
+      return { ...v, [field]: value };
+    }));
   };
 
-  const selectedRC = roadCaptains.find(r => r.id === data.roadCaptainId);
-  const selectedVC = vehicleConsultants.find(c => c.id === data.vehicleConsultantId);
+  // ── Road captain helpers ─────────────────────────────────────────────────
+  const toggleRoadCaptain = (rcId: string) => {
+    const rc = roadCaptains.find(r => r.id === rcId);
+    if (!rc) return;
+    const alreadySelected = data.roadCaptainIds.includes(rcId);
+    if (alreadySelected) {
+      const idx = data.roadCaptainIds.indexOf(rcId);
+      const newIds   = data.roadCaptainIds.filter((_, i) => i !== idx);
+      const newNames = data.roadCaptainNames.filter((_, i) => i !== idx);
+      onChange('roadCaptainIds', newIds);
+      onChange('roadCaptainNames', newNames);
+    } else {
+      onChange('roadCaptainIds',   [...data.roadCaptainIds,   rcId]);
+      onChange('roadCaptainNames', [...data.roadCaptainNames, rc.name]);
+    }
+  };
+
+  const selectedRCs = roadCaptains.filter(r => data.roadCaptainIds.includes(r.id));
 
   return (
     <div className="space-y-5">
@@ -1198,93 +1295,78 @@ export function Step6({
         <p className="text-xs text-stone-600">Vehicle details are specific to Transport vendors and help track fleet and crew assignments.</p>
       </div>
 
-      <Sec title="Vehicle Information" subtitle="Specify the vehicle assigned to this transport vendor" icon={<Truck className="w-4 h-4" />}>
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Vehicle Number" required>
-            <input className={inputCls} value={data.vehicleNumber} placeholder="e.g. BA 1 KHA 1234"
-              onChange={e => onChange('vehicleNumber', e.target.value)} />
-          </Field>
-          <Field label="Vehicle Type" hint="Pulled from inventory vehicle types">
-            <select className={inputCls} value={data.vehicleTypeId} onChange={e => handleVehicleTypeSelect(e.target.value)}>
-              <option value="">— Select vehicle type —</option>
-              {vehicleTypes.map(vt => <option key={vt.id} value={vt.id}>{vt.name}</option>)}
-            </select>
-          </Field>
+      {/* Vehicle Information — multi, with Road Captain per vehicle */}
+      <Sec title="Vehicle Information" subtitle="Specify all vehicles and their assigned road captain" icon={<Truck className="w-4 h-4" />}>
+        <div className="space-y-3">
+          {data.vehicles.map((vehicle, idx) => (
+            <div key={vehicle.id} className="p-3.5 border border-stone-200 rounded-xl bg-stone-50/50 space-y-3">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-stone-400">Vehicle {idx + 1}</span>
+                {data.vehicles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => removeVehicle(vehicle.id)}
+                    className="p-1.5 text-stone-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <Field label="Vehicle Number" required>
+                  <input
+                    className={inputCls}
+                    value={vehicle.vehicleNumber}
+                    placeholder="e.g. BA 1 KHA 1234"
+                    onChange={e => updateVehicle(vehicle.id, 'vehicleNumber', e.target.value)}
+                  />
+                </Field>
+                <Field label="Vehicle Type" hint="Pulled from inventory vehicle types">
+                  <select
+                    className={inputCls}
+                    value={vehicle.vehicleTypeId}
+                    onChange={e => updateVehicle(vehicle.id, 'vehicleTypeId', e.target.value)}
+                  >
+                    <option value="">— Select vehicle type —</option>
+                    {vehicleTypes.map(vt => <option key={vt.id} value={vt.id}>{vt.name}</option>)}
+                  </select>
+                </Field>
+                <Field label="Road Captain">
+                  {roadCaptains.length === 0 ? (
+                    <div className={`${inputCls} text-stone-400 italic`}>No road captains defined</div>
+                  ) : (
+                    <select
+                      className={inputCls}
+                      value={vehicle.roadCaptainId || ''}
+                      onChange={e => {
+                        const rcId = e.target.value;
+                        const rc = roadCaptains.find(r => r.id === rcId);
+                        onChange('vehicles', data.vehicles.map(v =>
+                          v.id !== vehicle.id ? v : {
+                            ...v,
+                            roadCaptainId:   rcId,
+                            roadCaptainName: rc?.name ?? '',
+                          }
+                        ));
+                      }}
+                    >
+                      <option value="">— Select road captain —</option>
+                      {roadCaptains.map(rc => <option key={rc.id} value={String(rc.id)}>{rc.name}</option>)}
+                    </select>
+                  )}
+                </Field>
+              </div>
+            </div>
+          ))}
         </div>
-      </Sec>
 
-      <Sec title="Road Captain" subtitle="Assign the road captain responsible for this vehicle" icon={<Navigation className="w-4 h-4" />}>
-        {roadCaptains.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
-            No road captains defined. Add them in Settings → Inventory Setup → Road Captain.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <Field label="Select Road Captain">
-              <select className={inputCls} value={data.roadCaptainId} onChange={e => handleRoadCaptainSelect(e.target.value)}>
-                <option value="">— Select road captain —</option>
-                {roadCaptains.map(rc => <option key={rc.id} value={rc.id}>{rc.name}</option>)}
-              </select>
-            </Field>
-            {selectedRC && (
-              <div className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
-                    {selectedRC.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-sm font-semibold text-stone-800">{selectedRC.name}</span>
-                </div>
-                {selectedRC.phone && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Phone className="w-3 h-3 text-stone-400" /> {selectedRC.phone}
-                  </span>
-                )}
-                {selectedRC.email && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Mail className="w-3 h-3 text-stone-400" /> {selectedRC.email}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </Sec>
-
-      <Sec title="Travel Consultant" subtitle="Assign the travel consultant for this vendor" icon={<Users className="w-4 h-4" />}>
-        {vehicleConsultants.length === 0 ? (
-          <div className="text-xs text-stone-400 bg-stone-50 border border-stone-200 rounded-lg px-4 py-3">
-            No travel consultants defined. Add them in Settings → Inventory Setup → Travel Consultant.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            <Field label="Select Travel Consultant">
-              <select className={inputCls} value={data.vehicleConsultantId} onChange={e => handleConsultantSelect(e.target.value)}>
-                <option value="">— Select travel consultant —</option>
-                {vehicleConsultants.map(vc => <option key={vc.id} value={vc.id}>{vc.name}</option>)}
-              </select>
-            </Field>
-            {selectedVC && (
-              <div className="flex flex-wrap gap-3 p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-md bg-slate-200 flex items-center justify-center text-slate-700 font-bold text-sm shrink-0">
-                    {selectedVC.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-sm font-semibold text-stone-800">{selectedVC.name}</span>
-                </div>
-                {selectedVC.phone && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Phone className="w-3 h-3 text-stone-400" /> {selectedVC.phone}
-                  </span>
-                )}
-                {selectedVC.email && (
-                  <span className="flex items-center gap-1.5 text-xs text-stone-600 font-medium bg-white border border-stone-200 px-2.5 py-1 rounded-md">
-                    <Mail className="w-3 h-3 text-stone-400" /> {selectedVC.email}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={addVehicle}
+          className="mt-3 flex items-center gap-1.5 text-xs text-slate-600 hover:text-slate-900 font-medium px-3 py-1.5 border border-dashed border-slate-300 rounded-lg hover:bg-slate-50 transition-colors w-full justify-center"
+        >
+          <Plus className="w-3 h-3" /> Add Another Vehicle
+        </button>
       </Sec>
     </div>
   );
@@ -1339,7 +1421,20 @@ export function buildVendorPayload({
       .filter(m => m.name.trim() && !isRoomInclusionMeal(m.name) && (m.nettRate > 0 || m.fitRate > 0 || m.gitRate > 0))
       .map(m => ({ name: m.name.trim(), emoji: m.emoji, unit: m.unit, nettRate: m.nettRate, fitRate: m.fitRate, gitRate: m.gitRate, mandatory: m.mandatory }));
     const serializedPackages = s4Hotel.packages.filter(p => p.name.trim() && p.days.length > 0)
-      .map(p => ({ name: p.name.trim(), unit: '__package__', currency: 'MULTI', fitRate: 0, gitRate: 0, duration: p.duration || '', description: p.description || '', inclusions: p.inclusions ?? [], pricing: p.pricing.map(({ id: _, ...r }) => r), days: p.days }));
+      .map(p => ({
+        name:        p.name.trim(),
+        unit:        '__package__',
+        currency:    'MULTI',
+        fitRate:     0,
+        gitRate:     0,
+        duration:    p.duration    || '',
+        description: p.description || '',
+        inclusions:  p.inclusions  ?? [],
+        pricing:     p.pricing.map(({ id: _, ...r }) => r),
+        days:        p.days,
+        validFrom:   p.validFrom  || null,
+        validUntil:  p.validUntil || null,
+      }));
     const agentPricing = s4Hotel.agentPricingEnabled
       ? s4Hotel.agentPricing.filter(a => a.agent.trim()).map(({ id: _, ...r }) => r) : undefined;
     productsPayload = {
@@ -1358,15 +1453,28 @@ export function buildVendorPayload({
     .filter(b => b.ageTo > b.ageFrom || b.fitValue > 0 || b.gitValue > 0)
     .map(({ id: _, fitValue, gitValue, ...r }) => ({ ...r, fitPct: fitValue, gitPct: gitValue }));
 
-  const vehiclePayload = isTransport && s6 ? {
-    vehicleNumber:         s6.vehicleNumber    || undefined,
-    vehicleTypeId:         s6.vehicleTypeId    || undefined,
-    vehicleTypeName:       s6.vehicleTypeName  || undefined,
-    roadCaptainId:         s6.roadCaptainId    || undefined,
-    roadCaptainName:       s6.roadCaptainName  || undefined,
-    vehicleConsultantId:   s6.vehicleConsultantId   || undefined,
-    vehicleConsultantName: s6.vehicleConsultantName || undefined,
-  } : {};
+  const vehiclePayload = isTransport && s6 ? (() => {
+    // Serialize multiple vehicles — store as JSON in vehicleNumber / vehicleTypeId / vehicleTypeName
+    // for backward compat, keep first vehicle in singular fields; store full array in vehicles field
+    const firstVehicle = s6.vehicles[0];
+    const validVehicles = s6.vehicles.filter(v => v.vehicleNumber.trim() || v.vehicleTypeId);
+    return {
+      vehicleNumber:         firstVehicle?.vehicleNumber  || undefined,
+      vehicleTypeId:         firstVehicle?.vehicleTypeId  || undefined,
+      vehicleTypeName:       firstVehicle?.vehicleTypeName || undefined,
+      vehicles:              validVehicles.length ? validVehicles.map(({ id: _, ...v }) => v) : undefined,
+      roadCaptainId:         validVehicles[0]?.roadCaptainId   || undefined,
+      roadCaptainName:       validVehicles[0]?.roadCaptainName || undefined,
+      roadCaptainIds:        validVehicles.map(v => v.roadCaptainId).filter(Boolean).length
+                               ? validVehicles.map(v => v.roadCaptainId).filter(Boolean)
+                               : undefined,
+      roadCaptainNames:      validVehicles.map(v => v.roadCaptainName).filter(Boolean).length
+                               ? validVehicles.map(v => v.roadCaptainName).filter(Boolean)
+                               : undefined,
+      vehicleConsultantId:   s6.vehicleConsultantId   || undefined,
+      vehicleConsultantName: s6.vehicleConsultantName || undefined,
+    };
+  })() : {};
 
   return {
     status: 'active' as const,
