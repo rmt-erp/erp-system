@@ -105,13 +105,17 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
+    // FIX: guides are NOT consolidated — each day entry is kept as a separate
+    // LineItem so that _dayIndex / _selIndex remain accurate and zero-overrides
+    // only affect the specific day's guide row, not a merged total.
     (day.guideSelections ?? []).forEach((g: any, selIndex: number) => {
       if (!g.serviceId || !g._pricing) return;
       const pricing = g._pricing as SelectionPricing;
-      // Apply stored _pricingOverrides (null = use computed, 0 = zeroed)
       const overrides: (number | null)[] = g._pricingOverrides ?? [];
       guides.push({
-        label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
+        // Append day number so identical guide names on different days remain
+        // visually distinct in the table.
+        label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""} (Day ${dayIndex + 1})`,
         costs: paxList.map((pax, paxIdx) =>
           overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
             ? (overrides[paxIdx] as number)
@@ -153,7 +157,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
   return {
     transport:  consolidateItems(transport),
     hotels:     consolidateItems(hotels),
-    guides:     consolidateItems(guides),
+    guides,                                   // FIX: no consolidation for guides
     permits:    consolidateItems(permits),
     airlines:   consolidateItems(airlines),
     activities: consolidateItems(activities),
