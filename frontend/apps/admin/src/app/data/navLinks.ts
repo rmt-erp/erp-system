@@ -245,4 +245,6 @@ export const navLinks: NavLink[] = [
     href: "/settings",
     requiredPermission: "settings.view",
   },
+
+  { id: "docs", name: "Docs", href: "/docs" },
 ];
