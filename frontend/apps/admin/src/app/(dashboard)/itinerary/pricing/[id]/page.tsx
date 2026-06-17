@@ -115,7 +115,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       guides.push({
         // Append day number so identical guide names on different days remain
         // visually distinct in the table.
-        label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""} (Day ${dayIndex + 1})`,
+        label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
         costs: paxList.map((pax, paxIdx) =>
           overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
             ? (overrides[paxIdx] as number)
