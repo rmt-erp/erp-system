@@ -18,6 +18,8 @@ interface LineItem {
   // tracks which guide selection in which day this item came from
   _dayIndex?: number;
   _selIndex?: number;
+  // for merged guide rows: all contributing day/sel pairs
+  _sources?: Array<{ _dayIndex: number; _selIndex: number }>;
 }
 
 interface PricingData {
@@ -48,6 +50,50 @@ function consolidateItems(items: LineItem[]): LineItem[] {
     _dayIndex,
     _selIndex,
   }));
+}
+
+// Consolidates guide rows by name: same guide across multiple days is merged
+// into a single row with summed costs and a "× N (N Days)" suffix.
+// All source day/sel pairs are preserved in _sources so zero-overrides
+// can be applied to each underlying day entry individually.
+function consolidateGuides(items: LineItem[]): LineItem[] {
+  const map = new Map<
+    string,
+    { costs: number[]; sources: Array<{ _dayIndex: number; _selIndex: number }> }
+  >();
+
+  for (const item of items) {
+    const existing = map.get(item.label);
+    if (existing) {
+      existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+      if (item._dayIndex !== undefined && item._selIndex !== undefined) {
+        existing.sources.push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
+      }
+    } else {
+      map.set(item.label, {
+        costs: [...item.costs],
+        sources:
+          item._dayIndex !== undefined && item._selIndex !== undefined
+            ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+            : [],
+      });
+    }
+  }
+
+  return Array.from(map.entries()).map(([label, { costs, sources }]) => {
+    const count = sources.length;
+    const mergedLabel =
+      count > 1 ? `${label} × ${count} (${count} Days)` : label;
+    return {
+      label: mergedLabel,
+      costs,
+      // keep first source for single-day backward compat
+      _dayIndex: sources[0]?._dayIndex,
+      _selIndex: sources[0]?._selIndex,
+      // only set _sources when there are multiple entries to merge
+      _sources: count > 1 ? sources : undefined,
+    };
+  });
 }
 
 function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): PricingData {
@@ -105,16 +151,13 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       });
     }
 
-    // FIX: guides are NOT consolidated — each day entry is kept as a separate
-    // LineItem so that _dayIndex / _selIndex remain accurate and zero-overrides
-    // only affect the specific day's guide row, not a merged total.
+    // Collect raw per-day guide entries; consolidateGuides() below will merge
+    // same-name guides across days into a single row with summed costs.
     (day.guideSelections ?? []).forEach((g: any, selIndex: number) => {
       if (!g.serviceId || !g._pricing) return;
       const pricing = g._pricing as SelectionPricing;
       const overrides: (number | null)[] = g._pricingOverrides ?? [];
       guides.push({
-        // Append day number so identical guide names on different days remain
-        // visually distinct in the table.
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
         costs: paxList.map((pax, paxIdx) =>
           overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
@@ -155,12 +198,12 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
   });
 
   return {
-    transport:  consolidateItems(transport),
-    hotels:     consolidateItems(hotels),
-    guides,                                   // FIX: no consolidation for guides
-    permits:    consolidateItems(permits),
-    airlines:   consolidateItems(airlines),
-    activities: consolidateItems(activities),
+    transport:         consolidateItems(transport),
+    hotels:            consolidateItems(hotels),
+    guides:            consolidateGuides(guides),
+    permits:           consolidateItems(permits),
+    airlines:          consolidateItems(airlines),
+    activities:        consolidateItems(activities),
     activitySuppliers: consolidateItems(activitySuppliers),
     paxList,
   };
@@ -376,23 +419,32 @@ export default function PricingPage() {
   }, [id]);
 
   // Persist a zero override for a specific guide cell.
-  // Writes _pricingOverrides directly onto the guideSelection in the days array,
-  // then patches the backend via PATCH /itineraries/:id/plan (saves the whole days blob).
+  // For merged rows (_sources set), applies the override to ALL underlying
+  // day entries so the zeroed column stays consistent across the merged row.
   const handleDeleteGuideCell = useCallback(async (item: LineItem, paxIdx: number) => {
     if (!itinerary) return;
-    const { _dayIndex, _selIndex } = item;
-    if (_dayIndex === undefined || _selIndex === undefined) return;
+
+    // Collect all day/sel pairs to zero out
+    const targets: Array<{ _dayIndex: number; _selIndex: number }> =
+      item._sources ??
+      (item._dayIndex !== undefined && item._selIndex !== undefined
+        ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+        : []);
+
+    if (targets.length === 0) return;
 
     // Deep-clone days to avoid mutating state directly
     const newDays = JSON.parse(JSON.stringify(itinerary.days));
-    const guide = newDays[_dayIndex]?.guideSelections?.[_selIndex];
-    if (!guide) return;
 
-    // _pricingOverrides is parallel to paxList: index = paxIdx, value = override (0 = zero out)
-    if (!Array.isArray(guide._pricingOverrides)) {
-      guide._pricingOverrides = [];
+    for (const { _dayIndex, _selIndex } of targets) {
+      const guide = newDays[_dayIndex]?.guideSelections?.[_selIndex];
+      if (!guide) continue;
+      // _pricingOverrides is parallel to paxList: index = paxIdx, value = override (0 = zero out)
+      if (!Array.isArray(guide._pricingOverrides)) {
+        guide._pricingOverrides = [];
+      }
+      guide._pricingOverrides[paxIdx] = 0;
     }
-    guide._pricingOverrides[paxIdx] = 0;
 
     // Optimistic update
     setItinerary((prev: any) => ({ ...prev, days: newDays }));
