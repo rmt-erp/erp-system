@@ -149,18 +149,77 @@ export function computePricingBreakdown(
       // Whether we have a matched agent with specific pricing for this hotel
       const hasAgentMatch = agentMarkupPct != null;
 
-      // Meal cost from saved selections
+      // Meal cost from saved selections (legacy mealLines path)
       // When agent pricing is active, always use nettRate as the base (agent pricing
       // is independent of GIT/FIT tiers — it's a direct nett-based negotiated rate).
       const selMealIdxs: number[] = (hotel as any)._selectedMealIdxs ?? [];
       const mealLines: any[]      = (hotel as any).mealLines ?? [];
-      const mealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
+      const legacyMealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
         if (!m.mandatory && !selMealIdxs.includes(mi)) return sum;
         if (hasAgentMatch) return sum + m.nettRate;
         if (hasGitFit && groupSize > 6 && m.gitRate > 0) return sum + m.gitRate;
         if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
         return sum + m.nettRate;
       }, 0);
+
+      // New: Meals & Extras tab selections from _vendorMealExtras / _selectedMealExtraIds.
+      // Auto-included meals (matched by room name code e.g. BB, HB) are already in the
+      // room price and must NOT be double-counted — only the newly selected extras add cost.
+      const vendorMealExtras: any[] = (hotel as any)._vendorMealExtras ?? [];
+      const selectedMealExtraIds: string[] = (hotel as any)._selectedMealExtraIds ?? [];
+      const assignedRoomTypes: Array<{ roomTypeName: string }> =
+        (hotel as any)._assignedRoomTypes ?? (hotel as any)._assignedRooms ?? [];
+
+      // Detect auto-included meal codes from room names (BB, HB, FB, etc.)
+      const MEAL_PLAN_CODES_LOCAL = [
+        { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
+        { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
+        { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
+        { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
+        { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
+        { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
+        { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
+        { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
+      ];
+      const autoCodes = Array.from(new Set(
+        assignedRoomTypes.flatMap((r) => {
+          const upper = r.roomTypeName.toUpperCase();
+          return MEAL_PLAN_CODES_LOCAL
+            .filter((plan) => plan.keywords.some((kw) => {
+              if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+              const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i");
+              return re.test(upper);
+            }))
+            .map((plan) => plan.code);
+        })
+      ));
+
+      function isAutoIncluded(mealName: string): boolean {
+        const upper = mealName.trim().toUpperCase();
+        for (const code of autoCodes) {
+          const plan = MEAL_PLAN_CODES_LOCAL.find((p) => p.code === code);
+          if (!plan) continue;
+          if (plan.keywords.some((kw) => kw === upper)) return true;
+        }
+        return false;
+      }
+
+      const extraMealTotal = vendorMealExtras
+        .filter((m: any) => {
+          const id = m.id ?? m.name;
+          if (!selectedMealExtraIds.includes(id)) return false;
+          // Skip auto-included meals — their cost is baked into the room rate
+          if (isAutoIncluded(m.name)) return false;
+          return true;
+        })
+        .reduce((sum: number, m: any) => {
+          if (hasAgentMatch) return sum + (m.nettRate ?? 0);
+          if (hasGitFit && groupSize > 6 && m.gitRate > 0) return sum + m.gitRate;
+          if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
+          return sum + (m.nettRate ?? 0);
+        }, 0);
+
+      const mealTotal = legacyMealTotal + extraMealTotal;
 
       // Package cost from saved selections
       // Same rule: agent pricing uses nett basis.

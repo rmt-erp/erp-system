@@ -565,7 +565,12 @@ function hotelCostPerPax(
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
   if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
-    return packageCostPerPax(sel, pax, isGit, isFit, nprRate);
+    const agentPricingArrPkg = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+    const agentMarkupPctPkg: number | null =
+      selectedAgentNames?.length
+        ? (agentPricingArrPkg?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
+        : null;
+    return packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPctPkg);
   }
 
   const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
@@ -601,10 +606,57 @@ function hotelCostPerPax(
     );
   }
 
+  // ── Meals & Extras extra cost (non-auto-included selections) ─────────────
+  const MEAL_PLAN_CODES_RESOLVE = [
+    { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
+    { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
+    { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
+    { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
+    { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
+    { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
+    { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
+    { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
+  ];
+  const autoCodes = Array.from(new Set(
+    assignedRooms.flatMap((r) => {
+      const upper = r.roomTypeName.toUpperCase();
+      return MEAL_PLAN_CODES_RESOLVE
+        .filter((plan) => plan.keywords.some((kw) => {
+          if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+          const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i");
+          return re.test(upper);
+        }))
+        .map((plan) => plan.code);
+    })
+  ));
+  function isAutoIncludedMeal(mealName: string): boolean {
+    const upper = mealName.trim().toUpperCase();
+    for (const code of autoCodes) {
+      const plan = MEAL_PLAN_CODES_RESOLVE.find((p) => p.code === code);
+      if (!plan) continue;
+      if (plan.keywords.some((kw) => kw === upper)) return true;
+    }
+    return false;
+  }
+  const hasAgentMatch = agentMarkupPct != null;
+  const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
+  const selectedMealExtraIds: string[] = sel._selectedMealExtraIds ?? [];
+  const extraMealCostPerPerson = vendorMealExtras
+    .filter((m: any) => {
+      const id = m.id ?? m.name;
+      return selectedMealExtraIds.includes(id) && !isAutoIncludedMeal(m.name);
+    })
+    .reduce((sum: number, m: any) => {
+      if (hasAgentMatch) return sum + (m.nettRate ?? 0);
+      if (isGit && pax > 6 && m.gitRate > 0) return sum + m.gitRate;
+      if (isFit && m.fitRate > 0) return sum + m.fitRate;
+      return sum + (m.nettRate ?? 0);
+    }, 0);
+
   if (pax === 1) {
     // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
     const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
-    return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+    return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) + extraMealCostPerPerson;
   }
 
   const doubleLine = findLineForCap(2);
@@ -618,11 +670,11 @@ function hotelCostPerPax(
   if ((partnerGroupName ?? '').trim().toLowerCase() === 'group a') {
     const cap = Math.max(doubleLine?.capacity ?? 2, 1);
     const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
-    return (doubleRoomPrice * roomsNeeded) / pax;
+    return (doubleRoomPrice * roomsNeeded) / pax + extraMealCostPerPerson;
   }
 
   // pax > 1 (other hotels): always show per-person cost as double room price / 2
-  return doubleRoomPrice / 2;
+  return doubleRoomPrice / 2 + extraMealCostPerPerson;
 }
 
 /**
@@ -641,9 +693,11 @@ function packageCostPerPax(
   isGit: boolean,
   isFit: boolean,
   nprRate: number,
+  agentMarkupPct: number | null = null,
 ): number {
   const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
   const isVendorNPR = vendorCurrency !== "USD";
+  const hasAgentMatch = agentMarkupPct !== null;
 
   const assignedPackages: Array<{
     packageId: string;
@@ -678,7 +732,11 @@ function packageCostPerPax(
         selectedRows[0];
     }
 
-    const rawPrice = isGit
+    // Agent matched → use nett (agent pricing is nett-based, same as room pricing).
+    // Otherwise use git/fit tier, falling back to nett.
+    const rawPrice = hasAgentMatch
+      ? row.nett
+      : isGit
       ? (row.git > 0 ? row.git : row.nett)
       : isFit
       ? (row.fit > 0 ? row.fit : row.nett)

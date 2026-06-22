@@ -45,6 +45,8 @@ interface DayAccordionProps {
   dragDayRef: React.MutableRefObject<number | null>;
   dayWrapRef: React.MutableRefObject<Record<number, HTMLDivElement | null>>;
   nprPerUsd: number;
+  /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
+  selectedAgentNames?: string[] | null;
 }
 
 export function DayAccordion({
@@ -63,6 +65,7 @@ export function DayAccordion({
   dragDayRef,
   dayWrapRef: externalDayWrapRef,
   nprPerUsd,
+  selectedAgentNames,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -310,6 +313,9 @@ export function DayAccordion({
             vendorCurrency: v.currency ?? "NPR",
             partnerGroupId: v.partnerGroupId ?? null,
             partnerGroupName: v.partnerGroupName ?? null,
+            // Meals & Extras from vendor
+            _vendorMealExtras: (v.mealExtraServices ?? []).filter((m: any) => m.name?.trim()),
+            _selectedMealExtraIds: [] as string[],
           };
           hotelSel._nprPerUsd = nprPerUsd;
           hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -461,6 +467,9 @@ export function DayAccordion({
           vendorCurrency: v.currency ?? "NPR",
           partnerGroupId: v.partnerGroupId ?? null,
           partnerGroupName: v.partnerGroupName ?? null,
+          // Meals & Extras from vendor
+          _vendorMealExtras: (v.mealExtraServices ?? []).filter((m: any) => m.name?.trim()),
+          _selectedMealExtraIds: [] as string[],
         };
         hotelSel._nprPerUsd = nprPerUsd;
         hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -858,6 +867,7 @@ export function DayAccordion({
                 onDragStart={handleItemDragStart}
                 onDragEnter={handleItemDragEnter}
                 onDragEnd={handleItemDragEnd}
+                selectedAgentNames={selectedAgentNames}
               />
             ))}
 
