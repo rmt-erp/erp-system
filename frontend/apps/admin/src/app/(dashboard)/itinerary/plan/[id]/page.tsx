@@ -635,6 +635,9 @@ export default function PlanItineraryPage() {
                         dragDayRef={dragDayRef}
                         dayWrapRef={dayRefs}
                         nprPerUsd={nprPerUsd}
+                        selectedAgentNames={agents
+                          .filter(a => (itinerary.selectedAgentIds ?? []).includes(a.id))
+                          .map(a => a.name)}
                       />
                     ))}
                   </div>

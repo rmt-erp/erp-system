@@ -26,6 +26,10 @@ interface PackageSelectionEditorProps {
   groupSize: number;
   gitFitType: "GIT" | "FIT";
   onUpdate: (assigned: AssignedPackage[]) => void;
+  /** The vendor hotel's agent pricing entries (from vendor.agentPricing) */
+  vendorAgentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
+  selectedAgentNames?: string[] | null;
 }
 
 export function PackageSelectionEditor({
@@ -34,7 +38,22 @@ export function PackageSelectionEditor({
   groupSize,
   gitFitType,
   onUpdate,
+  vendorAgentPricing,
+  selectedAgentNames,
 }: PackageSelectionEditorProps) {
+  // Resolve whether the itinerary agent matches this vendor's agent pricing.
+  // If matched, we use the nett price as the agent base (same logic as room pricing).
+  const matchedAgentEntry =
+    selectedAgentNames?.length && vendorAgentPricing?.length
+      ? vendorAgentPricing.find((ap) =>
+          selectedAgentNames.some(
+            (name) => name.toLowerCase() === ap.agent.toLowerCase(),
+          ),
+        ) ?? null
+      : null;
+  // agentMarkupPct: non-null means agent matched — use nett price (+ optional markup display)
+  const agentMarkupPct: number | null = matchedAgentEntry?.markup ?? null;
+  const hasAgentMatch = agentMarkupPct !== null;
   const [expandedPkgIds, setExpandedPkgIds] = useState<Set<string>>(
     () => new Set(assignedPackages.map((a) => a.packageId)),
   );
@@ -133,9 +152,28 @@ export function PackageSelectionEditor({
           textTransform: "uppercase",
           letterSpacing: "0.07em",
           marginBottom: 10,
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
         }}
       >
         Packages — {groupSize} PAX · {gitFitType}
+        {hasAgentMatch && (
+          <span
+            style={{
+              fontSize: 9,
+              fontWeight: 700,
+              padding: "2px 6px",
+              borderRadius: 5,
+              background: "#DCFCE7",
+              color: "#16A34A",
+              textTransform: "uppercase",
+              letterSpacing: "0.04em",
+            }}
+          >
+            Agent Price
+          </span>
+        )}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -259,8 +297,15 @@ export function PackageSelectionEditor({
                   <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     {pkg.pricing.map((row) => {
                       const rowSel = assigned?.selectedPricingRowIds.includes(row.id) ?? false;
-                      const price =
-                        gitFitType === "GIT" ? row.git : row.fit;
+                      // Price resolution:
+                      //   1. Agent match → use nett (agent pricing is nett-based)
+                      //   2. GIT/FIT → use git or fit
+                      //   3. Fallback → nett
+                      const price = hasAgentMatch
+                        ? row.nett
+                        : gitFitType === "GIT"
+                        ? row.git
+                        : row.fit;
                       const nett = row.nett;
 
                       return (
@@ -330,12 +375,16 @@ export function PackageSelectionEditor({
                             >
                               ${price > 0 ? price : nett}
                             </span>
-                            {price > 0 && nett > 0 && nett !== price && (
-                              <span
-                                style={{ fontSize: 9, color: "#94A3B8" }}
-                              >
-                                nett ${nett}
+                            {hasAgentMatch ? (
+                              <span style={{ fontSize: 9, color: "#16A34A", fontWeight: 600 }}>
+                                agent nett
                               </span>
+                            ) : (
+                              price > 0 && nett > 0 && nett !== price && (
+                                <span style={{ fontSize: 9, color: "#94A3B8" }}>
+                                  nett ${nett}
+                                </span>
+                              )
                             )}
                           </div>
                         </div>
