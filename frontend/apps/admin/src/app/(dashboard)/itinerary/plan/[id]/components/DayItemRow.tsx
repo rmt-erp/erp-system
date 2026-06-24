@@ -659,14 +659,16 @@ export function DayItemRow({
                   selectedInventoryName={sel.selectedInventoryName ?? null}
                   selectedSeasonName={(sel as any)._selectedSeasonName ?? null}
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
+                  hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName) =>
+                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) =>
                     onUpdateSelection({
                       ...sel,
                       selectedInventoryName: newInventoryName,
                       _assignedRoomTypes: newAssignedRoomTypes,
                       _assignedRooms: newAssignedRoomTypes,
                       _selectedSeasonName: newSeasonName,
+                      _roomsAutoAssigned: autoAssigned ?? false,
                       _usePackagePricing: false,
                     })
                   }
@@ -686,14 +688,16 @@ export function DayItemRow({
                   selectedInventoryName={sel.selectedInventoryName ?? null}
                   selectedSeasonName={(sel as any)._selectedSeasonName ?? null}
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
+                  hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName) =>
+                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) =>
                     onUpdateSelection({
                       ...sel,
                       selectedInventoryName: newInventoryName,
                       _assignedRoomTypes: newAssignedRoomTypes,
                       _assignedRooms: newAssignedRoomTypes,
                       _selectedSeasonName: newSeasonName,
+                      _roomsAutoAssigned: autoAssigned ?? false,
                       _usePackagePricing: false,
                     })
                   }

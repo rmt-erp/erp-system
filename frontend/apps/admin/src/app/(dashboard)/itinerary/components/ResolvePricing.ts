@@ -653,6 +653,17 @@ function hotelCostPerPax(
       return sum + (m.nettRate ?? 0);
     }, 0);
 
+  // ── Meals/extras-only mode ────────────────────────────────────────────
+  // If the user has deliberately deselected all rooms (assignedRooms is an
+  // empty array — not "never assigned") AND no packages are assigned either,
+  // skip room/package cost entirely and charge only the selected meals/extras.
+  // (Without this check, the code below would silently fall back to a
+  // default room line via findLineForCap and re-add a room price the user
+  // explicitly removed.)
+  if (assignedRooms.length === 0 && !hasAssignedPackages) {
+    return extraMealCostPerPerson;
+  }
+
   if (pax === 1) {
     // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
     const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
