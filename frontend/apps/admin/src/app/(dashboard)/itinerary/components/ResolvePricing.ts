@@ -653,6 +653,17 @@ function hotelCostPerPax(
       return sum + (m.nettRate ?? 0);
     }, 0);
 
+  // ── Meals/extras-only mode ────────────────────────────────────────────
+  // If the user has deliberately deselected all rooms (assignedRooms is an
+  // empty array — not "never assigned") AND no packages are assigned either,
+  // skip room/package cost entirely and charge only the selected meals/extras.
+  // (Without this check, the code below would silently fall back to a
+  // default room line via findLineForCap and re-add a room price the user
+  // explicitly removed.)
+  if (assignedRooms.length === 0 && !hasAssignedPackages) {
+    return extraMealCostPerPerson;
+  }
+
   if (pax === 1) {
     // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
     const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
@@ -766,6 +777,15 @@ function lookupGuidePaxRate(paxRates: GuidePaxRate[], pax: number): number {
 }
 
 /**
+ * True if this "guide" selection is actually a porter (porters are stored
+ * through the same guide selection mechanism, identified by name).
+ */
+function isPorterSelection(sel: any): boolean {
+  const name = `${sel?.serviceName ?? ""} ${sel?.roleName ?? ""}`.toLowerCase();
+  return name.includes("porter");
+}
+
+/**
  * Guide pricing:
  *
  * The paxRates table stores the price for exactly N pax handled by ONE guide.
@@ -789,6 +809,23 @@ function lookupGuidePaxRate(paxRates: GuidePaxRate[], pax: number): number {
  * Note: totalUsd in the table is the TOTAL cost for one guide serving N pax,
  * NOT per-person. The pricing page divides by pax itself to show per-person,
  * so we return the total-cost-for-this-pax value (not yet divided by pax).
+ *
+ * ── Porter override ──────────────────────────────────────────────────────
+ * If the selection's name (serviceName / roleName) includes "porter", the
+ * overflow case uses a DIFFERENT base than a regular guide:
+ *
+ *   - Within the porter's own pax-rate table (pax <= max row's pax) →
+ *     same exact/covering lookup as a normal guide.
+ *   - When itinerary pax EXCEEDS the porter's max pax (overflow) →
+ *       portersNeeded = ceil(itineraryPax / maxRow.pax)
+ *       totalCost     = portersNeeded × baseRow.totalUsd   ← baseRow = the
+ *                        table's 1-pax (smallest) rate, NOT the max-pax rate
+ *       perPax        = totalCost / itineraryPax
+ *
+ *   Example (table: 1pax=$100, 2pax=$50 → max cap = 2 pax/porter):
+ *     itineraryPax=2 → covering row (2pax) → $50 total for the porter
+ *     itineraryPax=3 → overflow: portersNeeded=ceil(3/2)=2,
+ *                       totalCost = 100 × 2 = 200, perPax = 200/3 ≈ $66.67
  */
 function guideCostPerPax(
   pricing: Extract<SelectionPricing, { type: "guide" }>,
@@ -798,6 +835,7 @@ function guideCostPerPax(
   if (pax <= 0) return 0;
 
   const paxRates = pricing.paxRates ?? [];
+  const isPorter = isPorterSelection(sel);
 
   if (paxRates.length > 0) {
     const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
@@ -811,9 +849,17 @@ function guideCostPerPax(
     if (covering) return covering.totalUsd;
 
     // Overflow: pax exceeds all table entries.
-    // maxRow.pax is the max capacity of one guide.
-    // Spin up enough guides to cover all pax, multiply total cost, divide by pax, ceil.
     const maxRow = sorted[sorted.length - 1];
+
+    if (isPorter) {
+      // Porters: use the 1-pax (smallest) row's price as the per-porter base cost.
+      const baseRow = sorted[0];
+      const portersNeeded = Math.ceil(pax / maxRow.pax);
+      const totalCost = portersNeeded * baseRow.totalUsd;
+      return Math.round((totalCost / pax) * 100) / 100;
+    }
+
+    // Regular guides: spin up enough guides at the max-row rate, divide by pax.
     const guidesNeeded = Math.ceil(pax / maxRow.pax);
     const totalCost = guidesNeeded * maxRow.totalUsd;
     return Math.round((totalCost / pax) * 100) / 100;

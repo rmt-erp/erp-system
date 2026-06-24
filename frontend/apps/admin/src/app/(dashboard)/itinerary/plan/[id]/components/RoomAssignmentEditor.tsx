@@ -13,11 +13,16 @@ interface RoomAssignmentEditorProps {
   selectedInventoryName: string | null;
   selectedSeasonName?: string | null;   // ← NEW: restore previously saved season
   assignedRoomTypes: AssignedRoomType[];
+  // ← NEW: once true, the default-room auto-assign effect never fires again for
+  // this hotel selection — persisted on `sel` so it survives tab-switch remounts
+  // and correctly remembers a user's deliberate "deselect all rooms" action.
+  hasAutoAssigned?: boolean;
   groupSize: number;
   onUpdate: (
     selectedInventoryName: string | null,
     assignedRoomTypes: AssignedRoomType[],
     selectedSeasonName: string | null,   // ← NEW: propagate season on every update
+    autoAssigned?: boolean,              // ← NEW: persist "auto-assign has run" flag
   ) => void;
 }
 
@@ -26,6 +31,7 @@ export function RoomAssignmentEditor({
   selectedInventoryName,
   selectedSeasonName: savedSeasonName,   // ← renamed to avoid shadowing local state
   assignedRoomTypes,
+  hasAutoAssigned = false,
   groupSize,
   onUpdate,
 }: RoomAssignmentEditorProps) {
@@ -54,6 +60,7 @@ export function RoomAssignmentEditor({
   const lastAutoSelectKey = React.useRef<string | null>(null);
 
   if (
+    !hasAutoAssigned &&
     lastAutoSelectKey.current !== autoSelectKey &&
     availableRoomTypes.length > 0 &&
     assignedRoomTypes.length === 0
@@ -75,6 +82,7 @@ export function RoomAssignmentEditor({
           effectiveName,
           [{ roomTypeName: defaultRoom.roomTypeName, capacity: defaultRoom.capacity, _quantity: qty }],
           selectedSeasonName,
+          true, // mark auto-assign as having run — never re-trigger after this
         );
       });
     }
@@ -86,13 +94,16 @@ export function RoomAssignmentEditor({
     if (!slot) return;
     const newSeasonName = slot.seasons[0]?.name ?? null;
     setSelectedSeasonName(newSeasonName);
-    onUpdate(slotName, [], newSeasonName);
+    // Switching inventory resets room choice — allow auto-assign to run again
+    // for the new inventory (pass false), since this isn't a deliberate "clear".
+    onUpdate(slotName, [], newSeasonName, false);
   };
 
   const selectSeason = (seasonName: string) => {
     if (seasonName === selectedSeasonName) return;
     setSelectedSeasonName(seasonName);
-    onUpdate(effectiveName, [], seasonName);   // ← FIX: pass new season, clear rooms
+    // Switching season resets room choice — allow auto-assign to run again.
+    onUpdate(effectiveName, [], seasonName, false);   // ← FIX: pass new season, clear rooms
   };
 
   const isRoomTypeSelected = (rtName: string) =>
@@ -103,16 +114,21 @@ export function RoomAssignmentEditor({
 
   const toggleRoomType = (rt: ResolvedRoomType) => {
     if (isRoomTypeSelected(rt.roomTypeName)) {
+      // User is deliberately deselecting a room → always mark autoAssigned=true
+      // so the effect above never snaps a default room back in, even if this
+      // leaves assignedRoomTypes empty.
       onUpdate(
         effectiveName,
         assignedRoomTypes.filter((r) => r.roomTypeName !== rt.roomTypeName),
         selectedSeasonName,
+        true,
       );
     } else {
       onUpdate(
         effectiveName,
         [...assignedRoomTypes, { roomTypeName: rt.roomTypeName, capacity: rt.capacity, _quantity: 1 }],
         selectedSeasonName,
+        true,
       );
     }
   };
@@ -123,7 +139,7 @@ export function RoomAssignmentEditor({
         ? { ...r, _quantity: Math.max(1, (r._quantity ?? 1) + delta) }
         : r,
     );
-    onUpdate(effectiveName, updated, selectedSeasonName);
+    onUpdate(effectiveName, updated, selectedSeasonName, true);
   };
 
   const totalPaxCovered = assignedRoomTypes.reduce(
