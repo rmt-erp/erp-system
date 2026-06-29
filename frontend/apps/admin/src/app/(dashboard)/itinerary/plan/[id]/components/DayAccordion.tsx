@@ -76,6 +76,11 @@ export function DayAccordion({
   const dayHandleRef = useRef<HTMLDivElement>(null);
   const skipNextRebuild = useRef(false);
   const groupSize = itinerary.groupSize;
+  // Tour leader(s) always travel with the group — bump the pax considered ONLY
+  // when auto-selecting which vehicle fits everyone at add-time. Does not
+  // affect groupSize itself or any per-person price split (handled separately
+  // in the costing sheet via ResolvePricing's transportCostPerPax).
+  const vehicleSelectionPax = groupSize + (itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0);
 
   const [itemDragState, setItemDragState] = useState<{ draggingId: string | null }>({ draggingId: null });
   const itemDragOrder = useRef<LocalDayItem[]>([]);
@@ -512,13 +517,13 @@ export function DayAccordion({
           rates
             .map((r: any) => ({ ...r, maxCapacity: r._inventoryCap }))
             .filter((r: any) => r.maxCapacity),
-          groupSize,
+          vehicleSelectionPax,
         );
         const bestRate = closestInvType
           ? rates.find((r: any) => r._inventoryCap === closestInvType.maxCapacity) ?? rates[0]
           : rates[0];
         const cap = bestRate?._inventoryCap ?? null;
-        const qty = cap ? calcVehicleQty(cap, groupSize) : 1;
+        const qty = cap ? calcVehicleQty(cap, vehicleSelectionPax) : 1;
         const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,

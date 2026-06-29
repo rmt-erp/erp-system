@@ -1,0 +1,153 @@
+import { apiClient } from './client';
+import type { ItineraryDay } from './itineraryApi';
+
+// ── Types ────────────────────────────────────────────────────────────────────
+
+export interface BookingCostingLine {
+  category: 'hotel' | 'transport' | 'airline' | 'guide' | 'permit' | 'activity' | 'custom';
+  dayNumber: number | null;
+  label: string;
+  currency: string;
+  unitPrice: number;
+  quantity: number;
+  total: number;
+}
+
+export interface BookingCostingSummary {
+  lines: BookingCostingLine[];
+  totalsByCurrency: Record<string, number>;
+  groupSize: number;
+  generatedAt: string;
+}
+
+export type BookingStatus =
+  | 'draft' | 'tentative' | 'confirmed' | 'partially_paid'
+  | 'fully_paid' | 'in_progress' | 'completed' | 'cancelled';
+
+export interface Booking {
+  id: string;
+  bookingNumber: string;
+  itineraryId: string;
+  itineraryTitle: string;
+  destination: string;
+  customerId: string | null;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string | null;
+  departureDate: string;
+  returnDate: string;
+  adultsCount: number;
+  childrenCount: number;
+  infantsCount: number;
+  costing: BookingCostingSummary | null;
+  totalAmount: number;
+  paidAmount: number;
+  balanceAmount: number;
+  currency: string;
+  status: BookingStatus;
+  pdfIntro: string | null;
+  pdfOutro: string | null;
+  pdfDayOverrides: Record<string, { title?: string; description?: string }>;
+  showCostingInPdf: boolean;
+  pdfHtml: string | null;
+  pdfGeneratedAt: string | null;
+  pdfSentAt: string | null;
+  pdfSentTo: string[] | null;
+  pdfSendCount: number;
+  notes: string | null;
+  /** Full frozen copy of the itinerary days at booking creation time, including all selections */
+  itinerarySnapshot: ItineraryDay[] | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BookingPdfImage {
+  id: string;
+  bookingId: string;
+  dayNumber: number | null;
+  imageUrl: string;
+  caption: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface ItineraryCostingPreview {
+  itinerary: { id: string; title: string; destination: string; numberOfDays: number; currency: string };
+  costing: BookingCostingSummary;
+}
+
+export interface CreateBookingFromItineraryPayload {
+  itineraryId: string;
+  customerId?: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  departureDate: string;
+  returnDate: string;
+  adultsCount?: number;
+  childrenCount?: number;
+  infantsCount?: number;
+  currency?: string;
+  notes?: string;
+}
+
+export interface UpdateBookingPdfPayload {
+  pdfIntro?: string;
+  pdfOutro?: string;
+  pdfDayOverrides?: Record<string, { title?: string; description?: string }>;
+  showCostingInPdf?: boolean;
+}
+
+export interface SendBookingEmailPayload {
+  toEmails: string[];
+  ccEmails?: string[];
+  subject?: string;
+  message?: string;
+}
+
+// ── API calls ────────────────────────────────────────────────────────────────
+
+export const bookingApi = {
+  list: (params?: { status?: BookingStatus; customerId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number }) =>
+    apiClient.get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings', { params }).then((r) => r.data),
+
+  getOne: (id: string) =>
+    apiClient.get<Booking>(`/bookings/${id}`).then((r) => r.data),
+
+  previewCosting: (itineraryId: string, groupSize?: number) =>
+    apiClient.get<ItineraryCostingPreview>(`/bookings/itinerary/${itineraryId}/costing`, { params: { groupSize } }).then((r) => r.data),
+
+  createFromItinerary: (payload: CreateBookingFromItineraryPayload) =>
+    apiClient.post<Booking>('/bookings/from-itinerary', payload).then((r) => r.data),
+
+  update: (id: string, payload: Partial<CreateBookingFromItineraryPayload> & { status?: BookingStatus; totalAmount?: number; paidAmount?: number }) =>
+    apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
+
+  getPdfPreview: (id: string) =>
+    apiClient.get<{ html: string }>(`/bookings/${id}/pdf-preview`).then((r) => r.data.html),
+
+  updatePdfContent: (id: string, payload: UpdateBookingPdfPayload) =>
+    apiClient.patch<Booking>(`/bookings/${id}/pdf-content`, payload).then((r) => r.data),
+
+  pdfDownloadUrl: (id: string) =>
+    `${apiClient.defaults.baseURL}/bookings/${id}/pdf`,
+
+  listImages: (id: string) =>
+    apiClient.get<BookingPdfImage[]>(`/bookings/${id}/images`).then((r) => r.data),
+
+  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
+    if (caption) form.append('caption', caption);
+    return apiClient
+      .post<BookingPdfImage>(`/bookings/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then((r) => r.data);
+  },
+
+  removeImage: (id: string, imageId: string) =>
+    apiClient.delete(`/bookings/${id}/images/${imageId}`).then((r) => r.data),
+
+  sendEmail: (id: string, payload: SendBookingEmailPayload) =>
+    apiClient.post<Booking>(`/bookings/${id}/send-email`, payload).then((r) => r.data),
+};

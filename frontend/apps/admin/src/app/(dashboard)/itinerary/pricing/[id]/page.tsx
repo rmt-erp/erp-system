@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Printer, Loader2 } from "lucide-react";
-import { costPerPax, buildHotelPricing, computeSingleSupplement, GitFitType, SelectionPricing } from "../../components/ResolvePricing";
+import { costPerPax, buildHotelPricing, computeSingleSupplement, computeTourLeaderHotelCosting, GitFitType, SelectionPricing, TourLeaderHotelLine } from "../../components/ResolvePricing";
 import { apiClient } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/vendorApi";
 import { itineraryApi } from "@/lib/api/itineraryApi";
@@ -101,6 +101,10 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
   const gitFitType      = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
+  // Tour leader(s) always travel with the group — bump the pax considered when
+  // auto-selecting which vehicle fits everyone (does NOT change per-pax division
+  // or add extra columns to the sheet — see transportCostPerPax for details).
+  const tourLeaderCount: number = itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0;
 
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
@@ -119,7 +123,7 @@ function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): 
       const pricing = t._pricing as SelectionPricing;
       transport.push({
         label: t.vendorName,
-        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames)),
+        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
       });
     }
 
@@ -504,6 +508,15 @@ export default function PricingPage() {
       : (itinerary.groupSize > 6 ? "git" : "fit");
   const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
 
+  // ── Tour Leader hotel costing ───────────────────────────────────────────────
+  // Flat cost (not divided per pax) — same hotel the group books each day,
+  // priced against the configured tour-leader room capacity tier(s).
+  const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
+  const tourLeaderHotelLines: TourLeaderHotelLine[] = hasTourLeader
+    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames)
+    : [];
+  const tourLeaderHotelTotal = tourLeaderHotelLines.reduce((sum, l) => sum + l.totalUsd, 0);
+
   const hasTransport         = pricing.transport.length  > 0;
   const hasAirlines          = pricing.airlines.length   > 0;
   const hasHotels            = pricing.hotels.length     > 0;
@@ -699,6 +712,37 @@ export default function PricingPage() {
                     </tr>
                   )}
 
+                  {/* ── TOUR LEADER HOTEL COSTING ───────────────────────── */}
+                  {hasTourLeader && tourLeaderHotelLines.length > 0 && (
+                    <>
+                      <tr>
+                        <td colSpan={colCount + 1} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                          Tour Leader Hotel Costing — {itinerary.tourLeaderCount ?? 0} Leader{(itinerary.tourLeaderCount ?? 0) !== 1 ? "s" : ""} (Flat Cost)
+                        </td>
+                      </tr>
+                      {tourLeaderHotelLines.map((line, i) => (
+                        <tr key={i}>
+                          <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: i % 2 === 1 ? STYLE.alt.bg : STYLE.white.bg, color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                            Day {line.dayNumber} — {line.vendorName}
+                          </td>
+                          <td style={{ height: ROW_H, padding: "0 5px", background: i % 2 === 1 ? STYLE.alt.bg : STYLE.white.bg, color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
+                            {fmtUSD(line.totalUsd)}
+                          </td>
+                          <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", border: "1px solid #D0D0D0", verticalAlign: "middle" }} />
+                        </tr>
+                      ))}
+                      <tr>
+                        <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }}>
+                          Total Tour Leader Hotel Cost
+                        </td>
+                        <td style={{ height: ROW_H, padding: "0 5px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                          {fmtUSD(tourLeaderHotelTotal)}
+                        </td>
+                        <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }} />
+                      </tr>
+                    </>
+                  )}
+
                   {hasAny && (
                     <tr>
                       <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.green.bg, color: STYLE.green.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.green.border}`, verticalAlign: "middle" }}>
@@ -752,6 +796,12 @@ export default function PricingPage() {
                       ["Group Size",        `${itinerary.groupSize} PAX`],
                       ["Duration",          `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
                       ["Single Supplement", `$${singleSup.toFixed(2)}`],
+                      ...(hasTourLeader
+                        ? [
+                            ["Tour Leaders", `${itinerary.tourLeaderCount ?? 0}`],
+                            ["Tour Leader Hotel Cost", `$${tourLeaderHotelTotal.toFixed(2)}`],
+                          ]
+                        : []),
                     ].map(([k, v]) => (
                       <tr key={k}>
                         <td style={{ padding: "2px 12px 2px 6px", border: "1px solid #D0D0D0", background: "#F0F0F0", fontWeight: 600 }}>{k}</td>

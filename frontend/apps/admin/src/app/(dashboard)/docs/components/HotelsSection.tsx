@@ -1,11 +1,33 @@
 'use client';
 
-import { Hotel, Star, Bed, UtensilsCrossed, Package, ShieldCheck, Pencil, Trash2 } from 'lucide-react';
+import { Hotel, Star, Bed, UtensilsCrossed, Package, ShieldCheck, Pencil, Trash2, Tag, Wallet, ScrollText, LayoutDashboard, BedDouble, Utensils, CreditCard, FileText, Users, History } from 'lucide-react';
 import {
-  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge,
+  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, FlowStrip, NavPath,
+  InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-slate-700', bg: 'bg-slate-50', border: 'border-slate-200' };
+
+const FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Hotel, label: 'Basic Details', sub: 'Step 2' },
+  { icon: Wallet, label: 'Financial', sub: 'Step 3' },
+  { icon: Package, label: 'Products & Rates', sub: 'Step 4' },
+  { icon: ScrollText, label: 'Policies', sub: 'Step 5' },
+];
+
+const HOTEL_TABS = [
+  { icon: LayoutDashboard, label: 'Dashboard' },
+  { icon: Hotel, label: 'Hotel Inventory' },
+  { icon: BedDouble, label: 'Room Rates' },
+  { icon: Utensils, label: 'Meals & Services' },
+  { icon: Package, label: 'Packages' },
+  { icon: CreditCard, label: 'Financial' },
+  { icon: ShieldCheck, label: 'Policies' },
+  { icon: FileText, label: 'Documents' },
+  { icon: Users, label: 'Agent' },
+  { icon: History, label: 'Change Logs' },
+];
 
 export function HotelsSection() {
   return (
@@ -22,12 +44,15 @@ export function HotelsSection() {
         <PathTag>/vendors/add</PathTag>
       </div>
 
+      <NavPath path={['Sidebar', 'Vendors', 'Vendor Master']} end="+ Vendor" />
+
       <Callout tone="info" title="Before you start">
         Add the hotel's room types under Settings → Inventory if you want them selectable later, and confirm a
         Partner Group exists with the right FIT/GIT margins — both speed up step 1 and step 4.
       </Callout>
 
       <DocCard title="How to create a Hotel vendor" icon={Hotel}>
+        <FlowStrip steps={FLOW} />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 5">
             <FieldList>
@@ -37,6 +62,9 @@ export function HotelsSection() {
                 entered in step 4.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
 
           <Step number={2} title="Basic Details" where="Step 2 of 5">
@@ -85,6 +113,9 @@ export function HotelsSection() {
 
           <Step number={4} title="Products & Rates" where="Step 4 of 5">
             <p className="text-xs text-stone-500 -mt-1 flex items-center gap-1.5"><Bed className="w-3.5 h-3.5" />Room Types</p>
+            <InventorySource items={[
+              { field: 'Room Type Name', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Room Types'], add: '+ Add Room Type' },
+            ]} />
             <FieldList>
               <FieldRow name="Room Type Name + Description" required type="text">One block per saleable room type.</FieldRow>
               <FieldRow name="Seasons" required type="repeatable">
@@ -136,6 +167,16 @@ export function HotelsSection() {
             </Callout>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Vendor detail page" icon={Hotel}>
+        <DetailPreview
+          title="Shangri-La Hotels Pvt Ltd"
+          subtitle="HTL-001 · Hotel / Lodge"
+          tabs={HOTEL_TABS}
+          activeTab="Dashboard"
+          viewPath={['Vendors', 'Vendor Master', 'open the hotel']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

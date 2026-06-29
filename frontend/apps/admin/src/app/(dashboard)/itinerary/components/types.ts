@@ -14,6 +14,7 @@ import type {
   ItineraryHotelMealLine,
   ItineraryHotelProductLine,
   ItineraryHotelPackageLine,
+  ItineraryTourLeaderRoom,
 } from "@/lib/api/itineraryApi";
 
 export type {
@@ -31,6 +32,7 @@ export type {
   ItineraryActivitySelection,
   ItineraryActivitySupplierSelection,
   ItineraryAgentOverride,
+  ItineraryTourLeaderRoom,
 };
 
 // ── Vendor (hotel) shapes ─────────────────────────────────────────────────────

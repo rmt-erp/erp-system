@@ -1,11 +1,24 @@
 'use client';
 
-import { Users, Pencil, Trash2 } from 'lucide-react';
+import { Users, Pencil, Trash2, Tag, BarChart2, History } from 'lucide-react';
 import {
-  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge,
+  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, FlowStrip, NavPath,
+  InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-amber-700', bg: 'bg-amber-50', border: 'border-amber-200' };
+
+const FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Users, label: 'Staff Pricing', sub: 'Step 2' },
+];
+
+const SERVICE_TABS = [
+  { icon: Users, label: 'Staff rates' },
+  { icon: BarChart2, label: 'Partner & margins' },
+  { icon: Users, label: 'Agents' },
+  { icon: History, label: 'History' },
+];
 
 export function GuideStaffSection() {
   return (
@@ -28,12 +41,17 @@ export function GuideStaffSection() {
       </Callout>
 
       <DocCard title="How to add a Guide / Staff service" icon={Users}>
+        <FlowStrip steps={FLOW} />
+        <NavPath path={['Sidebar', 'Services']} end="+ Add service" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 2">
             <FieldList>
               <FieldRow name="Service type" required type="select">Choose "Guide / Staff".</FieldRow>
               <FieldRow name="Partner Group" required type="select">Controls the markup % applied on top of the daily rate.</FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
           <Step number={2} title="Staff pricing" where="Step 2 of 2">
             <FieldList>
@@ -45,6 +63,9 @@ export function GuideStaffSection() {
               </FieldRow>
               <FieldRow name="Add another role" type="repeatable">Add as many role rows as needed — at least one is required to save.</FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Role', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Guide Roles'], add: '+ Add Guide Role' },
+            ]} />
             <Callout tone="tip" title="Pricing summary">
               A live table shows each role's base rate per day, the rate with markup applied, and the USD equivalent
               (using the rate from Settings → Currency).
@@ -54,6 +75,16 @@ export function GuideStaffSection() {
             </Callout>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Service detail page" icon={Users}>
+        <DetailPreview
+          title="Trekking Guide & Staff Rates"
+          subtitle="System-generated code · Guide / Staff service"
+          tabs={SERVICE_TABS}
+          activeTab="Staff rates"
+          viewPath={['Services', 'open the service']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

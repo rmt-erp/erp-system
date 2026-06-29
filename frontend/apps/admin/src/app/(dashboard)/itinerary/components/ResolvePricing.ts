@@ -184,15 +184,24 @@ function transportCostPerPax(
   sel: any,
   pax: number,
   selectedAgentNames?: string[] | null,
+  // Tour leader(s) always travel with the group — when auto-selecting which
+  // vehicle fits everyone, their count is added on top of the displayed pax
+  // column. The price is still divided by the real `pax` only (tour leaders
+  // don't pay a per-person share here — their cost is covered separately in
+  // the Tour Leader Hotel Costing section), and no extra 11th/12th pax
+  // column is ever added to the sheet.
+  tourLeaderCount: number = 0,
 ): number {
   if (pax <= 0) return 0;
+
+  const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
 
   const rates: VehicleRate[] = pricing.allRates ?? [];
   const ratesWithCap = rates.filter(r => r._inventoryCap != null && r._inventoryCap > 0);
 
   // If no multi-rate data available, fall back to original single-vehicle logic
   if (ratesWithCap.length === 0) {
-    return transportCostSingleVehicle(pricing, sel, pax, selectedAgentNames);
+    return transportCostSingleVehicle(pricing, sel, pax, selectedAgentNames, vehicleSelectionPax);
   }
 
   // Sort by capacity ascending so we always pick the smallest fitting vehicle
@@ -215,17 +224,17 @@ function transportCostPerPax(
     return base;
   };
 
-  // Find the smallest vehicle whose capacity >= pax (fits everyone in one vehicle).
-  const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= pax);
+  // Find the smallest vehicle whose capacity >= pax+tourLeaders (fits everyone, including leaders, in one vehicle).
+  const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= vehicleSelectionPax);
   if (fits.length > 0) {
     return effectivePrice(fits[0]) / pax;
   }
 
-  // No single vehicle can fit all pax — use a greedy combination:
-  // Repeatedly pick the largest available vehicle until all pax are covered.
-  // e.g. pax=10, caps=[2,4,8] → pick 8 (rem=2) → pick 2 (rem=0) → total cost = cost(8)+cost(2)
+  // No single vehicle can fit all pax+leaders — use a greedy combination:
+  // Repeatedly pick the largest available vehicle until everyone is covered.
+  // e.g. pax+leaders=10, caps=[2,4,8] → pick 8 (rem=2) → pick 2 (rem=0) → total cost = cost(8)+cost(2)
   const descSorted = [...sorted].reverse(); // largest first
-  let remaining = pax;
+  let remaining = vehicleSelectionPax;
   let totalCost = 0;
   while (remaining > 0) {
     // Pick the largest vehicle whose capacity <= remaining, or the smallest overall
@@ -244,6 +253,7 @@ function transportCostSingleVehicle(
   sel: any,
   pax: number,
   selectedAgentNames?: string[] | null,
+  vehicleSelectionPax: number = pax,
 ): number {
   const { pricePerVehicle, vehicleCap, isReserved } = pricing;
   const qty = sel._vehicleQty ?? 1;
@@ -265,7 +275,9 @@ function transportCostSingleVehicle(
   if (!vehicleCap) return (effectivePricePerVehicle * qty) / pax;
   if (isReserved)  return (effectivePricePerVehicle * qty) / pax;
 
-  const needed = Math.ceil(pax / vehicleCap);
+  // Vehicle quantity needed is based on pax+tourLeaders (everyone needs a seat),
+  // but the cost is still split across the real paying pax only.
+  const needed = Math.ceil(vehicleSelectionPax / vehicleCap);
   return (effectivePricePerVehicle * needed) / pax;
 }
 
@@ -423,12 +435,17 @@ export function costPerPax(
   gitFitType: GitFitType,
   // Pass AGENT NAMES (not IDs) — vendor agentPricing[].agent stores the name string.
   selectedAgentNames?: string[] | null,
+  // Number of tour leaders accompanying the group. Used ONLY to bump the
+  // pax count considered when auto-selecting which vehicle fits everyone —
+  // it does NOT change the per-person division, and it has no effect on
+  // hotel/airline/guide/permit/activity pricing.
+  tourLeaderCount?: number | null,
 ): number {
   if (pax <= 0) return 0;
 
   switch (pricing.type) {
     case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentNames);
-    case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames);
+    case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames, tourLeaderCount ?? 0);
     case "airline":   return airlineCostPerPax(pricing, pax);
     case "guide":     return guideCostPerPax(pricing, sel, pax);
     case "permit":    return pricing.pricePerPerson;
@@ -981,4 +998,107 @@ export function computeSingleSupplement(
   // predefined: sum of all supplement room type prices (used directly)
   // calculated: sum of single prices minus sum of double/2 prices, for hotels without a supplement room type
   return predefinedSupplementTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
+}
+
+/**
+ * ── Tour Leader hotel costing ────────────────────────────────────────────────
+ *
+ * The tour leader(s) stay in the SAME hotel the group is booked into on each
+ * day — Hotel A on Day 1, Hotel B on Day 2, etc. — but their room(s) are
+ * driven by the capacity tier(s) configured on the itinerary
+ * (e.g. 1× Capacity-2 room + 1× Capacity-1 room), NOT by the group's own
+ * room assignment.
+ *
+ * For each day/hotel:
+ *   1. Resolve that hotel's room price for each configured tour-leader
+ *      capacity tier (matching by capacity, same fallback order as the
+ *      group's own room resolution: exact capacity → next size up → first
+ *      available line).
+ *   2. Multiply by the configured quantity for that tier and sum across all
+ *      configured tiers for that hotel/day.
+ *
+ * This total is a FLAT cost (not divided by pax) — tour leaders don't pay,
+ * the operator does — so it is rendered as its own line, identical across
+ * every pax column on the costing sheet (mirrors how Single Supplement is
+ * shown as a single flat figure rather than a per-pax breakdown).
+ */
+export interface TourLeaderHotelLine {
+  dayNumber: number;
+  vendorName: string;
+  totalUsd: number;
+}
+
+function findTourLeaderLineForCap(
+  effectiveLines: RoomPriceLine[],
+  assignedRooms: Array<{ roomTypeName: string; capacity: number }>,
+  roomPrices: Record<string, RoomPriceLine>,
+  targetCap: number,
+): RoomPriceLine | null {
+  if (!effectiveLines.length) return null;
+  // 1. Prefer the group's own assigned room name at the matching capacity
+  //    (re-uses the exact rate already resolved for that hotel, when present)
+  const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+  if (assignedName && roomPrices[assignedName]) return roomPrices[assignedName];
+  // 2. Exact capacity match among the hotel's own room lines
+  const exact = effectiveLines.find(r => r.capacity === targetCap);
+  if (exact) return exact;
+  // 3. Next size up
+  const nextUp = effectiveLines.find(r => r.capacity >= targetCap);
+  if (nextUp) return nextUp;
+  // 4. Fall back to the first available line
+  return effectiveLines[0];
+}
+
+export function computeTourLeaderHotelCosting(
+  days: any[],
+  tourLeaderRooms: Array<{ roomTypeName: string; capacity: number; quantity: number }>,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): TourLeaderHotelLine[] {
+  if (!tourLeaderRooms?.length) return [];
+
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const lines: TourLeaderHotelLine[] = [];
+
+  days.forEach((day: any) => {
+    for (const h of day.hotelSelections ?? []) {
+      if (!h.vendorId) continue;
+
+      const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+      const allLines = Object.values(pricing.roomPrices);
+      if (!allLines.length) continue;
+
+      const effectiveLines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+      const usable = effectiveLines.length ? effectiveLines : allLines;
+
+      const nprRate = pricing.nprPerUsd ?? nprPerUsd ?? 134;
+      const vendorCurrency: string = (pricing as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+      const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+      const agentMarkupPct: number | null =
+        selectedAgentNames?.length
+          ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
+          : null;
+
+      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+
+      let hotelTotal = 0;
+      for (const tlRoom of tourLeaderRooms) {
+        const line = findTourLeaderLineForCap(usable, assignedRooms, pricing.roomPrices, tlRoom.capacity);
+        if (!line) continue;
+        const priceUsd = resolveRoomUsdPrice(line, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+        hotelTotal += priceUsd * (tlRoom.quantity || 1);
+      }
+
+      if (hotelTotal > 0) {
+        lines.push({ dayNumber: day.dayNumber, vendorName: h.vendorName, totalUsd: hotelTotal });
+      }
+    }
+  });
+
+  return lines;
 }

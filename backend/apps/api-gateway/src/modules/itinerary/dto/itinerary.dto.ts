@@ -6,7 +6,7 @@ import { PartialType } from '@nestjs/mapped-types';
 import type {
   ItineraryDay, ItineraryReservation,
   ItineraryNoteList, ItineraryUntitledSection,
-  ItineraryAgentOverride,
+  ItineraryAgentOverride, ItineraryTourLeaderRoom,
 } from '../entities/itinerary.entity';
 
 export class CreateItineraryDto {
@@ -42,6 +42,21 @@ export class CreateItineraryDto {
   @IsOptional()
   @IsArray()
   selectedAgentIds?: string[];
+
+  // ── Tour Leader ──────────────────────────────────────────────────────────────
+
+  @IsOptional()
+  @IsBoolean()
+  hasTourLeader?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  tourLeaderCount?: number;
+
+  @IsOptional()
+  @IsArray()
+  tourLeaderRooms?: ItineraryTourLeaderRoom[];
 
   @IsOptional()
   @IsDateString()

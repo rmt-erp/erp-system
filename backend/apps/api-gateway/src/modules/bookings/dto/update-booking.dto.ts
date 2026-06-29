@@ -1,10 +1,10 @@
 import { PartialType } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsNumber, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { CreateBookingDto } from './create-booking.dto';
+import { CreateBookingFromItineraryDto } from './create-booking.dto';
 import { BookingStatus } from '../entities/booking.entity';
 
-export class UpdateBookingDto extends PartialType(CreateBookingDto) {
+export class UpdateBookingDto extends PartialType(CreateBookingFromItineraryDto) {
   @ApiPropertyOptional({ enum: BookingStatus })
   @IsEnum(BookingStatus)
   @IsOptional()

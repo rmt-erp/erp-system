@@ -1,11 +1,41 @@
 'use client';
 
-import { Plane, Pencil, Trash2, Tag } from 'lucide-react';
+import { Plane, Pencil, Trash2, Tag, Wallet, ScrollText, Link2, BarChart2, Users, History, LayoutDashboard, CreditCard, ShieldCheck, FileText, Package } from 'lucide-react';
 import {
   DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, NoteList,
+  FlowStrip, NavPath, RelationDiagram, InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-indigo-700', bg: 'bg-indigo-50', border: 'border-indigo-200' };
+
+const SERVICE_FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Plane, label: 'Sector Pricing', sub: 'Step 2' },
+];
+
+const VENDOR_FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Link2, label: 'Link & Details', sub: 'Step 2' },
+  { icon: Wallet, label: 'Financial', sub: 'Step 3' },
+  { icon: ScrollText, label: 'Policies', sub: 'Step 4' },
+];
+
+const SERVICE_TABS = [
+  { icon: Plane, label: 'Sector fares' },
+  { icon: BarChart2, label: 'Partner & margins' },
+  { icon: Users, label: 'Agents' },
+  { icon: History, label: 'History' },
+];
+
+const VENDOR_TABS = [
+  { icon: LayoutDashboard, label: 'Dashboard' },
+  { icon: Package, label: 'Airline Pricing' },
+  { icon: CreditCard, label: 'Financial' },
+  { icon: ShieldCheck, label: 'Policies' },
+  { icon: FileText, label: 'Documents' },
+  { icon: Users, label: 'Agent' },
+  { icon: History, label: 'Change Logs' },
+];
 
 export function AirlineSection() {
   return (
@@ -24,8 +54,16 @@ export function AirlineSection() {
         <PathTag>/services/add</PathTag>
       </div>
 
+      <RelationDiagram
+        left={{ icon: Tag, title: 'Service', subtitle: 'Create first — holds the fares', color: 'bg-indigo-50 text-indigo-800 border-indigo-100' }}
+        right={{ icon: Plane, title: 'Vendor', subtitle: 'Created second — links the service', color: 'bg-stone-50 text-stone-800 border-stone-200' }}
+        connector="linked in vendor step 2"
+      />
+
       {/* ── SERVICE ── */}
       <DocCard title="How to add an Airline service" subtitle="Sector fares live here" icon={Tag}>
+        <FlowStrip steps={SERVICE_FLOW} />
+        <NavPath path={['Sidebar', 'Services']} end="+ Add service" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 2">
             <FieldList>
@@ -42,6 +80,9 @@ export function AirlineSection() {
                 discount is deducted from the base fare) or <strong>Non-Commission</strong>, plus a markup %.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
 
           <Step number={2} title="Sector pricing" where="Step 2 of 2">
@@ -54,6 +95,9 @@ export function AirlineSection() {
               <FieldRow name="Markup %" type="number">International sectors only — per-sector override of the group markup.</FieldRow>
               <FieldRow name="Terms & Conditions of Ticket" type="textarea" />
             </FieldList>
+            <InventorySource items={[
+              { field: 'Sector', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Airport Sectors'], add: '+ Add Sector' },
+            ]} />
             <Callout tone="info" title="How the selling price is calculated">
               For NPR/USD Fare: selling price = base fare + VAT on base + fuel surcharge + VAT on fuel + airport charge,
               rounded up. Commission groups additionally show an Agent Price, where half the group's markup % is
@@ -68,14 +112,29 @@ export function AirlineSection() {
         </StepList>
       </DocCard>
 
+      <DocCard title="Where to view it after saving" subtitle="Service detail page" icon={Tag}>
+        <DetailPreview
+          title="KTM–LUA Sector — Airline"
+          subtitle="System-generated code · Airline service"
+          tabs={SERVICE_TABS}
+          activeTab="Sector fares"
+          viewPath={['Services', 'open the service']}
+        />
+      </DocCard>
+
       {/* ── VENDOR ── */}
       <DocCard title="How to onboard an Airline vendor" subtitle="Company profile" icon={Plane}>
+        <FlowStrip steps={VENDOR_FLOW} />
+        <NavPath path={['Sidebar', 'Vendors', 'Vendor Master']} end="+ Vendor" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 5">
             <FieldList>
               <FieldRow name="Vendor Category" required type="select">Choose "Airline".</FieldRow>
               <FieldRow name="Partner Group" required type="select" />
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
           <Step number={2} title="Link Services + Basic Details" where="Step 2 of 5">
             <FieldList>
@@ -87,6 +146,9 @@ export function AirlineSection() {
                 Same Legal Entity &amp; Primary Contact fields as every other vendor category — see the Hotels section above.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Linked Services', path: ['Sidebar', 'Services'], add: '+ Add service' },
+            ]} />
           </Step>
           <Step number={3} title="Financial" where="Step 3 of 5">
             <FieldList>
@@ -105,6 +167,16 @@ export function AirlineSection() {
             </FieldList>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Vendor detail page" icon={Plane}>
+        <DetailPreview
+          title="Buddha Air Pvt Ltd"
+          subtitle="AIR-001 · Airline"
+          tabs={VENDOR_TABS}
+          activeTab="Dashboard"
+          viewPath={['Vendors', 'Vendor Master', 'open the vendor']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

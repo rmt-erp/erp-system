@@ -4,11 +4,11 @@ import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import {
-  MapPin, Hash, Users, UserCheck,
+  MapPin, Hash, Users, UserCheck, UserCog,
   Loader2, ChevronRight, ChevronDown, AlertCircle, Check, X, Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { itineraryApi, CreateItineraryPayload } from "@/lib/api/itineraryApi";
+import { itineraryApi, CreateItineraryPayload, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -19,12 +19,16 @@ interface FormValues {
   numberOfDays: string;
   groupSize: string;
   selectedAgentIds: string[];
+  hasTourLeader: boolean;
+  tourLeaderCount: string;
+  tourLeaderRooms: ItineraryTourLeaderRoom[];
 }
 
 interface FormErrors {
   title?: string;
   numberOfDays?: string;
   groupSize?: string;
+  tourLeaderCount?: string;
 }
 
 // GIT = group size > 6, FIT = group size <= 6
@@ -61,6 +65,13 @@ function validate(values: FormValues): FormErrors {
     errors.groupSize = "Minimum 1 person required";
   } else if (pax > 999) {
     errors.groupSize = "Maximum 999 persons";
+  }
+
+  if (values.hasTourLeader) {
+    const tlCount = parseInt(values.tourLeaderCount, 10);
+    if (!values.tourLeaderCount || isNaN(tlCount) || tlCount < 1) {
+      errors.tourLeaderCount = "Enter at least 1 tour leader";
+    }
   }
 
   return errors;
@@ -344,6 +355,196 @@ function AgentMultiSelect({
   );
 }
 
+// ── Tour Leader Field ─────────────────────────────────────────────────────────
+
+interface RoomTypeOption {
+  id: string;
+  name: string;
+  capacity: number | null;
+}
+
+function TourLeaderField({
+  enabled,
+  count,
+  countError,
+  rooms,
+  roomTypeOptions,
+  roomTypesLoading,
+  onToggle,
+  onCountChange,
+  onCountBlur,
+  onRoomsChange,
+}: {
+  enabled: boolean;
+  count: string;
+  countError?: string;
+  rooms: ItineraryTourLeaderRoom[];
+  roomTypeOptions: RoomTypeOption[];
+  roomTypesLoading: boolean;
+  onToggle: (v: boolean) => void;
+  onCountChange: (v: string) => void;
+  onCountBlur: () => void;
+  onRoomsChange: (rooms: ItineraryTourLeaderRoom[]) => void;
+}) {
+  // One chip per distinct capacity tier (Capacity 1, Capacity 2, Capacity 3…)
+  const capacityTiers = roomTypeOptions.reduce<RoomTypeOption[]>((acc, rt) => {
+    if (rt.capacity == null || rt.capacity <= 0) return acc;
+    if (!acc.some((r) => r.capacity === rt.capacity)) acc.push(rt);
+    return acc;
+  }, []).sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0));
+
+  const tlCount = parseInt(count, 10) || 0;
+  const isSelected = (cap: number) => rooms.some((r) => r.capacity === cap);
+  const getQty = (cap: number) => rooms.find((r) => r.capacity === cap)?.quantity ?? 0;
+
+  const toggleTier = (rt: RoomTypeOption) => {
+    const cap = rt.capacity ?? 1;
+    if (isSelected(cap)) {
+      onRoomsChange(rooms.filter((r) => r.capacity !== cap));
+    } else {
+      onRoomsChange([...rooms, { roomTypeName: rt.name, capacity: cap, quantity: 1 }]);
+    }
+  };
+
+  const updateQty = (cap: number, delta: number) => {
+    onRoomsChange(rooms.map((r) => (r.capacity === cap ? { ...r, quantity: Math.max(1, r.quantity + delta) } : r)));
+  };
+
+  const totalCovered = rooms.reduce((sum, r) => sum + r.quantity * r.capacity, 0);
+
+  return (
+    <div className="space-y-3">
+      {/* Toggle row */}
+      <div className="flex items-center justify-between px-4 py-3 rounded-xl border-2 border-slate-200 bg-slate-50">
+        <div className="flex items-center gap-2.5">
+          <UserCog className="w-4 h-4 text-slate-400 flex-shrink-0" />
+          <div>
+            <p className="text-[13px] font-semibold text-slate-700">Tour Leader</p>
+            <p className="text-[11px] text-slate-400">Adds tour leader hotel &amp; transport costing</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onToggle(!enabled)}
+          className={cn(
+            "relative w-11 h-6 rounded-full transition-colors flex-shrink-0",
+            enabled ? "bg-indigo-600" : "bg-slate-300"
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform",
+              enabled ? "translate-x-5" : "translate-x-0"
+            )}
+          />
+        </button>
+      </div>
+
+      {/* Count + room capacity (only when enabled) */}
+      {enabled && (
+        <div className="pl-1 space-y-3">
+          <Field label="No. of Tour Leaders" required icon={Hash} error={countError}>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={count}
+              onChange={(e) => onCountChange(e.target.value)}
+              onBlur={onCountBlur}
+              placeholder="e.g. 1"
+              className={cn(
+                "w-full h-11 px-4 rounded-xl border text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors",
+                countError
+                  ? "border-red-300 bg-red-50 focus:border-red-400"
+                  : "border-slate-200 bg-slate-50 focus:border-blue-400 focus:bg-white"
+              )}
+            />
+          </Field>
+
+          <Field label="Room Type for Tour Leader" hint="Pick the room capacity tier(s) that will cover the tour leader(s)">
+            {roomTypesLoading ? (
+              <div className="flex items-center justify-center py-4">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+              </div>
+            ) : capacityTiers.length === 0 ? (
+              <p className="text-[12px] text-slate-400 py-2">No room types found in inventory.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {capacityTiers.map((rt) => {
+                  const cap = rt.capacity ?? 1;
+                  const sel = isSelected(cap);
+                  const qty = getQty(cap);
+                  return (
+                    <div
+                      key={cap}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => toggleTier(rt)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleTier(rt);
+                        }
+                      }}
+                      className={cn(
+                        "w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border-2 transition-all text-left cursor-pointer",
+                         sel ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-white hover:bg-slate-50"
+                       )}
+                     >
+                      <div
+                        className={cn(
+                          "w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0",
+                          sel ? "border-blue-500 bg-blue-500" : "border-slate-300"
+                        )}
+                      >
+                        {sel && <Check className="w-2.5 h-2.5 text-white" strokeWidth={3} />}
+                      </div>
+                      <span className={cn("flex-1 text-[13px] font-semibold", sel ? "text-blue-700" : "text-slate-700")}>
+                        Capacity {cap}
+                        <span className="font-normal text-slate-400 ml-1.5">({rt.name})</span>
+                      </span>
+                      {sel && (
+                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); updateQty(cap, -1); }}
+                            className="w-5 h-5 rounded border border-slate-300 bg-white text-[13px] leading-none flex items-center justify-center"
+                          >
+                            −
+                          </button>
+                          <span className="text-[12px] font-bold text-slate-700 min-w-[16px] text-center">{qty}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); updateQty(cap, 1); }}
+                            className="w-5 h-5 rounded border border-slate-300 bg-white text-[13px] leading-none flex items-center justify-center"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Field>
+
+          <p className={cn("text-[11px] font-semibold", totalCovered >= tlCount && rooms.length > 0 ? "text-green-600" : "text-amber-600")}>
+            {rooms.length > 0
+              ? rooms.map((r) => `${r.quantity}× Capacity ${r.capacity}`).join(" + ")
+              : "No rooms selected"}
+            {" = "}
+            {totalCovered} covered
+            {totalCovered < tlCount && (
+              <span className="text-red-500 ml-1">(need {tlCount - totalCovered} more)</span>
+            )}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export default function ItineraryCreatePage() {
@@ -359,6 +560,9 @@ export default function ItineraryCreatePage() {
     numberOfDays: "",
     groupSize: "",
     selectedAgentIds: [],
+    hasTourLeader: false,
+    tourLeaderCount: "1",
+    tourLeaderRooms: [],
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -370,12 +574,33 @@ export default function ItineraryCreatePage() {
   const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
 
+  // Room types (for Tour Leader capacity selection)
+  const [roomTypeOptions, setRoomTypeOptions] = useState<RoomTypeOption[]>([]);
+  const [roomTypesLoading, setRoomTypesLoading] = useState(true);
+
   // Load agents
   useEffect(() => {
     inventoryApi.getAgents()
       .then(setAgents)
       .catch(() => setAgents([]))
       .finally(() => setAgentsLoading(false));
+  }, []);
+
+  // Load room types
+  useEffect(() => {
+    inventoryApi.getRoomTypes()
+      .then((data: any) => {
+        const list = Array.isArray(data) ? data : (data?.items ?? data?.data ?? []);
+        setRoomTypeOptions(
+          list.map((rt: any) => ({
+            id: rt.id,
+            name: rt.name,
+            capacity: rt.capacity != null ? Number(rt.capacity) : null,
+          }))
+        );
+      })
+      .catch(() => setRoomTypeOptions([]))
+      .finally(() => setRoomTypesLoading(false));
   }, []);
 
   // Load existing itinerary for edit mode
@@ -389,6 +614,9 @@ export default function ItineraryCreatePage() {
           numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
           groupSize: String(it.groupSize ?? 1),
           selectedAgentIds: it.selectedAgentIds ?? [],
+          hasTourLeader: it.hasTourLeader ?? false,
+          tourLeaderCount: String(it.tourLeaderCount ?? 1),
+          tourLeaderRooms: it.tourLeaderRooms ?? [],
         });
       })
       .catch(() => setSubmitError("Failed to load itinerary"))
@@ -443,6 +671,9 @@ export default function ItineraryCreatePage() {
       hasAgentPricing: hasAgents,
       selectedAgentIds: values.selectedAgentIds,
       fiscalYearId: selectedFyId ?? undefined,
+      hasTourLeader: values.hasTourLeader,
+      tourLeaderCount: values.hasTourLeader ? (parseInt(values.tourLeaderCount, 10) || 1) : 0,
+      tourLeaderRooms: values.hasTourLeader ? values.tourLeaderRooms : [],
     };
 
     try {
@@ -591,6 +822,20 @@ export default function ItineraryCreatePage() {
               selectedIds={values.selectedAgentIds}
               loading={agentsLoading}
               onChange={(ids) => set("selectedAgentIds")(ids)}
+            />
+
+            {/* Tour Leader */}
+            <TourLeaderField
+              enabled={values.hasTourLeader}
+              count={values.tourLeaderCount}
+              countError={errors.tourLeaderCount}
+              rooms={values.tourLeaderRooms}
+              roomTypeOptions={roomTypeOptions}
+              roomTypesLoading={roomTypesLoading}
+              onToggle={(v) => set("hasTourLeader")(v)}
+              onCountChange={(v) => set("tourLeaderCount")(v)}
+              onCountBlur={() => setTouched((p) => ({ ...p, tourLeaderCount: true }))}
+              onRoomsChange={(rooms) => set("tourLeaderRooms")(rooms)}
             />
 
             {/* Submit error */}

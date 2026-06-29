@@ -181,6 +181,15 @@ export interface ItineraryNoteItem { id: string; content: string; }
 export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
 export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
+// ── Tour Leader room requirement ─────────────────────────────────────────────
+// Capacity-driven (not hotel-specific) — one row per room tier selected to
+// cover the tour leader(s), e.g. { roomTypeName: "Single", capacity: 1, quantity: 1 }.
+export interface ItineraryTourLeaderRoom {
+  roomTypeName: string;
+  capacity: number;
+  quantity: number;
+}
+
 // ── Main entity ───────────────────────────────────────────────────────────────
 
 @Entity({ schema: 'auth_schema', name: 'itineraries' })
@@ -221,6 +230,20 @@ export class Itinerary {
   /** IDs of selected agents for this itinerary (used for agent-specific pricing) */
   @Column({ name: 'selected_agent_ids', type: 'jsonb', nullable: true, default: [] })
   selectedAgentIds: string[];
+
+  // ── Tour Leader ──────────────────────────────────────────────────────────────
+
+  /** Whether this itinerary includes a tour leader / leaders */
+  @Column({ name: 'has_tour_leader', type: 'boolean', default: false })
+  hasTourLeader: boolean;
+
+  /** Number of tour leaders accompanying the group */
+  @Column({ name: 'tour_leader_count', type: 'int', nullable: true, default: 0 })
+  tourLeaderCount: number | null;
+
+  /** Room type(s)/capacity(ies) assigned to cover the tour leader(s) */
+  @Column({ name: 'tour_leader_rooms', type: 'jsonb', nullable: true, default: [] })
+  tourLeaderRooms: ItineraryTourLeaderRoom[] | null;
 
   // ── Dates (optional, for calendar/booking features) ─────────────────────────
 
