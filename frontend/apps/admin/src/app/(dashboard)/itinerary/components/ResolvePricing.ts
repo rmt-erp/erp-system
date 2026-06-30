@@ -1103,11 +1103,11 @@ export function computeTourLeaderHotelCosting(
       const recomputedHasPrices = Object.keys(recomputed.roomPrices ?? {}).length > 0;
 
       const pricing = savedHasPrices ? savedPricing! : recomputed;
-      const allLines = Object.values(pricing.roomPrices);
+      const allLines: RoomPriceLine[] = Object.values(pricing.roomPrices);
 
       // Last-resort fallback: if the chosen source ended up empty but the
       // other one has data, use that instead.
-      const finalLines = allLines.length ? allLines : Object.values(recomputed.roomPrices);
+      const finalLines: RoomPriceLine[] = allLines.length ? allLines : Object.values(recomputed.roomPrices);
       if (!finalLines.length) continue;
 
       const effectiveLines = finalLines.filter(r => !isExtraBed(r.roomTypeName));
