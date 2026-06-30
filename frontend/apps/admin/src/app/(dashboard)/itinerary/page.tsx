@@ -10,6 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 import { itineraryApi, CreateItineraryPayload, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
+import { buildOptimalTourLeaderRooms, sanitizeTourLeaderRooms } from "./components/types";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -393,22 +394,41 @@ function TourLeaderField({
     return acc;
   }, []).sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0));
 
+  const capacityToRoomTypeName = capacityTiers.reduce((m, rt) => {
+    m.set(rt.capacity ?? 1, rt.name);
+    return m;
+  }, new Map<number, string>());
+
   const tlCount = parseInt(count, 10) || 0;
   const isSelected = (cap: number) => rooms.some((r) => r.capacity === cap);
   const getQty = (cap: number) => rooms.find((r) => r.capacity === cap)?.quantity ?? 0;
 
+  // Quantities are ALWAYS auto-derived from the selected capacity tier(s) +
+  // tour leader count (largest tier filled first, remainder rounded up on
+  // the smallest selected tier) — no manual quantity entry, no risk of
+  // over/under-counting rooms.
   const toggleTier = (rt: RoomTypeOption) => {
     const cap = rt.capacity ?? 1;
-    if (isSelected(cap)) {
-      onRoomsChange(rooms.filter((r) => r.capacity !== cap));
-    } else {
-      onRoomsChange([...rooms, { roomTypeName: rt.name, capacity: cap, quantity: 1 }]);
-    }
+    const currentCaps = rooms.map((r) => r.capacity);
+    const nextCaps = currentCaps.includes(cap)
+      ? currentCaps.filter((c) => c !== cap)
+      : [...currentCaps, cap];
+    onRoomsChange(buildOptimalTourLeaderRooms(nextCaps, tlCount, capacityToRoomTypeName));
   };
 
-  const updateQty = (cap: number, delta: number) => {
-    onRoomsChange(rooms.map((r) => (r.capacity === cap ? { ...r, quantity: Math.max(1, r.quantity + delta) } : r)));
-  };
+  // Keep quantities in sync if the tour leader count changes while tiers are
+  // already selected (e.g. user bumps "No. of Tour Leaders" from 2 to 3) —
+  // the selection stays the same, the room counts recompute automatically.
+  useEffect(() => {
+    if (!enabled || rooms.length === 0) return;
+    const currentCaps = rooms.map((r) => r.capacity);
+    const recomputed = buildOptimalTourLeaderRooms(currentCaps, tlCount, capacityToRoomTypeName);
+    const isSame =
+      recomputed.length === rooms.length &&
+      recomputed.every((r) => rooms.find((existing) => existing.capacity === r.capacity)?.quantity === r.quantity);
+    if (!isSame) onRoomsChange(recomputed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tlCount, enabled]);
 
   const totalCovered = rooms.reduce((sum, r) => sum + r.quantity * r.capacity, 0);
 
@@ -504,22 +524,13 @@ function TourLeaderField({
                         <span className="font-normal text-slate-400 ml-1.5">({rt.name})</span>
                       </span>
                       {sel && (
-                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); updateQty(cap, -1); }}
-                            className="w-5 h-5 rounded border border-slate-300 bg-white text-[13px] leading-none flex items-center justify-center"
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="text-[11px] font-bold text-blue-700 bg-white border border-indigo-200 rounded-md px-2 py-0.5"
+                            title="Quantity is auto-calculated from the tour leader count"
                           >
-                            −
-                          </button>
-                          <span className="text-[12px] font-bold text-slate-700 min-w-[16px] text-center">{qty}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); updateQty(cap, 1); }}
-                            className="w-5 h-5 rounded border border-slate-300 bg-white text-[13px] leading-none flex items-center justify-center"
-                          >
-                            +
-                          </button>
+                            {qty}× room{qty !== 1 ? "s" : ""}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -531,7 +542,10 @@ function TourLeaderField({
 
           <p className={cn("text-[11px] font-semibold", totalCovered >= tlCount && rooms.length > 0 ? "text-green-600" : "text-amber-600")}>
             {rooms.length > 0
-              ? rooms.map((r) => `${r.quantity}× Capacity ${r.capacity}`).join(" + ")
+              ? rooms
+                  .filter((r) => r && typeof r.capacity === "number" && typeof r.quantity === "number")
+                  .map((r) => `${r.quantity}× Capacity ${r.capacity}`)
+                  .join(" + ") || "No rooms selected"
               : "No rooms selected"}
             {" = "}
             {totalCovered} covered
@@ -616,7 +630,7 @@ export default function ItineraryCreatePage() {
           selectedAgentIds: it.selectedAgentIds ?? [],
           hasTourLeader: it.hasTourLeader ?? false,
           tourLeaderCount: String(it.tourLeaderCount ?? 1),
-          tourLeaderRooms: it.tourLeaderRooms ?? [],
+          tourLeaderRooms: sanitizeTourLeaderRooms(it.tourLeaderRooms),
         });
       })
       .catch(() => setSubmitError("Failed to load itinerary"))

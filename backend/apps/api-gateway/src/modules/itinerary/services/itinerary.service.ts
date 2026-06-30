@@ -73,12 +73,27 @@ export class ItineraryService {
       qb = qb.andWhere('it.end_date <= :ed', { ed: query.endDate });
     }
 
-    return qb.orderBy('it.created_at', 'DESC').getMany();
+    const results = await qb.orderBy('it.created_at', 'DESC').getMany();
+    return results.map((it) => this.normalizeTourLeaderFields(it));
   }
 
   async findOne(id: string): Promise<Itinerary> {
     const itinerary = await this.repo.findOne({ where: { id } });
     if (!itinerary) throw new NotFoundException(`Itinerary ${id} not found`);
+    return this.normalizeTourLeaderFields(itinerary);
+  }
+
+  /** Ensures tourLeaderRooms/tourLeaderCount are never null on the API
+   *  response so the frontend never has to special-case missing data
+   *  (a stray null here is how "undefined" ends up rendered in the UI). */
+  private normalizeTourLeaderFields(itinerary: Itinerary): Itinerary {
+    itinerary.tourLeaderRooms = Array.isArray(itinerary.tourLeaderRooms)
+      ? itinerary.tourLeaderRooms.filter(
+          (r) => r && typeof r.capacity === 'number' && r.capacity > 0 &&
+                 typeof r.quantity === 'number' && r.quantity > 0,
+        )
+      : [];
+    itinerary.tourLeaderCount = itinerary.tourLeaderCount ?? 0;
     return itinerary;
   }
 
@@ -114,7 +129,8 @@ export class ItineraryService {
     }
 
     Object.assign(itinerary, dto);
-    return this.repo.save(itinerary);
+    const saved = await this.repo.save(itinerary);
+    return this.normalizeTourLeaderFields(saved);
   }
 
   async savePlan(id: string, days: any[], agentOverride?: any): Promise<Itinerary> {

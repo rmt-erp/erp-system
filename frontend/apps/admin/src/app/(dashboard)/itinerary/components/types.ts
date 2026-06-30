@@ -265,3 +265,103 @@ export interface PricingBreakdown {
   activities: ActivityPricingRow[];
   activitySuppliers: ActivitySupplierPricingRow[];
 }
+
+// ── Tour Leader room allocation ─────────────────────────────────────────────
+
+/**
+ * Given the set of capacity tiers the user has selected (e.g. [2, 1]) and the
+ * number of tour leaders to accommodate, work out exactly how many rooms of
+ * each capacity are needed — no manual quantity entry, no over/under count.
+ *
+ * Algorithm: process selected capacities largest-first, filling as many
+ * whole rooms of each capacity as fit into the remaining leader count
+ * (floor division), then move to the next-smaller capacity for the
+ * remainder. If a remainder is still left after the smallest selected tier
+ * (e.g. 1 leader left over and the smallest tier is Capacity 2), one extra
+ * room of the smallest tier is added to fully cover it.
+ *
+ * Examples:
+ *   caps=[1],    leaders=3  → 3× Capacity 1                (3 rooms = 3)
+ *   caps=[2,1],  leaders=3  → 1× Capacity 2 + 1× Capacity 1 (2 + 1 = 3)
+ *   caps=[3],    leaders=3  → 1× Capacity 3                (1 room covers 3)
+ *   caps=[3],    leaders=4  → 2× Capacity 3                (rounds up, covers 4 in 6 cap)
+ *   caps=[3,1],  leaders=4  → 1× Capacity 3 + 1× Capacity 1 (3 + 1 = 4)
+ */
+export function computeOptimalTourLeaderRoomCounts(
+  selectedCapacities: number[],
+  tourLeaderCount: number,
+): Record<number, number> {
+  const counts: Record<number, number> = {};
+  if (tourLeaderCount <= 0 || selectedCapacities.length === 0) return counts;
+
+  // De-dupe + sort descending so we fill the largest rooms first
+  const sorted = Array.from(new Set(selectedCapacities))
+    .filter((c) => c > 0)
+    .sort((a, b) => b - a);
+  if (sorted.length === 0) return counts;
+
+  let remaining = tourLeaderCount;
+  for (const cap of sorted) {
+    const roomsNeeded = Math.floor(remaining / cap);
+    if (roomsNeeded > 0) {
+      counts[cap] = roomsNeeded;
+      remaining -= roomsNeeded * cap;
+    }
+  }
+
+  // Leftover leaders that didn't divide evenly into any selected tier —
+  // round up using the smallest selected capacity so everyone is covered.
+  if (remaining > 0) {
+    const smallest = sorted[sorted.length - 1];
+    counts[smallest] = (counts[smallest] ?? 0) + 1;
+  }
+
+  return counts;
+}
+
+/**
+ * Drops malformed tour-leader room entries (missing/invalid capacity or
+ * quantity) so the UI never renders "undefined× Capacity undefined".
+ * Legacy/corrupted records (e.g. saved before validation was tightened, or
+ * partially-written by a failed save) are filtered out rather than crashing
+ * the summary display. Call this on every load of itinerary data that
+ * includes tourLeaderRooms.
+ */
+export function sanitizeTourLeaderRooms(
+  rooms: ItineraryTourLeaderRoom[] | null | undefined,
+): ItineraryTourLeaderRoom[] {
+  if (!Array.isArray(rooms)) return [];
+  return rooms
+    .filter(
+      (r): r is ItineraryTourLeaderRoom =>
+        !!r &&
+        typeof r.capacity === "number" && Number.isFinite(r.capacity) && r.capacity > 0 &&
+        typeof r.quantity === "number" && Number.isFinite(r.quantity) && r.quantity > 0,
+    )
+    // Normalize a missing/blank roomTypeName (legacy records, or a name
+    // that failed to resolve at save-time) so nothing ever renders blank
+    // or "undefined" in the Overview / costing summaries.
+    .map((r) => ({
+      ...r,
+      roomTypeName: r.roomTypeName && r.roomTypeName.trim().length > 0
+        ? r.roomTypeName
+        : `Capacity ${r.capacity}`,
+    }));
+}
+export function buildOptimalTourLeaderRooms(
+  selectedCapacities: number[],
+  tourLeaderCount: number,
+  capacityToRoomTypeName: Map<number, string>,
+): ItineraryTourLeaderRoom[] {
+  const counts = computeOptimalTourLeaderRoomCounts(selectedCapacities, tourLeaderCount);
+  return Object.entries(counts)
+    .map(([capStr, quantity]) => {
+      const capacity = Number(capStr);
+      return {
+        roomTypeName: capacityToRoomTypeName.get(capacity) ?? `Capacity ${capacity}`,
+        capacity,
+        quantity,
+      };
+    })
+    .sort((a, b) => b.capacity - a.capacity);
+}

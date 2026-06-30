@@ -1,13 +1,34 @@
 import {
   IsString, IsOptional, IsArray, IsIn, IsInt,
   IsDateString, IsBoolean, Min, IsObject, IsUUID,
+  IsNumber, ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { PartialType } from '@nestjs/mapped-types';
 import type {
   ItineraryDay, ItineraryReservation,
   ItineraryNoteList, ItineraryUntitledSection,
   ItineraryAgentOverride, ItineraryTourLeaderRoom,
 } from '../entities/itinerary.entity';
+
+// Nested DTO is required so class-validator/class-transformer don't strip
+// the object's properties when a global ValidationPipe with
+// transform/whitelist is in effect — without @ValidateNested + @Type here,
+// each room object in the array isn't recognized as a known shape and gets
+// reduced to an empty value on the way back out, even though @IsArray()
+// alone lets it pass validation going in.
+export class TourLeaderRoomDto implements ItineraryTourLeaderRoom {
+  @IsString()
+  roomTypeName: string;
+
+  @IsNumber()
+  @Min(1)
+  capacity: number;
+
+  @IsNumber()
+  @Min(1)
+  quantity: number;
+}
 
 export class CreateItineraryDto {
   @IsString()
@@ -56,6 +77,8 @@ export class CreateItineraryDto {
 
   @IsOptional()
   @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => TourLeaderRoomDto)
   tourLeaderRooms?: ItineraryTourLeaderRoom[];
 
   @IsOptional()

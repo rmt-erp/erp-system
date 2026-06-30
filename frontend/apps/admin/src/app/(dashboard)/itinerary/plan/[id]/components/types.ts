@@ -99,6 +99,72 @@ export interface InventoryRoomType {
   sortOrder?: number;
 }
 
+// A capacity tier actually available from the hotels booked on this
+// itinerary's days — i.e. the SAME rooms/prices visible in the costing
+// hotel section, not the abstract global "Settings → Room Types" list.
+export interface HotelCapacityTier {
+  capacity: number;
+  /** Exact room/tier name as it appears in that hotel's pricing (e.g. "Double", "Deluxe Twin") */
+  roomTypeName: string;
+  /** true if this capacity comes from a room the group actually has assigned/selected, not just available */
+  isAssigned: boolean;
+  /** hotel/vendor name this tier was sourced from, for display */
+  vendorName?: string;
+}
+
+/**
+ * Scans every hotel selection across every day of the itinerary and returns
+ * one entry per distinct capacity tier, preferring rooms that are actually
+ * ASSIGNED (selected) in the costing hotel section over merely-available
+ * room price lines. This is the source of truth the Tour Leader room picker
+ * should use, so "Capacity 1" / "Capacity 2" map to the exact same room
+ * names & prices already chosen in costing — not a disconnected global list.
+ */
+export function getHotelCapacityTiers(days: any[] | null | undefined): HotelCapacityTier[] {
+  const byCap = new Map<number, HotelCapacityTier>();
+
+  for (const day of days ?? []) {
+    for (const h of day?.hotelSelections ?? []) {
+      if (!h?.vendorId) continue;
+
+      // 1. Prefer the rooms actually assigned/selected for this hotel
+      const assigned: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      for (const r of assigned) {
+        if (!r || typeof r.capacity !== "number" || r.capacity <= 0) continue;
+        const existing = byCap.get(r.capacity);
+        if (!existing || !existing.isAssigned) {
+          byCap.set(r.capacity, {
+            capacity: r.capacity,
+            roomTypeName: r.roomTypeName || `Capacity ${r.capacity}`,
+            isAssigned: true,
+            vendorName: h.vendorName,
+          });
+        }
+      }
+
+      // 2. Fill in any other capacities the hotel offers but the group
+      //    didn't pick (so the tour leader can still cover a tier the
+      //    group itself doesn't need, e.g. a single room for 1 leader).
+      const priced: Record<string, { capacity: number; roomTypeName: string }> =
+        h._pricing?.roomPrices ?? {};
+      for (const line of Object.values(priced)) {
+        if (!line || typeof line.capacity !== "number" || line.capacity <= 0) continue;
+        if (!byCap.has(line.capacity)) {
+          byCap.set(line.capacity, {
+            capacity: line.capacity,
+            roomTypeName: line.roomTypeName || `Capacity ${line.capacity}`,
+            isAssigned: false,
+            vendorName: h.vendorName,
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(byCap.values()).sort((a, b) => a.capacity - b.capacity);
+}
+
 export interface LocalDayItem {
   id: string;
   type: AddItemType;

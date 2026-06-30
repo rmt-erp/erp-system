@@ -15,6 +15,8 @@ import { ClientItinerary } from "../../components/ClientItinerary";
 import { OfficeItinerary } from "../../components/OfficeItinerary";
 import { DayAccordion } from "./components/DayAccordion";
 import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
+import { getHotelCapacityTiers } from "./components/types";
+import { sanitizeTourLeaderRooms } from "../../components/types";
 import {
   fetchInventoryRoomTypes,
   fetchInventoryVehicleTypes,
@@ -295,6 +297,16 @@ export default function PlanItineraryPage() {
     ? ((itinerary as any).gitFitType?.toUpperCase() === "GIT" || itinerary.groupSize > 6 ? "GIT" : "FIT")
     : "FIT";
 
+  // Real capacity tiers (e.g. Capacity 1 / Capacity 2) sourced from the
+  // hotels actually booked on this itinerary's days — these are the exact
+  // rooms/prices already chosen in the costing hotel section, so the Tour
+  // Leader room picker stays in sync with real costing instead of an
+  // unrelated global "Settings → Room Types" list.
+  const tourLeaderHotelCapacityTiers = React.useMemo(
+    () => (itinerary ? getHotelCapacityTiers(itinerary.days) : []),
+    [itinerary?.days],
+  );
+
   useEffect(() => {
     Promise.all([
       itineraryApi.get(id as string),
@@ -305,7 +317,11 @@ export default function PlanItineraryPage() {
       inventoryApi.getAgents(),
     ])
       .then(([it, vTypes, gRoles, rtypes, usdRate, agts]) => {
-        setItinerary(it);
+        // Defensive: strip any malformed tour-leader room entries (missing
+        // capacity/quantity from legacy or partially-failed saves) so the
+        // Overview summary never renders "undefined× Capacity undefined".
+        const cleanedRooms = sanitizeTourLeaderRooms(it.tourLeaderRooms);
+        setItinerary({ ...it, tourLeaderRooms: cleanedRooms });
         setVehicleTypes(vTypes);
         setGuideRoles(gRoles);
         setInventoryRoomTypes(rtypes);
@@ -815,8 +831,10 @@ export default function PlanItineraryPage() {
                           }}
                         >
                           <span style={{ fontSize: 12, color: (itinerary.tourLeaderRooms?.length ?? 0) > 0 ? "#334155" : "#94A3B8", fontWeight: 500 }}>
-                            {(itinerary.tourLeaderRooms?.length ?? 0) > 0
-                              ? itinerary.tourLeaderRooms!.map(r => `${r.quantity}× Capacity ${r.capacity}`).join(" + ")
+                            {sanitizeTourLeaderRooms(itinerary.tourLeaderRooms).length > 0
+                              ? sanitizeTourLeaderRooms(itinerary.tourLeaderRooms)
+                                  .map(r => `${r.quantity}× ${r.roomTypeName || `Capacity ${r.capacity}`}`)
+                                  .join(" + ")
                               : "Set room type for tour leader…"}
                           </span>
                           <Edit3 size={12} color="#94A3B8" />
@@ -837,6 +855,7 @@ export default function PlanItineraryPage() {
                 {tourLeaderModalOpen && (
                   <TourLeaderRoomModal
                     inventoryRoomTypes={inventoryRoomTypes}
+                    hotelCapacityTiers={tourLeaderHotelCapacityTiers}
                     tourLeaderCount={itinerary.tourLeaderCount ?? 1}
                     initialRooms={itinerary.tourLeaderRooms ?? []}
                     onClose={() => setTourLeaderModalOpen(false)}

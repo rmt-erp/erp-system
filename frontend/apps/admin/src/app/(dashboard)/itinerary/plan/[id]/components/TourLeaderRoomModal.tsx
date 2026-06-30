@@ -2,8 +2,8 @@
 
 import React, { useState } from "react";
 import { X, Check, UserCog } from "lucide-react";
-import { ItineraryTourLeaderRoom } from "../../../components/types";
-import { InventoryRoomType } from "./types";
+import { ItineraryTourLeaderRoom, buildOptimalTourLeaderRooms, sanitizeTourLeaderRooms } from "../../../components/types";
+import { InventoryRoomType, HotelCapacityTier } from "./types";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TourLeaderRoomModal
@@ -11,13 +11,23 @@ import { InventoryRoomType } from "./types";
 // Popup shown after the user sets "No. of Tour Leaders". Lets them pick which
 // room capacity tier(s) cover the tour leader(s) — e.g. Capacity 1, Capacity 2,
 // Capacity 3 — sourced from the same global Room Types inventory used for
-// hotel room assignment. Quantities are capacity-driven (not tied to one
-// specific hotel) since the same config is re-applied against whichever
-// hotel is booked on each day in the costing sheet.
+// hotel room assignment. Quantities are AUTO-COMPUTED from the selected
+// capacity tier(s) + tour leader count (largest tier filled first, remainder
+// rounded up on the smallest selected tier) so there's no manual quantity
+// entry and no risk of over/under-counting rooms. Quantities are
+// capacity-driven (not tied to one specific hotel) since the same config is
+// re-applied against whichever hotel is booked on each day in the costing
+// sheet.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface TourLeaderRoomModalProps {
   inventoryRoomTypes: InventoryRoomType[];
+  /** Capacity tiers sourced from the itinerary's actual booked hotels (costing
+   * hotel section) — the real rooms/prices already selected. When this has
+   * entries, it takes priority over inventoryRoomTypes so the tour leader's
+   * "Capacity 1" / "Capacity 2" picks resolve to the exact same room the
+   * costing sheet will use, instead of a disconnected global list. */
+  hotelCapacityTiers?: HotelCapacityTier[];
   tourLeaderCount: number;
   initialRooms: ItineraryTourLeaderRoom[];
   onSave: (rooms: ItineraryTourLeaderRoom[]) => void;
@@ -26,42 +36,67 @@ interface TourLeaderRoomModalProps {
 
 export function TourLeaderRoomModal({
   inventoryRoomTypes,
+  hotelCapacityTiers = [],
   tourLeaderCount,
   initialRooms,
   onSave,
   onClose,
 }: TourLeaderRoomModalProps) {
-  const [rooms, setRooms] = useState<ItineraryTourLeaderRoom[]>(
-    initialRooms.length > 0 ? initialRooms : [],
-  );
+  // Prefer real capacity tiers sourced from the booked hotels' costing data
+  // (the exact rooms/prices already selected in the costing hotel section).
+  // Only fall back to the abstract global Room Types list when no hotel has
+  // been booked yet (e.g. itinerary has no days/hotels assigned at all).
+  const usingHotelTiers = hotelCapacityTiers.length > 0;
 
   // De-dupe inventory room types by capacity — show one chip per distinct
   // capacity tier (Capacity 1, Capacity 2, Capacity 3…), using the first
   // matching room type name as the representative label/value.
   const capacityTiers = React.useMemo(() => {
+    if (usingHotelTiers) {
+      return hotelCapacityTiers
+        .filter((t) => t.capacity != null && t.capacity > 0)
+        .sort((a, b) => a.capacity - b.capacity)
+        .map((t) => ({ capacity: t.capacity, name: t.roomTypeName, isAssigned: t.isAssigned, vendorName: t.vendorName }));
+    }
     const byCap = new Map<number, InventoryRoomType>();
     for (const rt of inventoryRoomTypes) {
       if (rt.capacity == null || rt.capacity <= 0) continue;
       if (!byCap.has(rt.capacity)) byCap.set(rt.capacity, rt);
     }
-    return Array.from(byCap.values()).sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0));
-  }, [inventoryRoomTypes]);
+    return Array.from(byCap.values())
+      .sort((a, b) => (a.capacity ?? 0) - (b.capacity ?? 0))
+      .map((rt) => ({ capacity: rt.capacity ?? 1, name: rt.name, isAssigned: false, vendorName: undefined as string | undefined }));
+  }, [usingHotelTiers, hotelCapacityTiers, inventoryRoomTypes]);
 
-  const isSelected = (capacity: number) => rooms.some((r) => r.capacity === capacity);
+  const capacityToRoomTypeName = React.useMemo(() => {
+    const m = new Map<number, string>();
+    for (const rt of capacityTiers) m.set(rt.capacity, rt.name);
+    return m;
+  }, [capacityTiers]);
+
+  // Only the SELECTION (which capacity tiers are chosen) is user-driven.
+  // Quantities are always re-derived from selectedCaps + tourLeaderCount.
+  const [selectedCaps, setSelectedCaps] = useState<number[]>(() => {
+    const clean = sanitizeTourLeaderRooms(initialRooms);
+    return clean.length > 0 ? clean.map((r) => r.capacity) : [];
+  });
+
+  const rooms = React.useMemo(
+    () => buildOptimalTourLeaderRooms(selectedCaps, tourLeaderCount, capacityToRoomTypeName),
+    [selectedCaps, tourLeaderCount, capacityToRoomTypeName],
+  );
+
+  // Recompute happens automatically: `rooms` is derived from
+  // selectedCaps + tourLeaderCount via the memo above, so adjusting the
+  // tour leader count (even while this modal is open) keeps quantities correct.
+
+  const isSelected = (capacity: number) => selectedCaps.includes(capacity);
   const getQty = (capacity: number) => rooms.find((r) => r.capacity === capacity)?.quantity ?? 0;
 
-  const toggleTier = (rt: InventoryRoomType) => {
-    const cap = rt.capacity ?? 1;
-    if (isSelected(cap)) {
-      setRooms((prev) => prev.filter((r) => r.capacity !== cap));
-    } else {
-      setRooms((prev) => [...prev, { roomTypeName: rt.name, capacity: cap, quantity: 1 }]);
-    }
-  };
-
-  const updateQty = (capacity: number, delta: number) => {
-    setRooms((prev) =>
-      prev.map((r) => (r.capacity === capacity ? { ...r, quantity: Math.max(1, r.quantity + delta) } : r)),
+  const toggleTier = (rt: { capacity: number }) => {
+    const cap = rt.capacity;
+    setSelectedCaps((prev) =>
+      prev.includes(cap) ? prev.filter((c) => c !== cap) : [...prev, cap],
     );
   };
 
@@ -112,12 +147,12 @@ export function TourLeaderRoomModal({
         <div style={{ padding: "16px 20px 8px" }}>
           {capacityTiers.length === 0 ? (
             <div style={{ fontSize: 12, color: "#94A3B8", padding: "12px 0", textAlign: "center" }}>
-              No room types found in inventory. Add room types under Settings first.
+              No room types found yet. Assign a hotel & room in the costing section first, or add room types under Settings.
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {capacityTiers.map((rt) => {
-                const cap = rt.capacity ?? 1;
+                const cap = rt.capacity;
                 const sel = isSelected(cap);
                 const qty = getQty(cap);
                 return (
@@ -144,25 +179,22 @@ export function TourLeaderRoomModal({
                     <span style={{ flex: 1, fontSize: 13, fontWeight: sel ? 700 : 500, color: sel ? "#4F46E5" : "#334155" }}>
                       Capacity {cap}
                       <span style={{ fontWeight: 400, color: "#94A3B8", marginLeft: 6 }}>
-                        ({rt.name})
+                        ({rt.name}{usingHotelTiers && rt.isAssigned ? " — selected in costing" : ""})
                       </span>
                     </span>
                     {sel && (
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }} onClick={(e) => e.stopPropagation()}>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); updateQty(cap, -1); }}
-                          style={{ width: 22, height: 22, borderRadius: 5, border: "1px solid #CBD5E1", background: "#fff", cursor: "pointer", fontSize: 14, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center" }}
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <span
+                          style={{
+                            fontSize: 11, fontWeight: 700, color: "#4F46E5",
+                            background: "#fff", border: "1px solid #C7D2FE", borderRadius: 6,
+                            padding: "2px 8px",
+                          }}
+                          title="Quantity is auto-calculated from the tour leader count"
                         >
-                          −
-                        </button>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: "#334155", minWidth: 18, textAlign: "center" }}>{qty}</span>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); updateQty(cap, 1); }}
-                          style={{ width: 22, height: 22, borderRadius: 5, border: "1px solid #CBD5E1", background: "#fff", cursor: "pointer", fontSize: 14, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center" }}
-                        >
-                          +
-                        </button>
-                        <span style={{ fontSize: 11, color: "#64748B", marginLeft: 2 }}>{qty * cap} cap</span>
+                          {qty}× room{qty !== 1 ? "s" : ""}
+                        </span>
+                        <span style={{ fontSize: 11, color: "#64748B" }}>{qty * cap} cap</span>
                       </div>
                     )}
                   </div>
