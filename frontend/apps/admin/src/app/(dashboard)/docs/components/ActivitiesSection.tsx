@@ -1,11 +1,23 @@
 'use client';
 
-import { Activity, Pencil, Trash2 } from 'lucide-react';
+import { Activity, Pencil, Trash2, Tag, Users, History } from 'lucide-react';
 import {
-  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge,
+  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, FlowStrip, NavPath,
+  InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-violet-700', bg: 'bg-violet-50', border: 'border-violet-200' };
+
+const FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Activity, label: 'Activities', sub: 'Step 2' },
+];
+
+const SERVICE_TABS = [
+  { icon: Activity, label: 'Activities' },
+  { icon: Users, label: 'Agents' },
+  { icon: History, label: 'History' },
+];
 
 export function ActivitiesSection() {
   return (
@@ -28,6 +40,8 @@ export function ActivitiesSection() {
       </Callout>
 
       <DocCard title="How to add an Activities service" icon={Activity}>
+        <FlowStrip steps={FLOW} />
+        <NavPath path={['Sidebar', 'Services']} end="+ Add service" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 2">
             <FieldList>
@@ -36,6 +50,9 @@ export function ActivitiesSection() {
                 Optional — pre-select a group from inventory so every activity row in step 2 defaults to it.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Activity group', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Activities'], add: '+ Add Activity Group' },
+            ]} />
           </Step>
           <Step number={2} title="Activities" where="Step 2 of 2">
             <FieldList>
@@ -44,11 +61,24 @@ export function ActivitiesSection() {
               <FieldRow name="Description" type="textarea">Optional.</FieldRow>
               <FieldRow name="Add another activity" type="repeatable">At least one row with a name and group is required to save.</FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Group (per row)', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Activities'], add: '+ Add Activity Group' },
+            ]} />
             <Callout tone="tip" title="Agent Pricing (optional)">
               Same agent picker as other service categories — toggle on an inventory agent or add one manually.
             </Callout>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Service detail page" icon={Activity}>
+        <DetailPreview
+          title="Everest Base Camp Trek Activities"
+          subtitle="System-generated code · Activities service"
+          tabs={SERVICE_TABS}
+          activeTab="Activities"
+          viewPath={['Services', 'open the service']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

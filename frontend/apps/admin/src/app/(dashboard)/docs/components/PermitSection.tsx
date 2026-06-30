@@ -1,11 +1,24 @@
 'use client';
 
-import { FileText, Pencil, Trash2, DollarSign } from 'lucide-react';
+import { FileText, Pencil, Trash2, DollarSign, Tag, BarChart2, Users, History } from 'lucide-react';
 import {
-  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge,
+  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, FlowStrip, NavPath,
+  InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-rose-700', bg: 'bg-rose-50', border: 'border-rose-200' };
+
+const FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: FileText, label: 'Permit Pricing', sub: 'Step 2' },
+];
+
+const SERVICE_TABS = [
+  { icon: FileText, label: 'Permit rates' },
+  { icon: BarChart2, label: 'Partner & margins' },
+  { icon: Users, label: 'Agents' },
+  { icon: History, label: 'History' },
+];
 
 export function PermitSection() {
   return (
@@ -23,6 +36,8 @@ export function PermitSection() {
       </div>
 
       <DocCard title="How to add a Permit service" icon={FileText}>
+        <FlowStrip steps={FLOW} />
+        <NavPath path={['Sidebar', 'Services']} end="+ Add service" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 2">
             <FieldList>
@@ -32,6 +47,9 @@ export function PermitSection() {
                 Settings → Partner Groups — this changes how the selling price is described in step 2.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
           <Step number={2} title="Permit pricing" where="Step 2 of 2">
             <FieldList>
@@ -53,6 +71,16 @@ export function PermitSection() {
             </Callout>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Service detail page" icon={FileText}>
+        <DetailPreview
+          title="Sagarmatha National Park Entry"
+          subtitle="System-generated code · Permit service"
+          tabs={SERVICE_TABS}
+          activeTab="Permit rates"
+          viewPath={['Services', 'open the service']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

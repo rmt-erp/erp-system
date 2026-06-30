@@ -3,29 +3,40 @@ import {
   IsUUID,
   IsDateString,
   IsNumber,
-  IsEnum,
   IsOptional,
+  IsEmail,
   Min,
-  IsPositive,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BookingStatus } from '../entities/booking.entity';
 
-export class CreateBookingDto {
-  @ApiProperty({ description: 'Customer UUID', example: '550e8400-e29b-41d4-a716-446655440000' })
+export class CreateBookingFromItineraryDto {
+  @ApiProperty({ description: 'Itinerary UUID selected by the office', example: '550e8400-e29b-41d4-a716-446655440000' })
   @IsUUID()
-  customerId: string;
+  itineraryId: string;
 
-  @ApiPropertyOptional({ description: 'Package UUID' })
+  @ApiPropertyOptional({ description: 'Existing customer UUID, if known' })
   @IsUUID()
   @IsOptional()
-  packageId?: string;
+  customerId?: string;
 
-  @ApiProperty({ description: 'Departure date', example: '2025-06-01' })
+  @ApiProperty({ description: 'Customer full name (used in the PDF + email)' })
+  @IsString()
+  customerName: string;
+
+  @ApiProperty({ description: 'Customer email — where the itinerary PDF will be sent' })
+  @IsEmail()
+  customerEmail: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  customerPhone?: string;
+
+  @ApiProperty({ example: '2026-10-01' })
   @IsDateString()
   departureDate: string;
 
-  @ApiProperty({ description: 'Return date', example: '2025-06-10' })
+  @ApiProperty({ example: '2026-10-10' })
   @IsDateString()
   returnDate: string;
 
@@ -50,7 +61,7 @@ export class CreateBookingDto {
   @ApiPropertyOptional({ default: 'USD' })
   @IsString()
   @IsOptional()
-  currency?: string = 'USD';
+  currency?: string;
 
   @ApiPropertyOptional()
   @IsString()

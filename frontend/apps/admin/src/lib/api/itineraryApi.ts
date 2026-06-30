@@ -235,6 +235,16 @@ export interface ItineraryNoteItem { id: string; content: string; }
 export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
 export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
+// Tour Leader room requirement — one row per capacity tier selected for the
+// tour leader(s), e.g. { roomTypeName: "Single", capacity: 1, quantity: 1 }.
+// Mirrors the same shape as hotel _assignedRoomTypes (capacity-driven), but
+// is stored at the itinerary level since it isn't tied to one specific hotel.
+export interface ItineraryTourLeaderRoom {
+  roomTypeName: string;
+  capacity: number;
+  quantity: number;
+}
+
 export interface Itinerary {
   id: string;
   title: string;
@@ -262,6 +272,13 @@ export interface Itinerary {
   createdAt: string;
   updatedAt: string;
   singleSupplement?: number | null;
+  // ── Tour Leader ────────────────────────────────────────────────────────────
+  /** Toggle — whether this itinerary includes a tour leader / leaders */
+  hasTourLeader?: boolean;
+  /** Number of tour leaders accompanying the group */
+  tourLeaderCount?: number | null;
+  /** Room type(s)/capacity(ies) assigned to cover the tour leader(s) */
+  tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
 }
 
 export interface CreateItineraryPayload {
@@ -281,6 +298,10 @@ export interface CreateItineraryPayload {
   notes?: string;
   gitFitType: 'git' | 'fit' | 'nett';
   fiscalYearId?: string;
+  // ── Tour Leader ──────────────────────────────────────────────────────────
+  hasTourLeader?: boolean;
+  tourLeaderCount?: number | null;
+  tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;

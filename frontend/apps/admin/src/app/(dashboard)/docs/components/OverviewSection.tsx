@@ -3,7 +3,7 @@
 import {
   Building2, Layers, Pencil, Trash2, ListChecks, ArrowRight,
 } from 'lucide-react';
-import { DocCard, Callout, PathTag, NoteList } from './DocsUI';
+import { DocCard, Callout, PathTag, NoteList, RelationDiagram, NavPath } from './DocsUI';
 
 export function OverviewSection() {
   return (
@@ -16,6 +16,14 @@ export function OverviewSection() {
           you work with) and <strong>Services</strong> (what you buy from them and at what price). This page walks
           through both, for every category, step by step.
         </p>
+      </div>
+
+      <div className="mb-5">
+        <RelationDiagram
+          left={{ icon: Building2, title: 'Vendor', subtitle: 'Who you work with', color: 'bg-emerald-50 text-emerald-800 border-emerald-100' }}
+          right={{ icon: Layers, title: 'Service', subtitle: 'What you buy, and at what price', color: 'bg-blue-50 text-blue-800 border-blue-100' }}
+          connector="linked for Transport & Airline"
+        />
       </div>
 
       <div className="grid sm:grid-cols-2 gap-4 mb-5">
@@ -58,30 +66,33 @@ export function OverviewSection() {
                 <ArrowRight className="w-3.5 h-3.5 text-emerald-600" />
                 <span className="text-xs font-semibold text-stone-800">Create</span>
               </div>
-              <p className="text-xs text-stone-500 leading-relaxed">
+              <p className="text-xs text-stone-500 leading-relaxed mb-2">
                 Click the green <strong>Vendor</strong> / <strong>Add service</strong> button on the list page, then work
                 through the numbered steps. Required fields block the <strong>Continue</strong> button until filled.
               </p>
+              <NavPath path={['Vendors / Services']} end="Add" />
             </div>
             <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
               <div className="flex items-center gap-2 mb-1.5">
                 <Pencil className="w-3.5 h-3.5 text-blue-600" />
                 <span className="text-xs font-semibold text-stone-800">Edit</span>
               </div>
-              <p className="text-xs text-stone-500 leading-relaxed">
+              <p className="text-xs text-stone-500 leading-relaxed mb-2">
                 Open the record's detail page and click <strong>Edit</strong>. The same step form reopens pre-filled —
                 change what's needed and save.
               </p>
+              <NavPath path={['List', 'Detail page']} end="Edit" />
             </div>
             <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
               <div className="flex items-center gap-2 mb-1.5">
                 <Trash2 className="w-3.5 h-3.5 text-red-600" />
                 <span className="text-xs font-semibold text-stone-800">Delete</span>
               </div>
-              <p className="text-xs text-stone-500 leading-relaxed">
+              <p className="text-xs text-stone-500 leading-relaxed mb-2">
                 On the detail page, click <strong>Delete</strong> once to arm it, then click <strong>Confirm delete</strong>.
                 From the list, select multiple rows and use the bulk action bar instead.
               </p>
+              <NavPath path={['Detail page']} end="Delete → Confirm" />
             </div>
           </div>
           <p className="text-[11px] text-stone-400 mt-3">

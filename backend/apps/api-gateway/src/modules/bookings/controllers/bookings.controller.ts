@@ -4,25 +4,64 @@ import {
   Post,
   Body,
   Patch,
+  Delete,
   Param,
   Query,
+  Res,
+  Req,
   ParseUUIDPipe,
   HttpCode,
   HttpStatus,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import * as fs from 'fs';
+import type { Response, Request as ExpressRequest } from 'express';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { BookingsService } from '../services/bookings.service';
-import { CreateBookingDto } from '../dto/create-booking.dto';
+import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
+import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
+import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { RequirePermission } from '@app/auth';
 import { CurrentUser } from '@app/auth';
+
+// ── Upload storage for booking PDF images ────────────────────────────────────
+const UPLOAD_ROOT = join(process.cwd(), 'uploads');
+const BOOKING_IMAGE_DIR = join(UPLOAD_ROOT, 'booking-pdf-images');
+if (!fs.existsSync(BOOKING_IMAGE_DIR)) fs.mkdirSync(BOOKING_IMAGE_DIR, { recursive: true });
+
+const storage = diskStorage({
+  destination: (_req, _file, cb) => cb(null, BOOKING_IMAGE_DIR),
+  filename: (_req, file, cb) => {
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    cb(null, `${unique}${extname(file.originalname).toLowerCase()}`);
+  },
+});
+
+const imageFilter = (_req: any, file: Express.Multer.File, cb: any) => {
+  if (!file.mimetype.startsWith('image/')) {
+    return cb(new BadRequestException('Only image files are allowed'), false);
+  }
+  cb(null, true);
+};
 
 @ApiTags('Bookings')
 @ApiBearerAuth()
 @Controller('bookings')
 export class BookingsController {
   constructor(private readonly bookingsService: BookingsService) {}
+
+  private baseUrl(req: ExpressRequest): string {
+    return process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}`;
+  }
+
+  // ── List / detail ───────────────────────────────────────────────────────────
 
   @Get()
   @ApiOperation({ summary: 'Get all bookings with filters' })
@@ -38,24 +77,123 @@ export class BookingsController {
     return this.bookingsService.findOne(id);
   }
 
-  @Post()
-  @ApiOperation({ summary: 'Create a new booking' })
+  // ── Step 1: costing preview before creating the booking ────────────────────
+
+  @Get('itinerary/:itineraryId/costing')
+  @ApiOperation({ summary: 'Preview itinerary details + computed costing before booking' })
+  @RequirePermission('bookings.create')
+  previewCosting(
+    @Param('itineraryId', ParseUUIDPipe) itineraryId: string,
+    @Query('groupSize') groupSize?: string,
+  ) {
+    return this.bookingsService.previewCosting(itineraryId, groupSize ? Number(groupSize) : undefined);
+  }
+
+  // ── Step 2: create booking from selected itinerary ──────────────────────────
+
+  @Post('from-itinerary')
+  @ApiOperation({ summary: 'Create a booking from a selected itinerary' })
   @RequirePermission('bookings.create')
   @HttpCode(HttpStatus.CREATED)
-  create(
-    @Body() dto: CreateBookingDto,
+  createFromItinerary(
+    @Body() dto: CreateBookingFromItineraryDto,
     @CurrentUser('id') userId: string,
   ) {
-    return this.bookingsService.create(dto, userId);
+    return this.bookingsService.createFromItinerary(dto, userId);
   }
 
   @Patch(':id')
   @ApiOperation({ summary: 'Update a booking' })
   @RequirePermission('bookings.edit')
-  update(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: UpdateBookingDto,
-  ) {
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateBookingDto) {
     return this.bookingsService.update(id, dto);
+  }
+
+  // ── Step 3: editable PDF content ────────────────────────────────────────────
+
+  @Get(':id/pdf-preview')
+  @ApiOperation({ summary: 'Get the current itinerary PDF as HTML (for the in-app editor preview)' })
+  @RequirePermission('bookings.view')
+  async getPdfPreview(@Param('id', ParseUUIDPipe) id: string) {
+    const html = await this.bookingsService.getPdfPreviewHtml(id);
+    return { html };
+  }
+
+  @Patch(':id/pdf-content')
+  @ApiOperation({ summary: 'Edit the itinerary PDF text (intro/outro, per-day overrides, costing visibility)' })
+  @RequirePermission('bookings.edit')
+  updatePdfContent(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateBookingPdfDto) {
+    return this.bookingsService.updatePdfContent(id, dto);
+  }
+
+  @Get(':id/pdf')
+  @ApiOperation({ summary: 'Download the rendered itinerary PDF' })
+  @RequirePermission('bookings.view')
+  async downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const booking = await this.bookingsService.findOne(id);
+    const buffer = await this.bookingsService.getPdfBuffer(id);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${booking.bookingNumber}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  // ── Images for the PDF (cover image or per-day images) ──────────────────────
+
+  @Get(':id/images')
+  @ApiOperation({ summary: 'List images attached to this booking PDF' })
+  @RequirePermission('bookings.view')
+  listImages(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookingsService.listImages(id);
+  }
+
+  @Post(':id/images')
+  @ApiOperation({ summary: 'Upload an image for the itinerary PDF (cover image if dayNumber omitted)' })
+  @RequirePermission('bookings.edit')
+  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 5 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', format: 'binary' },
+        dayNumber: { type: 'number', nullable: true },
+        caption: { type: 'string', nullable: true },
+      },
+    },
+  })
+  async uploadImage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('dayNumber') dayNumber: string | undefined,
+    @Body('caption') caption: string | undefined,
+    @Req() req: ExpressRequest,
+  ) {
+    if (!file) throw new BadRequestException('No file received');
+    const url = `${this.baseUrl(req)}/static/booking-pdf-images/${file.filename}`;
+    return this.bookingsService.addImage(
+      id,
+      url,
+      dayNumber !== undefined && dayNumber !== '' ? Number(dayNumber) : null,
+      caption,
+    );
+  }
+
+  @Delete(':id/images/:imageId')
+  @ApiOperation({ summary: 'Remove an image from the itinerary PDF' })
+  @RequirePermission('bookings.edit')
+  removeImage(@Param('id', ParseUUIDPipe) id: string, @Param('imageId', ParseUUIDPipe) imageId: string) {
+    return this.bookingsService.removeImage(id, imageId);
+  }
+
+  // ── Step 4: send PDF to customer by email ───────────────────────────────────
+
+  @Post(':id/send-email')
+  @ApiOperation({ summary: 'Email the finished itinerary PDF to the customer' })
+  @RequirePermission('bookings.edit')
+  sendEmail(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SendBookingEmailDto) {
+    return this.bookingsService.sendEmail(id, dto);
   }
 }

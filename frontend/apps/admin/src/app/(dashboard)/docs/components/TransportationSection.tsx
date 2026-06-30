@@ -1,11 +1,43 @@
 'use client';
 
-import { Truck, Pencil, Trash2, Users, Car } from 'lucide-react';
+import { Truck, Pencil, Trash2, Users, Car, Tag, Wallet, ScrollText, Link2, LayoutDashboard, CreditCard, ShieldCheck, FileText, History, BarChart2 } from 'lucide-react';
 import {
   DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, NoteList,
+  FlowStrip, NavPath, RelationDiagram, InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-teal-700', bg: 'bg-teal-50', border: 'border-teal-200' };
+
+const SERVICE_FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Car, label: 'Pricing', sub: 'Step 2' },
+];
+
+const VENDOR_FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Link2, label: 'Link & Details', sub: 'Step 2' },
+  { icon: Wallet, label: 'Financial', sub: 'Step 3' },
+  { icon: ScrollText, label: 'Policies', sub: 'Step 4' },
+  { icon: Users, label: 'Vehicles', sub: 'Step 5' },
+];
+
+const SERVICE_TABS = [
+  { icon: Truck, label: 'Pricing matrix' },
+  { icon: BarChart2, label: 'Partner & margins' },
+  { icon: Users, label: 'Agents' },
+  { icon: History, label: 'History' },
+];
+
+const VENDOR_TABS = [
+  { icon: LayoutDashboard, label: 'Dashboard' },
+  { icon: Truck, label: 'Transport Pricing' },
+  { icon: Truck, label: 'Vehicle & Crew' },
+  { icon: CreditCard, label: 'Financial' },
+  { icon: ShieldCheck, label: 'Policies' },
+  { icon: FileText, label: 'Documents' },
+  { icon: Users, label: 'Agent' },
+  { icon: History, label: 'Change Logs' },
+];
 
 export function TransportationSection() {
   return (
@@ -24,6 +56,12 @@ export function TransportationSection() {
         <PathTag>/services/add</PathTag>
       </div>
 
+      <RelationDiagram
+        left={{ icon: Car, title: 'Service', subtitle: 'Create first — holds the rates', color: 'bg-teal-50 text-teal-800 border-teal-100' }}
+        right={{ icon: Truck, title: 'Vendor', subtitle: 'Created second — links the service', color: 'bg-stone-50 text-stone-800 border-stone-200' }}
+        connector="linked in vendor step 2"
+      />
+
       <Callout tone="tip" title="Recommended order">
         Create the Transport <strong>Service</strong> (the rates) first. When you then onboard the Transport <strong>Vendor</strong>,
         step 2 lets you search and link that service so its pricing shows up on the vendor's profile automatically.
@@ -31,6 +69,8 @@ export function TransportationSection() {
 
       {/* ── SERVICE ── */}
       <DocCard title="How to add a Transport service" subtitle="Pricing lives here" icon={Car}>
+        <FlowStrip steps={SERVICE_FLOW} />
+        <NavPath path={['Sidebar', 'Services']} end="+ Add service" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 2">
             <FieldList>
@@ -40,6 +80,9 @@ export function TransportationSection() {
                 decides exactly which rate fields you'll fill in next: Flat Rate, Rate with KM, Local Vehicle (Per Person), or 4WD Vehicle.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
 
           <Step number={2} title="Transport pricing" where="Step 2 of 2">
@@ -47,6 +90,9 @@ export function TransportationSection() {
               The same step shows a different rate grid depending on the group you picked in step 1.
             </Callout>
             <p className="text-xs text-stone-500 -mt-1">Flat Rate / Rate with KM / 4WD Vehicle</p>
+            <InventorySource items={[
+              { field: 'Vehicle types', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Vehicle Types'], add: '+ Add Vehicle Type' },
+            ]} />
             <FieldList>
               <FieldRow name="Vehicle types" required type="multi-select toggle">
                 Pick one or more active vehicle types (e.g. Car, Hiace, Coaster) — each becomes a column in the pricing matrix.
@@ -82,14 +128,29 @@ export function TransportationSection() {
         </p>
       </DocCard>
 
+      <DocCard title="Where to view it after saving" subtitle="Service detail page" icon={Car}>
+        <DetailPreview
+          title="Airport Transfer — Transport"
+          subtitle="System-generated code · Transport service"
+          tabs={SERVICE_TABS}
+          activeTab="Pricing matrix"
+          viewPath={['Services', 'open the service']}
+        />
+      </DocCard>
+
       {/* ── VENDOR ── */}
       <DocCard title="How to onboard a Transport vendor" subtitle="Company profile" icon={Truck}>
+        <FlowStrip steps={VENDOR_FLOW} />
+        <NavPath path={['Sidebar', 'Vendors', 'Vendor Master']} end="+ Vendor" />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 5">
             <FieldList>
               <FieldRow name="Vendor Category" required type="select">Choose "Transport".</FieldRow>
               <FieldRow name="Partner Group" required type="select" />
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
 
           <Step number={2} title="Link Services + Basic Details" where="Step 2 of 5">
@@ -99,6 +160,9 @@ export function TransportationSection() {
                 Their rates surface on the vendor's pricing tab — they are not re-entered here.
               </FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Linked Services', path: ['Sidebar', 'Services'], add: '+ Add service' },
+            ]} />
             <p className="text-xs text-stone-500 mt-3">Legal Entity &amp; Contact — same fields as Hotels</p>
             <FieldList>
               <FieldRow name="Registered Name" required type="text" />
@@ -138,8 +202,22 @@ export function TransportationSection() {
               <FieldRow name="Vehicle Type" type="select">From inventory vehicle types.</FieldRow>
               <FieldRow name="Road Captain" type="select">Assign a road captain per vehicle. Add as many vehicles as needed.</FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Vehicle Type', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Vehicle Types'], add: '+ Add Vehicle Type' },
+              { field: 'Road Captain', path: ['Sidebar', 'Settings', 'Inventory Setup', 'Road Captains'], add: '+ Add Road Captain' },
+            ]} />
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Vendor detail page" icon={Truck}>
+        <DetailPreview
+          title="ABC Transport Pvt Ltd"
+          subtitle="TRN-001 · Transport"
+          tabs={VENDOR_TABS}
+          activeTab="Dashboard"
+          viewPath={['Vendors', 'Vendor Master', 'open the vendor']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

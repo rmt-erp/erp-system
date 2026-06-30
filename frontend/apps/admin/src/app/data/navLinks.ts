@@ -122,7 +122,7 @@ export const navLinks: NavLink[] = [
   {
     id: "bookings",
     name: "Bookings",
-    href: "/bookings/active-orders",
+    href: "/bookings",
     requiredPermission: "bookings.view",
     subLinks: [
       {

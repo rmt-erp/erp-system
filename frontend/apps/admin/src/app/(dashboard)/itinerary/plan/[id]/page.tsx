@@ -7,13 +7,16 @@ import {
   CheckCircle, ChevronDown, ChevronRight,
   Users, BarChart2, Edit3, X, Check, Plus,
   Search, Share2, Calendar,
-  MapPin, ArrowRight,
+  MapPin, ArrowRight, UserCog,
 } from "lucide-react";
-import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
 import { ClientItinerary } from "../../components/ClientItinerary";
 import { OfficeItinerary } from "../../components/OfficeItinerary";
 import { DayAccordion } from "./components/DayAccordion";
+import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
+import { getHotelCapacityTiers } from "./components/types";
+import { sanitizeTourLeaderRooms } from "../../components/types";
 import {
   fetchInventoryRoomTypes,
   fetchInventoryVehicleTypes,
@@ -90,6 +93,32 @@ function OverviewField({ label, children }: { label: string; children: React.Rea
       </div>
       {children}
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TourLeaderToggle — inline pill switch, matches the Overview tab's design
+// language (no Tailwind dependency, since this page is fully inline-styled).
+// ─────────────────────────────────────────────────────────────────────────────
+
+function TourLeaderToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      onClick={() => onChange(!checked)}
+      style={{
+        width: 44, height: 24, borderRadius: 12, border: "none", cursor: "pointer",
+        background: checked ? "#4F46E5" : "#E2E8F0",
+        position: "relative", transition: "background 0.15s", flexShrink: 0, padding: 0,
+      }}
+    >
+      <span
+        style={{
+          position: "absolute", top: 2, left: checked ? 22 : 2,
+          width: 20, height: 20, borderRadius: "50%", background: "#fff",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.25)", transition: "left 0.15s",
+        }}
+      />
+    </button>
   );
 }
 
@@ -257,6 +286,7 @@ export default function PlanItineraryPage() {
   const [agents, setAgents]           = useState<InventoryAgentItem[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [sidebarEditing, setSidebarEditing] = useState(false);
+  const [tourLeaderModalOpen, setTourLeaderModalOpen] = useState(false);
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -266,6 +296,16 @@ export default function PlanItineraryPage() {
   const gitFitType: "GIT" | "FIT" = itinerary
     ? ((itinerary as any).gitFitType?.toUpperCase() === "GIT" || itinerary.groupSize > 6 ? "GIT" : "FIT")
     : "FIT";
+
+  // Real capacity tiers (e.g. Capacity 1 / Capacity 2) sourced from the
+  // hotels actually booked on this itinerary's days — these are the exact
+  // rooms/prices already chosen in the costing hotel section, so the Tour
+  // Leader room picker stays in sync with real costing instead of an
+  // unrelated global "Settings → Room Types" list.
+  const tourLeaderHotelCapacityTiers = React.useMemo(
+    () => (itinerary ? getHotelCapacityTiers(itinerary.days) : []),
+    [itinerary?.days],
+  );
 
   useEffect(() => {
     Promise.all([
@@ -277,7 +317,11 @@ export default function PlanItineraryPage() {
       inventoryApi.getAgents(),
     ])
       .then(([it, vTypes, gRoles, rtypes, usdRate, agts]) => {
-        setItinerary(it);
+        // Defensive: strip any malformed tour-leader room entries (missing
+        // capacity/quantity from legacy or partially-failed saves) so the
+        // Overview summary never renders "undefined× Capacity undefined".
+        const cleanedRooms = sanitizeTourLeaderRooms(it.tourLeaderRooms);
+        setItinerary({ ...it, tourLeaderRooms: cleanedRooms });
         setVehicleTypes(vTypes);
         setGuideRoles(gRoles);
         setInventoryRoomTypes(rtypes);
@@ -366,6 +410,9 @@ export default function PlanItineraryPage() {
           startDate:        target.startDate ?? undefined,
           endDate:          target.endDate ?? undefined,
           notes:            target.notes ?? undefined,
+          hasTourLeader:    target.hasTourLeader ?? false,
+          tourLeaderCount:  target.tourLeaderCount ?? 0,
+          tourLeaderRooms:  target.tourLeaderRooms ?? [],
         });
         setIsDirty(false);
         setLastSaved(new Date());
@@ -717,6 +764,85 @@ export default function PlanItineraryPage() {
                     </div>
                   </OverviewField>
 
+                  <OverviewField label="Tour Leader">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <div style={{ width: 30, height: 30, borderRadius: 9, background: "#EEF2FF", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <UserCog size={15} color="#4F46E5" />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>Include Tour Leader</div>
+                          <div style={{ fontSize: 11, color: "#94A3B8" }}>Adds tour leader hotel &amp; transport costing</div>
+                        </div>
+                      </div>
+                      <TourLeaderToggle
+                        checked={!!itinerary.hasTourLeader}
+                        onChange={(v) => {
+                          if (v) {
+                            mutateHeader({
+                              hasTourLeader: true,
+                              tourLeaderCount: itinerary.tourLeaderCount && itinerary.tourLeaderCount > 0 ? itinerary.tourLeaderCount : 1,
+                            });
+                            // Prompt for room config right away if none is set yet
+                            if (!itinerary.tourLeaderRooms?.length) setTourLeaderModalOpen(true);
+                          } else {
+                            mutateHeader({ hasTourLeader: false });
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {itinerary.hasTourLeader && (
+                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F1F5F9" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: "#64748B" }}>No. of Tour Leaders</div>
+                          <div style={stepperStyle.wrap}>
+                            <button
+                              style={stepperStyle.btn}
+                              onClick={() => mutateHeader({ tourLeaderCount: Math.max(1, (itinerary.tourLeaderCount ?? 1) - 1) })}
+                            >
+                              −
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              value={itinerary.tourLeaderCount ?? 1}
+                              onChange={(e) => {
+                                const v = parseInt(e.target.value, 10);
+                                if (!isNaN(v) && v >= 1) mutateHeader({ tourLeaderCount: v });
+                              }}
+                              style={{ ...fieldInputStyle, textAlign: "center", width: 56, fontWeight: 700, fontSize: 15 }}
+                            />
+                            <button
+                              style={stepperStyle.btn}
+                              onClick={() => mutateHeader({ tourLeaderCount: (itinerary.tourLeaderCount ?? 1) + 1 })}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => setTourLeaderModalOpen(true)}
+                          style={{
+                            marginTop: 10, width: "100%", textAlign: "left", padding: "9px 12px",
+                            borderRadius: 9, border: "1px solid #E2E8F0", background: "#F8FAFC",
+                            cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between",
+                          }}
+                        >
+                          <span style={{ fontSize: 12, color: (itinerary.tourLeaderRooms?.length ?? 0) > 0 ? "#334155" : "#94A3B8", fontWeight: 500 }}>
+                            {sanitizeTourLeaderRooms(itinerary.tourLeaderRooms).length > 0
+                              ? sanitizeTourLeaderRooms(itinerary.tourLeaderRooms)
+                                  .map(r => `${r.quantity}× ${r.roomTypeName || `Capacity ${r.capacity}`}`)
+                                  .join(" + ")
+                              : "Set room type for tour leader…"}
+                          </span>
+                          <Edit3 size={12} color="#94A3B8" />
+                        </button>
+                      </div>
+                    )}
+                  </OverviewField>
+
                   <OverviewField label="Agents">
                     <OverviewAgentSelect agents={agents} loading={agentsLoading} selectedIds={itinerary.selectedAgentIds ?? []} onChange={ids => mutateHeader({ selectedAgentIds: ids, hasAgentPricing: ids.length > 0 })} />
                   </OverviewField>
@@ -725,6 +851,20 @@ export default function PlanItineraryPage() {
                     <textarea value={itinerary.notes ?? ""} onChange={e => mutateHeader({ notes: e.target.value || null })} rows={3} placeholder="Internal notes about this itinerary…" style={{ ...fieldInputStyle, resize: "vertical", lineHeight: 1.5, fontFamily: "inherit" }} />
                   </OverviewField>
                 </div>
+
+                {tourLeaderModalOpen && (
+                  <TourLeaderRoomModal
+                    inventoryRoomTypes={inventoryRoomTypes}
+                    hotelCapacityTiers={tourLeaderHotelCapacityTiers}
+                    tourLeaderCount={itinerary.tourLeaderCount ?? 1}
+                    initialRooms={itinerary.tourLeaderRooms ?? []}
+                    onClose={() => setTourLeaderModalOpen(false)}
+                    onSave={(rooms) => {
+                      mutateHeader({ tourLeaderRooms: rooms });
+                      setTourLeaderModalOpen(false);
+                    }}
+                  />
+                )}
               </div>
             )}
 

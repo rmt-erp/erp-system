@@ -1,75 +1,238 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Booking } from '../entities/booking.entity';
-import { CreateBookingDto } from '../dto/create-booking.dto';
+import { Booking, BookingStatus } from '../entities/booking.entity';
+import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
+import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
+import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
+import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { generateSequenceNumber } from '@app/common';
+import { ItineraryService } from '../../itinerary/services/itinerary.service';
+import { calculateItineraryCosting } from '../utils/booking-costing.util';
+import { BookingPdfService } from './booking-pdf.service';
+import { MailService } from '../../mail/services/mail.service';
 
 @Injectable()
 export class BookingsService {
   constructor(
     @InjectRepository(Booking)
     private readonly bookingRepository: Repository<Booking>,
+    @InjectRepository(BookingPdfImage)
+    private readonly imageRepository: Repository<BookingPdfImage>,
+    private readonly itineraryService: ItineraryService,
+    private readonly pdfService: BookingPdfService,
+    private readonly mailService: MailService,
   ) {}
+
+  // ── Listing / lookup ──────────────────────────────────────────────────────
 
   async findAll(filterDto: BookingFilterDto) {
     const { status, customerId, fromDate, toDate, page = 1, limit = 10 } = filterDto;
-
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
-    if (status) {
-      qb.andWhere('booking.status = :status', { status });
-    }
-    if (customerId) {
-      qb.andWhere('booking.customerId = :customerId', { customerId });
-    }
-    if (fromDate) {
-      qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
-    }
-    if (toDate) {
-      qb.andWhere('booking.departureDate <= :toDate', { toDate });
-    }
+    if (status) qb.andWhere('booking.status = :status', { status });
+    if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
+    if (fromDate) qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
+    if (toDate) qb.andWhere('booking.departureDate <= :toDate', { toDate });
 
     qb.orderBy('booking.createdAt', 'DESC')
       .skip((page - 1) * limit)
       .take(limit);
 
     const [data, total] = await qb.getManyAndCount();
-
-    return {
-      data,
-      meta: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      },
-    };
+    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
   async findOne(id: string): Promise<Booking> {
     const booking = await this.bookingRepository.findOne({ where: { id } });
-    if (!booking) {
-      throw new NotFoundException(`Booking with ID ${id} not found`);
-    }
+    if (!booking) throw new NotFoundException(`Booking with ID ${id} not found`);
     return booking;
   }
 
-  async create(dto: CreateBookingDto, createdBy?: string): Promise<Booking> {
+  private async getImages(bookingId: string): Promise<BookingPdfImage[]> {
+    return this.imageRepository.find({
+      where: { bookingId },
+      order: { dayNumber: 'ASC', sortOrder: 'ASC' },
+    });
+  }
+
+  // ── Step 1: preview costing for an itinerary before creating a booking ────
+
+  async previewCosting(itineraryId: string, groupSize?: number) {
+    const itinerary = await this.itineraryService.findOne(itineraryId);
+    const size = groupSize ?? itinerary.groupSize ?? 1;
+    return {
+      itinerary: {
+        id: itinerary.id,
+        title: itinerary.title,
+        destination: itinerary.destination,
+        numberOfDays: itinerary.numberOfDays,
+        currency: itinerary.currency,
+      },
+      costing: calculateItineraryCosting(itinerary.days, size, itinerary.currency),
+    };
+  }
+
+  // ── Step 2: create the booking from the selected itinerary ────────────────
+
+  async createFromItinerary(dto: CreateBookingFromItineraryDto, createdBy?: string): Promise<Booking> {
+    const itinerary = await this.itineraryService.findOne(dto.itineraryId);
+    if (!itinerary) throw new NotFoundException(`Itinerary ${dto.itineraryId} not found`);
+
+    const groupSize = (dto.adultsCount ?? 2) + (dto.childrenCount ?? 0);
+    const currency = dto.currency ?? itinerary.currency ?? 'USD';
+    const costing = calculateItineraryCosting(itinerary.days, groupSize, currency);
+    const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
+
     const bookingNumber = await generateSequenceNumber('BK');
+
     const booking = this.bookingRepository.create({
-      ...dto,
       bookingNumber,
+      itineraryId: itinerary.id,
+      itinerarySnapshot: itinerary.days,
+      itineraryTitle: itinerary.title,
+      destination: itinerary.destination,
+      customerId: dto.customerId ?? null,
+      customerName: dto.customerName,
+      customerEmail: dto.customerEmail,
+      customerPhone: dto.customerPhone ?? null,
+      departureDate: new Date(dto.departureDate),
+      returnDate: new Date(dto.returnDate),
+      adultsCount: dto.adultsCount ?? 2,
+      childrenCount: dto.childrenCount ?? 0,
+      infantsCount: dto.infantsCount ?? 0,
+      costing,
+      totalAmount: grandTotal,
+      balanceAmount: grandTotal,
+      currency,
+      status: BookingStatus.DRAFT,
+      pdfIntro: `Dear ${dto.customerName},\n\nThank you for choosing us. Please find your personalised itinerary for ${itinerary.destination ?? 'your trip'} below.`,
+      pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
+      pdfDayOverrides: {},
+      showCostingInPdf: true,
+      notes: dto.notes ?? null,
       createdBy,
     });
-    return this.bookingRepository.save(booking);
+
+    const saved = await this.bookingRepository.save(booking);
+
+    // Render an initial PDF preview immediately so the office can review it.
+    return this.regeneratePdfHtml(saved.id);
   }
 
   async update(id: string, dto: UpdateBookingDto): Promise<Booking> {
     const booking = await this.findOne(id);
     Object.assign(booking, dto);
+    return this.bookingRepository.save(booking);
+  }
+
+  // ── Step 3: office edits the itinerary PDF (text + images) before sending ─
+
+  async updatePdfContent(id: string, dto: UpdateBookingPdfDto): Promise<Booking> {
+    const booking = await this.findOne(id);
+
+    if (dto.pdfIntro !== undefined) booking.pdfIntro = dto.pdfIntro;
+    if (dto.pdfOutro !== undefined) booking.pdfOutro = dto.pdfOutro;
+    if (dto.showCostingInPdf !== undefined) booking.showCostingInPdf = dto.showCostingInPdf;
+    if (dto.pdfDayOverrides !== undefined) {
+      booking.pdfDayOverrides = { ...booking.pdfDayOverrides, ...dto.pdfDayOverrides };
+    }
+
+    await this.bookingRepository.save(booking);
+    return this.regeneratePdfHtml(id);
+  }
+
+  async addImage(
+    bookingId: string,
+    imageUrl: string,
+    dayNumber: number | null,
+    caption?: string,
+  ): Promise<Booking> {
+    await this.findOne(bookingId); // 404s if missing
+    const count = await this.imageRepository.count({ where: { bookingId } });
+    await this.imageRepository.save(
+      this.imageRepository.create({
+        bookingId,
+        dayNumber,
+        imageUrl,
+        caption: caption ?? null,
+        sortOrder: count,
+      }),
+    );
+    return this.regeneratePdfHtml(bookingId);
+  }
+
+  async removeImage(bookingId: string, imageId: string): Promise<Booking> {
+    const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
+    if (!image) throw new NotFoundException('Image not found on this booking');
+    await this.imageRepository.remove(image);
+    return this.regeneratePdfHtml(bookingId);
+  }
+
+  async listImages(bookingId: string) {
+    await this.findOne(bookingId);
+    return this.getImages(bookingId);
+  }
+
+  // ── PDF rendering ───────────────────────────────────────────────────────────
+
+  async regeneratePdfHtml(bookingId: string): Promise<Booking> {
+    const booking = await this.findOne(bookingId);
+    const images = await this.getImages(bookingId);
+    booking.pdfHtml = this.pdfService.buildHtml(booking, images);
+    booking.pdfGeneratedAt = new Date();
+    return this.bookingRepository.save(booking);
+  }
+
+  async getPdfPreviewHtml(bookingId: string): Promise<string> {
+    const booking = await this.findOne(bookingId);
+    if (!booking.pdfHtml) {
+      const regenerated = await this.regeneratePdfHtml(bookingId);
+      return regenerated.pdfHtml!;
+    }
+    return booking.pdfHtml;
+  }
+
+  async getPdfBuffer(bookingId: string): Promise<Buffer> {
+    const html = await this.getPdfPreviewHtml(bookingId);
+    return this.pdfService.renderPdfBuffer(html);
+  }
+
+  // ── Step 4: send the finished itinerary PDF to the customer by email ──────
+
+  async sendEmail(bookingId: string, dto: SendBookingEmailDto): Promise<Booking> {
+    const booking = await this.findOne(bookingId);
+    if (!dto.toEmails?.length) {
+      throw new BadRequestException('At least one recipient email is required');
+    }
+
+    const pdfBuffer = await this.getPdfBuffer(bookingId);
+    const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
+    const bodyHtml = `
+      <p>${(dto.message ?? `Dear ${booking.customerName},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
+    `;
+
+    await this.mailService.send({
+      to: dto.toEmails,
+      cc: dto.ccEmails,
+      subject,
+      html: bodyHtml,
+      attachments: [
+        {
+          filename: `${booking.bookingNumber}-itinerary.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    booking.pdfSentAt = new Date();
+    booking.pdfSentTo = dto.toEmails;
+    booking.pdfSendCount = (booking.pdfSendCount ?? 0) + 1;
+    if (booking.status === BookingStatus.DRAFT) booking.status = BookingStatus.TENTATIVE;
+
     return this.bookingRepository.save(booking);
   }
 }

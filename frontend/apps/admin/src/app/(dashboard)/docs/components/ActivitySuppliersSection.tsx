@@ -1,11 +1,30 @@
 'use client';
 
-import { Activity, Tag, Pencil, Trash2 } from 'lucide-react';
+import { Activity, Tag, Pencil, Trash2, Wallet, Package, ScrollText, LayoutDashboard, CreditCard, ShieldCheck, FileText, Users, History } from 'lucide-react';
 import {
-  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge,
+  DocSection, DocCard, StepList, Step, FieldList, FieldRow, Callout, PathTag, KindBadge, FlowStrip, NavPath,
+  InventorySource, DetailPreview,
 } from './DocsUI';
 
 const accent = { text: 'text-slate-700', bg: 'bg-slate-50', border: 'border-slate-200' };
+
+const FLOW = [
+  { icon: Tag, label: 'Classification', sub: 'Step 1' },
+  { icon: Activity, label: 'Basic Details', sub: 'Step 2' },
+  { icon: Wallet, label: 'Financial', sub: 'Step 3' },
+  { icon: Package, label: 'Products & Rates', sub: 'Step 4' },
+  { icon: ScrollText, label: 'Policies', sub: 'Step 5' },
+];
+
+const VENDOR_TABS = [
+  { icon: LayoutDashboard, label: 'Dashboard' },
+  { icon: Activity, label: 'Activity Rates' },
+  { icon: CreditCard, label: 'Financial' },
+  { icon: ShieldCheck, label: 'Policies' },
+  { icon: FileText, label: 'Documents' },
+  { icon: Users, label: 'Agent' },
+  { icon: History, label: 'Change Logs' },
+];
 
 export function ActivitySuppliersSection() {
   return (
@@ -22,18 +41,24 @@ export function ActivitySuppliersSection() {
         <PathTag>/vendors/add</PathTag>
       </div>
 
+      <NavPath path={['Sidebar', 'Vendors', 'Vendor Master']} end="+ Vendor" />
+
       <Callout tone="info" title="Before you start">
         Confirm a Partner Group exists for Activity Suppliers — its markup % is what step 4 uses to compute each
         activity's selling price.
       </Callout>
 
       <DocCard title="How to create an Activity Supplier vendor" icon={Activity}>
+        <FlowStrip steps={FLOW} />
         <StepList>
           <Step number={1} title="Classification" where="Step 1 of 5">
             <FieldList>
               <FieldRow name="Vendor Category" required type="select">Choose "Activity Supplier".</FieldRow>
               <FieldRow name="Partner Group" required type="select">Sets the markup % used in step 4 — shown as "Markup X%" in the header once selected.</FieldRow>
             </FieldList>
+            <InventorySource items={[
+              { field: 'Partner Group', path: ['Sidebar', 'Settings', 'Partner Groups'], add: '+ Add Partner Group' },
+            ]} />
           </Step>
 
           <Step number={2} title="Basic Details" where="Step 2 of 5">
@@ -86,6 +111,16 @@ export function ActivitySuppliersSection() {
             </Callout>
           </Step>
         </StepList>
+      </DocCard>
+
+      <DocCard title="Where to view it after saving" subtitle="Vendor detail page" icon={Activity}>
+        <DetailPreview
+          title="Himalayan Adventure Supplier"
+          subtitle="ACT-0001 · Activity Supplier vendor"
+          tabs={VENDOR_TABS}
+          activeTab="Activity Rates"
+          viewPath={['Vendors', 'Vendor Master', 'open the vendor']}
+        />
       </DocCard>
 
       <div className="grid sm:grid-cols-2 gap-4">

@@ -35,12 +35,12 @@ export function normalizeTransportPricingType(raw?: string | null): string | und
 
 export function resolveAgentMarkup(
   agentPricing: Array<{ agent: string; currency: string; markup: number }> | null | undefined,
-  selectedAgentIds: string[],
+  // Agent NAMES (not IDs) — agentPricing[].agent stores the name string, same as ResolvePricing.ts
+  selectedAgentNames: string[],
 ): number | null {
-  if (!agentPricing?.length || !selectedAgentIds.length) return null;
-  // Prefer exact ID match
+  if (!agentPricing?.length || !selectedAgentNames.length) return null;
   for (const ap of agentPricing) {
-    if (selectedAgentIds.includes(ap.agent)) return ap.markup;
+    if (selectedAgentNames.includes(ap.agent)) return ap.markup;
   }
   return null;
 }
@@ -89,7 +89,9 @@ export function computePricingBreakdown(
   groupSize: number,
   hasGitFit: boolean,
   hasAgent: boolean,
-  selectedAgentIds?: string[] | null,
+  // Agent NAMES (not IDs) — must be resolved from IDs by the caller before passing here.
+  // agentPricing[].agent on each service stores the name string, so we match by name.
+  selectedAgentNames?: string[] | null,
 ): PricingBreakdown {
   const hotels: HotelPricingRow[]     = [];
   const transports: TransportPricingRow[] = [];
@@ -103,8 +105,8 @@ export function computePricingBreakdown(
     // ── Hotels ────────────────────────────────────────────────────────────────
     for (const hotel of day.hotelSelections ?? []) {
       const agentPricing = (hotel as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      // Use matched agent markup when selectedAgentIds are provided; fall back to first entry
-      const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentIds ?? [])
+      // Use matched agent markup when selectedAgentNames are provided; fall back to first entry
+      const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentNames ?? [])
         ?? (hasAgent ? (agentPricing?.[0]?.markup ?? null) : null);
 
       // Pick the room to price:
@@ -312,20 +314,23 @@ export function computePricingBreakdown(
       // Resolve agent-specific markup for this transport vendor
       const transportAgentPricing = (transport as any).agentPricing as
         Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const transportAgentMarkup = resolveAgentMarkup(transportAgentPricing, selectedAgentIds ?? []);
+      const transportAgentMarkup = resolveAgentMarkup(transportAgentPricing, selectedAgentNames ?? []);
 
-      // Pick the selected vehicle rate to check for explicit agentTotalUsd
+      // Pick the selected vehicle rate for base pricing
       const allRates: any[] = (transport as any).allVehicleRates ?? [];
       const selectedRate = allRates.find((r: any) => r.vehicleTypeId === (transport as any).vehicleTypeId)
         ?? allRates[0];
 
-      // Effective total price: agent override > agent markup on base > base price
-      let effectiveTotalPrice = transport.totalPrice;
+      // Base price: prefer vehicle rate's actual price (transport.totalPrice is saved as 0)
+      const baseTotalPrice = selectedRate?.reservationTotalUsd ?? selectedRate?.totalUsd ?? transport.totalPrice ?? 0;
+
+      // Effective total price: agent override on rate > agent markup on base > base price
+      let effectiveTotalPrice = baseTotalPrice;
       if (transportAgentMarkup != null) {
         if (selectedRate?.agentTotalUsd != null) {
           effectiveTotalPrice = Number(selectedRate.agentTotalUsd);
         } else {
-          effectiveTotalPrice = transport.totalPrice * (1 + transportAgentMarkup / 100);
+          effectiveTotalPrice = baseTotalPrice * (1 + transportAgentMarkup / 100);
         }
       }
 
@@ -360,7 +365,7 @@ export function computePricingBreakdown(
       // When agent-specific pricing is available, agentPrice IS the selling price —
       // use it directly instead of the standard sellingPrice.
       const agentPricingArr = (airline as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const airlineAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const airlineAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveSellingPrice =
         airlineAgentMarkup != null && airline.agentPrice != null
           ? airline.agentPrice
@@ -382,7 +387,7 @@ export function computePricingBreakdown(
       // Agent-specific guide pricing: if the guide selection carries an agentPrice,
       // use that as the totalPrice when an agent is matched.
       const agentPricingArr = (guide as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const guideAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const guideAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveTotalPrice =
         guideAgentMarkup != null && (guide as any).agentPrice != null
           ? (guide as any).agentPrice
@@ -403,7 +408,7 @@ export function computePricingBreakdown(
     for (const permit of day.permitSelections ?? []) {
       // Agent-specific permit pricing: agentPrice overrides totalUsd when matched.
       const agentPricingArr = (permit as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const permitAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const permitAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveTotalUsd =
         permitAgentMarkup != null && (permit as any).agentPrice != null
           ? (permit as any).agentPrice
@@ -423,7 +428,7 @@ export function computePricingBreakdown(
     for (const activity of day.activitySelections ?? []) {
       // Agent-specific activity pricing: use agentPrice as sellingPrice when matched.
       const agentPricingArr = (activity as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const activityAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const activityAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveSellingPrice =
         activityAgentMarkup != null && activity.agentPrice != null
           ? activity.agentPrice
@@ -441,7 +446,7 @@ export function computePricingBreakdown(
     // ── Activity Suppliers ─────────────────────────────────────────────────────
     for (const sup of day.activitySupplierSelections ?? []) {
       const agentPricingArr = (sup as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const supAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const supAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveTotalUsd =
         supAgentMarkup != null && (sup as any).agentPrice != null
           ? (sup as any).agentPrice
