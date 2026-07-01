@@ -1,0 +1,217 @@
+"use client";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BookingDayAccordion
+//
+// Day-by-day accordion for the booking creation page. Day 1 is pinned to the
+// selected departure date, the last day is pinned to the selected return
+// date, and every day in between is departureDate + (dayNumber - 1) days.
+// Each day lists exactly the items that were selected for that day on the
+// itinerary plan page (hotels, transport, flights, guides, permits,
+// activities, activity suppliers, and custom activities).
+// ─────────────────────────────────────────────────────────────────────────────
+
+import React, { useState } from "react";
+import { addDays, format } from "date-fns";
+import {
+  ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
+  FileText, Activity, MapPin,
+} from "lucide-react";
+
+const DAY_COLORS = [
+  { bg: "#E8F4FD", accent: "#2196F3" },
+  { bg: "#FFF3E0", accent: "#FF9800" },
+  { bg: "#F3E5F5", accent: "#9C27B0" },
+  { bg: "#E8F5E9", accent: "#4CAF50" },
+  { bg: "#FCE4EC", accent: "#E91E63" },
+  { bg: "#FFF9C4", accent: "#F9A825" },
+  { bg: "#E0F2F1", accent: "#009688" },
+];
+
+const ITEM_ICONS: Record<string, React.ReactNode> = {
+  hotel: <Hotel size={11} />,
+  transport: <Bus size={11} />,
+  airline: <Plane size={11} />,
+  guide: <User size={11} />,
+  permit: <FileText size={11} />,
+  activity: <Activity size={11} />,
+  activitySupplier: <Activity size={11} />,
+  custom: <FileText size={11} />,
+};
+
+const ITEM_COLORS: Record<string, { bg: string; text: string; border: string }> = {
+  hotel: { bg: "#F5F3FF", text: "#7C3AED", border: "#EDE9FE" },
+  transport: { bg: "#F0F9FF", text: "#0284C7", border: "#E0F2FE" },
+  airline: { bg: "#EFF6FF", text: "#2563EB", border: "#DBEAFE" },
+  guide: { bg: "#FFFBEB", text: "#D97706", border: "#FEF3C7" },
+  permit: { bg: "#FFF1F2", text: "#E11D48", border: "#FFE4E6" },
+  activity: { bg: "#ECFDF5", text: "#059669", border: "#D1FAE5" },
+  activitySupplier: { bg: "#F0FDFA", text: "#0D9488", border: "#CCFBF1" },
+  custom: { bg: "#F8FAFC", text: "#64748B", border: "#F1F5F9" },
+};
+
+interface DisplayItem {
+  type: string;
+  name: string;
+  detail?: string;
+}
+
+/** Flatten a day's selections into a display list — mirrors the plan page's item types. */
+function getDayItems(day: any): DisplayItem[] {
+  const items: DisplayItem[] = [];
+
+  for (const h of day?.hotelSelections ?? []) {
+    const rooms = (h.rooms ?? []).map((r: any) => r.roomTypeName).join(", ");
+    items.push({ type: "hotel", name: h.vendorName, detail: rooms || undefined });
+  }
+  for (const t of day?.transportSelections ?? []) {
+    items.push({ type: "transport", name: t.vendorName, detail: t.vehicleTypeName ?? undefined });
+  }
+  for (const a of day?.airlineSelections ?? []) {
+    items.push({ type: "airline", name: a.vendorName, detail: a.sectorName ?? undefined });
+  }
+  for (const g of day?.guideSelections ?? []) {
+    items.push({ type: "guide", name: g.serviceName, detail: g.roleName ?? undefined });
+  }
+  for (const p of day?.permitSelections ?? []) {
+    items.push({ type: "permit", name: p.serviceName, detail: p.permitName ?? undefined });
+  }
+  for (const ac of day?.activitySelections ?? []) {
+    items.push({ type: "activity", name: ac.activityName });
+  }
+  for (const s of day?.activitySupplierSelections ?? []) {
+    items.push({ type: "activitySupplier", name: s.vendorName, detail: s.activityName ?? undefined });
+  }
+  for (const act of day?.activities ?? []) {
+    if (act.type === "custom") {
+      items.push({ type: "custom", name: act.title });
+    }
+  }
+
+  return items;
+}
+
+interface BookingDayAccordionProps {
+  days: any[];
+  /** yyyy-MM-dd */
+  departureDate: string | null;
+  /** yyyy-MM-dd */
+  returnDate: string | null;
+}
+
+export function BookingDayAccordion({ days, departureDate, returnDate }: BookingDayAccordionProps) {
+  const sortedDays = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
+  const [openDays, setOpenDays] = useState<Record<number, boolean>>({ 1: true });
+
+  const dep = departureDate ? new Date(departureDate + "T00:00:00") : null;
+  const lastDayNumber = sortedDays.length > 0 ? sortedDays[sortedDays.length - 1].dayNumber : null;
+  const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
+
+  function dateForDay(dayNumber: number): Date | null {
+    if (!dep) return null;
+    // Last day is pinned to the explicit return date (if set) rather than a
+    // pure offset, since trips can end early/late relative to the itinerary length.
+    if (ret && dayNumber === lastDayNumber) return ret;
+    return addDays(dep, dayNumber - 1);
+  }
+
+  const toggle = (n: number) => setOpenDays(prev => ({ ...prev, [n]: !prev[n] }));
+
+  if (sortedDays.length === 0) {
+    return (
+      <div style={{ padding: 24, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
+        No days found on this itinerary.
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      {sortedDays.map(day => {
+        const colors = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
+        const items = getDayItems(day);
+        const isOpen = !!openDays[day.dayNumber];
+        const date = dateForDay(day.dayNumber);
+        const isFirst = day.dayNumber === 1;
+        const isLast = day.dayNumber === lastDayNumber;
+
+        return (
+          <div key={day.dayNumber} style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
+            <button
+              type="button"
+              onClick={() => toggle(day.dayNumber)}
+              style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <div style={{ width: 30, height: 30, borderRadius: 9, background: colors.bg, color: colors.accent, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, flexShrink: 0 }}>
+                {day.dayNumber}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>
+                    {day.title || `Day ${day.dayNumber}`}
+                  </span>
+                  {isFirst && (
+                    <span style={{ fontSize: 9, fontWeight: 700, background: "#DCFCE7", color: "#15803D", padding: "2px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Departure</span>
+                  )}
+                  {isLast && !isFirst && (
+                    <span style={{ fontSize: 9, fontWeight: 700, background: "#FEE2E2", color: "#B91C1C", padding: "2px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Return</span>
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: "#64748B", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
+                  <MapPin size={10} />
+                  {date ? format(date, "EEEE, dd MMM yyyy") : "Select departure date to see dates"}
+                  {items.length > 0 && <span style={{ color: "#CBD5E1" }}>· {items.length} item{items.length !== 1 ? "s" : ""}</span>}
+                  {(day?.images ?? []).length > 0 && (
+                    <span style={{ color: "#CBD5E1" }}>· {day.images.length} photo{day.images.length !== 1 ? "s" : ""}</span>
+                  )}
+                </div>
+              </div>
+              {isOpen ? <ChevronDown size={16} color="#94A3B8" /> : <ChevronRight size={16} color="#94A3B8" />}
+            </button>
+
+            {isOpen && (
+              <div style={{ padding: "0 14px 14px" }}>
+                {items.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "#CBD5E1", padding: "6px 2px" }}>No items selected for this day.</div>
+                ) : (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {items.map((item, i) => {
+                      const c = ITEM_COLORS[item.type] ?? ITEM_COLORS.custom;
+                      return (
+                        <div
+                          key={i}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 9px", borderRadius: 8, background: c.bg, color: c.text, border: `1px solid ${c.border}`, fontSize: 11, fontWeight: 600 }}
+                        >
+                          {ITEM_ICONS[item.type] ?? ITEM_ICONS.custom}
+                          <span>{item.name}</span>
+                          {item.detail && <span style={{ opacity: 0.65, fontWeight: 500 }}>· {item.detail}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {(day?.images ?? []).length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                    {(day.images as Array<{ id: string; url: string; caption?: string | null }>).map((img) => (
+                      <div
+                        key={img.id}
+                        style={{ width: 60, height: 60, borderRadius: 8, overflow: "hidden", border: "1px solid #F1F5F9", flexShrink: 0 }}
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.caption ?? "Day photo"}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

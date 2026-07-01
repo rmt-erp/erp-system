@@ -589,6 +589,14 @@ export default function PlanItineraryPage() {
           >
             Proceed to Pricing <ArrowRight size={13} />
           </button>
+          <button
+            onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
+            style={{ width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none", background: "#16A34A", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+            onMouseEnter={e => { e.currentTarget.style.background = "#15803D"; }}
+            onMouseLeave={e => { e.currentTarget.style.background = "#16A34A"; }}
+          >
+            Proceed to Booking <ArrowRight size={13} />
+          </button>
           {saveError && <p style={{ fontSize: 11, color: "#EF4444", textAlign: "center", marginTop: 6 }}>{saveError}</p>}
           {isDirty && !saving && <p style={{ fontSize: 10, color: "#F59E0B", textAlign: "center", marginTop: 6, fontWeight: 600 }}>Unsaved changes · ⌘S</p>}
           {lastSaved && !isDirty && <p style={{ fontSize: 10, color: "#94A3B8", textAlign: "center", marginTop: 6 }}>Saved {lastSaved.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
