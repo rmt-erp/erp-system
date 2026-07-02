@@ -177,13 +177,15 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
               />
             </div>
 
-            {/* Base price — always USD */}
+            {/* Base price — USD when group is USD, otherwise NPR (converted below) */}
             <div>
               <label className={labelCls}>
-                Base price (USD) <span className="text-red-400 normal-case font-normal">*</span>
+                Base price ({isUsd ? 'USD' : 'NPR'}) <span className="text-red-400 normal-case font-normal">*</span>
               </label>
               <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-stone-400">$</span>
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-stone-400">
+                  {isUsd ? '$' : 'रू'}
+                </span>
                 <input
                   type="number"
                   min={0}
@@ -193,7 +195,7 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                   placeholder="0"
                 />
                 <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-stone-400">
-                  USD
+                  {isUsd ? 'USD' : 'NPR'}
                 </span>
               </div>
             </div>
@@ -247,24 +249,39 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
             </div>
           </div>
 
-          {/* Live preview — always 2-col: Base (USD) + Selling (USD) */}
+          {/* Live preview — Base (in its real currency) + Selling (always USD) */}
           {form.basePrice > 0 && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              {/* Base USD */}
+            <div className={cn('grid gap-2 pt-1', isUsd ? 'grid-cols-2' : 'grid-cols-3')}>
+              {/* Base */}
               <div className="bg-stone-50 border border-stone-200 rounded-lg px-3 py-2.5 text-center">
-                <p className="text-[9px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Base (USD)</p>
+                <p className="text-[9px] font-semibold uppercase tracking-widest text-stone-400 mb-1">
+                  Base ({isUsd ? 'USD' : 'NPR'})
+                </p>
                 <p className="text-sm font-semibold text-stone-700 tabular-nums">
-                  ${form.basePrice.toLocaleString()}
+                  {isUsd ? '$' : 'रू '}{form.basePrice.toLocaleString()}
                 </p>
               </div>
 
-              {/* Selling USD */}
+              {/* Intermediate NPR total (only relevant for non-USD groups) */}
+              {!isUsd && (
+                <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 text-center">
+                  <p className="text-[9px] font-semibold uppercase tracking-widest text-amber-500 mb-1">Selling (NPR)</p>
+                  <p className="text-sm font-semibold text-amber-700 tabular-nums">
+                    रू {derived.totalNpr.toLocaleString()}
+                  </p>
+                  <p className="text-[9px] text-amber-400 mt-0.5">+{form.markupPercentage}% markup</p>
+                </div>
+              )}
+
+              {/* Selling USD — always the converted, final selling price */}
               <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5 text-center">
                 <p className="text-[9px] font-semibold uppercase tracking-widest text-emerald-500 mb-1">Selling (USD)</p>
                 <p className="text-sm font-semibold text-emerald-700 tabular-nums">
                   ${derived.totalUsd.toLocaleString()}
                 </p>
-                <p className="text-[9px] text-emerald-400 mt-0.5">+{form.markupPercentage}% markup</p>
+                <p className="text-[9px] text-emerald-400 mt-0.5">
+                  {isUsd ? `+${form.markupPercentage}% markup` : (usdRate ? `÷ ${usdRate} rate` : 'set USD rate')}
+                </p>
               </div>
             </div>
           )}
@@ -311,8 +328,9 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                 <tr className="border-b border-stone-100 bg-white">
                   <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
                   <th className="text-left px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
-                  {/* Base is always USD now */}
-                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (USD)</th>
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
+                    Base ({isUsd ? 'USD' : 'NPR'})
+                  </th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
                   <th className="text-center px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
@@ -356,13 +374,13 @@ export function PermitStep({ data, onChange, markupPercentage, usdRate, isUsd = 
                         </span>
                       </td>
 
-                      {/* Base price — always USD */}
+                      {/* Base price — shown in whichever currency it was actually entered in */}
                       <td className="px-3 py-2.5 text-right">
                         <span className={cn(
                           'text-xs tabular-nums font-mono',
                           isExpired ? 'text-red-400 line-through' : 'text-stone-600',
                         )}>
-                          ${row.basePrice.toLocaleString()}
+                          {isUsd ? '$' : 'रू '}{row.basePrice.toLocaleString()}
                         </span>
                       </td>
 

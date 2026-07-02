@@ -382,8 +382,7 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-              {/* Base is always USD */}
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (USD)</th>
+              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
             </tr>
@@ -447,10 +446,10 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
                     )}
                   </td>
 
-                  {/* Base price — always USD */}
+                  {/* Base price — shown in whichever currency it was actually entered in (group-dependent) */}
                   <td className="px-4 py-3 text-right text-xs font-medium tabular-nums font-mono">
                     <span className={cn(isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
-                      ${Number(row.basePrice).toLocaleString()}
+                      {(row as any).isUsd === false ? 'रू ' : '$'}{Number(row.basePrice).toLocaleString()}
                     </span>
                   </td>
 
