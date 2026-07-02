@@ -23,6 +23,8 @@ export interface PermitRateRecord {
   markupPercentage: number;
   totalNpr:         number;
   totalUsd:         number;
+  /** True when basePrice is already USD (from a USD-priced group); false when basePrice is NPR and totalUsd was converted via the service's usdRate. */
+  isUsd?:           boolean;
 }
 
 // ── Service Activity ──────────────────────────────────────────────────────────

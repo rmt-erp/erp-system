@@ -226,9 +226,10 @@ function AgentPermitSection({ service, markupPct }: { service: Service; markupPc
           </thead>
           <tbody className="divide-y divide-stone-50">
             {rates.map((r: any, i: number) => {
-              // totalUsd is already the service selling price (base USD + service markup).
-              // We never touch basePrice here — that would double-count the service markup.
-              const baseUsd = r.basePrice ?? 0;
+              // totalUsd is already the service selling price, correctly converted to USD
+              // (base × markup, and ÷ usdRate when the group's base price is in NPR).
+              // We never use basePrice here — it may be in NPR and isn't converted or markup-applied.
+              const baseUsd = r.totalUsd ?? 0;
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.name ?? `Permit ${i + 1}`}</td>

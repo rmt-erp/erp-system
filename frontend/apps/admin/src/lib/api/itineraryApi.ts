@@ -186,6 +186,13 @@ export interface ItineraryActivitySupplierSelection {
   _pricing?: any;
 }
 
+// A photo attached directly to a day (not tied to any vendor selection)
+export interface ItineraryDayImage {
+  id: string;
+  url: string;
+  caption?: string | null;
+}
+
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;
@@ -198,6 +205,8 @@ export interface ItineraryDay {
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
   activitySupplierSelections?: ItineraryActivitySupplierSelection[];
+  // Free-standing images attached to this day
+  images?: ItineraryDayImage[];
   // UI-only runtime fields
   _itemOrder?: string[] | null;
 }

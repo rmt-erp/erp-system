@@ -20,6 +20,14 @@ export interface ItineraryDayActivity {
   notes?: string | null;
 }
 
+// A photo attached directly to a day in the plan (not tied to any vendor
+// selection) — e.g. scenery shots, reference photos for the client preview.
+export interface ItineraryDayImage {
+  id: string;
+  url: string;
+  caption?: string | null;
+}
+
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;          // editable day title, e.g. "Arrival in Kathmandu"
@@ -36,6 +44,9 @@ export interface ItineraryDay {
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
   activitySupplierSelections?: ItineraryActivitySupplierSelection[];
+
+  // Free-standing images attached to this day
+  images?: ItineraryDayImage[];
 }
 
 // ── Hotel selection for a day ─────────────────────────────────────────────────

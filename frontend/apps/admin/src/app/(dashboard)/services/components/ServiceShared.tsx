@@ -164,12 +164,20 @@ export function calcGIT(nett: number, gitMargin: number): number {
 export function calcPermitTotals(opts: {
   basePrice:        number;
   markupPercentage: number;
-  usdRate?:         number;   // kept for signature compat but unused
-  isUsd?:           boolean;  // kept for signature compat but unused
+  usdRate?:         number;
+  isUsd?:           boolean;
 }): { totalNpr: number; totalUsd: number } {
-  const { basePrice, markupPercentage } = opts;
-  const totalUsd = Math.ceil(basePrice * (1 + markupPercentage / 100));
-  return { totalNpr: 0, totalUsd };
+  const { basePrice, markupPercentage, usdRate = 0, isUsd = false } = opts;
+
+  if (isUsd) {
+    // Base price is already USD — just apply markup, no conversion needed.
+    return { totalNpr: 0, totalUsd: Math.ceil(basePrice * (1 + markupPercentage / 100)) };
+  }
+
+  // Base price is in NPR — apply markup in NPR, then convert to USD.
+  const totalNpr = basePrice * (1 + markupPercentage / 100);
+  const totalUsd = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
+  return { totalNpr, totalUsd };
 }
 
 export function uid(): string {
@@ -365,16 +373,21 @@ export function buildPermitServicePayload(opts: {
   const permitRates = s4Permit.rows
     .filter(r => r.name.trim() && r.basePrice > 0)
     .map(r => {
-  const totalUsd = Math.ceil(r.basePrice * (1 + r.markupPercentage / 100));
+  const { totalNpr, totalUsd } = calcPermitTotals({
+    basePrice:        r.basePrice,
+    markupPercentage: r.markupPercentage,
+    usdRate,
+    isUsd,
+  });
   return {
     id:               r.id,
     name:             r.name.trim(),
     shortDescription: r.shortDescription || null,
     basePrice:        r.basePrice,
     markupPercentage: r.markupPercentage,
-    totalNpr:         0,
+    totalNpr,
     totalUsd,
-    isUsd:            true,   // always true for permits
+    isUsd,   // reflect the group's actual currency setting, not a hardcoded true
     validFrom:        r.validFrom  ?? null,
     validUntil:       r.validUntil ?? null,
   };

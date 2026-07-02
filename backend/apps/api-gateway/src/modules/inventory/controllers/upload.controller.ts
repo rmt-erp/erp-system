@@ -18,16 +18,18 @@ function ensureDir(dir: string) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-const UPLOAD_ROOT       = join(process.cwd(), 'uploads');
-const LOGO_DIR          = join(UPLOAD_ROOT, 'agent-logos');
-const PERSON_DIR        = join(UPLOAD_ROOT, 'person-images');
-const RESOURCE_DIR      = join(UPLOAD_ROOT, 'person-resources');
-const GUIDE_LICENSE_DIR = join(UPLOAD_ROOT, 'guide-licenses');
+const UPLOAD_ROOT         = join(process.cwd(), 'uploads');
+const LOGO_DIR            = join(UPLOAD_ROOT, 'agent-logos');
+const PERSON_DIR          = join(UPLOAD_ROOT, 'person-images');
+const RESOURCE_DIR        = join(UPLOAD_ROOT, 'person-resources');
+const GUIDE_LICENSE_DIR   = join(UPLOAD_ROOT, 'guide-licenses');
+const ITINERARY_DAY_DIR   = join(UPLOAD_ROOT, 'itinerary-day-images');
 
 ensureDir(LOGO_DIR);
 ensureDir(PERSON_DIR);
 ensureDir(RESOURCE_DIR);
 ensureDir(GUIDE_LICENSE_DIR);
+ensureDir(ITINERARY_DAY_DIR);
 
 // ── Multer storage factories ──────────────────────────────────────────────────
 
@@ -197,5 +199,36 @@ export class UploadController {
   ) {
     if (!file) throw new BadRequestException('No file uploaded');
     return { url: `${this.baseUrl(req)}/static/guide-licenses/${file.filename}` };
+  }
+
+  // ── Itinerary Day Images (multiple) ─────────────────────────────────────────
+  // POST /inventory/upload/itinerary-day-images
+  // Used by the itinerary plan page to attach photos directly to a day
+  // (independent of hotel/transport/etc. selections), and shown again in the
+  // booking-page itinerary preview.
+
+  @Post('itinerary-day-images')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FilesInterceptor('files', 20, {
+    storage: makeStorage(ITINERARY_DAY_DIR),
+    fileFilter: imageFilter,
+    limits: { fileSize: 5 * 1024 * 1024 },
+  }))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { files: { type: 'array', items: { type: 'string', format: 'binary' } } },
+    },
+  })
+  uploadItineraryDayImages(
+    @UploadedFiles() files: Express.Multer.File[],
+    @Req() req: ExpressRequest,
+  ) {
+    if (!files?.length) throw new BadRequestException('No files received');
+    const base = this.baseUrl(req);
+    return {
+      urls: files.map(f => `${base}/static/itinerary-day-images/${f.filename}`),
+    };
   }
 }

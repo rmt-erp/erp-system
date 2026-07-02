@@ -372,3 +372,15 @@ export async function uploadPersonResource(
   );
   return { url: data.urls[0] };
 }
+
+/** Uploads one or more photos attached directly to an itinerary day (plan page). */
+export async function uploadItineraryDayImages(files: File[]): Promise<{ urls: string[] }> {
+  const form = new FormData();
+  files.forEach((file) => form.append('files', file));
+  const { data } = await apiClient.post<{ urls: string[] }>(
+    '/inventory/upload/itinerary-day-images',
+    form,
+    { headers: { 'Content-Type': 'multipart/form-data' } },
+  );
+  return data;
+}

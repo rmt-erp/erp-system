@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronDown } from "lucide-react";
-import { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { Plus, ChevronDown, Image as ImageIcon, X, Loader2 } from "lucide-react";
+import { Itinerary, ItineraryDay, ItineraryDayImage } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
+import { uploadItineraryDayImages } from "@/lib/api/inventory";
 import {
   buildSelectionPricing,
   buildHotelPricing,
@@ -84,6 +85,38 @@ export function DayAccordion({
 
   const [itemDragState, setItemDragState] = useState<{ draggingId: string | null }>({ draggingId: null });
   const itemDragOrder = useRef<LocalDayItem[]>([]);
+
+  // Day images (free-standing photos, independent of hotel/transport/etc. items)
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const dayImages: ItineraryDayImage[] = (day as any).images ?? [];
+
+  const handleAddImagesClick = () => {
+    imageInputRef.current?.click();
+  };
+
+  const handleImagesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ""; // allow re-selecting the same file(s) later
+    if (files.length === 0) return;
+    setIsUploadingImages(true);
+    try {
+      const { urls } = await uploadItineraryDayImages(files);
+      const newImages: ItineraryDayImage[] = urls.map((url) => ({
+        id: `img-${Date.now()}-${Math.round(Math.random() * 1e9)}`,
+        url,
+      }));
+      onUpdateDay({ ...day, images: [...dayImages, ...newImages] } as any);
+    } catch (err) {
+      console.error("Failed to upload images", err);
+    } finally {
+      setIsUploadingImages(false);
+    }
+  };
+
+  const handleDeleteImage = (imageId: string) => {
+    onUpdateDay({ ...day, images: dayImages.filter((img) => img.id !== imageId) } as any);
+  };
 
   // Build local items from day data
   useEffect(() => {
@@ -823,6 +856,7 @@ export function DayAccordion({
             />
             <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
               {localItems.length} item{localItems.length !== 1 ? "s" : ""}
+              {dayImages.length > 0 && ` · ${dayImages.length} photo${dayImages.length !== 1 ? "s" : ""}`}
             </div>
           </div>
 
@@ -876,32 +910,138 @@ export function DayAccordion({
               />
             ))}
 
-            <button
-              onClick={() => setShowTypePicker(true)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "9px 14px",
-                borderRadius: 10,
-                border: "1.5px dashed #E2E8F0",
-                background: "none",
-                cursor: "pointer",
-                color: "#94A3B8",
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = accent;
-                e.currentTarget.style.color = accent;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "#E2E8F0";
-                e.currentTarget.style.color = "#94A3B8";
-              }}
-            >
-              <Plus size={14} /> Add item
-            </button>
+            {dayImages.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  padding: "4px 2px 2px",
+                }}
+              >
+                {dayImages.map((img) => (
+                  <div
+                    key={img.id}
+                    style={{
+                      position: "relative",
+                      width: 72,
+                      height: 72,
+                      borderRadius: 10,
+                      overflow: "hidden",
+                      border: "1.5px solid #F1F5F9",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <img
+                      src={img.url}
+                      alt={img.caption ?? "Day photo"}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteImage(img.id);
+                      }}
+                      title="Remove image"
+                      style={{
+                        position: "absolute",
+                        top: 3,
+                        right: 3,
+                        width: 18,
+                        height: 18,
+                        borderRadius: "50%",
+                        border: "none",
+                        background: "rgba(15,23,42,0.65)",
+                        color: "#fff",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        padding: 0,
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                onClick={() => setShowTypePicker(true)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "9px 14px",
+                  borderRadius: 10,
+                  border: "1.5px dashed #E2E8F0",
+                  background: "none",
+                  cursor: "pointer",
+                  color: "#94A3B8",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = accent;
+                  e.currentTarget.style.color = accent;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = "#E2E8F0";
+                  e.currentTarget.style.color = "#94A3B8";
+                }}
+              >
+                <Plus size={14} /> Add item
+              </button>
+
+              <button
+                onClick={handleAddImagesClick}
+                disabled={isUploadingImages}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "9px 14px",
+                  borderRadius: 10,
+                  border: "1.5px dashed #E2E8F0",
+                  background: "none",
+                  cursor: isUploadingImages ? "default" : "pointer",
+                  color: "#94A3B8",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  opacity: isUploadingImages ? 0.7 : 1,
+                }}
+                onMouseEnter={(e) => {
+                  if (isUploadingImages) return;
+                  e.currentTarget.style.borderColor = accent;
+                  e.currentTarget.style.color = accent;
+                }}
+                onMouseLeave={(e) => {
+                  if (isUploadingImages) return;
+                  e.currentTarget.style.borderColor = "#E2E8F0";
+                  e.currentTarget.style.color = "#94A3B8";
+                }}
+              >
+                {isUploadingImages ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Uploading...
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon size={14} /> Add images
+                  </>
+                )}
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleImagesSelected}
+                style={{ display: "none" }}
+              />
+            </div>
           </div>
         )}
       </div>
