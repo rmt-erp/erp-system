@@ -48,6 +48,23 @@ function toBaseUsd(value: number, usdRate: number | null | undefined): number {
   return Math.round((value / usdRate) * 100) / 100;
 }
 
+/**
+ * Transport services belonging to the "Outside Valley" partner group are
+ * priced per km — the pure base rate for those is baseRate × km, not just
+ * baseRate on its own. Everything else (Inside Valley / no group) uses the
+ * flat baseRate as-is.
+ */
+function isOutsideValleyGroup(service: Service): boolean {
+  return !!(service as any).partnerGroupName?.toLowerCase().includes('outside valley');
+}
+
+function resolveTransportBaseRaw(r: any, outsideValley: boolean): number {
+  const baseRate = r.baseRate ?? r.perPersonBaseRate ?? r.reservationBaseRate ?? 0;
+  if (!outsideValley) return baseRate;
+  const km = r.km ?? 0;
+  return baseRate * km;
+}
+
 function getCurrSymbol(currency: string): string {
   const map: Record<string, string> = {
     USD: '$', EUR: '€', GBP: '£', NPR: 'रू', INR: '₹', AUD: 'A$', CAD: 'C$',
@@ -99,6 +116,9 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
     return <p className="text-xs text-stone-400 py-4 text-center">No transport rates configured.</p>;
   }
 
+  // Outside Valley group services are priced per km — nett must be baseRate × km.
+  const outsideValley = isOutsideValleyGroup(service);
+
   // Group by serviceName
   const serviceGroups = new Map<string, any[]>();
   for (const r of rates) {
@@ -120,18 +140,27 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
               <thead>
                 <tr className="border-b border-stone-100">
                   <th className="text-left px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Vehicle</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base Rate (USD)</th>
+                  {outsideValley && (
+                    <th className="text-right px-3 py-2 text-[10px] font-semibold text-amber-500 uppercase tracking-wide">KM</th>
+                  )}
+                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">
+                    Base {outsideValley ? '× KM ' : ''}(USD)
+                  </th>
                   <th className="text-right px-3 py-2 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-50">
                 {rows.map((r: any, i: number) => {
-                  // Pure base rate as entered (NPR), excluding vehicleMarkup / partnerMargin, converted to USD.
-                  const baseRaw = r.baseRate ?? r.perPersonBaseRate ?? r.reservationBaseRate ?? 0;
+                  // Pure base rate as entered (NPR), excluding vehicleMarkup / partnerMargin.
+                  // For Outside Valley (KM-based) transport, nett = baseRate × km before USD conversion.
+                  const baseRaw = resolveTransportBaseRaw(r, outsideValley);
                   const nett = toBaseUsd(baseRaw, usdRate);
                   return (
                     <tr key={i}>
                       <td className="px-3 py-2 text-stone-700 font-medium">{r.vehicleTypeName ?? '—'}</td>
+                      {outsideValley && (
+                        <td className="px-3 py-2 text-right text-stone-500 tabular-nums">{r.km ?? 0}</td>
+                      )}
                       <td className="px-3 py-2 text-right">
                         <NettCell value={nett} currency="USD" />
                       </td>
