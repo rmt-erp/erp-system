@@ -49,20 +49,31 @@ function toBaseUsd(value: number, usdRate: number | null | undefined): number {
 }
 
 /**
- * Transport services belonging to the "Outside Valley" partner group are
- * priced per km — the pure base rate for those is baseRate × km, not just
- * baseRate on its own. Everything else (Inside Valley / no group) uses the
- * flat baseRate as-is.
+ * Transport agent "nett" = baseRate × vehicleMarkup × (km, or 1 if not
+ * KM-based) — converted to USD. This intentionally mirrors the pricing
+ * matrix's formula EXCEPT for one factor: it deliberately EXCLUDES
+ * partnerMargin (the service's own partner/group markup, i.e.
+ * defaultPartnerMargin = selectedGroup.markupPercentage), because that's a
+ * group-level markup, not something that should be baked into what an agent
+ * is charged before their own agent markup is applied.
+ *
+ * Matrix formula (includes group markup — do NOT reuse totalUsd here):
+ *   totalNpr = baseRate × vehicleMarkup × km × (1 + partnerMargin / 100)
+ *   totalUsd = ceil(totalNpr / usdRate)
+ *
+ * Agent nett formula (this function — group markup stripped out):
+ *   nettNpr = baseRate × vehicleMarkup × km
+ *   nett    = ceil(nettNpr / usdRate)
+ *
+ * Agent selling price is then: ceil(nett × (1 + agentMarkup / 100))
  */
-function isOutsideValleyGroup(service: Service): boolean {
-  return !!(service as any).partnerGroupName?.toLowerCase().includes('outside valley');
-}
-
-function resolveTransportBaseRaw(r: any, outsideValley: boolean): number {
-  const baseRate = r.baseRate ?? r.perPersonBaseRate ?? r.reservationBaseRate ?? 0;
-  if (!outsideValley) return baseRate;
-  const km = r.km ?? 0;
-  return baseRate * km;
+function resolveTransportNettUsd(r: any, usdRate: number | null | undefined): number {
+  const base = Number(r.baseRate ?? r.perPersonBaseRate ?? r.reservationBaseRate ?? 0);
+  if (!base || !usdRate || usdRate <= 0) return 0;
+  const vehicleMult = Number(r.vehicleMarkup ?? 1) || 1;
+  const km = r.partnerType === 'RATE_WITH_KM' ? (r.km && r.km > 0 ? Number(r.km) : 1) : 1;
+  const nettNpr = base * vehicleMult * km; // no partnerMargin / group markup factor
+  return Math.ceil(nettNpr / usdRate);
 }
 
 function getCurrSymbol(currency: string): string {
@@ -116,9 +127,6 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
     return <p className="text-xs text-stone-400 py-4 text-center">No transport rates configured.</p>;
   }
 
-  // Outside Valley group services are priced per km — nett must be baseRate × km.
-  const outsideValley = isOutsideValleyGroup(service);
-
   // Group by serviceName
   const serviceGroups = new Map<string, any[]>();
   for (const r of rates) {
@@ -140,27 +148,31 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
               <thead>
                 <tr className="border-b border-stone-100">
                   <th className="text-left px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Vehicle</th>
-                  {outsideValley && (
-                    <th className="text-right px-3 py-2 text-[10px] font-semibold text-amber-500 uppercase tracking-wide">KM</th>
-                  )}
-                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">
-                    Base {outsideValley ? '× KM ' : ''}(USD)
-                  </th>
+                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base (USD)</th>
                   <th className="text-right px-3 py-2 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-50">
                 {rows.map((r: any, i: number) => {
-                  // Pure base rate as entered (NPR), excluding vehicleMarkup / partnerMargin.
-                  // For Outside Valley (KM-based) transport, nett = baseRate × km before USD conversion.
-                  const baseRaw = resolveTransportBaseRaw(r, outsideValley);
-                  const nett = toBaseUsd(baseRaw, usdRate);
+                  // nett = baseRate × vehicleMarkup × km (no group/partner markup) → USD
+                  const nett = resolveTransportNettUsd(r, usdRate);
+                  const isKmBased = r.partnerType === 'RATE_WITH_KM' && r.km != null;
+                  const vehicleMult = Number(r.vehicleMarkup ?? 1);
                   return (
                     <tr key={i}>
-                      <td className="px-3 py-2 text-stone-700 font-medium">{r.vehicleTypeName ?? '—'}</td>
-                      {outsideValley && (
-                        <td className="px-3 py-2 text-right text-stone-500 tabular-nums">{r.km ?? 0}</td>
-                      )}
+                      <td className="px-3 py-2 text-stone-700 font-medium">
+                        {r.vehicleTypeName ?? '—'}
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          {vehicleMult > 0 && (
+                            <span className="text-[9px] font-medium text-stone-400">×{vehicleMult.toFixed(2)} multiplier</span>
+                          )}
+                          {isKmBased && (
+                            <span className="text-[9px] font-medium text-amber-600 bg-amber-50 border border-amber-200 rounded px-1 py-0.5">
+                              {r.km} km
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-3 py-2 text-right">
                         <NettCell value={nett} currency="USD" />
                       </td>
