@@ -2,20 +2,28 @@
 
 // services/components/ServiceAgentTab.tsx
 // Agent pricing tab for the ServiceDetailPage.
-// Shows per-agent selling prices calculated as: Selling = Nett × (1 + Markup%)
+// Shows per-agent selling prices calculated as: Selling = Nett (USD) × (1 + Markup%)
 // Mirrors the pattern in vendors/components/vendorDetail/AgentTab.tsx
 //
 // Props:
 //   service     — the full service object (Service from serviceApi)
 //   usdRate     — current NPR/USD exchange rate (or null)
 //
+// IMPORTANT — what counts as "Nett" here:
+// The nett used for the agent calculation is always the *pure base rate* entered
+// when the service was created — i.e. the raw baseRate / basePrice / paymentPerDay
+// field — converted to USD using usdRate. It deliberately EXCLUDES the service's
+// own group markup (vehicleMarkup / markupPercentage) that's baked into totalUsd.
+// So:
+//   • Agent markup 0%   → shown price = pure base rate converted to USD, nothing else.
+//   • Agent markup N%   → shown price = baseUsd × (1 + N / 100)
+//
 // The tab renders one collapsible card per configured agent.
 // Each card shows the relevant pricing grid for the service category:
-//   Transport   → grid of vehicle × service with per-person / reservation columns
+//   Transport   → grid of vehicle × service, base rate (USD) vs agent selling
 //   Airline V2  → sector table with economy / business nett vs selling
-//   Guide/Staff → table of role rows with nett (paymentPerDay) vs selling
-//   Permit      → table of permit entries with selling USD (= base × (1+svcMarkup%))
-//                 as nett, then agent markup layered on top — always in USD
+//   Guide/Staff → table of role rows with base rate/day (USD) vs agent selling
+//   Permit      → table of permit entries with base price (USD) vs agent selling
 
 import React, { useState } from 'react';
 import { Users, ChevronDown, ChevronUp, Truck, Plane, FileText } from 'lucide-react';
@@ -27,6 +35,17 @@ import type { Service, ServiceAgentPricingRecord } from '@/lib/api/serviceApi';
 function calcSelling(nett: number, markupPct: number): number {
   if (!nett) return 0;
   return Math.ceil(nett * (1 + markupPct / 100));
+}
+
+/**
+ * Converts a raw base-rate value (entered in NPR when the service was created)
+ * into USD using the current exchange rate. This is the "pure base rate" —
+ * no group markup of any kind is applied here.
+ * Returns 0 when usdRate isn't available yet, so the UI can show a placeholder.
+ */
+function toBaseUsd(value: number, usdRate: number | null | undefined): number {
+  if (!value || !usdRate || usdRate <= 0) return 0;
+  return Math.round((value / usdRate) * 100) / 100;
 }
 
 function getCurrSymbol(currency: string): string {
@@ -63,9 +82,17 @@ function SellingCell({ nett, markupPct, currency }: { nett: number; markupPct: n
   );
 }
 
+function NoUsdRateNotice() {
+  return (
+    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+      No USD exchange rate is set yet — base rates can't be converted to USD, so agent pricing can't be shown.
+    </p>
+  );
+}
+
 // ── Transport grid ────────────────────────────────────────────────────────────
 
-function AgentTransportSection({ service, markupPct }: { service: Service; markupPct: number }) {
+function AgentTransportSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
   const rates: any[] = (service.transportVendorRates ?? []) as any[];
 
   if (!rates.length) {
@@ -82,6 +109,7 @@ function AgentTransportSection({ service, markupPct }: { service: Service; marku
 
   return (
     <div className="space-y-4">
+      {!usdRate && <NoUsdRateNotice />}
       {Array.from(serviceGroups.entries()).map(([svcName, rows]) => (
         <div key={svcName} className="border border-stone-200 rounded-xl overflow-hidden">
           <div className="px-3 py-2 bg-stone-50 border-b border-stone-200">
@@ -92,13 +120,15 @@ function AgentTransportSection({ service, markupPct }: { service: Service; marku
               <thead>
                 <tr className="border-b border-stone-100">
                   <th className="text-left px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Vehicle</th>
-                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Nett (USD)</th>
+                  <th className="text-right px-3 py-2 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base Rate (USD)</th>
                   <th className="text-right px-3 py-2 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-50">
                 {rows.map((r: any, i: number) => {
-                  const nett = r.totalUsd ?? 0;
+                  // Pure base rate as entered (NPR), excluding vehicleMarkup / partnerMargin, converted to USD.
+                  const baseRaw = r.baseRate ?? r.perPersonBaseRate ?? r.reservationBaseRate ?? 0;
+                  const nett = toBaseUsd(baseRaw, usdRate);
                   return (
                     <tr key={i}>
                       <td className="px-3 py-2 text-stone-700 font-medium">{r.vehicleTypeName ?? '—'}</td>
@@ -165,7 +195,7 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
 
 // ── Guide/Staff grid ──────────────────────────────────────────────────────────
 
-function AgentGuideSection({ service, markupPct }: { service: Service; markupPct: number }) {
+function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
   const rates = (service.guideStaffRates ?? []) as any[];
   if (!rates.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No guide/staff rates configured.</p>;
@@ -173,23 +203,25 @@ function AgentGuideSection({ service, markupPct }: { service: Service; markupPct
 
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
+      {!usdRate && <div className="p-3"><NoUsdRateNotice /></div>}
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Role</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Nett / day (NPR)</th>
+              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base Rate / day (USD)</th>
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
             {rates.map((r: any, i: number) => {
-              const nett = r.paymentPerDay ?? 0;
+              // Pure base rate as entered (NPR/day), excluding the service's own group markup.
+              const nett = toBaseUsd(r.paymentPerDay ?? 0, usdRate);
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.roleName ?? `Role ${i + 1}`}</td>
-                  <td className="px-3 py-2 text-right"><NettCell value={nett} currency="NPR" /></td>
-                  <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency="NPR" /></td>
+                  <td className="px-3 py-2 text-right"><NettCell value={nett} currency="USD" /></td>
+                  <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency="USD" /></td>
                 </tr>
               );
             })}
@@ -201,12 +233,13 @@ function AgentGuideSection({ service, markupPct }: { service: Service; markupPct
 }
 
 // ── Permit grid ───────────────────────────────────────────────────────────────
-// Permits are always priced in USD.
-// The "nett" shown to the agent is the service's selling price (totalUsd),
-// which already incorporates the service-level markup (base × (1 + svcMarkup%)).
-// The agent markup then compounds on top of that USD amount.
+// Permits are always priced in USD for agent purposes.
+// The "nett" shown to the agent is the permit's pure base price (basePrice, as
+// entered when creating the service — NPR), converted to USD. It deliberately
+// excludes the service's own group markup (markupPercentage / totalUsd), so an
+// agent with 0% markup sees exactly the base rate and nothing else.
 
-function AgentPermitSection({ service, markupPct }: { service: Service; markupPct: number }) {
+function AgentPermitSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
   const rates = (service.permitRates ?? []) as any[];
   if (!rates.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No permit rates configured.</p>;
@@ -214,30 +247,30 @@ function AgentPermitSection({ service, markupPct }: { service: Service; markupPc
 
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
+      {!usdRate && <div className="p-3"><NoUsdRateNotice /></div>}
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left  px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Permit</th>
-              {/* "Selling (USD)" = the service's own selling price, used as nett for agent calc */}
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Selling (USD)</th>
+              {/* "Base (USD)" = the permit's pure base price, converted to USD — used as nett for agent calc */}
+              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base (USD)</th>
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling (USD)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
             {rates.map((r: any, i: number) => {
-              // totalUsd is already the service selling price, correctly converted to USD
-              // (base × markup, and ÷ usdRate when the group's base price is in NPR).
-              // We never use basePrice here — it may be in NPR and isn't converted or markup-applied.
-              const baseUsd = r.totalUsd ?? 0;
+              // basePrice is the raw base rate entered when the permit row was created (NPR).
+              // We never use totalUsd here — that already has the service's own group markup baked in.
+              const nett = toBaseUsd(r.basePrice ?? 0, usdRate);
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.name ?? `Permit ${i + 1}`}</td>
                   <td className="px-3 py-2 text-right">
-                    <NettCell value={baseUsd} currency="USD" />
+                    <NettCell value={nett} currency="USD" />
                   </td>
                   <td className="px-3 py-2 text-right">
-                    <SellingCell nett={baseUsd} markupPct={markupPct} currency="USD" />
+                    <SellingCell nett={nett} markupPct={markupPct} currency="USD" />
                   </td>
                 </tr>
               );
@@ -255,10 +288,12 @@ function AgentCard({
   agent,
   service,
   catName,
+  usdRate,
 }: {
   agent: ServiceAgentPricingRecord | null; // null = "Base (No Agent)"
   service: Service;
   catName: string;
+  usdRate: number | null;
 }) {
   const [open, setOpen] = useState(true);
   const markupPct = agent ? Number(agent.markup ?? 0) : 0;
@@ -300,10 +335,10 @@ function AgentCard({
       {/* Card body */}
       {open && (
         <div className="px-4 pb-4 pt-1 border-t border-stone-100 bg-stone-50/30">
-          {catName === 'Transport'     && <AgentTransportSection service={service} markupPct={markupPct} />}
+          {catName === 'Transport'     && <AgentTransportSection service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Airline'       && <AgentAirlineSection   service={service} markupPct={markupPct} />}
-          {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} />}
-          {catName === 'Permit'        && <AgentPermitSection    service={service} markupPct={markupPct} />}
+          {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} usdRate={usdRate} />}
+          {catName === 'Permit'        && <AgentPermitSection    service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Activities'    && (
             <p className="text-xs text-stone-400 py-4 text-center">
               Agent pricing display is not applicable for Activities services.
@@ -317,7 +352,7 @@ function AgentCard({
 
 // ── Main exported tab ─────────────────────────────────────────────────────────
 
-export function ServiceAgentTab({ service }: { service: Service }) {
+export function ServiceAgentTab({ service, usdRate = null }: { service: Service; usdRate?: number | null }) {
   const agentPricing: ServiceAgentPricingRecord[] = (service.agentPricing ?? []) as ServiceAgentPricingRecord[];
   const catName = service.category?.name ?? '';
 
@@ -335,7 +370,7 @@ export function ServiceAgentTab({ service }: { service: Service }) {
           </div>
         </div>
         {/* Base (no markup) preview */}
-        <AgentCard agent={null} service={service} catName={catName} />
+        <AgentCard agent={null} service={service} catName={catName} usdRate={usdRate} />
       </div>
     );
   }
@@ -346,13 +381,13 @@ export function ServiceAgentTab({ service }: { service: Service }) {
       <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-white border border-stone-200 rounded-xl">
         <div className="flex items-center gap-2">
           <div className="w-3 h-3 rounded bg-violet-200 border border-violet-300" />
-          <span className="text-[11px] font-medium text-violet-600">Selling = Nett × (1 + Markup%)</span>
+          <span className="text-[11px] font-medium text-violet-600">Selling = Base Rate (USD) × (1 + Markup%)</span>
         </div>
       </div>
 
       {/* One card per agent */}
       {agentPricing.map((agent, idx) => (
-        <AgentCard key={agent.id ?? idx} agent={agent} service={service} catName={catName} />
+        <AgentCard key={agent.id ?? idx} agent={agent} service={service} catName={catName} usdRate={usdRate} />
       ))}
     </div>
   );
