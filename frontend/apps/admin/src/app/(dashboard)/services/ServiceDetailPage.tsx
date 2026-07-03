@@ -813,7 +813,7 @@ export default function ServiceDetailPage({
         )}
 
         {activeTab === 'agents' && (
-          <ServiceAgentTab service={service} />
+          <ServiceAgentTab service={service} usdRate={usdRate} />
         )}
 
         {activeTab === 'history' && (
