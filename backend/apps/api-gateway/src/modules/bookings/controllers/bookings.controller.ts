@@ -126,6 +126,20 @@ export class BookingsController {
     return this.bookingsService.updatePdfContent(id, dto);
   }
 
+  @Get(':id/pdf-document')
+  @ApiOperation({ summary: 'Get everything the "Edit PDF" WYSIWYG page needs: booking, images, and body HTML (generated from the itinerary if not yet authored)' })
+  @RequirePermission('bookings.view')
+  getWysiwygDocument(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookingsService.getWysiwygDocument(id);
+  }
+
+  @Post(':id/pdf-document/regenerate')
+  @ApiOperation({ summary: 'Regenerate the default body HTML from the live itinerary (discards manual edits)' })
+  @RequirePermission('bookings.edit')
+  regenerateDefaultBody(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookingsService.regenerateDefaultBody(id);
+  }
+
   @Get(':id/pdf')
   @ApiOperation({ summary: 'Download the rendered itinerary PDF' })
   @RequirePermission('bookings.view')
