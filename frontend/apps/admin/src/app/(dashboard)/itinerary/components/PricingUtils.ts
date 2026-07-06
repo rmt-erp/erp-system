@@ -9,6 +9,7 @@ import type {
   ActivityPricingRow,
   ActivitySupplierPricingRow,
 } from "./types";
+import { resolveTransportAgentNettUsd } from "./ResolvePricing";
 
 export function normalizeTransportPricingType(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -92,6 +93,10 @@ export function computePricingBreakdown(
   // Agent NAMES (not IDs) — must be resolved from IDs by the caller before passing here.
   // agentPricing[].agent on each service stores the name string, so we match by name.
   selectedAgentNames?: string[] | null,
+  // NPR→USD rate, needed to derive the transport agent "nett" the same way
+  // the Service Detail → Agent tab does (see resolveTransportAgentNettUsd).
+  // Falls back to 134 if not supplied.
+  nprPerUsd?: number | null,
 ): PricingBreakdown {
   const hotels: HotelPricingRow[]     = [];
   const transports: TransportPricingRow[] = [];
@@ -324,13 +329,20 @@ export function computePricingBreakdown(
       // Base price: prefer vehicle rate's actual price (transport.totalPrice is saved as 0)
       const baseTotalPrice = selectedRate?.reservationTotalUsd ?? selectedRate?.totalUsd ?? transport.totalPrice ?? 0;
 
-      // Effective total price: agent override on rate > agent markup on base > base price
+      // Effective total price: agent override on rate > agent nett-based markup > base price.
+      // The agent markup is applied to the "nett" (baseRate × vehicleMarkup × km), the same
+      // value the Service Detail → Agent tab uses — NOT to baseTotalPrice, which already has
+      // the group/partner margin baked in. Applying markup to baseTotalPrice would double-count
+      // that margin and produce a figure that doesn't match the Agent tab.
       let effectiveTotalPrice = baseTotalPrice;
       if (transportAgentMarkup != null) {
         if (selectedRate?.agentTotalUsd != null) {
           effectiveTotalPrice = Number(selectedRate.agentTotalUsd);
         } else {
-          effectiveTotalPrice = baseTotalPrice * (1 + transportAgentMarkup / 100);
+          const nett = resolveTransportAgentNettUsd(selectedRate, nprPerUsd ?? 134);
+          effectiveTotalPrice = nett > 0
+            ? Math.ceil(nett * (1 + transportAgentMarkup / 100))
+            : baseTotalPrice * (1 + transportAgentMarkup / 100);
         }
       }
 

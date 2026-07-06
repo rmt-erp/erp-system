@@ -34,7 +34,7 @@ export interface GuidePaxRate {
 /** Stored as `sel._pricing` on every selection object */
 export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
-  | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[] }
+  | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[]; nprPerUsd?: number }
   | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
@@ -144,12 +144,46 @@ export interface VehicleRate {
   totalUsd:        number;
   reservationTotalUsd?: number | null;
   agentTotalUsd?:  number | null;
+  // Raw matrix inputs — same fields the Service Detail → Agent tab reads
+  // (see resolveTransportNettUsd in ServiceAgentTab.tsx). Needed here so the
+  // itinerary costing can derive the agent "nett" the same way the Agent tab
+  // does, rather than applying markup on top of totalUsd/reservationTotalUsd
+  // (which already has the group/partner margin baked in).
+  baseRate?:      number | null;
+  vehicleMarkup?: number | null;
+  partnerMargin?: number | null;
+  partnerType?:   string | null;
+  km?:            number | null;
 }
 
-function buildTransportPricing(
+/**
+ * Agent "nett" for a transport vehicle rate — mirrors
+ * ServiceAgentTab.tsx's resolveTransportNettUsd EXACTLY:
+ *   nettNpr = baseRate × vehicleMarkup × km   (no partnerMargin/group markup)
+ *   nett    = ceil(nettNpr / nprPerUsd)
+ *
+ * Do NOT substitute totalUsd/reservationTotalUsd here — those already include
+ * partnerMargin (the matrix formula is
+ * totalNpr = baseRate × vehicleMarkup × km × (1 + partnerMargin / 100)),
+ * so using them as the agent-markup base would double-apply the group markup
+ * and produce a different figure than the Agent tab shows for the same vendor.
+ */
+export function resolveTransportAgentNettUsd(
+  rate: Pick<VehicleRate, "baseRate" | "vehicleMarkup" | "partnerType" | "km"> | null | undefined,
+  nprPerUsd: number | null | undefined,
+): number {
+  const base = Number(rate?.baseRate ?? 0);
+  if (!base || !nprPerUsd || nprPerUsd <= 0) return 0;
+  const vehicleMult = Number(rate?.vehicleMarkup ?? 1) || 1;
+  const km = rate?.partnerType === "RATE_WITH_KM" ? (rate?.km && rate.km > 0 ? Number(rate.km) : 1) : 1;
+  const nettNpr = base * vehicleMult * km;
+  return Math.ceil(nettNpr / nprPerUsd);
+}
+
+export function buildTransportPricing(
   sel: any,
   rawService: any,
-  _nprPerUsd?: number | null,
+  nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "transport" }> {
   const rates: VehicleRate[] = (sel.allVehicleRates ?? rawService?.transportVendorRates ?? []) as VehicleRate[];
   const selectedId            = sel.vehicleTypeId ?? null;
@@ -160,8 +194,9 @@ function buildTransportPricing(
   const pricePerVehicle      = rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
   const vehicleCap           = rate?._inventoryCap ?? sel._vehicleCap ?? null;
   const agentPricePerVehicle = rate?.agentTotalUsd != null ? Number(rate.agentTotalUsd) : null;
+  const resolvedNprPerUsd    = nprPerUsd ?? sel._nprPerUsd ?? 134;
 
-  return { type: "transport", pricePerVehicle, vehicleCap, isReserved, agentPricePerVehicle, allRates: rates };
+  return { type: "transport", pricePerVehicle, vehicleCap, isReserved, agentPricePerVehicle, allRates: rates, nprPerUsd: resolvedNprPerUsd };
 }
 
 /**
@@ -215,12 +250,21 @@ function transportCostPerPax(
       ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
       : null;
 
+  const nprPerUsd = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+
   const effectivePrice = (r: VehicleRate): number => {
     const base = r.reservationTotalUsd ?? r.totalUsd ?? 0;
     // If agent override is on the rate itself, use it
     if (selectedAgentNames?.length && r.agentTotalUsd != null) return Number(r.agentTotalUsd);
-    // Otherwise apply markup % if we have one
-    if (agentMarkupPct != null) return base * (1 + agentMarkupPct / 100);
+    // Otherwise apply the agent markup using the same nett-based formula as the
+    // Service Detail → Agent tab: nett = baseRate × vehicleMarkup × km (excludes
+    // the group/partner margin baked into totalUsd/reservationTotalUsd), then
+    // selling = ceil(nett × (1 + markup%)). Applying markup directly on `base`
+    // would double-count the group margin and diverge from the Agent tab figure.
+    if (agentMarkupPct != null) {
+      const nett = resolveTransportAgentNettUsd(r, nprPerUsd);
+      return nett > 0 ? Math.ceil(nett * (1 + agentMarkupPct / 100)) : base * (1 + agentMarkupPct / 100);
+    }
     return base;
   };
 
@@ -267,7 +311,19 @@ function transportCostSingleVehicle(
         sel.agentPricing ?? null;
       const matchedMarkup = agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null;
       if (matchedMarkup != null) {
-        effectivePricePerVehicle = pricePerVehicle * (1 + matchedMarkup / 100);
+        // Match the Service Detail → Agent tab formula exactly: agent selling
+        // price is ceil(nett × (1 + markup%)), where nett = baseRate ×
+        // vehicleMarkup × km and EXCLUDES the group/partner margin that's
+        // already baked into pricePerVehicle (reservationTotalUsd/totalUsd).
+        // Applying markup on pricePerVehicle directly double-applies that
+        // margin and produces a figure that doesn't match the Agent tab.
+        const rates: any[] = sel.allVehicleRates ?? [];
+        const selectedRate = rates.find((r: any) => r.vehicleTypeId === sel.vehicleTypeId) ?? rates[0];
+        const nprPerUsd = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+        const nett = selectedRate ? resolveTransportAgentNettUsd(selectedRate, nprPerUsd) : 0;
+        effectivePricePerVehicle = nett > 0
+          ? Math.ceil(nett * (1 + matchedMarkup / 100))
+          : pricePerVehicle * (1 + matchedMarkup / 100); // fallback if rate data incomplete
       }
     }
   }

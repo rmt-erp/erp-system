@@ -14,6 +14,7 @@ import React, { useState } from "react";
 import {
   costPerPax,
   buildHotelPricing,
+  buildTransportPricing,
   computeSingleSupplement,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
@@ -133,8 +134,12 @@ export function buildPricing(itinerary: any, nprPerUsd: number, agentNames: stri
 
   days.forEach((day, dayIndex) => {
     for (const t of day.transportSelections ?? []) {
-      if (!t.vendorId || !t._pricing) continue;
-      const pricing = t._pricing as SelectionPricing;
+      if (!t.vendorId) continue;
+      // Rebuild fresh with the live nprPerUsd (same pattern as hotels below) instead
+      // of trusting the stale t._pricing snapshot captured at add/edit time — the
+      // agent nett calculation depends on the current exchange rate, and reusing an
+      // old snapshot is how this page and the Service Detail → Agent tab could drift.
+      const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
       transport.push({
         label: t.vendorName,
         costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
