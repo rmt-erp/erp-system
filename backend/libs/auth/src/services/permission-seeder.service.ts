@@ -139,6 +139,13 @@ const ADDITIONAL_ADMIN_SEEDS: AdditionalAdminSeed[] = [
     firstName: 'Ticketing',
     lastName:  'Admin',
   },
+  {
+    label:     'Sales Admin',
+    email:     'salesadmin@erp.local',
+    password:  'sales@123',
+    firstName: 'Sales',
+    lastName:  'Admin',
+  },
 ];
 
 // ── Fiscal year helpers ───────────────────────────────────────────────────────
