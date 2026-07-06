@@ -413,7 +413,29 @@ function buildGuidePricing(
 
 // ── Permit ─────────────────────────────────────────────────────────────────
 
-function buildPermitPricing(
+/**
+ * Agent "nett" for a permit rate — mirrors ServiceAgentTab.tsx's toBaseUsd()
+ * EXACTLY: convert basePrice to USD first (rounded to 2dp, honoring the
+ * rate's own isUsd flag), THEN apply the agent markup and ceil.
+ *
+ * The previous implementation applied the agent markup to basePrice BEFORE
+ * converting to USD, and skipped the intermediate 2-decimal rounding step
+ * the Agent tab does. That's mathematically close but not identical to
+ * ceil(round(basePrice / usdRate, 2) * (1 + markup%)) — the two orders of
+ * operation round differently — so the costing page could show a different
+ * agent price than the Service Detail → Agent tab for the same permit.
+ */
+export function resolvePermitAgentNettUsd(
+  basePrice: number,
+  isUsd: boolean,
+  nprPerUsd: number | null | undefined,
+): number {
+  if (isUsd) return Number(basePrice) || 0;
+  if (!basePrice || !nprPerUsd || nprPerUsd <= 0) return 0;
+  return Math.round((basePrice / nprPerUsd) * 100) / 100;
+}
+
+export function buildPermitPricing(
   rawService: any,
   nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "permit" }> {
@@ -426,22 +448,20 @@ function buildPermitPricing(
       ? Number(rate.totalUsd)
       : toUSD(Number(rate?.totalNpr ?? 0), "NPR", nprPerUsd);
 
-  // Agent-specific pricing: selling = basePrice × (1 + agent markup%), honoring
-  // this permit rate's own isUsd flag (set from its partner group at save time —
-  // see buildPermitServicePayload):
-  //   isUsd true  → basePrice is already USD, no conversion.
-  //   isUsd false → basePrice is in NPR, convert to USD using the live rate.
+  // Agent-specific pricing: selling = ceil(nett × (1 + agent markup%)), where
+  // nett is the permit's pure base price converted to USD FIRST (see
+  // resolvePermitAgentNettUsd) — matching the Service Detail → Agent tab
+  // exactly, including its isUsd handling and rounding order.
   const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
     rawService?.agentPricing ?? null;
 
   let agentPrices: Record<string, number> | undefined;
   if (agentPricingArr?.length && rate) {
     const basePrice = Number(rate.basePrice ?? 0);
+    const nett = resolvePermitAgentNettUsd(basePrice, !!rate.isUsd, nprPerUsd);
     agentPrices = {};
     for (const ap of agentPricingArr) {
-      const markedUpBase = basePrice * (1 + (ap.markup ?? 0) / 100);
-      const usdValue = rate.isUsd ? markedUpBase : toUSD(markedUpBase, "NPR", nprPerUsd);
-      agentPrices[ap.agent] = Math.ceil(usdValue);
+      agentPrices[ap.agent] = nett > 0 ? Math.ceil(nett * (1 + (ap.markup ?? 0) / 100)) : 0;
     }
   }
 
