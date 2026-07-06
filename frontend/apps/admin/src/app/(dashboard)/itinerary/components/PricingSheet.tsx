@@ -15,6 +15,7 @@ import {
   costPerPax,
   buildHotelPricing,
   buildTransportPricing,
+  buildPermitPricing,
   computeSingleSupplement,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
@@ -193,8 +194,14 @@ export function buildPricing(itinerary: any, nprPerUsd: number, agentNames: stri
     });
 
     for (const p of day.permitSelections ?? []) {
-      if (!p.serviceId || !p._pricing) continue;
-      const pricing = p._pricing as SelectionPricing;
+      if (!p.serviceId) continue;
+      // Rebuild fresh with the live nprPerUsd (same reasoning as transport above):
+      // the agent price depends on the current exchange rate and must match the
+      // Service Detail → Agent tab's formula exactly — see resolvePermitAgentNettUsd.
+      const pricing = p.permitRates
+        ? buildPermitPricing(p, nprPerUsd)
+        : (p._pricing as SelectionPricing | undefined);
+      if (!pricing) continue;
       permits.push({
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
         costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames)),

@@ -9,7 +9,7 @@ import type {
   ActivityPricingRow,
   ActivitySupplierPricingRow,
 } from "./types";
-import { resolveTransportAgentNettUsd } from "./ResolvePricing";
+import { resolveTransportAgentNettUsd, resolvePermitAgentNettUsd } from "./ResolvePricing";
 
 export function normalizeTransportPricingType(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -418,13 +418,20 @@ export function computePricingBreakdown(
 
     // ── Permits ────────────────────────────────────────────────────────────────
     for (const permit of day.permitSelections ?? []) {
-      // Agent-specific permit pricing: agentPrice overrides totalUsd when matched.
+      // Agent-specific permit pricing: nett = base price converted to USD FIRST
+      // (honoring the rate's isUsd flag), THEN agent markup applied — matching
+      // the Service Detail → Agent tab's formula exactly (see
+      // resolvePermitAgentNettUsd). Do not apply markup before conversion —
+      // that rounds differently and drifts from what the Agent tab shows.
       const agentPricingArr = (permit as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
       const permitAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
-      const effectiveTotalUsd =
-        permitAgentMarkup != null && (permit as any).agentPrice != null
-          ? (permit as any).agentPrice
-          : permit.totalUsd;
+      const permitRate = ((permit as any).permitRates ?? [])[0];
+
+      let effectiveTotalUsd = permit.totalUsd;
+      if (permitAgentMarkup != null && permitRate) {
+        const nett = resolvePermitAgentNettUsd(Number(permitRate.basePrice ?? 0), !!permitRate.isUsd, nprPerUsd);
+        if (nett > 0) effectiveTotalUsd = Math.ceil(nett * (1 + permitAgentMarkup / 100));
+      }
 
       permits.push({
         dayNumber: day.dayNumber,
