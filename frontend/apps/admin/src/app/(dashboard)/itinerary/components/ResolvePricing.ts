@@ -37,7 +37,7 @@ export type SelectionPricing =
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[] }
   | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
-  | { type: "permit";    pricePerPerson: number }
+  | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
   | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null };
 
@@ -370,7 +370,26 @@ function buildPermitPricing(
       ? Number(rate.totalUsd)
       : toUSD(Number(rate?.totalNpr ?? 0), "NPR", nprPerUsd);
 
-  return { type: "permit", pricePerPerson };
+  // Agent-specific pricing: selling = basePrice × (1 + agent markup%), honoring
+  // this permit rate's own isUsd flag (set from its partner group at save time —
+  // see buildPermitServicePayload):
+  //   isUsd true  → basePrice is already USD, no conversion.
+  //   isUsd false → basePrice is in NPR, convert to USD using the live rate.
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawService?.agentPricing ?? null;
+
+  let agentPrices: Record<string, number> | undefined;
+  if (agentPricingArr?.length && rate) {
+    const basePrice = Number(rate.basePrice ?? 0);
+    agentPrices = {};
+    for (const ap of agentPricingArr) {
+      const markedUpBase = basePrice * (1 + (ap.markup ?? 0) / 100);
+      const usdValue = rate.isUsd ? markedUpBase : toUSD(markedUpBase, "NPR", nprPerUsd);
+      agentPrices[ap.agent] = Math.ceil(usdValue);
+    }
+  }
+
+  return { type: "permit", pricePerPerson, agentPrices };
 }
 
 // ── Activity ───────────────────────────────────────────────────────────────
@@ -448,10 +467,28 @@ export function costPerPax(
     case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames, tourLeaderCount ?? 0);
     case "airline":   return airlineCostPerPax(pricing, pax);
     case "guide":     return guideCostPerPax(pricing, sel, pax);
-    case "permit":    return pricing.pricePerPerson;
+    case "permit":    return permitCostPerPax(pricing, selectedAgentNames);
     case "activity":  return pricing.pricePerPerson;
     case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
   }
+}
+
+/**
+ * Permit: flat price for all pax sizes. Uses the agent-specific USD price
+ * only if the itinerary's selected agent matches one of the permit
+ * service's agentPricing[].agent entries (matched by name); otherwise falls
+ * back to the standard pricePerPerson.
+ */
+function permitCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "permit" }>,
+  selectedAgentNames?: string[] | null,
+): number {
+  if (selectedAgentNames?.length && pricing.agentPrices) {
+    for (const name of selectedAgentNames) {
+      if (pricing.agentPrices[name] != null) return pricing.agentPrices[name];
+    }
+  }
+  return pricing.pricePerPerson;
 }
 
 /**
@@ -1190,7 +1227,7 @@ export function computeTourLeaderItemsCosting(
     for (const p of day.permitSelections ?? []) {
       if (!p.serviceId || !p._pricing) continue;
       const pricing = p._pricing as Extract<SelectionPricing, { type: "permit" }>;
-      const unitPrice = pricing.pricePerPerson ?? 0;
+      const unitPrice = permitCostPerPax(pricing, selectedAgentNames);
       if (unitPrice <= 0) continue;
       lines.push({
         dayNumber: day.dayNumber,

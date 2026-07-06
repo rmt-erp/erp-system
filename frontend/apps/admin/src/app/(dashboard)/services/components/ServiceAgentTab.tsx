@@ -274,11 +274,13 @@ function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; 
 }
 
 // ── Permit grid ───────────────────────────────────────────────────────────────
-// Permits are always priced in USD for agent purposes.
-// The "nett" shown to the agent is the permit's pure base price (basePrice, as
-// entered when creating the service — NPR), converted to USD. It deliberately
-// excludes the service's own group markup (markupPercentage / totalUsd), so an
-// agent with 0% markup sees exactly the base rate and nothing else.
+// Agent selling is always shown in USD. The "nett" used depends on each
+// permit row's own `isUsd` flag (set from the row's partner group at save
+// time — see buildPermitServicePayload):
+//   • isUsd === true  → basePrice is ALREADY in USD. Use it as-is, no conversion.
+//   • isUsd === false → basePrice is in NPR. Convert to USD using usdRate.
+// It deliberately excludes the service's own group markup (markupPercentage /
+// totalUsd), so an agent with 0% markup sees exactly the base rate and nothing else.
 
 function AgentPermitSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
   const rates = (service.permitRates ?? []) as any[];
@@ -286,24 +288,29 @@ function AgentPermitSection({ service, markupPct, usdRate }: { service: Service;
     return <p className="text-xs text-stone-400 py-4 text-center">No permit rates configured.</p>;
   }
 
+  // Only rows priced in NPR actually need the USD rate to be set.
+  const hasUnconvertibleRow = rates.some((r: any) => !r.isUsd) && !usdRate;
+
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
-      {!usdRate && <div className="p-3"><NoUsdRateNotice /></div>}
+      {hasUnconvertibleRow && <div className="p-3"><NoUsdRateNotice /></div>}
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left  px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Permit</th>
-              {/* "Base (USD)" = the permit's pure base price, converted to USD — used as nett for agent calc */}
+              {/* "Base (USD)" = the permit's pure base price, in USD — used as nett for agent calc */}
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base (USD)</th>
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling (USD)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-50">
             {rates.map((r: any, i: number) => {
-              // basePrice is the raw base rate entered when the permit row was created (NPR).
+              // basePrice is the raw base rate entered when the permit row was created.
               // We never use totalUsd here — that already has the service's own group markup baked in.
-              const nett = toBaseUsd(r.basePrice ?? 0, usdRate);
+              const nett = r.isUsd
+                ? Number(r.basePrice ?? 0)              // already USD — no conversion
+                : toBaseUsd(r.basePrice ?? 0, usdRate);  // NPR — convert using live rate
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.name ?? `Permit ${i + 1}`}</td>
