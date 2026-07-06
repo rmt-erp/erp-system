@@ -8,6 +8,7 @@ import { uploadItineraryDayImages } from "@/lib/api/inventory";
 import {
   buildSelectionPricing,
   buildHotelPricing,
+  buildTransportPricing,
 } from "../../../components/ResolvePricing";
 import {
   LocalDayItem,
@@ -240,19 +241,11 @@ export function DayAccordion({
       );
     } else if (item.type === "transport") {
       const merged = { ...item.selectionData, ...updated };
-      const _rates: any[] = merged.allVehicleRates ?? [];
-      const _rate =
-        _rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ??
-        _rates[0];
-      merged._pricing = {
-        type: "transport",
-        pricePerVehicle: _rate?.reservationTotalUsd ?? _rate?.totalUsd ?? 0,
-        vehicleCap: _rate?._inventoryCap ?? null,
-        isReserved: merged.isReserved ?? false,
-        agentPricePerVehicle:
-          _rate?.agentTotalUsd != null ? Number(_rate.agentTotalUsd) : null,
-        allRates: _rates,
-      };
+      merged._nprPerUsd = nprPerUsd;
+      // Use buildTransportPricing (not a manual object) so the agent price is
+      // computed with the same nett-based formula as the Agent tab and stays
+      // in sync with the current exchange rate — see resolveTransportAgentNettUsd.
+      merged._pricing = buildTransportPricing(merged, merged, nprPerUsd);
       updatedDay.transportSelections = (day.transportSelections ?? []).map((t) =>
         t.vendorId === item.selectionData.vendorId ? merged : t,
       );
@@ -568,9 +561,10 @@ export function DayAccordion({
           allVehicleRates: rates,
           _vehicleQty: qty,
           _vehicleCap: cap,
+          _nprPerUsd: nprPerUsd,
           agentPricing: res.data?.agentPricing ?? null,
         };
-        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data);
+        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data, nprPerUsd);
         updated.transportSelections = [...(day.transportSelections ?? []), transportSel];
       } catch {
         updated.transportSelections = [
