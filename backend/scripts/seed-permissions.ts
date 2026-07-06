@@ -24,8 +24,12 @@ async function bootstrap() {
 
     await seeder.seedFiscalYearAndCurrency();
 
-    // Step 2 — Create the one-and-only superadmin user (idempotent / unique)
+    // Step 2 — Create the primary superadmin user (idempotent / unique)
     await seeder.seedSuperAdmin();
+
+    // Step 3 — Create Transport Admin, Reservation Admin, Ticketing Admin
+    // (all granted full super_admin privileges, idempotent)
+    await seeder.seedAdditionalAdmins();
 
     await app.close();
     process.exit(0);
