@@ -36,4 +36,23 @@ export class UpdateBookingPdfDto {
   @IsBoolean()
   @IsOptional()
   showCostingInPdf?: boolean;
+
+  @ApiPropertyOptional({ description: 'Headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS"' })
+  @IsString()
+  @IsOptional()
+  coverTitle?: string;
+
+  @ApiPropertyOptional({ description: 'Small kicker line above the cover title, e.g. "Stories from our"' })
+  @IsString()
+  @IsOptional()
+  coverSubtitle?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Full rich-text HTML body authored in the CKEditor "Edit PDF" page. When set, this replaces the ' +
+      'auto-assembled intro/day-blocks/outro sections for this booking.',
+  })
+  @IsString()
+  @IsOptional()
+  pdfBodyHtml?: string;
 }

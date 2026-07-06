@@ -10,7 +10,7 @@ import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
-  CheckCircle2, Clock, Ban, Plane,
+  CheckCircle2, Clock, Ban, Plane, Pencil,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
@@ -83,7 +83,15 @@ export default function BookingDetailPage() {
               {sc.icon}{sc.label}
             </span>
           </div>
-          <SendBookingEmailDialog booking={booking} />
+          <div className="flex items-center gap-2 shrink-0">
+            <Link href={`/bookings/new/${booking.id}/edit-pdf`}>
+              <button className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors">
+                <Pencil className="w-3.5 h-3.5" />
+                Edit PDF
+              </button>
+            </Link>
+            <SendBookingEmailDialog booking={booking} />
+          </div>
         </div>
       </div>
 

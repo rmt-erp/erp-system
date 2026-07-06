@@ -1,0 +1,92 @@
+/* Paged.js print stylesheet for the itinerary PDF body pages.
+   Mirrors backend/bookings/services/booking-pdf.service.ts (header/footer
+   templates + body typography) so the browser preview matches the real PDF. */
+
+@page {
+  size: A4;
+  margin: 110px 60px 90px 60px;
+}
+
+@page {
+  @top-left {
+    content: "";
+    background: url("/pdf-assets/header-logo-left.png") no-repeat left center;
+    background-size: contain;
+    width: 160px;
+    height: 40px;
+  }
+  @top-right {
+    content: "";
+    background: url("/pdf-assets/header-logo-right.png") no-repeat right center;
+    background-size: contain;
+    width: 130px;
+    height: 40px;
+  }
+  @bottom-center {
+    content: "";
+    background: url("/pdf-assets/footer-strip.jpg") no-repeat center;
+    background-size: cover;
+    width: 100%;
+    height: 50px;
+  }
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  color: #000;
+  font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
+  font-size: 11.5pt;
+  line-height: 1.5;
+}
+
+h2 {
+  font-size: 13pt;
+  font-weight: 700;
+  text-decoration: underline;
+  margin: 22px 0 10px;
+}
+
+h3 {
+  font-size: 12pt;
+  font-weight: 700;
+  margin: 18px 0 6px;
+}
+
+h4 {
+  font-size: 11.5pt;
+  font-weight: 700;
+  margin: 16px 0 6px;
+}
+
+p { margin: 0 0 10px; }
+
+mark { background: #FFFF00; padding: 0 2px; }
+
+ul, ol { margin: 0 0 14px; padding-left: 20px; }
+li { margin-bottom: 6px; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0 20px;
+  font-size: 11pt;
+}
+table th, table td {
+  border: 1px solid #000;
+  padding: 6px 10px;
+  text-align: left;
+}
+table th { font-weight: 700; }
+
+figure { margin: 10px 0; }
+figure img, img { max-width: 100%; }
+figcaption {
+  font-size: 9pt;
+  color: #444;
+  text-align: center;
+  margin-top: 4px;
+}
+
+hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
+a { color: inherit; }

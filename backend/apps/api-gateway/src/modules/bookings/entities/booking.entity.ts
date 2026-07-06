@@ -125,6 +125,27 @@ export class Booking {
     @Column({ name: 'show_costing_in_pdf', type: 'boolean', default: true })
     showCostingInPdf: boolean;
 
+    // ── Full WYSIWYG PDF editor (CKEditor) ───────────────────────────────────
+    /** Big headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS". */
+    @Column({ name: 'cover_title', type: 'varchar', nullable: true })
+    coverTitle: string | null;
+
+    /** Small kicker line above the cover title, e.g. "Stories from our". */
+    @Column({ name: 'cover_subtitle', type: 'varchar', nullable: true })
+    coverSubtitle: string | null;
+
+    /**
+     * Full rich-text HTML body of the itinerary document, authored in the
+     * CKEditor-based "Edit PDF" page. When present, this replaces the
+     * auto-assembled pdfIntro/day-blocks/pdfOutro sections wholesale — the
+     * office edits one continuous flowing document instead of separate
+     * fields, matching the Word template's page layout exactly. Left null
+     * for bookings still on the legacy (pre-editor) PDF flow.
+     */
+    @Column({ name: 'pdf_body_html', type: 'text', nullable: true })
+    pdfBodyHtml: string | null;
+
+
     /** Last rendered HTML for the PDF (cached so preview === what gets emailed). */
     @Column({ name: 'pdf_html', type: 'text', nullable: true })
     pdfHtml: string | null;

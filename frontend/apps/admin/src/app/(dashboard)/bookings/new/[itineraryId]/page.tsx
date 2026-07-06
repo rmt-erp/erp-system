@@ -2,9 +2,10 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer, User, Phone, Mail,
-  CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
+  CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { inventoryApi } from "@/lib/api/vendorApi";
@@ -92,6 +93,7 @@ export default function NewBookingFromItineraryPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [createdBooking, setCreatedBooking] = useState<{ id: string; bookingNumber: string } | null>(null);
 
   useEffect(() => {
     async function load() {
@@ -155,7 +157,7 @@ export default function NewBookingFromItineraryPage() {
         returnDate: returnDate as string,
         adultsCount: itinerary.groupSize ?? 1,
       });
-      router.push(`/bookings/${booking.id}`);
+      setCreatedBooking({ id: booking.id, bookingNumber: booking.bookingNumber });
     } catch (e: any) {
       setSubmitError(e?.response?.data?.message ?? e?.message ?? "Failed to create booking");
     } finally {
@@ -220,20 +222,45 @@ export default function NewBookingFromItineraryPage() {
           >
             <Printer size={14} /> Print / PDF
           </button>
-          <button
-            onClick={handleSubmit}
-            disabled={!canSubmit || submitting}
-            style={{ background: canSubmit ? "#16A34A" : "#CBD5E1", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: canSubmit ? "pointer" : "not-allowed", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
-          >
-            {submitting ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <CheckCircle2 size={14} />}
-            {submitting ? "Creating…" : "Create Booking"}
-          </button>
+          {createdBooking ? (
+            <>
+              <Link href={`/bookings/new/${createdBooking.id}/edit-pdf`}>
+                <button
+                  style={{ background: "#fff", border: "1px solid #E2E8F0", color: "#334155", borderRadius: 8, padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+                >
+                  <Pencil size={14} /> Edit PDF
+                </button>
+              </Link>
+              <button
+                onClick={() => router.push(`/bookings/${createdBooking.id}`)}
+                style={{ background: "#16A34A", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+              >
+                <CheckCircle2 size={14} /> View Booking
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={handleSubmit}
+              disabled={!canSubmit || submitting}
+              style={{ background: canSubmit ? "#16A34A" : "#CBD5E1", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: canSubmit ? "pointer" : "not-allowed", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+            >
+              {submitting ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <CheckCircle2 size={14} />}
+              {submitting ? "Creating…" : "Create Booking"}
+            </button>
+          )}
         </div>
       </div>
 
       {submitError && (
         <div className="no-print" style={{ margin: "12px 24px 0", background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", borderRadius: 10, padding: "10px 14px", fontSize: 12 }}>
           {submitError}
+        </div>
+      )}
+
+      {createdBooking && (
+        <div className="no-print" style={{ margin: "12px 24px 0", background: "#F0FDF4", border: "1px solid #DCFCE7", color: "#15803D", borderRadius: 10, padding: "10px 14px", fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+          <CheckCircle2 size={14} />
+          Booking {createdBooking.bookingNumber} created — edit its PDF or open the booking above.
         </div>
       )}
 

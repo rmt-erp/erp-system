@@ -49,6 +49,9 @@ export interface Booking {
   pdfOutro: string | null;
   pdfDayOverrides: Record<string, { title?: string; description?: string }>;
   showCostingInPdf: boolean;
+  coverTitle: string | null;
+  coverSubtitle: string | null;
+  pdfBodyHtml: string | null;
   pdfHtml: string | null;
   pdfGeneratedAt: string | null;
   pdfSentAt: string | null;
@@ -96,6 +99,17 @@ export interface UpdateBookingPdfPayload {
   pdfOutro?: string;
   pdfDayOverrides?: Record<string, { title?: string; description?: string }>;
   showCostingInPdf?: boolean;
+  coverTitle?: string;
+  coverSubtitle?: string;
+  pdfBodyHtml?: string;
+}
+
+export interface WysiwygPdfDocument {
+  booking: Booking;
+  images: BookingPdfImage[];
+  bodyHtml: string;
+  coverTitle: string;
+  coverSubtitle: string;
 }
 
 export interface SendBookingEmailPayload {
@@ -128,6 +142,12 @@ export const bookingApi = {
 
   updatePdfContent: (id: string, payload: UpdateBookingPdfPayload) =>
     apiClient.patch<Booking>(`/bookings/${id}/pdf-content`, payload).then((r) => r.data),
+
+  getWysiwygDocument: (id: string) =>
+    apiClient.get<WysiwygPdfDocument>(`/bookings/${id}/pdf-document`).then((r) => r.data),
+
+  regenerateDefaultBody: (id: string) =>
+    apiClient.post<{ bodyHtml: string }>(`/bookings/${id}/pdf-document/regenerate`).then((r) => r.data.bodyHtml),
 
   pdfDownloadUrl: (id: string) =>
     `${apiClient.defaults.baseURL}/bookings/${id}/pdf`,

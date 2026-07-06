@@ -671,8 +671,9 @@ export function DayAccordion({
           permitName: rate?.name ?? null,
           totalNpr: 0,
           totalUsd: 0,
+          agentPricing: res.data?.agentPricing ?? null,
         };
-        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data);
+        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data, nprPerUsd);
         updated.permitSelections = [...(day.permitSelections ?? []), permitSel];
       } catch {
         updated.permitSelections = [

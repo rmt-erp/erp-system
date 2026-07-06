@@ -139,9 +139,53 @@ export class BookingsService {
     if (dto.pdfDayOverrides !== undefined) {
       booking.pdfDayOverrides = { ...booking.pdfDayOverrides, ...dto.pdfDayOverrides };
     }
+    if (dto.coverTitle !== undefined) booking.coverTitle = dto.coverTitle;
+    if (dto.coverSubtitle !== undefined) booking.coverSubtitle = dto.coverSubtitle;
+    if (dto.pdfBodyHtml !== undefined) booking.pdfBodyHtml = dto.pdfBodyHtml;
 
     await this.bookingRepository.save(booking);
     return this.regeneratePdfHtml(id);
+  }
+
+  // ── WYSIWYG "Edit PDF" page (CKEditor) ──────────────────────────────────────
+
+  /** Days used to seed/back the editor: booking snapshot first, live itinerary as fallback. */
+  private async getDaysForPdf(booking: Booking): Promise<any[]> {
+    if (booking.itinerarySnapshot?.length) return booking.itinerarySnapshot;
+    const itinerary = await this.itineraryService.findOne(booking.itineraryId);
+    return (itinerary as any)?.days ?? [];
+  }
+
+  /**
+   * Everything the "Edit PDF" page needs in one call: the booking, its images,
+   * and — if the office hasn't authored a body yet — a freshly generated
+   * default body assembled from the live itinerary so the editor never opens
+   * empty.
+   */
+  async getWysiwygDocument(bookingId: string) {
+    const booking = await this.findOne(bookingId);
+    const images = await this.getImages(bookingId);
+
+    let bodyHtml = booking.pdfBodyHtml;
+    if (!bodyHtml) {
+      const days = await this.getDaysForPdf(booking);
+      bodyHtml = this.pdfService.buildDefaultBodyHtml(booking, days);
+    }
+
+    return {
+      booking,
+      images,
+      bodyHtml,
+      coverTitle: booking.coverTitle ?? 'STORIES FROM OUR HIMALAYAS',
+      coverSubtitle: booking.coverSubtitle ?? 'Stories from our',
+    };
+  }
+
+  /** Regenerates the body content from the live itinerary, discarding manual edits. */
+  async regenerateDefaultBody(bookingId: string): Promise<{ bodyHtml: string }> {
+    const booking = await this.findOne(bookingId);
+    const days = await this.getDaysForPdf(booking);
+    return { bodyHtml: this.pdfService.buildDefaultBodyHtml(booking, days) };
   }
 
   async addImage(
@@ -196,6 +240,17 @@ export class BookingsService {
   }
 
   async getPdfBuffer(bookingId: string): Promise<Buffer> {
+    const booking = await this.findOne(bookingId);
+
+    // Bookings authored in the new "Edit PDF" WYSIWYG page carry pdfBodyHtml —
+    // render those through the cover+repeating-header/footer pipeline so the
+    // downloaded PDF matches the editor's paginated preview exactly.
+    if (booking.pdfBodyHtml) {
+      const images = await this.getImages(bookingId);
+      const coverImage = images.find((i) => i.dayNumber === null);
+      return this.pdfService.renderWysiwygPdfBuffer(booking, coverImage?.imageUrl ?? null);
+    }
+
     const html = await this.getPdfPreviewHtml(bookingId);
     return this.pdfService.renderPdfBuffer(html);
   }
