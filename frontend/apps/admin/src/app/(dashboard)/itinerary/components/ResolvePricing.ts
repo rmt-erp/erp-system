@@ -554,8 +554,21 @@ export function buildActivitySupplierPricing(
   nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "activitySupplier" }> {
   const rates: any[] = rawVendor?.activityVendorRates ?? [];
-  const rate = rates[0];
+  return buildActivitySupplierRatePricing(rawVendor, rates[0], nprPerUsd);
+}
 
+/**
+ * Same resolution as buildActivitySupplierPricing, but for a SPECIFIC
+ * activityVendorRates[] entry rather than always defaulting to rates[0].
+ * Used when the user explicitly selects one or more of a supplier's children
+ * (activities) from the picker, so each selected activity gets its own
+ * correctly-matched agent/selling price.
+ */
+export function buildActivitySupplierRatePricing(
+  rawVendor: any,
+  rate: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "activitySupplier" }> {
   const vendorCurrency: string = (rawVendor?.currency ?? "NPR").toUpperCase();
 
   const sellingPrice = Number(rate?.sellingRate ?? 0);
@@ -642,7 +655,7 @@ function permitCostPerPax(
  *      that default Agent tab price.
  *   3. Otherwise → fall back to the plain selling price.
  */
-function activitySupplierCostPerPax(
+export function activitySupplierCostPerPax(
   pricing: Extract<SelectionPricing, { type: "activitySupplier" }>,
   sel: any,
   selectedAgentNames?: string[] | null,

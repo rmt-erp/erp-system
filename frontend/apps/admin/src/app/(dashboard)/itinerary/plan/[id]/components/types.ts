@@ -92,6 +92,28 @@ export interface AssignedPackage {
   pricingRows: PackagePricingRow[];
 }
 
+// One "child" activity + its pricing living under an Activity Supplier vendor
+// (vendor.activityVendorRates[]). A single vendor can offer several of these —
+// the user picks one or many when adding the vendor to a day.
+export interface ActivitySupplierRate {
+  key: string; // stable id: rate._key if present, else array index as string
+  name: string;
+  description?: string | null;
+  validFrom?: string | null;
+  validTo?: string | null;
+  baseRate: number;    // vendor-currency nett rate (used for agent pricing)
+  sellingRate: number; // vendor-currency selling rate (used when no agent match)
+  markup: number;
+}
+
+// An ActivitySupplierRate with its price ALREADY resolved to what will
+// actually be charged (USD, agent-aware) — used by the activity picker so
+// what the user sees matches exactly what gets added to the day.
+export interface ActivitySupplierRateWithPrice extends ActivitySupplierRate {
+  resolvedPrice: number; // USD — agent price if matched, else selling price
+  isAgentPrice: boolean; // true if resolvedPrice came from an agent match
+}
+
 export interface InventoryRoomType {
   id: string;
   name: string;

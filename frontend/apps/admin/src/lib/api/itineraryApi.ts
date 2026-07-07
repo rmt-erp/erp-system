@@ -184,6 +184,10 @@ export interface ItineraryActivitySupplierSelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Identifies which vendor.activityVendorRates[] entry this selection came
+  // from, so multiple activities from the SAME vendor can coexist as separate
+  // selections on a day. Undefined for legacy single-activity selections.
+  _rateKey?: string;
 }
 
 // A photo attached directly to a day (not tied to any vendor selection)

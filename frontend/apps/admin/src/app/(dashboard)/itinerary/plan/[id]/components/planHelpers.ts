@@ -55,6 +55,29 @@ export function extractVendorPackages(vendor: any): import("./types").VendorPack
     });
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Activity supplier rate extraction
+//
+// vendor.activityVendorRates[] holds the "children" of an activity supplier —
+// multiple named activities, each with its own baseRate/sellingRate. Mapped
+// here into a stable shape (with a synthetic key when the row has no `_key`)
+// so the day-plan picker can let the user select one or many of them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function extractActivitySupplierRates(vendor: any): import("./types").ActivitySupplierRate[] {
+  const rates: any[] = vendor?.activityVendorRates ?? [];
+  return rates.map((r: any, idx: number) => ({
+    key: r?._key ?? String(idx),
+    name: r?.name ?? `Activity ${idx + 1}`,
+    description: r?.description ?? null,
+    validFrom: r?.validFrom ?? null,
+    validTo: r?.validTo ?? null,
+    baseRate: Number(r?.baseRate ?? 0),
+    sellingRate: Number(r?.sellingRate ?? 0),
+    markup: Number(r?.markup ?? 0),
+  }));
+}
+
 export function autoAssignRooms(
   roomTypes: ResolvedRoomType[],
   groupSize: number,
