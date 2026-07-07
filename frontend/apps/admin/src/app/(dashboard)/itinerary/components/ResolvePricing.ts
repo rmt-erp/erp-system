@@ -747,89 +747,33 @@ function resolveRoomUsdPrice(
   return isVendorNPR ? Math.ceil(vendorPrice / nprRate) : vendorPrice;
 }
 
+const MEAL_PLAN_CODES_RESOLVE = [
+  { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
+  { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
+  { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
+  { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
+  { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
+  { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
+  { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
+  { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
+];
+
 /**
- * Hotel pricing rules:
- *   pax = 1  → single room price       (capacity-1 preferred, cap-2 fallback)
- *   pax > 1  → double room price / 2   (per-person share of one double room)
- *
- * The double room price is constant regardless of group size — 3 pax still pays
- * the same per-person rate as 2 pax (double room / 2).
+ * Extra meals/extras cost — PER PERSON — for a hotel selection's currently
+ * selected (non-auto-included) meal/extra services. Shared by both the
+ * regular per-pax guest costing (hotelCostPerPax) and the Tour Leader hotel
+ * costing (computeTourLeaderHotelCosting) so both apply the exact same
+ * FIT/GIT/agent-nett rate resolution and auto-included-meal detection.
  */
-function hotelCostPerPax(
-  pricing: Extract<SelectionPricing, { type: "hotel" }>,
+function resolveExtraMealCostPerPerson(
   sel: any,
-  pax: number,
-  gitFitType: GitFitType,
-  selectedAgentNames?: string[] | null,
+  assignedRooms: Array<{ roomTypeName: string; capacity: number }>,
+  isGit: boolean,
+  isFit: boolean,
+  isVendorNPR: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null,
 ): number {
-  const isGit = gitFitType === "git";
-  const isFit = gitFitType === "fit";
-  const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
-
-  // ── Package pricing path ────────────────────────────────────────────────
-  // Use package pricing when:
-  //   a) _usePackagePricing flag is explicitly set, OR
-  //   b) packages are assigned with pricing rows AND there are no room prices
-  //      (covers hotels added before the flag existed, and package-only hotels)
-  const assignedPackages: any[] = sel._assignedPackages ?? [];
-  const hasAssignedPackages = assignedPackages.some(
-    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-  );
-  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
-
-  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
-    const agentPricingArrPkg = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-    const agentMarkupPctPkg: number | null =
-      selectedAgentNames?.length
-        ? (agentPricingArrPkg?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
-        : null;
-    return packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPctPkg);
-  }
-
-  const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-  const agentMarkupPct: number | null =
-    selectedAgentNames?.length
-      ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
-      : null;
-
-  const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
-  const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
-
-  const allLines = Object.values(pricing.roomPrices);
-  // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
-  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
-  const effectiveLines = lines.length ? lines : allLines;
-  if (!effectiveLines.length) return 0;
-
-  // Helper: find the assigned room line for a given capacity from _assignedRoomTypes.
-  // _assignedRoomTypes stores the exact room names chosen (e.g. "Single EP", "Double BB"),
-  // so we look up by name first before falling back to capacity-only search.
-  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
-    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
-
-  function findLineForCap(targetCap: number): RoomPriceLine {
-    // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
-    const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
-    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
-    // 2. Fall back to capacity search (extra bed excluded)
-    return (
-      effectiveLines.find(r => r.capacity === targetCap) ??
-      effectiveLines.find(r => r.capacity >= targetCap) ??
-      effectiveLines[0]
-    );
-  }
-
-  // ── Meals & Extras extra cost (non-auto-included selections) ─────────────
-  const MEAL_PLAN_CODES_RESOLVE = [
-    { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
-    { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
-    { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
-    { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
-    { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
-    { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
-    { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
-    { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
-  ];
   const autoCodes = Array.from(new Set(
     assignedRooms.flatMap((r) => {
       const upper = r.roomTypeName.toUpperCase();
@@ -854,17 +798,102 @@ function hotelCostPerPax(
   const hasAgentMatch = agentMarkupPct != null;
   const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
   const selectedMealExtraIds: string[] = sel._selectedMealExtraIds ?? [];
-  const extraMealCostPerPerson = vendorMealExtras
+  return vendorMealExtras
     .filter((m: any) => {
       const id = m.id ?? m.name;
       return selectedMealExtraIds.includes(id) && !isAutoIncludedMeal(m.name);
     })
     .reduce((sum: number, m: any) => {
-      if (hasAgentMatch) return sum + (m.nettRate ?? 0);
-      if (isGit && pax > 6 && m.gitRate > 0) return sum + m.gitRate;
-      if (isFit && m.fitRate > 0) return sum + m.fitRate;
-      return sum + (m.nettRate ?? 0);
+      // FIT rate applies at pax <= 6, GIT rate applies at pax > 6 — gitFitType
+      // is already resolved from the itinerary's actual group size, so just
+      // follow it directly (same as the room price logic below) instead of
+      // re-checking pax here, which could disagree with the resolved type.
+      const raw =
+        hasAgentMatch ? (m.nettRate ?? 0) :
+        isGit && m.gitRate > 0 ? m.gitRate :
+        isFit && m.fitRate > 0 ? m.fitRate :
+        (m.nettRate ?? 0);
+      // mealExtraServices rates are stored in the vendor's own currency
+      // (NPR or USD) — same conversion the room lines use above.
+      return sum + (isVendorNPR ? raw / nprRate : raw);
     }, 0);
+}
+
+/**
+ * Hotel pricing rules:
+ *   pax = 1  → single room price       (capacity-1 preferred, cap-2 fallback)
+ *   pax > 1  → double room price / 2   (per-person share of one double room)
+ *
+ * The double room price is constant regardless of group size — 3 pax still pays
+ * the same per-person rate as 2 pax (double room / 2).
+ */
+function hotelCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "hotel" }>,
+  sel: any,
+  pax: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): number {
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+  const agentMarkupPct: number | null =
+    selectedAgentNames?.length
+      ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
+      : null;
+
+  const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
+  const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+  // Helper: find the assigned room line for a given capacity from _assignedRoomTypes.
+  // _assignedRoomTypes stores the exact room names chosen (e.g. "Single EP", "Double BB"),
+  // so we look up by name first before falling back to capacity-only search.
+  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
+
+  // ── Meals & Extras extra cost (non-auto-included selections) ─────────────
+  // Computed up front (before the package-pricing branch below) so it's
+  // added to the total regardless of whether the hotel is priced by room
+  // or by package — previously package-priced hotels silently dropped any
+  // selected meals/extras because of an early return.
+  const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+    sel, assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+  );
+
+  // ── Package pricing path ────────────────────────────────────────────────
+  // Use package pricing when:
+  //   a) _usePackagePricing flag is explicitly set, OR
+  //   b) packages are assigned with pricing rows AND there are no room prices
+  //      (covers hotels added before the flag existed, and package-only hotels)
+  const assignedPackages: any[] = sel._assignedPackages ?? [];
+  const hasAssignedPackages = assignedPackages.some(
+    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+  );
+  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+    return packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct) + extraMealCostPerPerson;
+  }
+
+  const allLines = Object.values(pricing.roomPrices);
+  // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
+  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+  const effectiveLines = lines.length ? lines : allLines;
+  if (!effectiveLines.length) return 0;
+
+  function findLineForCap(targetCap: number): RoomPriceLine {
+    // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
+    const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
+    // 2. Fall back to capacity search (extra bed excluded)
+    return (
+      effectiveLines.find(r => r.capacity === targetCap) ??
+      effectiveLines.find(r => r.capacity >= targetCap) ??
+      effectiveLines[0]
+    );
+  }
 
   // ── Meals/extras-only mode ────────────────────────────────────────────
   // If the user has deliberately deselected all rooms (assignedRooms is an
@@ -1347,9 +1376,22 @@ export function computeTourLeaderHotelCosting(
       const hasRoomPrices = Object.keys(pricing.roomPrices ?? {}).length > 0;
 
       if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+        // Meals & Extras selected on this hotel apply to the tour leader(s)
+        // too, exactly like the accommodation rows — a per-person charge,
+        // multiplied by how many tour leaders are actually staying here.
+        const packageAssignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+          h._assignedRoomTypes ?? h._assignedRooms ?? [];
+        const packageVendorCurrency: string =
+          (pricing as any).vendorCurrency ?? (recomputed as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+        const packageIsVendorNPR = packageVendorCurrency.toUpperCase() !== "USD";
+        const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+          h, packageAssignedRooms, isGit, isFit, packageIsVendorNPR, nprRate, agentMarkupPct,
+        );
+
         let hotelTotal = 0;
         for (const tlRoom of tourLeaderRooms) {
           const requestedCap = Math.max(tlRoom.capacity ?? 1, 1);
+          const tlQuantity = Math.max(tlRoom.quantity || 1, 1);
           // Package rows only ever distinguish "single" occupancy vs
           // "twin/double" occupancy (see packageCostPerPax) — a capacity-1
           // tour leader tier maps to the single row, capacity-2+ maps to the
@@ -1358,7 +1400,7 @@ export function computeTourLeaderHotelCosting(
           // exactly like a real single room and a real twin room would.
           const perPersonPax = requestedCap === 1 ? 1 : 2;
           const perPersonPrice = packageCostPerPax(h, perPersonPax, isGit, isFit, nprRate, agentMarkupPct);
-          hotelTotal += perPersonPrice * requestedCap * Math.max(tlRoom.quantity || 1, 1);
+          hotelTotal += (perPersonPrice + extraMealCostPerPerson) * requestedCap * tlQuantity;
         }
 
         // "Remove specific column value" — force this row's value to $0 but keep it visible.
@@ -1397,11 +1439,24 @@ export function computeTourLeaderHotelCosting(
       const roomPricesLookup: Record<string, RoomPriceLine> =
         Object.keys(pricing.roomPrices ?? {}).length ? pricing.roomPrices : recomputed.roomPrices;
 
+      // Meals & Extras selected on this hotel apply to the tour leader(s)
+      // too, exactly like the accommodation rows — a per-person charge,
+      // multiplied by how many tour leaders are actually staying here.
+      const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+        h, assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      );
+
       let hotelTotal = 0;
       for (const tlRoom of tourLeaderRooms) {
         const requestedCap = tlRoom.capacity ?? 1; // guard against legacy data missing capacity
+        const tlQuantity = Math.max(tlRoom.quantity || 1, 1);
         const line = findTourLeaderLineForCap(usable, assignedRooms, roomPricesLookup, requestedCap, tlRoom.roomTypeName);
-        if (!line) continue;
+        if (!line) {
+          // Even if no room-price line is found for this tier, the tour
+          // leaders staying in it still incur the selected meals/extras cost.
+          hotelTotal += extraMealCostPerPerson * Math.max(requestedCap, 1) * tlQuantity;
+          continue;
+        }
         const rawPriceUsd = resolveRoomUsdPrice(line, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
         // If the resolved room has a higher capacity than requested (fallback scenario),
         // normalize proportionally so a cap-1 leader in a cap-2 hotel pays half the
@@ -1411,7 +1466,7 @@ export function computeTourLeaderHotelCosting(
           effectiveLineCap > requestedCap
             ? rawPriceUsd * (requestedCap / effectiveLineCap)
             : rawPriceUsd;
-        hotelTotal += priceUsd * Math.max(tlRoom.quantity || 1, 1);
+        hotelTotal += (priceUsd + extraMealCostPerPerson * Math.max(requestedCap, 1)) * tlQuantity;
       }
 
       // "Remove specific column value" — force this row's value to $0 but keep it visible.

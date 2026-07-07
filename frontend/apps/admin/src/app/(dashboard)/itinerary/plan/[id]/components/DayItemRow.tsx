@@ -15,6 +15,7 @@ import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { VehicleAssignmentEditor, GuideAssignmentEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
+import { toUSD } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EditableDayTitle
@@ -232,6 +233,8 @@ function MealsExtrasEditor({
   hasAgentPricing,
   gitFitType,
   groupSize,
+  vendorCurrency,
+  nprPerUsd,
   onUpdate,
 }: {
   vendorMealExtras: any[];
@@ -240,6 +243,8 @@ function MealsExtrasEditor({
   hasAgentPricing: boolean;
   gitFitType: "GIT" | "FIT";
   groupSize: number;
+  vendorCurrency?: string;
+  nprPerUsd?: number | null;
   onUpdate: (ids: string[]) => void;
 }) {
   // Detect meal plan codes from all assigned room names
@@ -256,10 +261,20 @@ function MealsExtrasEditor({
   };
 
   const getPrice = (meal: any): number => {
-    if (hasAgentPricing && meal.nettRate > 0) return meal.nettRate;
-    if (gitFitType === "GIT" && groupSize > 6 && meal.gitRate > 0) return meal.gitRate;
-    if (gitFitType === "FIT" && meal.fitRate > 0) return meal.fitRate;
-    return meal.nettRate ?? 0;
+    // Rates on mealExtraServices are stored in the vendor's own currency
+    // (NPR or USD) — convert to USD before displaying/summing, same as
+    // the vendor detail page's Meals & Services tab does.
+    // FIT applies at pax <= 6, GIT applies at pax > 6 — derive this
+    // directly from the actual group size rather than the incoming
+    // gitFitType, which can carry a stored per-itinerary override that
+    // doesn't always agree with the real pax count.
+    const useGitRate = groupSize > 6;
+    const raw =
+      hasAgentPricing && meal.nettRate > 0 ? meal.nettRate :
+      useGitRate && meal.gitRate > 0 ? meal.gitRate :
+      !useGitRate && meal.fitRate > 0 ? meal.fitRate :
+      meal.nettRate ?? 0;
+    return toUSD(raw, vendorCurrency, nprPerUsd);
   };
 
   const selectedTotal = vendorMealExtras
@@ -729,9 +744,16 @@ export function DayItemRow({
                   vendorMealExtras={vendorMealExtras}
                   selectedIds={(sel._selectedMealExtraIds as string[]) ?? []}
                   assignedRoomTypes={(sel._assignedRoomTypes ?? sel._assignedRooms ?? []) as Array<{ roomTypeName: string }>}
-                  hasAgentPricing={!!(sel.agentPricing?.length)}
+                  hasAgentPricing={!!(
+                    selectedAgentNames?.length &&
+                    (sel.agentPricing as Array<{ agent: string }> | null | undefined)?.some(
+                      (ap) => selectedAgentNames!.some((name) => name.toLowerCase() === ap.agent.toLowerCase())
+                    )
+                  )}
                   gitFitType={gitFitType}
                   groupSize={groupSize}
+                  vendorCurrency={sel.vendorCurrency}
+                  nprPerUsd={sel._nprPerUsd}
                   onUpdate={(ids) =>
                     onUpdateSelection({
                       ...sel,
