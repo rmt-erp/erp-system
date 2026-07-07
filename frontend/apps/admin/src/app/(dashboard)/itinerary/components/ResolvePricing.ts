@@ -36,7 +36,7 @@ export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[]; nprPerUsd?: number }
   | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
-  | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
+  | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[]; agentPaxRates?: Record<string, GuidePaxRate[]>; agentPricePerGuide?: Record<string, number> }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
   | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null; agentPrices?: Record<string, number> };
@@ -392,9 +392,9 @@ function airlineCostPerPax(
 
 // ── Guide ──────────────────────────────────────────────────────────────────
 
-function buildGuidePricing(
+export function buildGuidePricing(
   rawService: any,
-  _nprPerUsd?: number | null,
+  nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "guide" }> {
   const rates: any[] = rawService?.guideStaffRates ?? [];
 
@@ -408,7 +408,64 @@ function buildGuidePricing(
   const fallbackRate = rates[0];
   const pricePerGuide = fallbackRate?.totalUsd ?? fallbackRate?.baseRateWithMarkup ?? fallbackRate?.paymentPerDay ?? 0;
 
-  return { type: "guide", pricePerGuide, maxCapacity: null, paxRates: paxRates.length > 0 ? paxRates : undefined };
+  // ── Agent-specific pricing ──────────────────────────────────────────────
+  // Mirrors the Service Detail → Agent tab's AgentGuideSection EXACTLY:
+  //   nett    = pure paymentPerDay (excludes this service's own group markup),
+  //             converted to USD and rounded to 2dp
+  //   selling = ceil(nett × (1 + agent markup% ))
+  // Built once per agent configured on this guide service's Agent tab, so
+  // costing can pick the itinerary's selected agent's own pax-rate table and
+  // run it through the exact same guidesNeeded/overflow math used for the
+  // standard (non-agent) price in guideCostPerPax.
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawService?.agentPricing ?? null;
+
+  let agentPaxRates: Record<string, GuidePaxRate[]> | undefined;
+  let agentPricePerGuide: Record<string, number> | undefined;
+
+  if (agentPricingArr?.length && rates.length > 0) {
+    agentPaxRates = {};
+    agentPricePerGuide = {};
+    for (const ap of agentPricingArr) {
+      const markupPct = Number(ap.markup ?? 0);
+
+      const rowsForAgent: GuidePaxRate[] = rates
+        .filter(r => r.pax != null && r.pax > 0)
+        .map(r => {
+          const nett = resolveGuideAgentNettUsd(Number(r.paymentPerDay ?? 0), nprPerUsd);
+          return { pax: Number(r.pax), totalUsd: nett > 0 ? Math.ceil(nett * (1 + markupPct / 100)) : 0 };
+        })
+        .filter(r => r.totalUsd > 0)
+        .sort((a, b) => a.pax - b.pax);
+      if (rowsForAgent.length > 0) agentPaxRates[ap.agent] = rowsForAgent;
+
+      const fallbackNett = resolveGuideAgentNettUsd(Number(fallbackRate?.paymentPerDay ?? 0), nprPerUsd);
+      const fallbackAgentPrice = fallbackNett > 0 ? Math.ceil(fallbackNett * (1 + markupPct / 100)) : 0;
+      if (fallbackAgentPrice > 0) agentPricePerGuide[ap.agent] = fallbackAgentPrice;
+    }
+  }
+
+  return {
+    type: "guide",
+    pricePerGuide,
+    maxCapacity: null,
+    paxRates: paxRates.length > 0 ? paxRates : undefined,
+    agentPaxRates,
+    agentPricePerGuide,
+  };
+}
+
+/**
+ * Agent "nett" for a guide/staff rate row — mirrors ServiceAgentTab.tsx's
+ * toBaseUsd() exactly: paymentPerDay (NPR, excluding this service's own
+ * group markup) converted to USD and rounded to 2dp.
+ */
+function resolveGuideAgentNettUsd(
+  paymentPerDay: number,
+  nprPerUsd: number | null | undefined,
+): number {
+  if (!paymentPerDay || !nprPerUsd || nprPerUsd <= 0) return 0;
+  return Math.round((paymentPerDay / nprPerUsd) * 100) / 100;
 }
 
 // ── Permit ─────────────────────────────────────────────────────────────────
@@ -549,7 +606,7 @@ export function costPerPax(
     case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentNames);
     case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames, tourLeaderCount ?? 0);
     case "airline":   return airlineCostPerPax(pricing, pax);
-    case "guide":     return guideCostPerPax(pricing, sel, pax);
+    case "guide":     return guideCostPerPax(pricing, sel, pax, selectedAgentNames);
     case "permit":    return permitCostPerPax(pricing, selectedAgentNames);
     case "activity":  return pricing.pricePerPerson;
     case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
@@ -974,10 +1031,29 @@ function guideCostPerPax(
   pricing: Extract<SelectionPricing, { type: "guide" }>,
   sel: any,
   pax: number,
+  selectedAgentNames?: string[] | null,
 ): number {
   if (pax <= 0) return 0;
 
-  const paxRates = pricing.paxRates ?? [];
+  // Agent-specific pricing: if the itinerary's selected agent has its own
+  // pax-rate table configured on this guide service's Agent tab, use that
+  // table (and its flat fallback) instead of the standard one — everything
+  // else below (exact/covering lookup, overflow, porter override) runs
+  // exactly the same either way.
+  let paxRates = pricing.paxRates ?? [];
+  let pricePerGuide = pricing.pricePerGuide;
+  if (selectedAgentNames?.length) {
+    for (const name of selectedAgentNames) {
+      const agentRates = pricing.agentPaxRates?.[name];
+      const agentFlat = pricing.agentPricePerGuide?.[name];
+      if ((agentRates && agentRates.length > 0) || agentFlat != null) {
+        if (agentRates && agentRates.length > 0) paxRates = agentRates;
+        if (agentFlat != null) pricePerGuide = agentFlat;
+        break;
+      }
+    }
+  }
+
   const isPorter = isPorterSelection(sel);
 
   if (paxRates.length > 0) {
@@ -1012,9 +1088,9 @@ function guideCostPerPax(
   const guideRole             = sel._guideRole ?? null;
   const maxCap: number | null = (pricing as any).maxCapacity ?? guideRole?.maxCapacity ?? null;
   const qty                   = sel._guideQty ?? 1;
-  if (!maxCap) return (pricing.pricePerGuide * qty) / pax;
+  if (!maxCap) return (pricePerGuide * qty) / pax;
   const guidesNeeded = Math.ceil(pax / maxCap);
-  return (pricing.pricePerGuide * guidesNeeded) / pax;
+  return (pricePerGuide * guidesNeeded) / pax;
 }
 // ─────────────────────────────────────────────────────────────────────────────
 // Single supplement calculation

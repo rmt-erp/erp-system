@@ -642,8 +642,10 @@ export function DayAccordion({
           currency: "USD",
           _guideQty: qty,
           _guideRole: matchedRole,
+          guideStaffRates: res.data.guideStaffRates ?? [],
+          agentPricing: res.data?.agentPricing ?? null,
         };
-        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data);
+        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data, nprPerUsd);
         (guideSel._pricing as any).maxCapacity = matchedRole?.maxCapacity ?? null;
         updated.guideSelections = [...(day.guideSelections ?? []), guideSel];
       } catch {
