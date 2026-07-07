@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/vendorApi";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { PricingSheet, LineItem } from "../../components/PricingSheet";
+import { TourLeaderHotelLine, TourLeaderItemLine } from "../../components/ResolvePricing";
 
 export default function PricingPage() {
   const { id } = useParams<{ id: string }>();
@@ -81,6 +82,57 @@ export default function PricingPage() {
       await itineraryApi.savePlan(id, { days: newDays });
     } catch (e) {
       console.error("Failed to save pricing override", e);
+      // Revert on failure
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary]);
+
+  // Zero out or remove a Tour Leader costing row.
+  // "zero"   -> sets the underlying selection's `_tourLeaderZeroed` flag so the
+  //             row still shows but its value is forced to $0.
+  // "remove" -> sets `_tourLeaderExcluded` so the row is dropped from the
+  //             Tour Leader breakdown entirely (not recomputed back).
+  const handleDeleteTourLeaderLine = useCallback(async (
+    kind: "hotel" | "item",
+    line: TourLeaderHotelLine | TourLeaderItemLine,
+    mode: "zero" | "remove",
+  ) => {
+    if (!itinerary) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const day = newDays[line._dayIndex];
+    if (!day) return;
+
+    let target: any;
+    if (kind === "hotel") {
+      target = day.hotelSelections?.[(line as TourLeaderHotelLine)._selIndex];
+    } else {
+      const itemLine = line as TourLeaderItemLine;
+      const arrayKey =
+        itemLine._selectionType === "permit" ? "permitSelections" :
+        itemLine._selectionType === "airline" ? "airlineSelections" :
+        "activitySupplierSelections";
+      target = day[arrayKey]?.[itemLine._selIndex];
+    }
+    if (!target) return;
+
+    if (mode === "zero") {
+      target._tourLeaderZeroed = true;
+    } else {
+      target._tourLeaderExcluded = true;
+    }
+
+    // Optimistic update
+    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+
+    // Persist to backend
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: newDays });
+    } catch (e) {
+      console.error("Failed to save tour leader override", e);
       // Revert on failure
       setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
     } finally {
@@ -170,6 +222,7 @@ export default function PricingPage() {
           nprPerUsd={nprPerUsd}
           agentNames={agentNames}
           onDeleteGuideCell={handleDeleteGuideCell}
+          onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
         />
       </div>
     </>

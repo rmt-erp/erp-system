@@ -39,7 +39,7 @@ export type SelectionPricing =
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[] }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
-  | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null };
+  | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null; agentPrices?: Record<string, number> };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Build pricing snapshot at add-time
@@ -481,10 +481,14 @@ function buildActivityPricing(
 /**
  * Activity Supplier pricing (vendor-based, flat — same NPR price for all pax sizes,
  * converted to USD using the live nprPerUsd rate):
- *   - sellingRate (NPR) -> USD, used by default.
- *   - agentPrice = baseRate * (1 + agent markup%) -> USD, used ONLY when the
- *     itinerary's selected agent matches one of vendor.agentPricing[].agent
- *     (checked in costPerPax). If it doesn't match, agent pricing is ignored.
+ *   - sellingRate (NPR) -> USD, the plain selling price (tier-3 fallback).
+ *   - agentPrices[agent] = baseRate * (1 + that agent's markup%) -> USD, computed
+ *     for EVERY entry in vendor.agentPricing (the vendor's Agent tab) — not just
+ *     the first one — so whichever agent the itinerary actually has selected
+ *     gets its own correctly-matched price (tier-1, resolved in costPerPax).
+ *   - agentPricePerPerson = the first Agent-tab entry's price, used as the
+ *     generic "Agent tab pricing" fallback (tier-2) when the itinerary's
+ *     selected agent doesn't match any entry on this particular supplier.
  *
  * Picks the first activityVendorRates[] entry on the vendor.
  */
@@ -504,19 +508,22 @@ export function buildActivitySupplierPricing(
   const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
     rawVendor?.agentPricing ?? null;
 
+  let agentPrices: Record<string, number> | undefined;
   let agentPricePerPerson: number | null = null;
 
-  if (agentPricingArr && agentPricingArr.length > 0 && rate) {
-    const markup = agentPricingArr[0].markup ?? 0;
+  if (agentPricingArr?.length && rate) {
     const baseRate = Number(rate.baseRate ?? 0);
-
-    const agentPrice = baseRate * (1 + markup / 100);
-    const agentPriceRaw = toUSD(agentPrice, vendorCurrency, nprPerUsd);
-
-    agentPricePerPerson = Math.ceil(agentPriceRaw);
+    agentPrices = {};
+    for (const ap of agentPricingArr) {
+      const agentPrice = baseRate * (1 + (ap.markup ?? 0) / 100);
+      agentPrices[ap.agent] = Math.ceil(toUSD(agentPrice, vendorCurrency, nprPerUsd));
+    }
+    // "Agent tab pricing" default — the first entry configured on the vendor's
+    // Agent tab — used when the itinerary's selected agent isn't one of them.
+    agentPricePerPerson = agentPrices[agentPricingArr[0].agent] ?? null;
   }
 
-  return { type: "activitySupplier", pricePerPerson, agentPricePerPerson };
+  return { type: "activitySupplier", pricePerPerson, agentPricePerPerson, agentPrices };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -568,27 +575,33 @@ function permitCostPerPax(
 }
 
 /**
- * Activity Supplier: flat price for all pax sizes. Uses the agent-converted
- * price only if the itinerary's selected agent matches one of
- * vendor.agentPricing[].agent (matched by name); otherwise falls back to the
- * selling price converted to USD.
+ * Activity Supplier: flat price for all pax sizes, resolved with a 3-tier
+ * priority:
+ *   1. The itinerary has a selected agent AND this supplier has that same
+ *      agent's price configured on its Agent tab (vendor.agentPricing,
+ *      matched by name) → use that agent's specific price.
+ *   2. Otherwise, if the supplier has ANY Agent tab pricing configured at
+ *      all (just not for the itinerary's selected agent) → fall back to
+ *      that default Agent tab price.
+ *   3. Otherwise → fall back to the plain selling price.
  */
 function activitySupplierCostPerPax(
   pricing: Extract<SelectionPricing, { type: "activitySupplier" }>,
   sel: any,
   selectedAgentNames?: string[] | null,
 ): number {
-  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
-    sel?.agentPricing ?? null;
-
-  const agentMatches =
-    !!selectedAgentNames?.length &&
-    !!agentPricingArr?.length &&
-    agentPricingArr.some(ap => selectedAgentNames.includes(ap.agent));
-
-  if (agentMatches && pricing.agentPricePerPerson != null) {
+  // Tier 1: itinerary-selected agent has its own matching price on this supplier.
+  if (selectedAgentNames?.length && pricing.agentPrices) {
+    for (const name of selectedAgentNames) {
+      if (pricing.agentPrices[name] != null) return pricing.agentPrices[name];
+    }
+  }
+  // Tier 2: no itinerary-agent match, but the supplier has Agent tab pricing —
+  // use its default (first-entry) agent price.
+  if (pricing.agentPricePerPerson != null) {
     return pricing.agentPricePerPerson;
   }
+  // Tier 3: no agent pricing at all on this supplier — plain selling price.
   return pricing.pricePerPerson;
 }
 
@@ -1139,6 +1152,10 @@ export interface TourLeaderHotelLine {
   dayNumber: number;
   vendorName: string;
   totalUsd: number;
+  /** Index into `days` — lets the UI locate the underlying hotel selection. */
+  _dayIndex: number;
+  /** Index into that day's `hotelSelections` — lets the UI locate the underlying hotel selection. */
+  _selIndex: number;
 }
 
 function normalizeRoomName(name: string | null | undefined): string {
@@ -1197,9 +1214,11 @@ export function computeTourLeaderHotelCosting(
   const isFit = gitFitType === "fit";
   const lines: TourLeaderHotelLine[] = [];
 
-  days.forEach((day: any) => {
-    for (const h of day.hotelSelections ?? []) {
-      if (!h.vendorId) continue;
+  days.forEach((day: any, dayIndex: number) => {
+    (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
+      if (!h.vendorId) return;
+      // "Remove whole row" — this hotel is excluded from tour leader costing entirely.
+      if (h._tourLeaderExcluded) return;
 
       // Prefer the pricing snapshot that was already resolved and persisted
       // for this hotel selection (h._pricing, saved by the plan editor at
@@ -1216,26 +1235,72 @@ export function computeTourLeaderHotelCosting(
       const recomputedHasPrices = Object.keys(recomputed.roomPrices ?? {}).length > 0;
 
       const pricing = savedHasPrices ? savedPricing! : recomputed;
-      const allLines: RoomPriceLine[] = Object.values(pricing.roomPrices);
-
-      // Last-resort fallback: if the chosen source ended up empty but the
-      // other one has data, use that instead.
-      const finalLines: RoomPriceLine[] = allLines.length ? allLines : Object.values(recomputed.roomPrices);
-      if (!finalLines.length) continue;
-
-      const effectiveLines = finalLines.filter(r => !isExtraBed(r.roomTypeName));
-      const usable = effectiveLines.length ? effectiveLines : finalLines;
 
       const nprRate = pricing.nprPerUsd ?? recomputed.nprPerUsd ?? nprPerUsd ?? 134;
-      const vendorCurrency: string =
-        (pricing as any).vendorCurrency ?? (recomputed as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
-      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
 
       const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
       const agentMarkupPct: number | null =
         selectedAgentNames?.length
           ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
           : null;
+
+      // ── Package pricing path ────────────────────────────────────────────
+      // Mirrors hotelCostPerPax's own precedence exactly (hasAssignedPackages
+      // && (_usePackagePricing || !hasRoomPrices)) so a package-priced hotel
+      // like this gives the tour leader the SAME single/twin rate shown in
+      // the main Accommodation section, instead of silently falling back to
+      // — or, since package hotels often have no room-price lines at all,
+      // entirely missing — a room-price-based line.
+      const assignedPackages: any[] = h._assignedPackages ?? [];
+      const hasAssignedPackages = assignedPackages.some(
+        (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+      );
+      const hasRoomPrices = Object.keys(pricing.roomPrices ?? {}).length > 0;
+
+      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+        let hotelTotal = 0;
+        for (const tlRoom of tourLeaderRooms) {
+          const requestedCap = Math.max(tlRoom.capacity ?? 1, 1);
+          // Package rows only ever distinguish "single" occupancy vs
+          // "twin/double" occupancy (see packageCostPerPax) — a capacity-1
+          // tour leader tier maps to the single row, capacity-2+ maps to the
+          // twin/double row. That per-person rate is then scaled by how many
+          // people this tier actually represents (capacity × quantity),
+          // exactly like a real single room and a real twin room would.
+          const perPersonPax = requestedCap === 1 ? 1 : 2;
+          const perPersonPrice = packageCostPerPax(h, perPersonPax, isGit, isFit, nprRate, agentMarkupPct);
+          hotelTotal += perPersonPrice * requestedCap * Math.max(tlRoom.quantity || 1, 1);
+        }
+
+        // "Remove specific column value" — force this row's value to $0 but keep it visible.
+        if (h._tourLeaderZeroed) hotelTotal = 0;
+
+        if (hotelTotal > 0 || h._tourLeaderZeroed) {
+          lines.push({
+            dayNumber: day.dayNumber,
+            vendorName: h.vendorName,
+            totalUsd: hotelTotal,
+            _dayIndex: dayIndex,
+            _selIndex: selIndex,
+          });
+        }
+        return;
+      }
+
+      // ── Room-price path ──────────────────────────────────────────────────
+      const allLines: RoomPriceLine[] = Object.values(pricing.roomPrices);
+
+      // Last-resort fallback: if the chosen source ended up empty but the
+      // other one has data, use that instead.
+      const finalLines: RoomPriceLine[] = allLines.length ? allLines : Object.values(recomputed.roomPrices);
+      if (!finalLines.length) return;
+
+      const effectiveLines = finalLines.filter(r => !isExtraBed(r.roomTypeName));
+      const usable = effectiveLines.length ? effectiveLines : finalLines;
+
+      const vendorCurrency: string =
+        (pricing as any).vendorCurrency ?? (recomputed as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
 
       const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
         h._assignedRoomTypes ?? h._assignedRooms ?? [];
@@ -1260,10 +1325,19 @@ export function computeTourLeaderHotelCosting(
         hotelTotal += priceUsd * Math.max(tlRoom.quantity || 1, 1);
       }
 
-      if (hotelTotal > 0) {
-        lines.push({ dayNumber: day.dayNumber, vendorName: h.vendorName, totalUsd: hotelTotal });
+      // "Remove specific column value" — force this row's value to $0 but keep it visible.
+      if (h._tourLeaderZeroed) hotelTotal = 0;
+
+      if (hotelTotal > 0 || h._tourLeaderZeroed) {
+        lines.push({
+          dayNumber: day.dayNumber,
+          vendorName: h.vendorName,
+          totalUsd: hotelTotal,
+          _dayIndex: dayIndex,
+          _selIndex: selIndex,
+        });
       }
-    }
+    });
   });
 
   return lines;
@@ -1287,6 +1361,12 @@ export interface TourLeaderItemLine {
   label: string;
   unitPrice: number;
   totalUsd: number;
+  /** Index into `days` — lets the UI locate the underlying selection. */
+  _dayIndex: number;
+  /** Index into the day's permitSelections/airlineSelections/activitySupplierSelections. */
+  _selIndex: number;
+  /** Which array `_selIndex` refers to — lets the UI locate the underlying selection. */
+  _selectionType: "permit" | "airline" | "activitySupplier";
 }
 
 export function computeTourLeaderItemsCosting(
@@ -1298,44 +1378,55 @@ export function computeTourLeaderItemsCosting(
 
   const lines: TourLeaderItemLine[] = [];
 
-  days.forEach((day: any) => {
+  days.forEach((day: any, dayIndex: number) => {
     // Permits — flat price per person, same for every tour leader
-    for (const p of day.permitSelections ?? []) {
-      if (!p.serviceId || !p._pricing) continue;
+    (day.permitSelections ?? []).forEach((p: any, selIndex: number) => {
+      if (!p.serviceId || !p._pricing) return;
+      if (p._tourLeaderExcluded) return;
       const pricing = p._pricing as Extract<SelectionPricing, { type: "permit" }>;
-      const unitPrice = permitCostPerPax(pricing, selectedAgentNames);
-      if (unitPrice <= 0) continue;
+      let unitPrice = permitCostPerPax(pricing, selectedAgentNames);
+      if (p._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !p._tourLeaderZeroed) return;
       lines.push({
         dayNumber: day.dayNumber,
         category: "Permit",
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
         unitPrice,
         totalUsd: unitPrice * tourLeaderCount,
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "permit",
       });
-    }
+    });
 
     // Airline — only "local" (domestic) sectors carry a real price;
     // foreigner sectors are never priced/used (mirrors airlineCostPerPax).
-    for (const a of day.airlineSelections ?? []) {
-      if (!a.vendorId || !a._pricing) continue;
+    (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
+      if (!a.vendorId || !a._pricing) return;
+      if (a._tourLeaderExcluded) return;
       const pricing = a._pricing as Extract<SelectionPricing, { type: "airline" }>;
-      if (pricing.airlineType === "foreigner") continue;
-      const unitPrice = pricing.pricePerPerson ?? 0;
-      if (unitPrice <= 0) continue;
+      if (pricing.airlineType === "foreigner") return;
+      let unitPrice = pricing.pricePerPerson ?? 0;
+      if (a._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !a._tourLeaderZeroed) return;
       lines.push({
         dayNumber: day.dayNumber,
         category: "Airline",
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
         unitPrice,
         totalUsd: unitPrice * tourLeaderCount,
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "airline",
       });
-    }
+    });
 
     // Activity Suppliers — use the agent-converted price only when the
     // itinerary's selected agent matches the vendor's agentPricing entry,
     // same matching rule as activitySupplierCostPerPax.
-    for (const sup of day.activitySupplierSelections ?? []) {
-      if (!sup.vendorId || !sup._pricing) continue;
+    (day.activitySupplierSelections ?? []).forEach((sup: any, selIndex: number) => {
+      if (!sup.vendorId || !sup._pricing) return;
+      if (sup._tourLeaderExcluded) return;
       const pricing = sup._pricing as Extract<SelectionPricing, { type: "activitySupplier" }>;
       const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
         sup?.agentPricing ?? null;
@@ -1343,19 +1434,23 @@ export function computeTourLeaderItemsCosting(
         !!selectedAgentNames?.length &&
         !!agentPricingArr?.length &&
         agentPricingArr.some(ap => selectedAgentNames!.includes(ap.agent));
-      const unitPrice =
+      let unitPrice =
         agentMatches && pricing.agentPricePerPerson != null
           ? pricing.agentPricePerPerson
           : (pricing.pricePerPerson ?? 0);
-      if (unitPrice <= 0) continue;
+      if (sup._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !sup._tourLeaderZeroed) return;
       lines.push({
         dayNumber: day.dayNumber,
         category: "Activity Supplier",
         label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
         unitPrice,
         totalUsd: unitPrice * tourLeaderCount,
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "activitySupplier",
       });
-    }
+    });
   });
 
   return lines;
