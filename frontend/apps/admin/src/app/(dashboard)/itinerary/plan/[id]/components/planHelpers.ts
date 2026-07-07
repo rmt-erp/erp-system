@@ -269,14 +269,19 @@ export function unwrapList<T>(responseData: any): T[] {
 let _serviceCategoryCache: { id: string; name: string }[] | null = null;
 
 async function getServiceCategories(): Promise<{ id: string; name: string }[]> {
-  if (_serviceCategoryCache) return _serviceCategoryCache;
+  // NOTE: check `!== null`, not truthiness — an empty array `[]` is truthy in
+  // JS, so a plain `if (_serviceCategoryCache)` check would permanently cache
+  // a transient failure (e.g. a request that raced ahead of auth on first
+  // load) as "no categories", silently disabling categoryId filtering (and
+  // therefore the activity group ↔ service link) for the rest of the session.
+  if (_serviceCategoryCache !== null) return _serviceCategoryCache;
   try {
     const cats = await fetchServiceCategories();
-    _serviceCategoryCache = Array.isArray(cats) ? cats : [];
+    _serviceCategoryCache = Array.isArray(cats) && cats.length > 0 ? cats : null;
   } catch {
-    _serviceCategoryCache = [];
+    _serviceCategoryCache = null;
   }
-  return _serviceCategoryCache;
+  return _serviceCategoryCache ?? [];
 }
 
 export async function resolveCategoryId(
@@ -292,14 +297,15 @@ export async function resolveCategoryId(
 let _vendorCategoryCache: { id: string; name: string }[] | null = null;
 
 async function getVendorCategories(): Promise<{ id: string; name: string }[]> {
-  if (_vendorCategoryCache) return _vendorCategoryCache;
+  if (_vendorCategoryCache !== null) return _vendorCategoryCache;
   try {
     const res = await apiClient.get<any>("/inventory/vendor-categories");
-    _vendorCategoryCache = unwrapList<any>(res.data);
+    const cats = unwrapList<any>(res.data);
+    _vendorCategoryCache = cats.length > 0 ? cats : null;
   } catch {
-    _vendorCategoryCache = [];
+    _vendorCategoryCache = null;
   }
-  return _vendorCategoryCache!;
+  return _vendorCategoryCache ?? [];
 }
 
 export async function resolveVendorCategoryId(
@@ -494,14 +500,57 @@ export async function fetchGuideServices(
   };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Inventory activity groups (master list) — GET /inventory/activities
+//
+// This is the source-of-truth list of activity groups configured in the
+// Inventory module (e.g. "Trekking", "Rafting", "Cultural"). Activity groups
+// must always show this full master list first — even groups that don't yet
+// have any service tagged against them — so a group is never "missing" just
+// because no service has been linked to it yet.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export async function fetchInventoryActivityGroups(): Promise<
+  { id: string; productName: string; sortOrder: number }[]
+> {
+  try {
+    const res = await apiClient.get<any>("/inventory/activities");
+    return unwrapList<any>(res.data)
+      .filter((a: any) => a.isActive !== false)
+      .map((a: any, idx: number) => ({
+        id: a.id,
+        productName: a.productName,
+        sortOrder: a.sortOrder ?? idx,
+      }))
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.productName.localeCompare(b.productName));
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchActivityGroups(
   search = "",
 ): Promise<{
   groups: { group: string; services: SelectOption[] }[];
   total: number;
 }> {
+  // ── Step 1: master activity groups, straight from Inventory ─────────────
+  // Kept in its own try/catch so that a failure further down (Step 2, linking
+  // services to groups) can never wipe out groups we already have — without
+  // this, any hiccup fetching/paginating services would silently reset the
+  // whole result to `{ groups: [], total: 0 }`, which looks exactly like
+  // "only the empty groups show up and clicking one shows nothing".
+  let inventoryGroups: { id: string; productName: string; sortOrder: number }[] = [];
   try {
-    const categoryId = await resolveCategoryId("activit");
+    inventoryGroups = await fetchInventoryActivityGroups();
+  } catch {
+    return { groups: [], total: 0 };
+  }
+
+  try {
+    // ── Step 2: fetch every service tagged with activities, so we know which
+    // services belong under which group ─────────────────────────────────────
+    const categoryId = await resolveCategoryId("activities");
     const BATCH = 100;
     let currentPage = 1;
     let totalFetched = 0;
@@ -510,7 +559,6 @@ export async function fetchActivityGroups(
 
     while (true) {
       const params: Record<string, any> = { page: currentPage, limit: BATCH };
-      if (search) params.search = search;
       if (categoryId) params.categoryId = categoryId;
       const res = await apiClient.get<any>("/services", { params });
       const raw = res.data;
@@ -526,40 +574,112 @@ export async function fetchActivityGroups(
       (s: any) => s.serviceActivities && s.serviceActivities.length > 0,
     );
 
-    const groupMap = new Map<string, SelectOption[]>();
+    // ── Resolve which Inventory group a serviceActivity entry belongs to.
+    // `activityId` (and its mirrored `activityName`) is the actual foreign key
+    // back to the Inventory Activity record — that's the reliable link.
+    // `group` on the service is a separate free-form label a service editor
+    // typed in, so it won't always match the Inventory master list; it's only
+    // used as a last-resort bucket name when nothing else matches. ──────────
+    // Keys are normalized (String() + trim) so a UUID stored as a number-like
+    // value, or a value with stray whitespace from an older data-entry form,
+    // still matches instead of silently falling through to "no services".
+    const norm = (v: unknown) => String(v ?? "").trim();
+    const groupsById = new Map(
+      inventoryGroups.map((g) => [norm(g.id), g.productName]),
+    );
+    const groupsByNameLower = new Map(
+      inventoryGroups.map((g) => [norm(g.productName).toLowerCase(), g.productName]),
+    );
+
+    function resolveGroupName(act: any): string {
+      const byId = norm(act.activityId);
+      if (byId && groupsById.has(byId)) {
+        return groupsById.get(byId)!;
+      }
+      const byName = norm(act.activityName).toLowerCase();
+      if (byName && groupsByNameLower.has(byName)) {
+        return groupsByNameLower.get(byName)!;
+      }
+      const byGroup = norm(act.group).toLowerCase();
+      if (byGroup && groupsByNameLower.has(byGroup)) {
+        return groupsByNameLower.get(byGroup)!;
+      }
+      return norm(act.group) || norm(act.activityName) || "Other";
+    }
+
+    // group name (lowercased) -> { display name, services }
+    const groupMap = new Map<string, { name: string; services: SelectOption[] }>();
     for (const svc of services_all) {
       for (const act of svc.serviceActivities ?? []) {
-        const grp: string = act.group ?? "Other";
-        if (search) {
-          const q = search.toLowerCase();
-          if (
-            !svc.name?.toLowerCase().includes(q) &&
-            !act.activityName?.toLowerCase().includes(q) &&
-            !grp.toLowerCase().includes(q)
-          )
-            continue;
-        }
-        if (!groupMap.has(grp)) groupMap.set(grp, []);
-        const existing = groupMap.get(grp)!;
-        if (!existing.find((e) => e.id === svc.id)) {
-          existing.push({
+        const grp = resolveGroupName(act);
+        const key = grp.toLowerCase();
+        if (!groupMap.has(key)) groupMap.set(key, { name: grp, services: [] });
+        const entry = groupMap.get(key)!;
+        if (!entry.services.find((e) => e.id === svc.id)) {
+          entry.services.push({
             id: svc.id,
             label: svc.name,
             badge: svc.code,
+            subtitle: act.activityName && act.activityName !== svc.name ? act.activityName : undefined,
             raw: svc,
           });
         }
       }
     }
 
+    // ── Step 3: merge — every Inventory group is shown (even with 0 services
+    // so far); any group label on a service that isn't in the Inventory
+    // master list still surfaces, so nothing is silently dropped ────────────
+    const seenKeys = new Set<string>();
+    const merged: { group: string; services: SelectOption[]; sortOrder: number }[] = [];
+
+    inventoryGroups.forEach((g, idx) => {
+      const key = g.productName.toLowerCase();
+      seenKeys.add(key);
+      merged.push({
+        group: g.productName,
+        services: groupMap.get(key)?.services ?? [],
+        sortOrder: g.sortOrder ?? idx,
+      });
+    });
+
+    groupMap.forEach((entry, key) => {
+      if (!seenKeys.has(key)) {
+        merged.push({ group: entry.name, services: entry.services, sortOrder: 9999 });
+      }
+    });
+
+    // ── Step 4: search filters on group name or a service inside the group ──
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? merged.filter(
+          (g) =>
+            g.group.toLowerCase().includes(q) ||
+            g.services.some((s) => s.label?.toLowerCase().includes(q)),
+        )
+      : merged;
+
+    filtered.sort((a, b) => a.sortOrder - b.sortOrder || a.group.localeCompare(b.group));
+
     return {
-      groups: Array.from(groupMap.entries())
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([group, services]) => ({ group, services })),
-      total: grandTotal,
+      groups: filtered.map(({ group, services }) => ({ group, services })),
+      total: filtered.length,
     };
   } catch {
-    return { groups: [], total: 0 };
+    // Step 2 (linking services to groups) failed — still show the Inventory
+    // groups we already have rather than an empty list. Groups will just
+    // show 0 services until the next search/retry succeeds.
+    const q = search.trim().toLowerCase();
+    const fallback = (q
+      ? inventoryGroups.filter((g) => g.productName.toLowerCase().includes(q))
+      : inventoryGroups
+    )
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.productName.localeCompare(b.productName));
+    return {
+      groups: fallback.map((g) => ({ group: g.productName, services: [] })),
+      total: fallback.length,
+    };
   }
 }
 
@@ -568,31 +688,72 @@ export async function fetchActivitySupplierVendors(
   page = 1,
   limit = PAGE_SIZE,
 ): Promise<{ items: SelectOption[]; total: number }> {
-  const categoryId = await resolveVendorCategoryId("activity");
-  const params: Record<string, any> = { page, limit };
-  if (search) params.search = search;
-  if (categoryId) params.categoryId = categoryId;
-  const res = await apiClient.get<any>("/vendors", { params });
-  const raw = res.data;
-  const all = unwrapList<any>(raw);
-  const total: number = raw?.total ?? all.length;
-  const filtered = categoryId
-    ? all
-    : all.filter((v: any) =>
-        v.category?.name?.toLowerCase().includes("activity"),
-      );
+  const mapVendor = (v: any): SelectOption => {
+    const rate = (v.activityVendorRates ?? [])[0];
+    return {
+      id: v.id,
+      label: v.name,
+      badge: v.code,
+      subtitle: rate?.name ?? undefined,
+      raw: v,
+    };
+  };
+
+  // Try the category route first — cheapest and lets the backend paginate.
+  // Uses the exact "activity supplier" name rather than a short "activit"
+  // stem — the categories table also has a plain "Activities" category
+  // (for services), and the stem matched both ambiguously, sometimes
+  // resolving to the wrong one depending on API return order.
+  const categoryId = await resolveVendorCategoryId("activity supplier");
+  if (categoryId) {
+    const params: Record<string, any> = { page, limit, categoryId };
+    if (search) params.search = search;
+    const res = await apiClient.get<any>("/vendors", { params });
+    const raw = res.data;
+    const all = unwrapList<any>(raw);
+    const total: number = raw?.total ?? all.length;
+    if (total > 0) {
+      return { items: all.map(mapVendor), total };
+    }
+    // categoryId resolved but genuinely has 0 vendors tagged with it — fall
+    // through to the data-driven scan below rather than reporting "no results".
+  }
+
+  // ── Fallback / safety net: the category couldn't be resolved, or resolved
+  // to a category with no vendors under it (e.g. vendors were saved before a
+  // category rename, or the category naming doesn't contain "activit" at
+  // all). Scan every vendor and identify activity suppliers by the data they
+  // actually carry — `activityVendorRates` is the field populated
+  // specifically for activity vendors — in addition to loose name matching,
+  // so nothing gets missed no matter how the category is labelled. ─────────
+  const BATCH = 100;
+  let currentPage = 1;
+  let totalFetched = 0;
+  let grandTotal = 0;
+  const allVendors: any[] = [];
+
+  while (true) {
+    const params: Record<string, any> = { page: currentPage, limit: BATCH };
+    if (search) params.search = search;
+    const res = await apiClient.get<any>("/vendors", { params });
+    const raw = res.data;
+    const batch = unwrapList<any>(raw);
+    grandTotal = raw?.total ?? batch.length;
+    allVendors.push(...batch);
+    totalFetched += batch.length;
+    if (totalFetched >= grandTotal || batch.length === 0) break;
+    currentPage++;
+  }
+
+  const filtered = allVendors.filter(
+    (v: any) =>
+      v.category?.name?.toLowerCase().includes("activit") ||
+      (Array.isArray(v.activityVendorRates) && v.activityVendorRates.length > 0),
+  );
+
   return {
-    items: filtered.map((v: any) => {
-      const rate = (v.activityVendorRates ?? [])[0];
-      return {
-        id: v.id,
-        label: v.name,
-        badge: v.code,
-        subtitle: rate?.name ?? undefined,
-        raw: v,
-      };
-    }),
-    total: categoryId ? total : filtered.length,
+    items: filtered.map(mapVendor),
+    total: filtered.length,
   };
 }
 
