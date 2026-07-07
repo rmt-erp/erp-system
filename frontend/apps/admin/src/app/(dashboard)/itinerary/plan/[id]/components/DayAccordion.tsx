@@ -9,6 +9,8 @@ import {
   buildSelectionPricing,
   buildHotelPricing,
   buildTransportPricing,
+  buildActivitySupplierRatePricing,
+  activitySupplierCostPerPax,
 } from "../../../components/ResolvePricing";
 import {
   LocalDayItem,
@@ -17,6 +19,7 @@ import {
   AssignedRoomType,
   ResolvedRoomType,
   InventoryRoomType,
+  ActivitySupplierRateWithPrice,
   DAY_COLORS,
 } from "./types";
 import {
@@ -27,9 +30,10 @@ import {
   calcVehicleQty,
   calcGuideQty,
   extractVendorPackages,
+  extractActivitySupplierRates,
 } from "./planHelpers";
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
-import { TypePickerModal, ItemSearchModal } from "./Modals";
+import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
 
 interface DayAccordionProps {
   day: ItineraryDay;
@@ -73,6 +77,15 @@ export function DayAccordion({
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [addingType, setAddingType] = useState<AddItemType | null>(null);
+  // Holds a just-picked Activity Supplier vendor that has MORE THAN ONE
+  // configured activity, while the user chooses which one(s) to add via
+  // ActivitySupplierRateModal. Null the rest of the time.
+  const [pendingActivitySupplier, setPendingActivitySupplier] = useState<{
+    vendorId: string;
+    vendorName: string;
+    vendor: any;
+    rates: ActivitySupplierRateWithPrice[];
+  } | null>(null);
   const [isDayDragOver, setIsDayDragOver] = useState(false);
   const internalWrapRef = useRef<HTMLDivElement>(null);
   const dayHandleRef = useRef<HTMLDivElement>(null);
@@ -171,7 +184,12 @@ export function DayAccordion({
     }
     for (const sup of day.activitySupplierSelections ?? []) {
       if (!sup.vendorId) continue;
-      items.push({ id: `as-${sup.vendorId}`, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
+      // Entries created via the multi-activity picker carry a _rateKey so
+      // several activities from the SAME vendor can coexist as separate rows;
+      // legacy entries (no _rateKey) keep the original id shape untouched.
+      const rateKey = (sup as any)._rateKey;
+      const itemId = rateKey != null ? `as-${sup.vendorId}-${rateKey}` : `as-${sup.vendorId}`;
+      items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
     }
 
     const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
@@ -223,7 +241,14 @@ export function DayAccordion({
     if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g.serviceId !== item.selectionData.serviceId);
     if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p.serviceId !== item.selectionData.serviceId);
     if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a.activityId !== item.selectionData.activityId);
-    if (item.type === "activitySupplier") updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s) => s.vendorId !== item.selectionData.vendorId);
+    if (item.type === "activitySupplier") {
+      const rateKey = (item.selectionData as any)._rateKey;
+      updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s: any) =>
+        rateKey != null
+          ? !(s.vendorId === item.selectionData.vendorId && s._rateKey === rateKey)
+          : s.vendorId !== item.selectionData.vendorId,
+      );
+    }
     const prevOrder: string[] = (day as any)._itemOrder ?? [];
     (updated as any)._itemOrder = prevOrder.filter((id) => id !== itemId);
     onUpdateDay(updated);
@@ -694,11 +719,30 @@ export function DayAccordion({
     }
 
     if (addingType === "activitySupplier") {
-      if ((day.activitySupplierSelections ?? []).some(s => s.vendorId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/vendors/${opt.id}`);
         const v = res.data;
-        const rate = (v.activityVendorRates ?? [])[0];
+        const rates = extractActivitySupplierRates(v);
+
+        // Vendor has multiple activities configured — let the user pick one
+        // or many instead of silently taking the first one. Resolve each
+        // rate's ACTUAL price up front (agent price if the itinerary's agent
+        // matches this vendor's Agent tab pricing, else selling price) so the
+        // picker shows exactly what will be charged. The actual day update
+        // happens in handleActivitySupplierRatesConfirmed once confirmed.
+        if (rates.length > 1) {
+          const ratesWithPrices: ActivitySupplierRateWithPrice[] = rates.map((r) => {
+            const pricing = buildActivitySupplierRatePricing(v, r, nprPerUsd);
+            const resolvedPrice = activitySupplierCostPerPax(pricing, null, selectedAgentNames);
+            return { ...r, resolvedPrice, isAgentPrice: resolvedPrice !== pricing.pricePerPerson };
+          });
+          setPendingActivitySupplier({ vendorId: opt.id, vendorName: opt.label, vendor: v, rates: ratesWithPrices });
+          return;
+        }
+
+        // Single (or zero) activity — keep the original one-step add behavior.
+        if ((day.activitySupplierSelections ?? []).some((s: any) => s.vendorId === opt.id)) return;
+        const rate = rates[0];
         const supSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
@@ -711,6 +755,7 @@ export function DayAccordion({
         supSel.totalUsd = supSel._pricing.pricePerPerson;
         updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), supSel];
       } catch {
+        if ((day.activitySupplierSelections ?? []).some((s: any) => s.vendorId === opt.id)) return;
         updated.activitySupplierSelections = [
           ...(day.activitySupplierSelections ?? []),
           { vendorId: opt.id, vendorName: opt.label, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
@@ -734,6 +779,46 @@ export function DayAccordion({
     }
 
     onUpdateDay(updated);
+  };
+
+  // Called when the user confirms their choice(s) in ActivitySupplierRateModal.
+  // Adds one activitySupplierSelections entry per selected activity, each
+  // priced individually: agent price if the itinerary's agent matches the
+  // vendor's Agent tab pricing, otherwise the plain selling price (same
+  // resolution rule as activitySupplierCostPerPax in ResolvePricing.ts).
+  const handleActivitySupplierRatesConfirmed = (selected: ActivitySupplierRateWithPrice[]) => {
+    if (!pendingActivitySupplier) return;
+    const { vendorId, vendorName, vendor } = pendingActivitySupplier;
+    const existing = day.activitySupplierSelections ?? [];
+    const newSelections: any[] = [];
+    const newItemIds: string[] = [];
+
+    for (const rate of selected) {
+      // Skip if this exact vendor + activity is already on this day.
+      if (existing.some((s: any) => s.vendorId === vendorId && s._rateKey === rate.key)) continue;
+      const supSel: any = {
+        vendorId,
+        vendorName,
+        activityName: rate.name,
+        totalUsd: rate.resolvedPrice,
+        currency: "USD",
+        agentPricing: vendor.agentPricing ?? null,
+        _rateKey: rate.key,
+      };
+      // Keep the full pricing snapshot (agentPrices map, etc.) so costing
+      // stays correct later if the itinerary's selected agent changes.
+      supSel._pricing = buildActivitySupplierRatePricing(vendor, rate, nprPerUsd);
+      newSelections.push(supSel);
+      newItemIds.push(`as-${vendorId}-${rate.key}`);
+    }
+
+    if (newSelections.length > 0) {
+      const updatedDay = { ...day, activitySupplierSelections: [...existing, ...newSelections] } as typeof day;
+      const prevOrder: string[] = (day as any)._itemOrder ?? [];
+      (updatedDay as any)._itemOrder = [...prevOrder, ...newItemIds];
+      onUpdateDay(updatedDay);
+    }
+    setPendingActivitySupplier(null);
   };
 
   return (
@@ -1061,6 +1146,14 @@ export function DayAccordion({
           groupSize={groupSize}
           inventoryRoomTypes={inventoryRoomTypes}
           selectedAgentIds={itinerary.selectedAgentIds ?? []}
+        />
+      )}
+      {pendingActivitySupplier && (
+        <ActivitySupplierRateModal
+          vendorName={pendingActivitySupplier.vendorName}
+          rates={pendingActivitySupplier.rates}
+          onConfirm={handleActivitySupplierRatesConfirmed}
+          onClose={() => setPendingActivitySupplier(null)}
         />
       )}
     </>

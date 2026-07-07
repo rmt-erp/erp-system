@@ -8,12 +8,14 @@ import {
   Loader2,
   ChevronRight,
   ChevronDown,
+  Check,
 } from "lucide-react";
 import {
   AddItemType,
   SelectOption,
   InventoryRoomType,
   AirlinePartnerGroup,
+  ActivitySupplierRateWithPrice,
   TYPE_META,
   PAGE_SIZE,
   ACTIVITY_VISIBLE_STEP,
@@ -130,6 +132,230 @@ export function TypePickerModal({
               </span>
             </button>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ActivitySupplierRateModal
+//
+// Shown after an Activity Supplier vendor with MORE THAN ONE configured
+// activity (vendor.activityVendorRates[]) is picked from ItemSearchModal.
+// Lets the user select one or multiple activities; the caller then pulls
+// each selected activity's own price (agent price if the itinerary's agent
+// matches, else the selling price — resolved by buildActivitySupplierRatePricing).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function ActivitySupplierRateModal({
+  vendorName,
+  rates,
+  onConfirm,
+  onClose,
+}: {
+  vendorName: string;
+  rates: ActivitySupplierRateWithPrice[];
+  onConfirm: (selected: ActivitySupplierRateWithPrice[]) => void;
+  onClose: () => void;
+}) {
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+
+  const toggle = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      next.has(key) ? next.delete(key) : next.add(key);
+      return next;
+    });
+  };
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 100,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "rgba(15,23,42,0.45)",
+        backdropFilter: "blur(4px)",
+      }}
+    >
+      <div
+        style={{
+          background: "#fff",
+          borderRadius: 20,
+          width: 460,
+          maxHeight: "80vh",
+          display: "flex",
+          flexDirection: "column",
+          boxShadow: "0 24px 80px rgba(0,0,0,0.18)",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "18px 20px 14px",
+            borderBottom: "1px solid #F1F5F9",
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: "#0F172A" }}>
+              Select activities
+            </div>
+            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
+              {vendorName}
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            style={{
+              border: "none",
+              background: "none",
+              cursor: "pointer",
+              color: "#94A3B8",
+              display: "flex",
+            }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div
+          style={{
+            padding: "12px 16px",
+            overflowY: "auto",
+            flex: 1,
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+          }}
+        >
+          {rates.length === 0 && (
+            <div style={{ fontSize: 12, color: "#94A3B8", padding: "16px 4px", textAlign: "center" }}>
+              No activities configured for this vendor.
+            </div>
+          )}
+          {rates.map((r) => {
+            const sel = selectedKeys.has(r.key);
+            const price = r.resolvedPrice;
+            return (
+              <div
+                key={r.key}
+                onClick={() => toggle(r.key)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  border: sel ? "1.5px solid #06B6D4" : "1px solid #E2E8F0",
+                  background: sel ? "#ECFEFF" : "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                {/* Checkbox */}
+                <div
+                  style={{
+                    width: 15,
+                    height: 15,
+                    borderRadius: 4,
+                    flexShrink: 0,
+                    border: sel ? "none" : "2px solid #CBD5E1",
+                    background: sel ? "#06B6D4" : "none",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {sel && <Check size={10} color="#fff" />}
+                </div>
+
+                {/* Name + validity */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: "#0F172A",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {r.name}
+                  </div>
+                  {(r.validFrom || r.validTo) && (
+                    <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 1 }}>
+                      {(r.validFrom ?? "").slice(0, 10)}
+                      {r.validFrom && r.validTo ? " → " : ""}
+                      {(r.validTo ?? "").slice(0, 10)}
+                    </div>
+                  )}
+                </div>
+
+                {/* Price — the ACTUAL resolved USD price (agent price if
+                    matched, else selling price) so this matches exactly
+                    what gets added to the day. */}
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", flexShrink: 0 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: sel ? "#0E7490" : "#0F172A" }}>
+                    {price > 0 ? `$${price}` : "—"}
+                  </span>
+                  {r.isAgentPrice && (
+                    <span style={{ fontSize: 9, color: "#16A34A", fontWeight: 600 }}>
+                      agent price
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div
+          style={{
+            padding: "12px 16px",
+            borderTop: "1px solid #F1F5F9",
+            display: "flex",
+            gap: 8,
+            justifyContent: "flex-end",
+          }}
+        >
+          <button
+            onClick={onClose}
+            style={{
+              padding: "8px 16px",
+              borderRadius: 8,
+              border: "1.5px solid #E2E8F0",
+              background: "#fff",
+              color: "#475569",
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            disabled={selectedKeys.size === 0}
+            onClick={() => onConfirm(rates.filter((r) => selectedKeys.has(r.key)))}
+            style={{
+              padding: "8px 16px",
+              borderRadius: 8,
+              border: "none",
+              background: selectedKeys.size === 0 ? "#CBD5E1" : "#06B6D4",
+              color: "#fff",
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: selectedKeys.size === 0 ? "not-allowed" : "pointer",
+            }}
+          >
+            Add{selectedKeys.size > 0 ? ` (${selectedKeys.size})` : ""}
+          </button>
         </div>
       </div>
     </div>
