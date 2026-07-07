@@ -16,6 +16,7 @@ import {
   buildHotelPricing,
   buildTransportPricing,
   buildPermitPricing,
+  buildGuidePricing,
   computeSingleSupplement,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
@@ -178,8 +179,11 @@ export function buildPricing(itinerary: any, nprPerUsd: number, agentNames: stri
     // Collect raw per-day guide entries; consolidateGuides() below will merge
     // same-name guides across days into a single row with summed costs.
     (day.guideSelections ?? []).forEach((g: any, selIndex: number) => {
-      if (!g.serviceId || !g._pricing) return;
-      const pricing = g._pricing as SelectionPricing;
+      if (!g.serviceId) return;
+      const pricing: SelectionPricing | undefined = g.guideStaffRates
+        ? buildGuidePricing(g, nprPerUsd)
+        : (g._pricing as SelectionPricing | undefined);
+      if (!pricing) return;
       const overrides: (number | null)[] = g._pricingOverrides ?? [];
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
