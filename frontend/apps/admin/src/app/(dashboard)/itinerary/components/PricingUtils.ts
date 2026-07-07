@@ -9,7 +9,7 @@ import type {
   ActivityPricingRow,
   ActivitySupplierPricingRow,
 } from "./types";
-import { resolveTransportAgentNettUsd, resolvePermitAgentNettUsd } from "./ResolvePricing";
+import { resolveTransportAgentNettUsd, resolvePermitAgentNettUsd, toUSD } from "./ResolvePricing";
 
 export function normalizeTransportPricingType(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -211,6 +211,9 @@ export function computePricingBreakdown(
         return false;
       }
 
+      // mealExtraServices rates are stored in the vendor's own currency
+      // (NPR or USD) — convert to USD, same as the vendor detail page does.
+      const vendorCurrency: string = (hotel as any).vendorCurrency ?? (hotel as any).currency ?? "NPR";
       const extraMealTotal = vendorMealExtras
         .filter((m: any) => {
           const id = m.id ?? m.name;
@@ -220,10 +223,12 @@ export function computePricingBreakdown(
           return true;
         })
         .reduce((sum: number, m: any) => {
-          if (hasAgentMatch) return sum + (m.nettRate ?? 0);
-          if (hasGitFit && groupSize > 6 && m.gitRate > 0) return sum + m.gitRate;
-          if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
-          return sum + (m.nettRate ?? 0);
+          const raw =
+            hasAgentMatch ? (m.nettRate ?? 0) :
+            hasGitFit && groupSize > 6 && m.gitRate > 0 ? m.gitRate :
+            hasGitFit && m.fitRate > 0 ? m.fitRate :
+            (m.nettRate ?? 0);
+          return sum + toUSD(raw, vendorCurrency, nprPerUsd);
         }, 0);
 
       const mealTotal = legacyMealTotal + extraMealTotal;

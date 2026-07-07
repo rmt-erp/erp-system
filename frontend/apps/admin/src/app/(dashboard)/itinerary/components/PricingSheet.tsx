@@ -561,6 +561,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // "Total Tour Leader Cost" is shown split across the group, per pax — the
   // individual hotel/item lines above it stay flat (unaffected), and this
   // has no bearing on Single Supplement, which is computed independently.
+  // Each column represents a different pax-size scenario (1, 2, 3, ... up to
+  // groupSize), so the tour leader cost for that column must be divided by
+  // that column's own pax count — 1 pax divides by 1, 2 pax divides by 2, etc.
+  const tourLeaderTotalPerPaxByCol = paxList.map(pax => (pax > 0 ? tourLeaderTotalCost / pax : tourLeaderTotalCost));
+  // Kept for the info panel below, which reflects the actual group-size scenario.
   const tourLeaderTotalPerPax = groupSize > 0 ? tourLeaderTotalCost / groupSize : tourLeaderTotalCost;
 
   const hasTransport = pricing.transport.length > 0;
@@ -759,10 +764,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }}>
                       Total Tour Leader Cost (Per Person)
                     </td>
-                    <td style={{ height: ROW_H, padding: "0 5px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                      {fmtUSD(tourLeaderTotalPerPax)}
-                    </td>
-                    <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }} />
+                    {paxList.map((_, i) => (
+                      <td key={i} style={{ height: ROW_H, padding: "0 5px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                        {fmtUSD(tourLeaderTotalPerPaxByCol[i])}
+                      </td>
+                    ))}
                   </tr>
                 </>
               )}
@@ -774,7 +780,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   </td>
                   {paxList.map((_, i) => (
                     <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.green.bg, color: STYLE.green.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.green.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                      ${Math.round(grandTotals[i])}
+                      {/* QUOTE = Sub Total + Tour Leader Cost, each divided by this column's own pax size */}
+                      ${Math.round(grandTotals[i] + tourLeaderTotalPerPaxByCol[i])}
                     </td>
                   ))}
                 </tr>
@@ -844,16 +851,42 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   );
 }
 
-/** Grand total (all sections + tour leader flat cost) for a given pax index — handy for summary cards. */
+/** Grand total (all sections + tour leader cost, split across group size) for a given pax index — handy for summary cards. */
 export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: string[], paxIdx: number): number {
   const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
-  return (
+  const subTotal =
     sectionTotal(pricing.transport, paxIdx) +
     sectionTotal(pricing.airlines, paxIdx) +
     sectionTotal(pricing.hotels, paxIdx) +
     sectionTotal(pricing.guides, paxIdx) +
     sectionTotal(pricing.permits, paxIdx) +
     sectionTotal(pricing.activities, paxIdx) +
-    sectionTotal(pricing.activitySuppliers, paxIdx)
-  );
+    sectionTotal(pricing.activitySuppliers, paxIdx);
+
+  const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
+  const gitFitType: GitFitType =
+    storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
+      ? (storedGitFit as GitFitType)
+      : (itinerary.groupSize > 6 ? "git" : "fit");
+
+  const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
+  const tourLeaderHotelTotal = hasTourLeader
+    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames)
+        .reduce((sum, l) => sum + l.totalUsd, 0)
+    : 0;
+
+  const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
+  const tourLeaderItemsTotal = hasTourLeaderCount
+    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames)
+        .reduce((sum, l) => sum + l.totalUsd, 0)
+    : 0;
+
+  const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
+  // paxList is [1, 2, 3, ... groupSize], so column paxIdx represents a
+  // (paxIdx + 1)-pax scenario — divide the tour leader cost by that, not by
+  // the itinerary's overall group size.
+  const paxForThisColumn = paxIdx + 1;
+  const tourLeaderTotalPerPax = paxForThisColumn > 0 ? tourLeaderTotalCost / paxForThisColumn : tourLeaderTotalCost;
+
+  return subTotal + tourLeaderTotalPerPax;
 }
