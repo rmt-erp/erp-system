@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AuditActionBadge } from "./AuditActionBadge";
 import { AuditLogDiffDrawer } from "./AuditLogDiffDrawer";
+import { buildDetailLine, humanizeKey } from "../lib/humanize";
 import type {
   AuditLog,
   AuditLogFilters,
@@ -64,7 +65,7 @@ export function AuditLogTable({
       <div className="overflow-hidden surface-panel card-shadow">
         {/* Table header */}
         <div className="hidden sm:grid grid-cols-[120px_1fr_140px_120px_40px] items-center gap-3 border-b border-border/60 bg-muted/30 px-4 py-2.5">
-          {["Action", "Entity", "User", "Time", ""].map((h) => (
+          {["Action", "What Happened", "User", "Time", ""].map((h) => (
             <span
               key={h}
               className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground"
@@ -107,13 +108,16 @@ export function AuditLogTable({
 
                 <div className="min-w-0">
                   <p className="text-sm font-medium truncate text-foreground">
-                    {log.entityType}
+                    {humanizeKey(log.entityType)}
+                    {log.entityId && (
+                      <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">
+                        #{log.entityId.slice(0, 8)}
+                      </span>
+                    )}
                   </p>
-                  {log.entityId && (
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
-                      {log.entityId}
-                    </p>
-                  )}
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {buildDetailLine(log)}
+                  </p>
                 </div>
 
                 <div className="flex items-center gap-1.5 min-w-0">
