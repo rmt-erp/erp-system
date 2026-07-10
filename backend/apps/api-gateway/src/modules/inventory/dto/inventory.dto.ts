@@ -2,7 +2,7 @@
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
     IsEmail, IsIn, IsArray, Length, Min, Max, Matches,
-    ValidateNested,
+    ValidateNested, ValidateIf,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -99,15 +99,33 @@ export class UpsertPassengerThresholdDto {
 }
 
 // ── Package Basis ─────────────────────────────────────────────────────────────
+// Pax size is optional — null/'' clears it, a positive integer sets it.
+const toNullablePax = ({ value }: { value: any }) =>
+    value === '' || value === undefined ? undefined : value === null ? null : Number(value);
+
 export class CreatePackageBasisDto {
     @ApiProperty({ example: 'Per Person Twin Sharing' })
     @IsString() @Length(1, 255)
     name: string;
+
+    @ApiPropertyOptional({ example: 4, description: 'Optional pax size for this package basis' })
+    @IsOptional()
+    @Transform(toNullablePax)
+    @ValidateIf((_, value) => value !== null && value !== undefined)
+    @IsInt() @Min(1)
+    paxSize?: number | null;
 }
 export class UpdatePackageBasisDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+
+    @ApiPropertyOptional({ example: 4, description: 'Optional pax size for this package basis' })
+    @IsOptional()
+    @Transform(toNullablePax)
+    @ValidateIf((_, value) => value !== null && value !== undefined)
+    @IsInt() @Min(1)
+    paxSize?: number | null;
 }
 
 // ── Sales Person ──────────────────────────────────────────────────────────────

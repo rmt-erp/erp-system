@@ -930,13 +930,116 @@ function hotelCostPerPax(
   return doubleRoomPrice / 2 + extraMealCostPerPerson;
 }
 
+/** A pax-group size or range encoded in a pricing-row label, e.g.
+ *  "01 pax" → {min:1,max:1}; "05 - 09 pax" → {min:5,max:9};
+ *  "10 pax and above" → {min:10,max:Infinity}. */
+interface PaxRange {
+  min: number;
+  max: number; // Infinity for open-ended "and above" ranges
+}
+
+/**
+ * Extracts an explicit pax-group size or range from a pricing-row label,
+ * for hotels whose inventory is priced "per person" per group size instead
+ * of by room capacity. Uses loose `includes`-style matching (via regex,
+ * anywhere in the label) rather than a strict fixed format, so it covers
+ * all vendor naming conventions actually in use, e.g.:
+ *   "Per Person - Based on 01 pax group"        → {min:1,  max:1}
+ *   "Per Person - Based on 05 - 08 pax group"    → {min:5,  max:8}
+ *   "Per Person Per Night - Group of 01 - 04..." → {min:1,  max:4}
+ *   "7 -9 pax group"                             → {min:7,  max:9}
+ *   "10 pax and above group"                     → {min:10, max:Infinity}
+ *   "09 pax and above group"                     → {min:9,  max:Infinity}
+ *
+ * Returns null when the label doesn't mention "pax" at all (e.g. "Single
+ * Room Basis", "Per Group Basis", "30 minutes Session") so those rows keep
+ * using the existing single/twin/double matching below — this is purely
+ * additive and never fires for non-pax-based labels.
+ */
+function extractPaxRangeFromLabel(label: string): PaxRange | null {
+  if (!label) return null;
+  const lower = label.toLowerCase();
+  if (!lower.includes("pax")) return null;
+
+  // "10 pax and above", "9 pax & above", "10+ pax" / "10 pax+"
+  const aboveMatch =
+    lower.match(/(\d+)\s*pax\w*\s*(?:and\s+above|&\s*above|\+)/i) ??
+    lower.match(/(\d+)\s*\+\s*pax/i);
+  if (aboveMatch) {
+    const min = parseInt(aboveMatch[1], 10);
+    if (Number.isFinite(min) && min > 0) return { min, max: Infinity };
+  }
+
+  // Dash range: "05 - 09 pax", "1 - 3 pax", "7 -9 pax", "Group of 01 - 04 pax"
+  const rangeMatch = lower.match(/(\d+)\s*-\s*(\d+)\s*pax/i);
+  if (rangeMatch) {
+    const a = parseInt(rangeMatch[1], 10);
+    const b = parseInt(rangeMatch[2], 10);
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+  }
+
+  // Single size: "01 pax", "2 pax", "3PAX"
+  const singleMatch = lower.match(/(\d+)\s*pax/i);
+  if (singleMatch) {
+    const n = parseInt(singleMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return { min: n, max: n };
+  }
+
+  return null;
+}
+
+/**
+ * Picks the row whose pax range best matches `pax`:
+ *   1. A range that contains `pax` (min ≤ pax ≤ max). If several ranges
+ *      contain it (overlapping configs), the narrowest one wins.
+ *   2. Otherwise the range with the smallest distance to `pax` — e.g. pax=6
+ *      with rows for "1-3" and "7-9" picks "7-9" (distance 1) over "1-3"
+ *      (distance 3). An open-ended "and above" range only wins here if
+ *      nothing else is closer.
+ */
+function pickRowForPaxRange<T>(
+  entries: Array<{ range: PaxRange; row: T }>,
+  pax: number,
+): T {
+  let best: { row: T; width: number } | null = null;
+  for (const e of entries) {
+    if (pax >= e.range.min && pax <= e.range.max) {
+      const width = e.range.max === Infinity ? Number.MAX_SAFE_INTEGER : e.range.max - e.range.min;
+      if (!best || width < best.width) best = { row: e.row, width };
+    }
+  }
+  if (best) return best.row;
+
+  let nearest: { row: T; dist: number } | null = null;
+  for (const e of entries) {
+    const dist =
+      pax < e.range.min ? e.range.min - pax :
+      e.range.max === Infinity ? Infinity :
+      pax - e.range.max;
+    if (!nearest || dist < nearest.dist) nearest = { row: e.row, dist };
+  }
+  return (nearest ?? entries[0]).row;
+}
+
 /**
  * Package-based cost per pax.
  *
  * For each assigned package, sum all selected pricing rows:
- *   - Single-basis rows (label contains "single"): use the price as-is (for 1 pax)
- *   - Twin/double-basis rows (label contains "twin" or "double"): price is already per person
- *     (no need to divide by 2 — the vendor already entered per-person rates for twin sharing)
+ *   - Per-pax-size / per-pax-range rows (label mentions "pax" with an
+ *     explicit group size or range, e.g. "Per Person - Based on 01 pax
+ *     group", "Per Person - 05 - 08 pax group", "10 pax and above group"):
+ *     the row whose range best matches the itinerary's current pax count is
+ *     used — see extractPaxRangeFromLabel / pickRowForPaxRange. This lets
+ *     hotels without room-capacity pricing offer per-person rates keyed to
+ *     group size, with the user selecting whichever rows apply (multi-select,
+ *     already supported by PackageSelectionEditor).
+ *   - Otherwise, falls back to the original convention:
+ *       - Single-basis rows (label contains "single"): use the price as-is (for 1 pax)
+ *       - Twin/double-basis rows (label contains "twin" or "double"): price is already
+ *         per person (no need to divide by 2 — the vendor already entered per-person
+ *         rates for twin sharing)
  *
  * Returns total USD per pax across all selected packages.
  */
@@ -966,12 +1069,29 @@ function packageCostPerPax(
     );
     if (!selectedRows.length) continue;
 
-    // Pick the right row based on pax:
-    //   pax=1 → prefer a row whose label includes "single"
-    //   pax≥2 → prefer a row whose label includes "twin" or "double"
-    // Falls back to the first selected row if no label match.
+    // ── Per-pax-size / per-pax-range basis (NEW) ────────────────────────
+    // Collect a range → row list from whichever selected rows mention
+    // "pax" with a parseable size/range. Only rows the user has actually
+    // selected are considered, same as the single/twin/double path below.
+    const paxRangeRows: Array<{ range: PaxRange; row: typeof selectedRows[0] }> = [];
+    for (const r of selectedRows) {
+      const range = extractPaxRangeFromLabel(r.label);
+      if (range) paxRangeRows.push({ range, row: r });
+    }
+
+    // Pick the right row for this pax count:
+    //   - If any selected row encodes a pax size/range, use the best range
+    //     match (contains pax, else nearest) — this takes priority since
+    //     it's a more specific match than the generic single/twin/double
+    //     heuristic below.
+    //   - Otherwise fall back to the original convention unchanged:
+    //       pax=1 → prefer a row whose label includes "single"
+    //       pax≥2 → prefer a row whose label includes "twin" or "double"
+    //     Falls back to the first selected row if no label match.
     let row: typeof selectedRows[0];
-    if (pax === 1) {
+    if (paxRangeRows.length > 0) {
+      row = pickRowForPaxRange(paxRangeRows, pax);
+    } else if (pax === 1) {
       row =
         selectedRows.find(r => r.label.toLowerCase().includes("single")) ??
         selectedRows[0];
@@ -995,8 +1115,9 @@ function packageCostPerPax(
       ? (row.fit > 0 ? row.fit : row.nett)
       : row.nett;
 
-    // The vendor enters per-person rates for both single and twin/double.
-    // No division needed — the price is already per person.
+    // The vendor enters per-person rates for both single/twin/double and
+    // per-pax-size/per-pax-range rows. No division needed — the price is
+    // already per person.
     totalUsd += isVendorNPR ? rawPrice / nprRate : rawPrice;
   }
 

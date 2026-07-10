@@ -13,9 +13,9 @@ import {
   usePassengerThresholds, useUpsertPassengerThreshold,
   usePackageBases, useCreatePackageBasis, useDeletePackageBasis, useUpdatePackageBasis,
   type MealPlanCode,
-  type NamedItem,
+  type PackageBasis,
 } from "@/lib/api/inventory";
-import { TabPage, DraggableSimpleList, EmptyState, useDragOrder } from "./UIPrimitives";
+import { TabPage, EmptyState, useDragOrder } from "./UIPrimitives";
 
 // ── Meal Plan Codes ──────────────────────────────────────────────────────────
 export function MealPlanTab() {
@@ -284,31 +284,177 @@ export function PackageBasesTab() {
   const remove = useDeletePackageBasis();
   const update = useUpdatePackageBasis();
 
+  const [name, setName] = useState("");
+  const [paxSize, setPaxSize] = useState("");
+  const [localItems, setLocalItems] = useState<PackageBasis[] | null>(null);
+  // Per-row in-progress edits for the (optional) pax size field on existing items.
+  const [paxEdits, setPaxEdits] = useState<Record<string, string>>({});
+
+  const displayItems = localItems ?? (bases as PackageBasis[]);
+
+  const handleAdd = async () => {
+    if (!canManage || !name.trim()) return;
+    try {
+      const trimmedPax = paxSize.trim();
+      await create.mutateAsync({
+        name: name.trim(),
+        ...(trimmedPax ? { paxSize: Number(trimmedPax) } : {}),
+      });
+      setName("");
+      setPaxSize("");
+      setLocalItems(null);
+      toast.success("Added");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to add");
+    }
+  };
+
+  const handleReorder = useCallback(
+    async (reordered: PackageBasis[]) => {
+      setLocalItems(reordered);
+      try {
+        await Promise.all(
+          reordered.map((item, idx) => update.mutateAsync({ id: item.id, sortOrder: idx })),
+        );
+      } catch {
+        setLocalItems(null);
+        toast.error("Failed to save order");
+      }
+    },
+    [update],
+  );
+
+  const { onDragStart, onDrop } = useDragOrder(displayItems, handleReorder);
+
+  const getPaxValue = (item: PackageBasis) =>
+    paxEdits[item.id] ?? (item.paxSize != null ? String(item.paxSize) : "");
+
+  const savePaxSize = async (item: PackageBasis) => {
+    if (!canManage || paxEdits[item.id] === undefined) return;
+    const raw = paxEdits[item.id].trim();
+    const current = item.paxSize != null ? String(item.paxSize) : "";
+    if (raw === current) {
+      setPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+      return;
+    }
+    if (raw !== "" && (!/^\d+$/.test(raw) || Number(raw) < 1)) {
+      toast.error("Pax size must be a positive number");
+      return;
+    }
+    const nextValue = raw === "" ? null : Number(raw);
+    try {
+      await update.mutateAsync({ id: item.id, paxSize: nextValue });
+      toast.success("Pax size updated");
+    } catch {
+      toast.error("Failed to update pax size");
+    } finally {
+      setPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+    }
+  };
+
   return (
     <TabPage
       title="Package Basis"
       description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Group."
     >
-      <DraggableSimpleList
-        title="Package Bases"
-        items={bases as NamedItem[]}
-        isLoading={isLoading}
-        emptyIcon={Package}
-        onCreate={async (name) => {
-          if (!canManage) return;
-          await create.mutateAsync({ name });
-          toast.success("Added");
-        }}
-        onDelete={async (id) => {
-          if (!canManage) return;
-          await remove.mutateAsync(id);
-          toast.success("Deleted");
-        }}
-        onReorder={async (ids) => {
-          await Promise.all(ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx })));
-        }}
-        addPlaceholder="e.g. Per Person Twin Sharing…"
-      />
+      {/* Add row */}
+      <div className="flex gap-2">
+        <Input
+          placeholder="e.g. Per Person Twin Sharing…"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+          className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
+        />
+        <Input
+          type="number"
+          min={1}
+          placeholder="Pax size (optional)"
+          value={paxSize}
+          onChange={(e) => setPaxSize(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+          className="h-9 w-40 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg shrink-0"
+        />
+        <Can permissions={["settings.manage"]}>
+          <Button
+            size="sm"
+            onClick={handleAdd}
+            disabled={create.isPending || !name.trim()}
+            className="h-9 px-5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0"
+          >
+            {create.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Add"}
+          </Button>
+        </Can>
+      </div>
+
+      {/* List */}
+      <div className="rounded-xl border border-slate-200 overflow-hidden">
+        {/* Header */}
+        <div className="grid grid-cols-[16px_1fr_140px_32px] gap-3 items-center px-4 py-2 bg-slate-50 border-b border-slate-200">
+          <span />
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Name</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Pax Size</span>
+          <span />
+        </div>
+        {isLoading ? (
+          <div className="flex justify-center py-10 bg-white">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
+          </div>
+        ) : displayItems.length === 0 ? (
+          <EmptyState icon={Package} message="No package bases defined yet" />
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {displayItems.map((item) => (
+              <div
+                key={item.id}
+                draggable={canManage}
+                onDragStart={() => onDragStart(item.id)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => onDrop(item.id)}
+                className={cn(
+                  "grid grid-cols-[16px_1fr_140px_32px] gap-3 items-center px-4 py-3 bg-white group transition-colors",
+                  canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50",
+                )}
+              >
+                {canManage ? (
+                  <GripVertical className="w-4 h-4 text-slate-300 group-hover:text-slate-400" />
+                ) : (
+                  <span />
+                )}
+                <span className="text-sm text-slate-700 font-medium">{item.name}</span>
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="Optional"
+                  value={getPaxValue(item)}
+                  onChange={(e) =>
+                    setPaxEdits((prev) => ({ ...prev, [item.id]: e.target.value }))
+                  }
+                  onBlur={() => savePaxSize(item)}
+                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                  disabled={!canManage}
+                  className="h-8 text-sm rounded-lg border-slate-200 bg-slate-50 focus:bg-white"
+                />
+                <Can permissions={["settings.manage"]}>
+                  <button
+                    onClick={() => remove.mutate(item.id)}
+                    className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {displayItems.length > 0 && (
+        <p className="text-[11px] text-slate-400 flex items-center gap-1">
+          <GripVertical className="w-3 h-3" />
+          Drag rows to reorder
+        </p>
+      )}
     </TabPage>
   );
 }
