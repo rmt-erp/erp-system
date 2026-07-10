@@ -13,7 +13,7 @@ export interface WorldAreaCode      { id: string; code: string; name: string; so
 export interface SeasonDefinition   { id: string; name: string; months: string | null; rateMultiplier: number; sortOrder: number; isActive: boolean; }
 export interface PassengerThreshold { id: string; category: string; minPax: number; maxPax: number | null; description: string | null; }
 export interface Unit               { id: string; name: string; sortOrder: number; isActive: boolean; }
-export interface PackageBasis       { id: string; name: string; sortOrder: number; isActive: boolean; }
+export interface PackageBasis       { id: string; name: string; paxSize: number | null; sortOrder: number; isActive: boolean; }
 export interface RoomType { id: string; name: string; capacity: number | null; sortOrder: number; isActive: boolean; }
 
 
@@ -226,7 +226,7 @@ export const useDeleteUnit = () => { const qc = useQueryClient(); return useMuta
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
 export const usePackageBases       = () => useQuery<PackageBasis[]>({ queryKey: ['package-bases'], queryFn: () => get(`${BASE}/package-bases`) });
-export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string }) => post<PackageBasis>(`${BASE}/package-bases`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
+export const useCreatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: { name: string; paxSize?: number | null }) => post<PackageBasis>(`${BASE}/package-bases`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useUpdatePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<PackageBasis>) => patch<PackageBasis>(`${BASE}/package-bases/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 export const useDeletePackageBasis = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/package-bases/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['package-bases'] }) }); };
 
