@@ -4,6 +4,7 @@ import React, { useState, useCallback } from "react";
 import { toast } from "sonner";
 import { Loader2, X, GripVertical, Package, Save } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Can } from "@/components/can";
 import { cn } from "@/lib/utils";
@@ -286,9 +287,14 @@ export function PackageBasesTab() {
 
   const [name, setName] = useState("");
   const [paxSize, setPaxSize] = useState("");
+  // "Is Group" toggle + its Min Pax Size field, for the add-row.
+  const [isGroup, setIsGroup] = useState(false);
+  const [minPaxSize, setMinPaxSize] = useState("");
   const [localItems, setLocalItems] = useState<PackageBasis[] | null>(null);
   // Per-row in-progress edits for the (optional) pax size field on existing items.
   const [paxEdits, setPaxEdits] = useState<Record<string, string>>({});
+  // Per-row in-progress edits for the (optional) min pax size field on existing items.
+  const [minPaxEdits, setMinPaxEdits] = useState<Record<string, string>>({});
 
   const displayItems = localItems ?? (bases as PackageBasis[]);
 
@@ -296,12 +302,17 @@ export function PackageBasesTab() {
     if (!canManage || !name.trim()) return;
     try {
       const trimmedPax = paxSize.trim();
+      const trimmedMinPax = minPaxSize.trim();
       await create.mutateAsync({
         name: name.trim(),
+        isGroup,
         ...(trimmedPax ? { paxSize: Number(trimmedPax) } : {}),
+        ...(isGroup && trimmedMinPax ? { minPaxSize: Number(trimmedMinPax) } : {}),
       });
       setName("");
       setPaxSize("");
+      setIsGroup(false);
+      setMinPaxSize("");
       setLocalItems(null);
       toast.success("Added");
     } catch (e: any) {
@@ -352,20 +363,80 @@ export function PackageBasesTab() {
     }
   };
 
+  const getMinPaxValue = (item: PackageBasis) =>
+    minPaxEdits[item.id] ?? (item.minPaxSize != null ? String(item.minPaxSize) : "");
+
+  const saveMinPaxSize = async (item: PackageBasis) => {
+    if (!canManage || minPaxEdits[item.id] === undefined) return;
+    const raw = minPaxEdits[item.id].trim();
+    const current = item.minPaxSize != null ? String(item.minPaxSize) : "";
+    if (raw === current) {
+      setMinPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+      return;
+    }
+    if (raw !== "" && (!/^\d+$/.test(raw) || Number(raw) < 1)) {
+      toast.error("Min pax size must be a positive number");
+      return;
+    }
+    const nextValue = raw === "" ? null : Number(raw);
+    try {
+      await update.mutateAsync({ id: item.id, minPaxSize: nextValue });
+      toast.success("Min pax size updated");
+    } catch {
+      toast.error("Failed to update min pax size");
+    } finally {
+      setMinPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+    }
+  };
+
+  // Flip an existing item's "Is Group" toggle. Turning it OFF also clears
+  // that item's min pax size, since the field is only meaningful for groups.
+  const toggleIsGroup = async (item: PackageBasis) => {
+    if (!canManage) return;
+    const nextIsGroup = !item.isGroup;
+    try {
+      await update.mutateAsync({
+        id: item.id,
+        isGroup: nextIsGroup,
+        ...(nextIsGroup ? {} : { minPaxSize: null }),
+      });
+    } catch {
+      toast.error("Failed to update");
+    }
+  };
+
   return (
     <TabPage
       title="Package Basis"
       description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Group."
     >
       {/* Add row */}
-      <div className="flex gap-2">
+      <div className="flex gap-2 items-center flex-wrap">
         <Input
           placeholder="e.g. Per Person Twin Sharing…"
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
-          className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
+          className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg min-w-[180px]"
         />
+        {/* Is Group toggle — when on, reveals the Min Pax Size field to its left. */}
+        <div className="flex items-center gap-2 shrink-0">
+          {isGroup && (
+            <Input
+              type="number"
+              min={1}
+              placeholder="Min pax size"
+              value={minPaxSize}
+              onChange={(e) => setMinPaxSize(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              className="h-9 w-32 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
+            />
+          )}
+          <div className="flex items-center gap-1.5">
+            <Switch checked={isGroup} onCheckedChange={setIsGroup} size="sm" />
+            <span className="text-xs text-slate-500 whitespace-nowrap">Is Group</span>
+          </div>
+        </div>
         <Input
           type="number"
           min={1}
@@ -390,9 +461,10 @@ export function PackageBasesTab() {
       {/* List */}
       <div className="rounded-xl border border-slate-200 overflow-hidden">
         {/* Header */}
-        <div className="grid grid-cols-[16px_1fr_140px_32px] gap-3 items-center px-4 py-2 bg-slate-50 border-b border-slate-200">
+        <div className="grid grid-cols-[16px_1fr_120px_190px_32px] gap-3 items-center px-4 py-2 bg-slate-50 border-b border-slate-200">
           <span />
           <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Name</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Group</span>
           <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Pax Size</span>
           <span />
         </div>
@@ -412,7 +484,7 @@ export function PackageBasesTab() {
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={() => onDrop(item.id)}
                 className={cn(
-                  "grid grid-cols-[16px_1fr_140px_32px] gap-3 items-center px-4 py-3 bg-white group transition-colors",
+                  "grid grid-cols-[16px_1fr_120px_190px_32px] gap-3 items-center px-4 py-3 bg-white group transition-colors",
                   canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50",
                 )}
               >
@@ -422,6 +494,30 @@ export function PackageBasesTab() {
                   <span />
                 )}
                 <span className="text-sm text-slate-700 font-medium">{item.name}</span>
+                {/* Is Group toggle — when on, reveals this row's Min Pax Size field to its left. */}
+                <div className="flex items-center gap-2">
+                  {item.isGroup && (
+                    <Input
+                      type="number"
+                      min={1}
+                      placeholder="Min pax"
+                      value={getMinPaxValue(item)}
+                      onChange={(e) =>
+                        setMinPaxEdits((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                      onBlur={() => saveMinPaxSize(item)}
+                      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                      disabled={!canManage}
+                      className="h-8 w-24 text-sm rounded-lg border-slate-200 bg-slate-50 focus:bg-white"
+                    />
+                  )}
+                  <Switch
+                    checked={!!item.isGroup}
+                    onCheckedChange={() => toggleIsGroup(item)}
+                    disabled={!canManage}
+                    size="sm"
+                  />
+                </div>
                 <Input
                   type="number"
                   min={1}

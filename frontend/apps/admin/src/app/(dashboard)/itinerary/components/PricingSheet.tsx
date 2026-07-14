@@ -24,6 +24,7 @@ import {
   SelectionPricing,
   TourLeaderHotelLine,
   TourLeaderItemLine,
+  PackageBasisLite,
 } from "./ResolvePricing";
 
 const LABEL_W = 280;
@@ -113,7 +114,12 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
   });
 }
 
-export function buildPricing(itinerary: any, nprPerUsd: number, agentNames: string[]): PricingData {
+export function buildPricing(
+  itinerary: any,
+  nprPerUsd: number,
+  agentNames: string[],
+  packageBases: PackageBasisLite[] = [],
+): PricingData {
   const groupSize = itinerary.groupSize ?? 1;
   const gitFitType = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
@@ -172,7 +178,7 @@ export function buildPricing(itinerary: any, nprPerUsd: number, agentNames: stri
       }
       hotels.push({
         label,
-        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames)),
+        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
       });
     }
 
@@ -298,6 +304,7 @@ function XCell({
 function DataRow({
   label, costs, paxList, alt, indent,
   onDeleteCell, hoveredCellIdx, onHoverCell,
+  onRemoveRow, rowHovered, onRowHover,
 }: {
   label: string;
   costs: number[];
@@ -307,14 +314,49 @@ function DataRow({
   onDeleteCell?: (paxIdx: number) => void;
   hoveredCellIdx?: number | null;
   onHoverCell?: (paxIdx: number | null) => void;
+  /** Optional: shows a trash button on the label cell that removes the whole row (affects every column). */
+  onRemoveRow?: () => void;
+  rowHovered?: boolean;
+  onRowHover?: (v: boolean) => void;
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
 
   return (
     <tr>
-      <XCell w={LABEL_W} bg={s.bg} color={s.text} border={s.border} align="left" indent={indent ? 16 : 4}>
-        {label}
-      </XCell>
+      <td
+        onMouseEnter={() => onRemoveRow && onRowHover?.(true)}
+        onMouseLeave={() => onRemoveRow && onRowHover?.(false)}
+        style={{
+          width: LABEL_W, minWidth: LABEL_W, height: ROW_H, minHeight: ROW_H,
+          padding: `0 5px 0 ${5 + (indent ? 16 : 4)}px`,
+          border: `1px solid ${s.border}`,
+          background: s.bg, color: s.text,
+          fontSize: 11, fontFamily: "Calibri, Arial, sans-serif",
+          textAlign: "left", whiteSpace: "nowrap", overflow: "hidden",
+          verticalAlign: "middle", boxSizing: "border-box",
+          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6,
+        }}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
+        {rowHovered && onRemoveRow && (
+          <button
+            onClick={() => { onRemoveRow(); onRowHover?.(false); }}
+            title="Remove this row (affects every column)"
+            style={{
+              background: "#EF4444", border: "none", borderRadius: 4, color: "#fff",
+              cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+              padding: "2px 6px", fontSize: 9, fontWeight: 700, fontFamily: "Calibri, Arial, sans-serif",
+              flexShrink: 0,
+            }}
+          >
+            <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+            Remove row
+          </button>
+        )}
+      </td>
       {paxList.map((_, i) => (
         <td
           key={i}
@@ -394,87 +436,6 @@ function TotalRow({ label, items, paxList }: { label: string; items: LineItem[];
   );
 }
 
-/**
- * Tour Leader rows are flat single-value lines (not per-pax columns like
- * DataRow). On hover, shows a "0" button to zero the value and a trash
- * button (in the filler cell) to remove the whole row from the breakdown.
- */
-function TourLeaderValueCell({
-  value, alt, hovered, onHover, onZero, onRemove, colSpan,
-}: {
-  value: number;
-  alt: boolean;
-  hovered: boolean;
-  onHover: (v: boolean) => void;
-  onZero?: () => void;
-  onRemove?: () => void;
-  colSpan: number;
-}) {
-  const s = alt ? STYLE.alt : STYLE.white;
-  const canEdit = !!(onZero || onRemove);
-  return (
-    <>
-      <td
-        onMouseEnter={() => canEdit && onHover(true)}
-        onMouseLeave={() => canEdit && onHover(false)}
-        style={{
-          width: CELL_W, minWidth: CELL_W, height: ROW_H, minHeight: ROW_H,
-          padding: "0 5px", border: `1px solid ${s.border}`,
-          background: hovered && canEdit ? "#FFF0F0" : s.bg, color: s.text,
-          fontSize: 11, fontFamily: "Calibri, Arial, sans-serif",
-          fontWeight: 700, textAlign: "right", whiteSpace: "nowrap",
-          verticalAlign: "middle", boxSizing: "border-box", position: "relative",
-        }}
-      >
-        {hovered && onZero ? (
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
-            <span style={{ fontSize: 11, color: "#999" }}>{fmtUSD(value)}</span>
-            <button
-              onClick={() => { onZero(); onHover(false); }}
-              title="Set to $0"
-              style={{
-                background: "#EF4444", border: "none", borderRadius: 3, color: "#fff",
-                cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
-                width: 16, height: 16, padding: 0, flexShrink: 0,
-              }}
-            >
-              <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
-                <path d="M1 1l6 6M7 1L1 7" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </button>
-          </div>
-        ) : (
-          fmtUSD(value)
-        )}
-      </td>
-      <td
-        colSpan={colSpan}
-        onMouseEnter={() => canEdit && onHover(true)}
-        onMouseLeave={() => canEdit && onHover(false)}
-        style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", border: "1px solid #D0D0D0", verticalAlign: "middle" }}
-      >
-        {hovered && onRemove && (
-          <button
-            onClick={() => { onRemove(); onHover(false); }}
-            title="Remove this row"
-            style={{
-              background: "#EF4444", border: "none", borderRadius: 4, color: "#fff",
-              cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
-              padding: "3px 8px", fontSize: 10, fontWeight: 700, fontFamily: "Calibri, Arial, sans-serif",
-            }}
-          >
-            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="3 6 5 6 21 6" />
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </svg>
-            Remove row
-          </button>
-        )}
-      </td>
-    </>
-  );
-}
-
 function SectionHeader({ label, colCount }: { label: string; colCount: number }) {
   return (
     <tr>
@@ -506,21 +467,38 @@ export interface PricingSheetProps {
   readOnly?: boolean;
   onDeleteGuideCell?: (item: LineItem, paxIdx: number) => void;
   /**
-   * Tour Leader rows (hotel + permit/airline/activity-supplier) are flat,
-   * single-value lines rather than per-pax columns. `mode: "zero"` sets that
-   * row's value to $0 while keeping the row visible; `mode: "remove"` removes
-   * the row entirely from the Tour Leader costing breakdown.
+   * Tour Leader rows (hotel + permit/airline/activity-supplier) are now
+   * shown per-pax-column, same as every other cost row. `mode: "remove"`
+   * removes the whole row from the Tour Leader costing breakdown, which
+   * affects every column's total. (`mode: "zero"` is kept for backward
+   * compatibility but is no longer triggered from this component — use
+   * `onDeleteTourLeaderCell` for single-column zeroing instead.)
    */
   onDeleteTourLeaderLine?: (
     kind: "hotel" | "item",
     line: TourLeaderHotelLine | TourLeaderItemLine,
     mode: "zero" | "remove",
   ) => void;
+  /**
+   * Zeroes a single column's value for one Tour Leader line — affects only
+   * that column's total, leaving every other column (and the row's other
+   * columns) unchanged.
+   */
+  onDeleteTourLeaderCell?: (
+    kind: "hotel" | "item",
+    line: TourLeaderHotelLine | TourLeaderItemLine,
+    paxIdx: number,
+  ) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, onDeleteGuideCell, onDeleteTourLeaderLine }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell }: PricingSheetProps) {
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
-  const [hoveredTourLeaderRow, setHoveredTourLeaderRow] = useState<string | null>(null);
+  // Tour Leader rows now behave like every other cost row: hovering a single
+  // column shows a "0" button that only zeroes that column (hoveredTourLeaderCell),
+  // while hovering the row label shows a "Remove row" trash button that drops
+  // the line from every column at once (hoveredTourLeaderRowRemove).
+  const [hoveredTourLeaderCell, setHoveredTourLeaderCell] = useState<[string, number] | null>(null);
+  const [hoveredTourLeaderRowRemove, setHoveredTourLeaderRowRemove] = useState<string | null>(null);
 
   const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
   const groupSize = itinerary.groupSize ?? 1;
@@ -548,25 +526,31 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // ── Tour Leader hotel costing ───────────────────────────────────────────────
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
   const tourLeaderHotelLines: TourLeaderHotelLine[] = hasTourLeader
-    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames)
+    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxList)
     : [];
   const tourLeaderHotelTotal = tourLeaderHotelLines.reduce((sum, l) => sum + l.totalUsd, 0);
 
   const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
   const tourLeaderItemLines: TourLeaderItemLine[] = hasTourLeaderCount
-    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames)
+    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxList)
     : [];
   const tourLeaderItemsTotal = tourLeaderItemLines.reduce((sum, l) => sum + l.totalUsd, 0);
   const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
-  // "Total Tour Leader Cost" is shown split across the group, per pax — the
-  // individual hotel/item lines above it stay flat (unaffected), and this
-  // has no bearing on Single Supplement, which is computed independently.
+  // "Total Tour Leader Cost" is shown split across the group, per pax.
   // Each column represents a different pax-size scenario (1, 2, 3, ... up to
-  // groupSize), so the tour leader cost for that column must be divided by
-  // that column's own pax count — 1 pax divides by 1, 2 pax divides by 2, etc.
-  const tourLeaderTotalPerPaxByCol = paxList.map(pax => (pax > 0 ? tourLeaderTotalCost / pax : tourLeaderTotalCost));
-  // Kept for the info panel below, which reflects the actual group-size scenario.
-  const tourLeaderTotalPerPax = groupSize > 0 ? tourLeaderTotalCost / groupSize : tourLeaderTotalCost;
+  // groupSize). Rather than re-dividing the flat total, this sums each
+  // line's own per-column value (line.costs[i]) — so a single-column zero
+  // on one line only pulls that line out of that column's total, while a
+  // whole-row removal (line dropped from the array entirely) pulls it out
+  // of every column's total. This has no bearing on Single Supplement,
+  // which is computed independently.
+  const tourLeaderTotalPerPaxByCol = paxList.map((_, i) =>
+    tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0)
+  );
+  // Kept for the info panel below, which reflects the actual group-size scenario
+  // (the last column represents the full groupSize pax count).
+  const tourLeaderTotalPerPax = tourLeaderTotalPerPaxByCol[tourLeaderTotalPerPaxByCol.length - 1] ?? 0;
 
   const hasTransport = pricing.transport.length > 0;
   const hasAirlines = pricing.airlines.length > 0;
@@ -719,45 +703,45 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 <>
                   <tr>
                     <td colSpan={colCount + 1} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
-                      Tour Leader Costing — {itinerary.tourLeaderCount ?? 0} Leader{(itinerary.tourLeaderCount ?? 0) !== 1 ? "s" : ""} (Flat Cost)
+                      Tour Leader Costing — {itinerary.tourLeaderCount ?? 0} Leader{(itinerary.tourLeaderCount ?? 0) !== 1 ? "s" : ""} (Split Per Column)
                     </td>
                   </tr>
                   {tourLeaderHotelLines.map((line, i) => {
                     const rowKey = `hotel-${i}`;
                     return (
-                      <tr key={`tl-hotel-${i}`}>
-                        <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: i % 2 === 1 ? STYLE.alt.bg : STYLE.white.bg, color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
-                          Day {line.dayNumber} — {line.vendorName}
-                        </td>
-                        <TourLeaderValueCell
-                          value={line.totalUsd}
-                          alt={i % 2 === 1}
-                          hovered={!readOnly && hoveredTourLeaderRow === rowKey}
-                          onHover={(v) => setHoveredTourLeaderRow(v ? rowKey : null)}
-                          onZero={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("hotel", line, "zero")}
-                          onRemove={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("hotel", line, "remove")}
-                          colSpan={Math.max(colCount - 1, 1)}
-                        />
-                      </tr>
+                      <DataRow
+                        key={`tl-hotel-${i}`}
+                        label={`Day ${line.dayNumber} — ${line.vendorName}`}
+                        costs={line.costs}
+                        paxList={paxList}
+                        alt={i % 2 === 1}
+                        indent
+                        hoveredCellIdx={!readOnly && hoveredTourLeaderCell?.[0] === rowKey ? hoveredTourLeaderCell[1] : null}
+                        onHoverCell={(paxIdx) => setHoveredTourLeaderCell(paxIdx === null ? null : [rowKey, paxIdx])}
+                        onDeleteCell={readOnly || !onDeleteTourLeaderCell ? undefined : (paxIdx) => onDeleteTourLeaderCell("hotel", line, paxIdx)}
+                        rowHovered={!readOnly && hoveredTourLeaderRowRemove === rowKey}
+                        onRowHover={(v) => setHoveredTourLeaderRowRemove(v ? rowKey : null)}
+                        onRemoveRow={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("hotel", line, "remove")}
+                      />
                     );
                   })}
                   {tourLeaderItemLines.map((line, i) => {
                     const rowKey = `item-${i}`;
                     return (
-                      <tr key={`tl-item-${i}`}>
-                        <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: (tourLeaderHotelLines.length + i) % 2 === 1 ? STYLE.alt.bg : STYLE.white.bg, color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
-                          Day {line.dayNumber} — [{line.category}] {line.label} ({fmtUSD(line.unitPrice)} × {itinerary.tourLeaderCount ?? 0})
-                        </td>
-                        <TourLeaderValueCell
-                          value={line.totalUsd}
-                          alt={(tourLeaderHotelLines.length + i) % 2 === 1}
-                          hovered={!readOnly && hoveredTourLeaderRow === rowKey}
-                          onHover={(v) => setHoveredTourLeaderRow(v ? rowKey : null)}
-                          onZero={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("item", line, "zero")}
-                          onRemove={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("item", line, "remove")}
-                          colSpan={Math.max(colCount - 1, 1)}
-                        />
-                      </tr>
+                      <DataRow
+                        key={`tl-item-${i}`}
+                        label={`Day ${line.dayNumber} — [${line.category}] ${line.label} (${fmtUSD(line.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`}
+                        costs={line.costs}
+                        paxList={paxList}
+                        alt={(tourLeaderHotelLines.length + i) % 2 === 1}
+                        indent
+                        hoveredCellIdx={!readOnly && hoveredTourLeaderCell?.[0] === rowKey ? hoveredTourLeaderCell[1] : null}
+                        onHoverCell={(paxIdx) => setHoveredTourLeaderCell(paxIdx === null ? null : [rowKey, paxIdx])}
+                        onDeleteCell={readOnly || !onDeleteTourLeaderCell ? undefined : (paxIdx) => onDeleteTourLeaderCell("item", line, paxIdx)}
+                        rowHovered={!readOnly && hoveredTourLeaderRowRemove === rowKey}
+                        onRowHover={(v) => setHoveredTourLeaderRowRemove(v ? rowKey : null)}
+                        onRemoveRow={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("item", line, "remove")}
+                      />
                     );
                   })}
                   <tr>
@@ -869,24 +853,24 @@ export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: 
       ? (storedGitFit as GitFitType)
       : (itinerary.groupSize > 6 ? "git" : "fit");
 
+  // paxList is [1, 2, 3, ... groupSize], so column paxIdx represents a
+  // (paxIdx + 1)-pax scenario — pass the same paxList used by PricingSheet
+  // so per-column overrides/exclusions on Tour Leader lines are respected.
+  const paxListForTL = pricing.paxList;
+
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
-  const tourLeaderHotelTotal = hasTourLeader
-    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames)
-        .reduce((sum, l) => sum + l.totalUsd, 0)
-    : 0;
+  const tourLeaderHotelLines = hasTourLeader
+    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxListForTL)
+    : [];
 
   const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
-  const tourLeaderItemsTotal = hasTourLeaderCount
-    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames)
-        .reduce((sum, l) => sum + l.totalUsd, 0)
-    : 0;
+  const tourLeaderItemLines = hasTourLeaderCount
+    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxListForTL)
+    : [];
 
-  const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
-  // paxList is [1, 2, 3, ... groupSize], so column paxIdx represents a
-  // (paxIdx + 1)-pax scenario — divide the tour leader cost by that, not by
-  // the itinerary's overall group size.
-  const paxForThisColumn = paxIdx + 1;
-  const tourLeaderTotalPerPax = paxForThisColumn > 0 ? tourLeaderTotalCost / paxForThisColumn : tourLeaderTotalCost;
+  const tourLeaderTotalPerPax =
+    tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[paxIdx] ?? 0), 0) +
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[paxIdx] ?? 0), 0);
 
   return subTotal + tourLeaderTotalPerPax;
 }
