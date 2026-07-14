@@ -114,6 +114,17 @@ export class CreatePackageBasisDto {
     @ValidateIf((_, value) => value !== null && value !== undefined)
     @IsInt() @Min(1)
     paxSize?: number | null;
+
+    @ApiPropertyOptional({ example: false, description: 'Whether this package basis is priced as a group (enables Min Pax Size)' })
+    @IsOptional() @IsBoolean()
+    isGroup?: boolean;
+
+    @ApiPropertyOptional({ example: 6, description: 'Minimum pax size for this group basis — only meaningful when isGroup is true' })
+    @IsOptional()
+    @Transform(toNullablePax)
+    @ValidateIf((_, value) => value !== null && value !== undefined)
+    @IsInt() @Min(1)
+    minPaxSize?: number | null;
 }
 export class UpdatePackageBasisDto {
     @IsOptional() @IsString() @Length(1, 255) name?: string;
@@ -126,6 +137,17 @@ export class UpdatePackageBasisDto {
     @ValidateIf((_, value) => value !== null && value !== undefined)
     @IsInt() @Min(1)
     paxSize?: number | null;
+
+    @ApiPropertyOptional({ example: false, description: 'Whether this package basis is priced as a group (enables Min Pax Size)' })
+    @IsOptional() @IsBoolean()
+    isGroup?: boolean;
+
+    @ApiPropertyOptional({ example: 6, description: 'Minimum pax size for this group basis — only meaningful when isGroup is true' })
+    @IsOptional()
+    @Transform(toNullablePax)
+    @ValidateIf((_, value) => value !== null && value !== undefined)
+    @IsInt() @Min(1)
+    minPaxSize?: number | null;
 }
 
 // ── Sales Person ──────────────────────────────────────────────────────────────

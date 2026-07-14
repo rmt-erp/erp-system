@@ -140,6 +140,56 @@ export default function PricingPage() {
     }
   }, [id, itinerary]);
 
+  // Zero out a single pax-column's value for one Tour Leader costing line.
+  // Unlike handleDeleteTourLeaderLine's "remove" mode (which drops the row
+  // from every column), this only affects the one column the person clicked —
+  // every other column keeps computing its share of the line normally.
+  const handleDeleteTourLeaderCell = useCallback(async (
+    kind: "hotel" | "item",
+    line: TourLeaderHotelLine | TourLeaderItemLine,
+    paxIdx: number,
+  ) => {
+    if (!itinerary) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const day = newDays[line._dayIndex];
+    if (!day) return;
+
+    let target: any;
+    if (kind === "hotel") {
+      target = day.hotelSelections?.[(line as TourLeaderHotelLine)._selIndex];
+    } else {
+      const itemLine = line as TourLeaderItemLine;
+      const arrayKey =
+        itemLine._selectionType === "permit" ? "permitSelections" :
+        itemLine._selectionType === "airline" ? "airlineSelections" :
+        "activitySupplierSelections";
+      target = day[arrayKey]?.[itemLine._selIndex];
+    }
+    if (!target) return;
+
+    // _tourLeaderColumnOverrides is parallel to paxList: index = paxIdx, value = override (0 = zero out that column only)
+    if (!Array.isArray(target._tourLeaderColumnOverrides)) {
+      target._tourLeaderColumnOverrides = [];
+    }
+    target._tourLeaderColumnOverrides[paxIdx] = 0;
+
+    // Optimistic update
+    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+
+    // Persist to backend
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: newDays });
+    } catch (e) {
+      console.error("Failed to save tour leader column override", e);
+      // Revert on failure
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary]);
+
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#E8E8E8" }}>
       <div style={{ textAlign: "center" }}>
@@ -223,6 +273,7 @@ export default function PricingPage() {
           agentNames={agentNames}
           onDeleteGuideCell={handleDeleteGuideCell}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
+          onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
         />
       </div>
     </>
