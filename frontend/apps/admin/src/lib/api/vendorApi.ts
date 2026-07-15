@@ -178,10 +178,11 @@ export interface InventoryAgentItem {
 }
 
 export interface InventoryRoomTypeItem {
-  id:       string;
-  name:     string;
-  capacity: number | null;
-  isActive: boolean;
+  id:        string;
+  name:      string;
+  capacity:  number | null;
+  sortOrder: number;
+  isActive:  boolean;
 }
 
 const ALLOWED_GROUP_FIELDS = new Set([

@@ -11,7 +11,7 @@ import {
   Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { vendorApi, inventoryApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
+import { vendorApi, inventoryApi, type PartnerGroupDetail, type InventoryRoomTypeItem } from '@/lib/api/vendorApi';
 import { useCurrencyConverter } from '@/app/(dashboard)/vendors/components/vendorShared';
 import { serviceApi } from '@/lib/api/serviceApi';
 import { apiClient } from '@/lib/api/client';
@@ -136,7 +136,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
 
   const [vendor,                  setVendor]                  = useState<Vendor | null>(null);
   const [group,                   setGroup]                   = useState<PartnerGroupDetail | null>(null);
-  const [inventoryRTs,            setInventoryRTs]            = useState<{ name: string; sortOrder: number }[]>([]);
+  const [inventoryRTs,            setInventoryRTs]            = useState<InventoryRoomTypeItem[]>([]);
   const [mealPlanCodes,           setMealPlanCodes]           = useState<{ code: string; name: string; items?: string[] }[]>([]);
   const [usdRate,                 setUsdRate]                 = useState<number | null>(null);
   const [loading,                 setLoading]                 = useState(true);
