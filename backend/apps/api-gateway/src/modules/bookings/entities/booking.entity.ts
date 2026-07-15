@@ -30,6 +30,30 @@ export interface BookingCostingSummary {
     generatedAt: string;
 }
 
+/** One passenger's travel-document details, collected at booking time. */
+export interface BookingPaxDetail {
+    /** Stable client-generated id used to link this pax to a room assignment. */
+    id: string;
+    /** Display label, e.g. "A", "B", "C" — one per pax, in form order. */
+    label: string;
+    paxName: string;
+    nationality: string | null;
+    gender: 'male' | 'female' | 'other' | '' | null;
+    dob: string | null;
+    passportNo: string | null;
+    passportExpiry: string | null;
+    dietaryRestriction: string | null;
+}
+
+/** A room booked for this trip, and which pax (by id) are sharing it. */
+export interface BookingRoomAssignment {
+    id: string;
+    roomTypeId: string | null;
+    roomTypeName: string | null;
+    /** BookingPaxDetail.id values of the pax sharing this room. */
+    paxIds: string[];
+}
+
 @Entity({ name: 'bookings', schema: 'booking_schema' })
 export class Booking {
     @PrimaryGeneratedColumn('uuid')
@@ -55,6 +79,17 @@ export class Booking {
 
     @Column({ name: 'destination', type: 'varchar', nullable: true })
     destination: string | null;
+
+    // ── Agent / booking file ─────────────────────────────────────────────────
+    @Column({ name: 'agent_id', type: 'uuid', nullable: true })
+    agentId: string | null;
+
+    @Column({ name: 'agent_name', type: 'varchar', nullable: true })
+    agentName: string | null;
+
+    /** Free-text office reference / file name for this booking. */
+    @Column({ name: 'booking_file_name', type: 'varchar', nullable: true })
+    bookingFileName: string | null;
 
     // ── Customer ──────────────────────────────────────────────────────────────
     @Column({ name: 'customer_id', type: 'uuid', nullable: true })
@@ -84,6 +119,18 @@ export class Booking {
 
     @Column({ name: 'infants_count', default: 0 })
     infantsCount: number;
+
+    /** Total pax count driving the pax-details form; sourced from the itinerary's group size. */
+    @Column({ name: 'pax_size', type: 'int', default: 1 })
+    paxSize: number;
+
+    /** Per-passenger travel-document details (name, nationality, passport, etc.), one entry per pax. */
+    @Column({ name: 'pax_details', type: 'jsonb', default: [] })
+    paxDetails: BookingPaxDetail[];
+
+    /** Room bookings for the trip, each linking a room type to the pax sharing it. */
+    @Column({ name: 'room_assignments', type: 'jsonb', default: [] })
+    roomAssignments: BookingRoomAssignment[];
 
     // ── Costing ───────────────────────────────────────────────────────────────
     @Column({ name: 'costing', type: 'jsonb', nullable: true })

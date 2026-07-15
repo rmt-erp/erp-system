@@ -413,6 +413,8 @@ export default function PlanItineraryPage() {
           hasTourLeader:    target.hasTourLeader ?? false,
           tourLeaderCount:  target.tourLeaderCount ?? 0,
           tourLeaderRooms:  target.tourLeaderRooms ?? [],
+          hasMarkup:        target.hasMarkup ?? false,
+          markupPercent:    target.markupPercent ?? null,
         });
         setIsDirty(false);
         setLastSaved(new Date());
@@ -847,6 +849,38 @@ export default function PlanItineraryPage() {
                           </span>
                           <Edit3 size={12} color="#94A3B8" />
                         </button>
+                      </div>
+                    )}
+                  </OverviewField>
+
+                  <OverviewField label="Markup">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>Apply Markup to Quote</div>
+                        <div style={{ fontSize: 11, color: "#94A3B8" }}>Adds a % on top of the Quote to get the Selling Price</div>
+                      </div>
+                      <TourLeaderToggle
+                        checked={!!itinerary.hasMarkup}
+                        onChange={(v) => mutateHeader({ hasMarkup: v })}
+                      />
+                    </div>
+
+                    {itinerary.hasMarkup && (
+                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F1F5F9", display: "flex", alignItems: "center", gap: 8 }}>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.01}
+                          value={itinerary.markupPercent ?? ""}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            const v = raw === "" ? null : parseFloat(raw);
+                            mutateHeader({ markupPercent: v !== null && isNaN(v) ? null : v });
+                          }}
+                          placeholder="e.g. 10"
+                          style={{ ...fieldInputStyle, width: 110, fontWeight: 700 }}
+                        />
+                        <span style={{ fontSize: 13, color: "#64748B", fontWeight: 600 }}>%</span>
                       </div>
                     )}
                   </OverviewField>

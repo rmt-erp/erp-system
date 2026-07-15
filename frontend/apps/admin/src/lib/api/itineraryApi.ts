@@ -292,6 +292,11 @@ export interface Itinerary {
   tourLeaderCount?: number | null;
   /** Room type(s)/capacity(ies) assigned to cover the tour leader(s) */
   tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
+  // ── Markup ─────────────────────────────────────────────────────────────────
+  /** Toggle — whether a markup % should be applied on top of the Quote to get Selling Price */
+  hasMarkup?: boolean;
+  /** Markup percentage (e.g. 10 = 10%) applied to every Quote column to derive Selling Price */
+  markupPercent?: number | null;
 }
 
 export interface CreateItineraryPayload {
@@ -315,6 +320,9 @@ export interface CreateItineraryPayload {
   hasTourLeader?: boolean;
   tourLeaderCount?: number | null;
   tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
+  // ── Markup ──────────────────────────────────────────────────────────────
+  hasMarkup?: boolean;
+  markupPercent?: number | null;
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;

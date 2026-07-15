@@ -81,6 +81,17 @@ export class CreateItineraryDto {
   @Type(() => TourLeaderRoomDto)
   tourLeaderRooms?: ItineraryTourLeaderRoom[];
 
+  // ── Markup ─────────────────────────────────────────────────────────────────
+
+  @IsOptional()
+  @IsBoolean()
+  hasMarkup?: boolean;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  markupPercent?: number;
+
   @IsOptional()
   @IsDateString()
   startDate?: string;

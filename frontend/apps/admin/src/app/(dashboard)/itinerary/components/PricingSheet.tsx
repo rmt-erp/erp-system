@@ -261,6 +261,7 @@ const STYLE = {
   section: { bg: "#D6E4F0", text: "#1F4E79", border: "#9DC3E6" },
   header: { bg: "#1F4E79", text: "#FFFFFF", border: "#17375E" },
   paxRow: { bg: "#4472C4", text: "#FFFFFF", border: "#2F5496" },
+  gold: { bg: "#FFE699", text: "#7F6000", border: "#E8C468" },
 };
 
 export function fmtUSD(val: number): string {
@@ -523,6 +524,13 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
       : (itinerary.groupSize > 6 ? "git" : "fit");
   const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
 
+  // ── Markup → Selling Price ──────────────────────────────────────────────────
+  // When enabled, the markup % is applied on top of each column's Quote
+  // (Sub Total + Tour Leader Cost) to derive that column's Selling Price.
+  // e.g. markup 10%, quote col 1 = 100 → selling price = 110; quote col 2 = 200 → selling price = 220.
+  const hasMarkup: boolean = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
+  const markupPercent: number = hasMarkup ? Number(itinerary.markupPercent) : 0;
+
   // ── Tour Leader hotel costing ───────────────────────────────────────────────
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
   const tourLeaderHotelLines: TourLeaderHotelLine[] = hasTourLeader
@@ -771,6 +779,31 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 </tr>
               )}
 
+              {hasAny && hasMarkup && (
+                <>
+                  <tr>
+                    <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
+                      Markup
+                    </td>
+                    {paxList.map((_, i) => (
+                      <td key={i} style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                        {markupPercent}%
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, verticalAlign: "middle" }}>
+                      Selling Price
+                    </td>
+                    {paxList.map((_, i) => (
+                      <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                        ${Math.round((grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100))}
+                      </td>
+                    ))}
+                  </tr>
+                </>
+              )}
+
               <tr>
                 <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                   Single Supplement
@@ -819,6 +852,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         ["Total Tour Leader Cost (Per Person)", `$${tourLeaderTotalPerPax.toFixed(2)}`],
                       ]
                     : []),
+                  ...(hasMarkup ? [["Markup Applied", `${markupPercent}%`]] : []),
                 ].map(([k, v]) => (
                   <tr key={k}>
                     <td style={{ padding: "2px 12px 2px 6px", border: "1px solid #D0D0D0", background: "#F0F0F0", fontWeight: 600 }}>{k}</td>

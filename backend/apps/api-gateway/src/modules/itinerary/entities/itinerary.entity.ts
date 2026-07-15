@@ -256,6 +256,26 @@ export class Itinerary {
   @Column({ name: 'tour_leader_rooms', type: 'jsonb', nullable: true, default: [] })
   tourLeaderRooms: ItineraryTourLeaderRoom[] | null;
 
+  // ── Markup ─────────────────────────────────────────────────────────────────
+
+  /** Whether a markup % should be applied on top of the Quote to get Selling Price */
+  @Column({ name: 'has_markup', type: 'boolean', default: false })
+  hasMarkup: boolean;
+
+  /** Markup percentage (e.g. 10 = 10%) applied to every Quote column */
+  @Column({
+    name: 'markup_percent',
+    type: 'numeric',
+    precision: 6,
+    scale: 2,
+    nullable: true,
+    transformer: {
+      to: (value: number | null) => value,
+      from: (value: string | null) => (value === null ? null : Number(value)),
+    },
+  })
+  markupPercent: number | null;
+
   // ── Dates (optional, for calendar/booking features) ─────────────────────────
 
   @Column({ name: 'start_date', type: 'date', nullable: true })
