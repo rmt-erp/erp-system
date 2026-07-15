@@ -191,6 +191,8 @@ export class ItineraryService {
       hasGitFitPricing: src.hasGitFitPricing,
       gitFitType:       src.gitFitType,
       hasAgentPricing:  src.hasAgentPricing,
+      hasMarkup:        src.hasMarkup,
+      markupPercent:    src.markupPercent,
       startDate:        src.startDate,
       endDate:          src.endDate,
       totalDays:        src.totalDays,

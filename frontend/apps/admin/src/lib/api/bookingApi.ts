@@ -24,12 +24,34 @@ export type BookingStatus =
   | 'draft' | 'tentative' | 'confirmed' | 'partially_paid'
   | 'fully_paid' | 'in_progress' | 'completed' | 'cancelled';
 
+export interface BookingPaxDetail {
+  id: string;
+  label: string;
+  paxName: string;
+  nationality: string | null;
+  gender: 'male' | 'female' | 'other' | '' | null;
+  dob: string | null;
+  passportNo: string | null;
+  passportExpiry: string | null;
+  dietaryRestriction: string | null;
+}
+
+export interface BookingRoomAssignment {
+  id: string;
+  roomTypeId: string | null;
+  roomTypeName: string | null;
+  paxIds: string[];
+}
+
 export interface Booking {
   id: string;
   bookingNumber: string;
   itineraryId: string;
   itineraryTitle: string;
   destination: string;
+  agentId: string | null;
+  agentName: string | null;
+  bookingFileName: string | null;
   customerId: string | null;
   customerName: string;
   customerEmail: string;
@@ -39,6 +61,9 @@ export interface Booking {
   adultsCount: number;
   childrenCount: number;
   infantsCount: number;
+  paxSize: number;
+  paxDetails: BookingPaxDetail[];
+  roomAssignments: BookingRoomAssignment[];
   costing: BookingCostingSummary | null;
   totalAmount: number;
   paidAmount: number;
@@ -85,11 +110,17 @@ export interface CreateBookingFromItineraryPayload {
   customerName: string;
   customerEmail: string;
   customerPhone?: string;
+  agentId?: string;
+  agentName?: string;
+  bookingFileName?: string;
   departureDate: string;
   returnDate: string;
   adultsCount?: number;
   childrenCount?: number;
   infantsCount?: number;
+  paxSize?: number;
+  paxDetails?: BookingPaxDetail[];
+  roomAssignments?: BookingRoomAssignment[];
   currency?: string;
   notes?: string;
 }

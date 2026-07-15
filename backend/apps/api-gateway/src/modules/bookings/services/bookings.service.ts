@@ -88,12 +88,18 @@ export class BookingsService {
 
     const bookingNumber = await generateSequenceNumber('BK');
 
+    // Pax size defaults to the itinerary's group size when the office doesn't override it.
+    const paxSize = dto.paxSize ?? itinerary.groupSize ?? dto.adultsCount ?? 2;
+
     const booking = this.bookingRepository.create({
       bookingNumber,
       itineraryId: itinerary.id,
       itinerarySnapshot: itinerary.days,
       itineraryTitle: itinerary.title,
       destination: itinerary.destination,
+      agentId: dto.agentId ?? null,
+      agentName: dto.agentName ?? null,
+      bookingFileName: dto.bookingFileName ?? null,
       customerId: dto.customerId ?? null,
       customerName: dto.customerName,
       customerEmail: dto.customerEmail,
@@ -103,6 +109,24 @@ export class BookingsService {
       adultsCount: dto.adultsCount ?? 2,
       childrenCount: dto.childrenCount ?? 0,
       infantsCount: dto.infantsCount ?? 0,
+      paxSize,
+      paxDetails: (dto.paxDetails ?? []).map((p, i) => ({
+        id: p.id ?? `pax-${i + 1}`,
+        label: p.label ?? String.fromCharCode(65 + i),
+        paxName: p.paxName,
+        nationality: p.nationality ?? null,
+        gender: p.gender ?? '',
+        dob: p.dob ?? null,
+        passportNo: p.passportNo ?? null,
+        passportExpiry: p.passportExpiry ?? null,
+        dietaryRestriction: p.dietaryRestriction ?? null,
+      })),
+      roomAssignments: (dto.roomAssignments ?? []).map((r, i) => ({
+        id: r.id ?? `room-${i + 1}`,
+        roomTypeId: r.roomTypeId ?? null,
+        roomTypeName: r.roomTypeName ?? null,
+        paxIds: r.paxIds ?? [],
+      })),
       costing,
       totalAmount: grandTotal,
       balanceAmount: grandTotal,

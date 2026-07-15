@@ -1,0 +1,203 @@
+"use client";
+
+import React from "react";
+import { User, Globe2, Cake, BookKey, CalendarClock, Utensils } from "lucide-react";
+import type { BookingPaxDetail } from "@/lib/api/bookingApi";
+
+const cardStyle: React.CSSProperties = {
+  background: "#F8FAFC",
+  border: "1px solid #E2E8F0",
+  borderRadius: 12,
+  padding: 16,
+};
+
+const fieldLabelStyle: React.CSSProperties = {
+  fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase",
+  letterSpacing: "0.04em", marginBottom: 5, display: "flex", alignItems: "center", gap: 5,
+};
+
+const inputStyle: React.CSSProperties = {
+  width: "100%", height: 36, borderRadius: 8, border: "1px solid #E2E8F0",
+  padding: "0 10px", fontSize: 12.5, color: "#0F172A", outline: "none",
+  boxSizing: "border-box", background: "#fff",
+};
+
+function Field({
+  icon: Icon, label, children,
+}: { icon: any; label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label style={fieldLabelStyle}><Icon size={11} />{label}</label>
+      {children}
+    </div>
+  );
+}
+
+interface PaxDetailsFormProps {
+  paxList: BookingPaxDetail[];
+  onChange: (paxList: BookingPaxDetail[]) => void;
+}
+
+/**
+ * Renders one details form per pax. The number of forms is fixed by paxList's
+ * length (driven by the itinerary's pax size) — this component only edits the
+ * fields of each pax, it doesn't add/remove pax entries.
+ */
+export function PaxDetailsForm({ paxList, onChange }: PaxDetailsFormProps) {
+  function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
+    const next = paxList.slice();
+    next[index] = { ...next[index], ...patch };
+    onChange(next);
+  }
+
+  if (!paxList.length) {
+    return (
+      <div style={{ fontSize: 12, color: "#94A3B8", textAlign: "center", padding: "12px 0" }}>
+        Pax size is not set yet — select a departure date or check the itinerary group size.
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {paxList.map((pax, i) => (
+        <div key={pax.id} style={cardStyle}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+            <div style={{
+              width: 24, height: 24, borderRadius: 7, background: "#EFF6FF", color: "#1D4ED8",
+              display: "flex", alignItems: "center", justifyContent: "center",
+              fontSize: 11, fontWeight: 800, flexShrink: 0,
+            }}>
+              {pax.label}
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
+              Pax {pax.label}
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={User} label="Pax Name (as per passport) *">
+                <input
+                  style={inputStyle}
+                  value={pax.paxName}
+                  onChange={(e) => updatePax(i, { paxName: e.target.value })}
+                  placeholder="Full name as printed on passport"
+                />
+              </Field>
+            </div>
+
+            <Field icon={Globe2} label="Nationality">
+              <input
+                style={inputStyle}
+                value={pax.nationality ?? ""}
+                onChange={(e) => updatePax(i, { nationality: e.target.value })}
+                placeholder="e.g. Nepali"
+              />
+            </Field>
+
+            <Field icon={User} label="Gender">
+              <select
+                style={inputStyle}
+                value={pax.gender ?? ""}
+                onChange={(e) => updatePax(i, { gender: e.target.value as BookingPaxDetail["gender"] })}
+              >
+                <option value="">Select…</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+              </select>
+            </Field>
+
+            <Field icon={Cake} label="Date of Birth">
+              <input
+                type="date"
+                style={inputStyle}
+                value={pax.dob ?? ""}
+                onChange={(e) => updatePax(i, { dob: e.target.value })}
+              />
+            </Field>
+
+            <Field icon={BookKey} label="Passport No.">
+              <input
+                style={inputStyle}
+                value={pax.passportNo ?? ""}
+                onChange={(e) => updatePax(i, { passportNo: e.target.value })}
+                placeholder="Passport number"
+              />
+            </Field>
+
+            <Field icon={CalendarClock} label="Passport Expiry Date">
+              <input
+                type="date"
+                style={inputStyle}
+                value={pax.passportExpiry ?? ""}
+                onChange={(e) => updatePax(i, { passportExpiry: e.target.value })}
+              />
+            </Field>
+
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={Utensils} label="Dietary Restriction">
+                <input
+                  style={inputStyle}
+                  value={pax.dietaryRestriction ?? ""}
+                  onChange={(e) => updatePax(i, { dietaryRestriction: e.target.value })}
+                  placeholder="e.g. Vegetarian, no nuts, halal…"
+                />
+              </Field>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Builds a fresh pax list of the given size, labelling pax A, B, C, … (then A1, B1… past 26). */
+export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
+  const list: BookingPaxDetail[] = [];
+  for (let i = 0; i < size; i++) {
+    const cycle = Math.floor(i / 26);
+    const letter = String.fromCharCode(65 + (i % 26));
+    const label = cycle === 0 ? letter : `${letter}${cycle}`;
+    list.push({
+      id: `pax-${i + 1}`,
+      label,
+      paxName: "",
+      nationality: null,
+      gender: "",
+      dob: null,
+      passportNo: null,
+      passportExpiry: null,
+      dietaryRestriction: null,
+    });
+  }
+  return list;
+}
+
+/**
+ * Resizes an existing pax list to a new size, preserving already-entered data
+ * for pax that still exist and adding/removing forms at the tail as needed.
+ */
+export function resizePaxList(current: BookingPaxDetail[], size: number): BookingPaxDetail[] {
+  if (size === current.length) return current;
+  if (size < current.length) return current.slice(0, size);
+  const grown = current.slice();
+  for (let i = current.length; i < size; i++) {
+    const cycle = Math.floor(i / 26);
+    const letter = String.fromCharCode(65 + (i % 26));
+    const label = cycle === 0 ? letter : `${letter}${cycle}`;
+    grown.push({
+      id: `pax-${i + 1}`,
+      label,
+      paxName: "",
+      nationality: null,
+      gender: "",
+      dob: null,
+      passportNo: null,
+      passportExpiry: null,
+      dietaryRestriction: null,
+    });
+  }
+  return grown;
+}

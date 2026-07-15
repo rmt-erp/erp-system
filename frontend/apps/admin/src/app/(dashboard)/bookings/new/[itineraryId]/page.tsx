@@ -6,19 +6,23 @@ import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer, User, Phone, Mail,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
+  Building2, FileText, Users, BedDouble,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
-import { inventoryApi } from "@/lib/api/vendorApi";
-import { bookingApi } from "@/lib/api/bookingApi";
+import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
+import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { PricingSheet } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
+import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
+import { RoomAssignmentSection } from "./components/RoomAssignmentSection";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Booking number preview
-// A real, authoritative booking number is assigned by the backend on create.
-// This client-side preview is shown up-front so the flow feels immediate —
-// it's replaced by the server value the moment the booking is created.
+// Booking ref number preview
+// A real, authoritative booking ref number is assigned by the backend on
+// create. This client-side preview is shown up-front so the flow feels
+// immediate — it's replaced by the server value the moment the booking is
+// created.
 // ─────────────────────────────────────────────────────────────────────────────
 function generateBookingNumberPreview(): string {
   const now = new Date();
@@ -61,6 +65,12 @@ const inputStyle: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
+const plainInputStyle: React.CSSProperties = {
+  width: "100%", height: 40, borderRadius: 10, border: "1px solid #E2E8F0",
+  padding: "0 12px", fontSize: 13, color: "#0F172A", outline: "none",
+  boxSizing: "border-box",
+};
+
 function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div style={{ position: "relative" }}>
@@ -87,6 +97,17 @@ export default function NewBookingFromItineraryPage() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
 
+  // Agent + booking file
+  const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
+  const [agentId, setAgentId] = useState<string>("");
+  const [bookingFileName, setBookingFileName] = useState("");
+
+  // Pax size + pax details + room assignments
+  const [paxSize, setPaxSize] = useState<number>(1);
+  const [paxList, setPaxList] = useState<BookingPaxDetail[]>([]);
+  const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
+  const [roomAssignments, setRoomAssignments] = useState<BookingRoomAssignment[]>([]);
+
   // Dates
   const [departureDate, setDepartureDate] = useState<string | null>(null);
   const [returnDate, setReturnDate] = useState<string | null>(null);
@@ -98,23 +119,34 @@ export default function NewBookingFromItineraryPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [itData, usdRate, allAgents] = await Promise.all([
+        const [itData, usdRate, allAgents, allRoomTypes] = await Promise.all([
           itineraryApi.get(itineraryId),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
+          inventoryApi.listRoomTypes().catch(() => []),
         ]);
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);
+        setAgents(allAgents ?? []);
+        setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
+
         const selectedIds: string[] = (itData as any)?.selectedAgentIds ?? [];
         const names = (allAgents as any[])
           .filter((a: any) => selectedIds.includes(a.id))
           .map((a: any) => a.name);
         setAgentNames(names);
 
-        // Suggest a return date once departure is picked, based on itinerary length
-        if ((itData as any)?.numberOfDays) {
-          // left null until the user actually picks a departure date via the calendar
-        }
+        // Default the agent selector to the itinerary's chosen agent, if it has one:
+        // prefer the explicit agent override, otherwise the first selected agent id.
+        const defaultAgentId: string =
+          (itData as any)?.agentOverride?.agentId ?? selectedIds[0] ?? "";
+        setAgentId(defaultAgentId);
+
+        // Pax size is auto-derived from the itinerary's group size; the pax
+        // details form is generated to match this count.
+        const size: number = (itData as any)?.groupSize ?? 1;
+        setPaxSize(size);
+        setPaxList(buildEmptyPaxList(size));
       } catch (e: any) {
         setError(e?.message ?? "Failed to load itinerary");
       } finally {
@@ -139,6 +171,11 @@ export default function NewBookingFromItineraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [departureDate]);
 
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.id === agentId) ?? null,
+    [agents, agentId],
+  );
+
   const canSubmit = useMemo(() => {
     return !!customerName.trim() && !!customerPhone.trim() && !!departureDate && !!returnDate;
   }, [customerName, customerPhone, departureDate, returnDate]);
@@ -153,9 +190,15 @@ export default function NewBookingFromItineraryPage() {
         customerName: customerName.trim(),
         customerEmail: customerEmail.trim(),
         customerPhone: customerPhone.trim(),
+        agentId: agentId || undefined,
+        agentName: selectedAgent?.name,
+        bookingFileName: bookingFileName.trim() || undefined,
         departureDate: departureDate as string,
         returnDate: returnDate as string,
         adultsCount: itinerary.groupSize ?? 1,
+        paxSize,
+        paxDetails: paxList,
+        roomAssignments,
       });
       setCreatedBooking({ id: booking.id, bookingNumber: booking.bookingNumber });
     } catch (e: any) {
@@ -207,13 +250,13 @@ export default function NewBookingFromItineraryPage() {
           <div>
             <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>New Booking — {itinerary.title}</div>
             <div style={{ fontSize: 11, color: "#94A3B8" }}>
-              {itinerary.numberOfDays} days · {itinerary.groupSize} PAX · {itinerary.destination ?? "—"}
+              {itinerary.numberOfDays} days · {paxSize} PAX · {itinerary.destination ?? "—"}
             </div>
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
-            <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking No.</span>
+            <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
             {bookingNumberPreview}
           </div>
           <button
@@ -267,8 +310,58 @@ export default function NewBookingFromItineraryPage() {
       {/* ── BODY ─────────────────────────────────────────────────────── */}
       <div style={{ maxWidth: "auto", margin: "0 auto", display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
 
-        {/* Left column: customer + dates */}
+        {/* Left column: booking details + customer + dates */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+
+          <div style={cardStyle}>
+            <StepLabel icon={Building2} title="Booking Details" subtitle="Agent, file reference, and pax size" />
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div>
+                <label style={fieldLabelStyle}>Choose Agent</label>
+                <select
+                  style={plainInputStyle}
+                  value={agentId}
+                  onChange={(e) => setAgentId(e.target.value)}
+                >
+                  <option value="">No agent (direct booking)</option>
+                  {agents.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={fieldLabelStyle}>Booking File Name</label>
+                <InputWithIcon
+                  icon={FileText}
+                  value={bookingFileName}
+                  onChange={(e) => setBookingFileName(e.target.value)}
+                  placeholder="e.g. Sharma Family - Oct 2026"
+                />
+              </div>
+              <div style={{ display: "flex", gap: 12 }}>
+                <div style={{ flex: 1 }}>
+                  <label style={fieldLabelStyle}>Pax Size</label>
+                  <div style={{
+                    display: "flex", alignItems: "center", gap: 8, height: 40, borderRadius: 10,
+                    border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                    fontSize: 13, fontWeight: 700, color: "#0F172A",
+                  }}>
+                    <Users size={14} color="#94A3B8" /> {paxSize} PAX
+                  </div>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label style={fieldLabelStyle}>Booking Ref Number</label>
+                  <div style={{
+                    display: "flex", alignItems: "center", height: 40, borderRadius: 10,
+                    border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                    fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                  }}>
+                    {bookingNumberPreview}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div style={cardStyle}>
             <StepLabel icon={User} title="Customer Details" subtitle="Who is this booking for?" />
@@ -298,7 +391,7 @@ export default function NewBookingFromItineraryPage() {
           </div>
         </div>
 
-        {/* Right column: day accordion + pricing */}
+        {/* Right column: day accordion + pax details + rooms + pricing */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
 
           <div style={cardStyle}>
@@ -308,6 +401,29 @@ export default function NewBookingFromItineraryPage() {
               subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
             />
             <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
+          </div>
+
+          <div style={cardStyle}>
+            <StepLabel
+              icon={Users}
+              title="Pax Details"
+              subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size`}
+            />
+            <PaxDetailsForm paxList={paxList} onChange={setPaxList} />
+          </div>
+
+          <div style={cardStyle}>
+            <StepLabel
+              icon={BedDouble}
+              title="Room Assignment"
+              subtitle="Pick a room type, then link the pax sharing it"
+            />
+            <RoomAssignmentSection
+              paxList={paxList}
+              roomTypes={roomTypes}
+              rooms={roomAssignments}
+              onChange={setRoomAssignments}
+            />
           </div>
 
           {/* Cost Breakdown: the sheet inside is wider than the card on itineraries

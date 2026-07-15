@@ -23,6 +23,8 @@ interface FormValues {
   hasTourLeader: boolean;
   tourLeaderCount: string;
   tourLeaderRooms: ItineraryTourLeaderRoom[];
+  hasMarkup: boolean;
+  markupPercent: string;
 }
 
 interface FormErrors {
@@ -30,6 +32,7 @@ interface FormErrors {
   numberOfDays?: string;
   groupSize?: string;
   tourLeaderCount?: string;
+  markupPercent?: string;
 }
 
 // GIT = group size > 6, FIT = group size <= 6
@@ -72,6 +75,13 @@ function validate(values: FormValues): FormErrors {
     const tlCount = parseInt(values.tourLeaderCount, 10);
     if (!values.tourLeaderCount || isNaN(tlCount) || tlCount < 1) {
       errors.tourLeaderCount = "Enter at least 1 tour leader";
+    }
+  }
+
+  if (values.hasMarkup) {
+    const pct = parseFloat(values.markupPercent);
+    if (!values.markupPercent || isNaN(pct) || pct <= 0) {
+      errors.markupPercent = "Enter a markup % greater than 0";
     }
   }
 
@@ -559,6 +569,75 @@ function TourLeaderField({
   );
 }
 
+// ── Markup Field ──────────────────────────────────────────────────────────────
+
+function MarkupField({
+  enabled,
+  percent,
+  percentError,
+  onToggle,
+  onPercentChange,
+  onPercentBlur,
+}: {
+  enabled: boolean;
+  percent: string;
+  percentError?: string;
+  onToggle: (v: boolean) => void;
+  onPercentChange: (v: string) => void;
+  onPercentBlur: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between px-4 py-3 rounded-xl border-2 border-slate-200 bg-slate-50">
+        <div>
+          <p className="text-[13px] font-semibold text-slate-700">Apply Markup to Quote</p>
+          <p className="text-[11px] text-slate-400">Adds a % on top of the Quote to get the Selling Price</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onToggle(!enabled)}
+          className={cn(
+            "relative w-11 h-6 rounded-full transition-colors flex-shrink-0",
+            enabled ? "bg-indigo-600" : "bg-slate-300"
+          )}
+        >
+          <span
+            className={cn(
+              "absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform",
+              enabled ? "translate-x-5" : "translate-x-0"
+            )}
+          />
+        </button>
+      </div>
+
+      {enabled && (
+        <div className="pl-1">
+          <Field label="Markup %" required error={percentError}>
+            <div className="relative">
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                value={percent}
+                onChange={(e) => onPercentChange(e.target.value)}
+                onBlur={onPercentBlur}
+                placeholder="e.g. 10"
+                className={cn(
+                  "w-full h-11 px-4 rounded-xl border text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none transition-colors",
+                  percentError
+                    ? "border-red-300 bg-red-50 focus:border-red-400"
+                    : "border-slate-200 bg-slate-50 focus:border-blue-400 focus:bg-white"
+                )}
+              />
+              <span className="absolute right-4 top-1/2 -translate-y-1/2 text-[13px] font-semibold text-slate-400">%</span>
+            </div>
+          </Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main Component ────────────────────────────────────────────────────────────
 
 export default function ItineraryCreatePage() {
@@ -577,6 +656,8 @@ export default function ItineraryCreatePage() {
     hasTourLeader: false,
     tourLeaderCount: "1",
     tourLeaderRooms: [],
+    hasMarkup: false,
+    markupPercent: "",
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -631,6 +712,8 @@ export default function ItineraryCreatePage() {
           hasTourLeader: it.hasTourLeader ?? false,
           tourLeaderCount: String(it.tourLeaderCount ?? 1),
           tourLeaderRooms: sanitizeTourLeaderRooms(it.tourLeaderRooms),
+          hasMarkup: it.hasMarkup ?? false,
+          markupPercent: it.markupPercent != null ? String(it.markupPercent) : "",
         });
       })
       .catch(() => setSubmitError("Failed to load itinerary"))
@@ -688,6 +771,8 @@ export default function ItineraryCreatePage() {
       hasTourLeader: values.hasTourLeader,
       tourLeaderCount: values.hasTourLeader ? (parseInt(values.tourLeaderCount, 10) || 1) : 0,
       tourLeaderRooms: values.hasTourLeader ? values.tourLeaderRooms : [],
+      hasMarkup: values.hasMarkup,
+      markupPercent: values.hasMarkup ? (parseFloat(values.markupPercent) || 0) : null,
     };
 
     try {
@@ -850,6 +935,16 @@ export default function ItineraryCreatePage() {
               onCountChange={(v) => set("tourLeaderCount")(v)}
               onCountBlur={() => setTouched((p) => ({ ...p, tourLeaderCount: true }))}
               onRoomsChange={(rooms) => set("tourLeaderRooms")(rooms)}
+            />
+
+            {/* Markup */}
+            <MarkupField
+              enabled={values.hasMarkup}
+              percent={values.markupPercent}
+              percentError={errors.markupPercent}
+              onToggle={(v) => set("hasMarkup")(v)}
+              onPercentChange={(v) => set("markupPercent")(v)}
+              onPercentBlur={() => setTouched((p) => ({ ...p, markupPercent: true }))}
             />
 
             {/* Submit error */}
