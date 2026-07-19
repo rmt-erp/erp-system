@@ -34,8 +34,13 @@ export interface BookingPaxDetail {
   passportNo: string | null;
   passportExpiry: string | null;
   dietaryRestriction: string | null;
+  /** Room type UUID this pax is booked into, selected from inventory. */
+  roomTypeId: string | null;
+  /** Room type display name, sent alongside roomTypeId. */
+  roomTypeName: string | null;
 }
 
+/** @deprecated Room selection now lives directly on each BookingPaxDetail. Kept for backward compatibility with older bookings. */
 export interface BookingRoomAssignment {
   id: string;
   roomTypeId: string | null;
@@ -53,8 +58,8 @@ export interface Booking {
   agentName: string | null;
   bookingFileName: string | null;
   customerId: string | null;
-  customerName: string;
-  customerEmail: string;
+  customerName: string | null;
+  customerEmail: string | null;
   customerPhone: string | null;
   departureDate: string;
   returnDate: string;
@@ -107,8 +112,8 @@ export interface ItineraryCostingPreview {
 export interface CreateBookingFromItineraryPayload {
   itineraryId: string;
   customerId?: string;
-  customerName: string;
-  customerEmail: string;
+  customerName?: string;
+  customerEmail?: string;
   customerPhone?: string;
   agentId?: string;
   agentName?: string;
@@ -123,6 +128,14 @@ export interface CreateBookingFromItineraryPayload {
   roomAssignments?: BookingRoomAssignment[];
   currency?: string;
   notes?: string;
+  /**
+   * The exact costing breakdown the office reviewed on the "new costing
+   * breakdown" (quote sheet) screen before creating this booking. When
+   * provided, the backend stores these numbers as-is instead of
+   * recalculating independently — keeping the booking's Cost Breakdown tab
+   * identical to what was shown during booking creation.
+   */
+  costing?: BookingCostingSummary;
 }
 
 export interface UpdateBookingPdfPayload {
@@ -167,6 +180,9 @@ export const bookingApi = {
 
   update: (id: string, payload: Partial<CreateBookingFromItineraryPayload> & { status?: BookingStatus; totalAmount?: number; paidAmount?: number }) =>
     apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
+
+  remove: (id: string) =>
+    apiClient.delete<{ success: true }>(`/bookings/${id}`).then((r) => r.data),
 
   getPdfPreview: (id: string) =>
     apiClient.get<{ html: string }>(`/bookings/${id}/pdf-preview`).then((r) => r.data.html),

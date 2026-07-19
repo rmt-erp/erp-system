@@ -13,6 +13,62 @@ import {
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+// ── Nested: a single costing breakdown line, matching the office's quote sheet ──
+export class BookingCostingLineDto {
+  @ApiProperty({ enum: ['hotel', 'transport', 'airline', 'guide', 'permit', 'activity', 'custom'] })
+  @IsIn(['hotel', 'transport', 'airline', 'guide', 'permit', 'activity', 'custom'])
+  category: 'hotel' | 'transport' | 'airline' | 'guide' | 'permit' | 'activity' | 'custom';
+
+  @ApiPropertyOptional({ nullable: true })
+  @IsOptional()
+  dayNumber?: number | null;
+
+  @ApiProperty()
+  @IsString()
+  label: string;
+
+  @ApiProperty()
+  @IsString()
+  currency: string;
+
+  @ApiProperty()
+  @IsNumber()
+  unitPrice: number;
+
+  @ApiProperty()
+  @IsNumber()
+  quantity: number;
+
+  @ApiProperty()
+  @IsNumber()
+  total: number;
+}
+
+// ── Nested: the full costing summary computed on the "new costing breakdown"
+// (quote sheet) screen, sent as-is so the booking's stored costing matches
+// exactly what the office reviewed before creating the booking. ────────────
+export class BookingCostingSummaryDto {
+  @ApiProperty({ type: [BookingCostingLineDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => BookingCostingLineDto)
+  lines: BookingCostingLineDto[];
+
+  @ApiPropertyOptional({ description: 'Total per currency, e.g. { USD: 1234.5 }' })
+  @IsOptional()
+  totalsByCurrency?: Record<string, number>;
+
+  @ApiPropertyOptional()
+  @IsNumber()
+  @IsOptional()
+  groupSize?: number;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @IsOptional()
+  generatedAt?: string;
+}
+
 // ── Nested: one pax's travel-document details ───────────────────────────────
 export class BookingPaxDetailDto {
   @ApiPropertyOptional({ description: 'Client-generated id linking this pax to a room assignment' })
@@ -20,7 +76,7 @@ export class BookingPaxDetailDto {
   @IsOptional()
   id?: string;
 
-  @ApiPropertyOptional({ description: 'Display label, e.g. "A", "B", "C"' })
+  @ApiPropertyOptional({ description: 'Display label, e.g. "1", "2", "3"' })
   @IsString()
   @IsOptional()
   label?: string;
@@ -28,6 +84,16 @@ export class BookingPaxDetailDto {
   @ApiProperty({ description: 'Pax name exactly as printed on passport' })
   @IsString()
   paxName: string;
+
+  @ApiPropertyOptional({ description: 'Room type UUID selected from inventory for this pax' })
+  @IsUUID()
+  @IsOptional()
+  roomTypeId?: string;
+
+  @ApiPropertyOptional({ description: 'Room type display name, sent alongside roomTypeId' })
+  @IsString()
+  @IsOptional()
+  roomTypeName?: string;
 
   @ApiPropertyOptional()
   @IsString()
@@ -94,13 +160,15 @@ export class CreateBookingFromItineraryDto {
   @IsOptional()
   customerId?: string;
 
-  @ApiProperty({ description: 'Customer full name (used in the PDF + email)' })
+  @ApiPropertyOptional({ description: 'Customer full name (used in the PDF + email), if collected' })
   @IsString()
-  customerName: string;
+  @IsOptional()
+  customerName?: string;
 
-  @ApiProperty({ description: 'Customer email — where the itinerary PDF will be sent' })
+  @ApiPropertyOptional({ description: 'Customer email — where the itinerary PDF will be sent, if collected' })
   @IsEmail()
-  customerEmail: string;
+  @IsOptional()
+  customerEmail?: string;
 
   @ApiPropertyOptional()
   @IsString()
@@ -174,6 +242,18 @@ export class CreateBookingFromItineraryDto {
   @IsString()
   @IsOptional()
   currency?: string;
+
+  @ApiPropertyOptional({
+    type: BookingCostingSummaryDto,
+    description:
+      'The costing breakdown computed on the "new costing breakdown" (quote sheet) screen. ' +
+      'When provided, it is stored as-is so the booking detail page matches exactly. ' +
+      'If omitted, the backend falls back to its own itinerary-based calculation.',
+  })
+  @ValidateNested()
+  @Type(() => BookingCostingSummaryDto)
+  @IsOptional()
+  costing?: BookingCostingSummaryDto;
 
   @ApiPropertyOptional()
   @IsString()

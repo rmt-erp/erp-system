@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
+import { DeleteBookingDialog } from './components/DeleteBookingDailog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -50,7 +51,7 @@ export default function BookingsPage() {
 
   const filtered = search
     ? data?.data.filter((b) =>
-        b.customerName.toLowerCase().includes(search.toLowerCase()) ||
+        (b.customerName ?? '').toLowerCase().includes(search.toLowerCase()) ||
         b.bookingNumber.toLowerCase().includes(search.toLowerCase()) ||
         b.itineraryTitle?.toLowerCase().includes(search.toLowerCase())
       )
@@ -135,6 +136,7 @@ export default function BookingsPage() {
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">PDF</th>
+                    <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-50">
@@ -157,8 +159,8 @@ export default function BookingsPage() {
                           </p>
                         </td>
                         <td className="px-4 py-3.5">
-                          <p className="text-sm font-medium text-slate-800">{b.customerName}</p>
-                          <p className="text-[11px] text-slate-400">{b.customerEmail}</p>
+                          <p className="text-sm font-medium text-slate-800">{b.customerName ?? '—'}</p>
+                          <p className="text-[11px] text-slate-400">{b.customerEmail ?? ''}</p>
                         </td>
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-1.5">
@@ -211,6 +213,9 @@ export default function BookingsPage() {
                           ) : (
                             <span className="text-[10px] text-slate-300">Not sent</span>
                           )}
+                        </td>
+                        <td className="px-4 py-3.5 text-right">
+                          <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
                         </td>
                       </tr>
                     );

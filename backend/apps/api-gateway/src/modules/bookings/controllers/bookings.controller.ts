@@ -109,6 +109,14 @@ export class BookingsController {
     return this.bookingsService.update(id, dto);
   }
 
+  @Delete(':id')
+  @ApiOperation({ summary: 'Permanently delete a booking' })
+  @RequirePermission('bookings.delete')
+  @HttpCode(HttpStatus.OK)
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.bookingsService.remove(id);
+  }
+
   // ── Step 3: editable PDF content ────────────────────────────────────────────
 
   @Get(':id/pdf-preview')

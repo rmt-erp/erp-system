@@ -8,7 +8,10 @@
         "start": "next start",
         "lint": "next lint",
         "type-check": "tsc --noEmit",
-        "clean": "rm -rf .next .turbo node_modules"
+        "clean": "rm -rf .next .turbo node_modules",
+        "postinstall": "node scripts/copy-pagedjs.js",
+        "predev": "node scripts/copy-pagedjs.js",
+        "prebuild": "node scripts/copy-pagedjs.js"
     },
     "dependencies": {
         "@ckeditor/ckeditor5-react": "^11.2.0",

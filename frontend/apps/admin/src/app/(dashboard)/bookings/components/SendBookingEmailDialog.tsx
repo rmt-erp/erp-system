@@ -14,10 +14,10 @@ import { useToast } from '@/hooks/use-toast';
 
 export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
-  const [toEmails, setToEmails] = useState(booking.customerEmail);
+  const [toEmails, setToEmails] = useState(booking.customerEmail ?? '');
   const [ccEmails, setCcEmails] = useState('');
   const [message, setMessage] = useState(
-    `Dear ${booking.customerName},\n\nPlease find attached your itinerary for ${booking.destination}. Let us know if you have any questions.`,
+    `Dear ${booking.customerName ?? 'Guest'},\n\nPlease find attached your itinerary for ${booking.destination}. Let us know if you have any questions.`,
   );
   const { toast } = useToast();
   const queryClient = useQueryClient();

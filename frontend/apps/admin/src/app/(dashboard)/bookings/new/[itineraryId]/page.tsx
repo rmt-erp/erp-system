@@ -4,18 +4,17 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
-  ArrowLeft, Loader2, Printer, User, Phone, Mail,
+  ArrowLeft, Loader2, Printer,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
-  Building2, FileText, Users, BedDouble,
+  Building2, FileText, Users,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
-import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
-import { PricingSheet } from "../../../itinerary/components/PricingSheet";
+import { bookingApi, BookingPaxDetail } from "@/lib/api/bookingApi";
+import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
-import { RoomAssignmentSection } from "./components/RoomAssignmentSection";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Booking ref number preview
@@ -92,21 +91,15 @@ export default function NewBookingFromItineraryPage() {
 
   const [bookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
 
-  // Customer fields
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
-  const [customerEmail, setCustomerEmail] = useState("");
-
   // Agent + booking file
   const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
   const [agentId, setAgentId] = useState<string>("");
   const [bookingFileName, setBookingFileName] = useState("");
 
-  // Pax size + pax details + room assignments
+  // Pax size + pax details (room type is selected per-pax inside PaxDetailsForm)
   const [paxSize, setPaxSize] = useState<number>(1);
   const [paxList, setPaxList] = useState<BookingPaxDetail[]>([]);
   const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
-  const [roomAssignments, setRoomAssignments] = useState<BookingRoomAssignment[]>([]);
 
   // Dates
   const [departureDate, setDepartureDate] = useState<string | null>(null);
@@ -177,19 +170,30 @@ export default function NewBookingFromItineraryPage() {
   );
 
   const canSubmit = useMemo(() => {
-    return !!customerName.trim() && !!customerPhone.trim() && !!departureDate && !!returnDate;
-  }, [customerName, customerPhone, departureDate, returnDate]);
+    return !!departureDate && !!returnDate;
+  }, [departureDate, returnDate]);
 
   async function handleSubmit() {
     if (!canSubmit || !itinerary) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
+      // Build the costing breakdown from the exact same numbers the office
+      // just reviewed on the quote sheet above (same buildPricing() call,
+      // same pax column) instead of letting the backend recalculate
+      // independently — this is what keeps the booking's Cost Breakdown
+      // tab identical to the "new costing breakdown" screen.
+      const groupSize = itinerary.groupSize ?? 1;
+      const paxIdx = Math.max(0, groupSize - 1);
+      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD");
+      const costingCurrency = itinerary.currency ?? "USD";
+      const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
+        acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
+        return acc;
+      }, {});
+
       const booking = await bookingApi.createFromItinerary({
         itineraryId: itinerary.id,
-        customerName: customerName.trim(),
-        customerEmail: customerEmail.trim(),
-        customerPhone: customerPhone.trim(),
         agentId: agentId || undefined,
         agentName: selectedAgent?.name,
         bookingFileName: bookingFileName.trim() || undefined,
@@ -198,7 +202,13 @@ export default function NewBookingFromItineraryPage() {
         adultsCount: itinerary.groupSize ?? 1,
         paxSize,
         paxDetails: paxList,
-        roomAssignments,
+        currency: costingCurrency,
+        costing: {
+          lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
+          totalsByCurrency,
+          groupSize,
+          generatedAt: new Date().toISOString(),
+        },
       });
       setCreatedBooking({ id: booking.id, bookingNumber: booking.bookingNumber });
     } catch (e: any) {
@@ -310,7 +320,7 @@ export default function NewBookingFromItineraryPage() {
       {/* ── BODY ─────────────────────────────────────────────────────── */}
       <div style={{ maxWidth: "auto", margin: "0 auto", display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
 
-        {/* Left column: booking details + customer + dates */}
+        {/* Left column: booking details + dates */}
         <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
 
           <div style={cardStyle}>
@@ -364,24 +374,6 @@ export default function NewBookingFromItineraryPage() {
           </div>
 
           <div style={cardStyle}>
-            <StepLabel icon={User} title="Customer Details" subtitle="Who is this booking for?" />
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <div>
-                <label style={fieldLabelStyle}>Customer Name *</label>
-                <InputWithIcon icon={User} value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Full name" />
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Phone Number *</label>
-                <InputWithIcon icon={Phone} value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="+977 98XXXXXXXX" />
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Email <span style={{ textTransform: "none", fontWeight: 500, color: "#CBD5E1" }}>(optional)</span></label>
-                <InputWithIcon icon={Mail} type="email" value={customerEmail} onChange={e => setCustomerEmail(e.target.value)} placeholder="name@example.com" />
-              </div>
-            </div>
-          </div>
-
-          <div style={cardStyle}>
             <StepLabel icon={CalendarRange} title="Travel Dates" subtitle="Click to set departure, click again to set return" />
             <DateRangeCalendar
               departureDate={departureDate}
@@ -407,23 +399,9 @@ export default function NewBookingFromItineraryPage() {
             <StepLabel
               icon={Users}
               title="Pax Details"
-              subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size`}
+              subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size · each pax picks their own room type`}
             />
-            <PaxDetailsForm paxList={paxList} onChange={setPaxList} />
-          </div>
-
-          <div style={cardStyle}>
-            <StepLabel
-              icon={BedDouble}
-              title="Room Assignment"
-              subtitle="Pick a room type, then link the pax sharing it"
-            />
-            <RoomAssignmentSection
-              paxList={paxList}
-              roomTypes={roomTypes}
-              rooms={roomAssignments}
-              onChange={setRoomAssignments}
-            />
+            <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
           </div>
 
           {/* Cost Breakdown: the sheet inside is wider than the card on itineraries
