@@ -21,7 +21,10 @@ RUN turbo prune @travel-erp/admin --docker
 # Stage 3 — Build Application
 # =========================
 FROM base AS builder
+
 COPY --from=prepare /turbo-apps/out/json/ ./
+COPY --from=prepare /turbo-apps/out/full/apps/admin/scripts ./apps/admin/scripts
+
 RUN pnpm install --frozen-lockfile
 COPY --from=prepare /turbo-apps/out/full/ ./
 RUN pnpm run build --filter=@travel-erp/admin
