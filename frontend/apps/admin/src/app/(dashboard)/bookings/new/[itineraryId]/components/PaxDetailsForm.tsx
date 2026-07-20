@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { User, Globe2, Cake, BookKey, CalendarClock, Utensils } from "lucide-react";
+import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
+import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -35,19 +36,26 @@ function Field({
 
 interface PaxDetailsFormProps {
   paxList: BookingPaxDetail[];
+  roomTypes: InventoryRoomTypeItem[];
   onChange: (paxList: BookingPaxDetail[]) => void;
 }
 
 /**
- * Renders one details form per pax. The number of forms is fixed by paxList's
- * length (driven by the itinerary's pax size) — this component only edits the
- * fields of each pax, it doesn't add/remove pax entries.
+ * Renders one details form per pax, including that pax's own room type
+ * selection. The number of forms is fixed by paxList's length (driven by the
+ * itinerary's pax size) — this component only edits the fields of each pax,
+ * it doesn't add/remove pax entries.
  */
-export function PaxDetailsForm({ paxList, onChange }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
     onChange(next);
+  }
+
+  function updateRoomType(index: number, roomTypeId: string) {
+    const rt = roomTypes.find((r) => r.id === roomTypeId);
+    updatePax(index, { roomTypeId: rt?.id ?? null, roomTypeName: rt?.name ?? null });
   }
 
   if (!paxList.length) {
@@ -71,7 +79,7 @@ export function PaxDetailsForm({ paxList, onChange }: PaxDetailsFormProps) {
               {pax.label}
             </div>
             <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
-              Pax {pax.label}
+              {pax.label} Pax
             </div>
           </div>
 
@@ -137,6 +145,23 @@ export function PaxDetailsForm({ paxList, onChange }: PaxDetailsFormProps) {
             </Field>
 
             <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={BedDouble} label="Room Type">
+                <select
+                  style={inputStyle}
+                  value={pax.roomTypeId ?? ""}
+                  onChange={(e) => updateRoomType(i, e.target.value)}
+                >
+                  <option value="">Select room type…</option>
+                  {roomTypes.map((rt) => (
+                    <option key={rt.id} value={rt.id}>
+                      {rt.name}{rt.capacity ? ` (${rt.capacity} pax)` : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <div style={{ gridColumn: "1 / -1" }}>
               <Field icon={Utensils} label="Dietary Restriction">
                 <input
                   style={inputStyle}
@@ -153,16 +178,13 @@ export function PaxDetailsForm({ paxList, onChange }: PaxDetailsFormProps) {
   );
 }
 
-/** Builds a fresh pax list of the given size, labelling pax A, B, C, … (then A1, B1… past 26). */
+/** Builds a fresh pax list of the given size, labelling pax 1, 2, 3, … */
 export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
   const list: BookingPaxDetail[] = [];
   for (let i = 0; i < size; i++) {
-    const cycle = Math.floor(i / 26);
-    const letter = String.fromCharCode(65 + (i % 26));
-    const label = cycle === 0 ? letter : `${letter}${cycle}`;
     list.push({
       id: `pax-${i + 1}`,
-      label,
+      label: String(i + 1),
       paxName: "",
       nationality: null,
       gender: "",
@@ -170,6 +192,8 @@ export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
       passportNo: null,
       passportExpiry: null,
       dietaryRestriction: null,
+      roomTypeId: null,
+      roomTypeName: null,
     });
   }
   return list;
@@ -184,12 +208,9 @@ export function resizePaxList(current: BookingPaxDetail[], size: number): Bookin
   if (size < current.length) return current.slice(0, size);
   const grown = current.slice();
   for (let i = current.length; i < size; i++) {
-    const cycle = Math.floor(i / 26);
-    const letter = String.fromCharCode(65 + (i % 26));
-    const label = cycle === 0 ? letter : `${letter}${cycle}`;
     grown.push({
       id: `pax-${i + 1}`,
-      label,
+      label: String(i + 1),
       paxName: "",
       nationality: null,
       gender: "",
@@ -197,6 +218,8 @@ export function resizePaxList(current: BookingPaxDetail[], size: number): Bookin
       passportNo: null,
       passportExpiry: null,
       dietaryRestriction: null,
+      roomTypeId: null,
+      roomTypeName: null,
     });
   }
   return grown;

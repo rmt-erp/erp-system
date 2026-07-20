@@ -10,17 +10,27 @@
 @page {
   @top-left {
     content: "";
-    background: url("/pdf-assets/header-logo-left.png") no-repeat left center;
+    /* height grew from 40px to 74px, logo anchored to the BOTTOM of that
+       taller box (not top, not an offset). The previous version tried a
+       `background-position` offset inside a still-40px-tall box — that
+       only shifts the image, it doesn't add room, so most of the logo
+       ended up below the box's own bottom edge and got clipped off
+       (visible as "only half the logo showing"). Growing the box's actual
+       height and bottom-anchoring the logo leaves genuine, unclipped
+       whitespace above it — width stays the limiting dimension for
+       background-size: contain, so the logo itself renders at the same
+       size as before, just with a real 34px gap on top of it now. */
+    background: url("/pdf-assets/header-logo-left.png") no-repeat left bottom;
     background-size: contain;
     width: 160px;
-    height: 40px;
+    height: 74px;
   }
   @top-right {
     content: "";
-    background: url("/pdf-assets/header-logo-right.png") no-repeat right center;
+    background: url("/pdf-assets/header-logo-right.png") no-repeat right bottom;
     background-size: contain;
     width: 130px;
-    height: 40px;
+    height: 74px;
   }
   @bottom-center {
     content: "";

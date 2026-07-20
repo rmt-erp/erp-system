@@ -1,16 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
 import { BookingPdfEditor } from '../components/BookingPdfEditor';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
+import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
   CheckCircle2, Clock, Ban, Plane, Pencil,
+  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
@@ -40,6 +42,7 @@ type Tab = typeof TABS[number];
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
   const bookingId = params.id;
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>('Overview');
 
   const { data: booking, isLoading } = useQuery({
@@ -91,6 +94,12 @@ export default function BookingDetailPage() {
               </button>
             </Link>
             <SendBookingEmailDialog booking={booking} />
+            <DeleteBookingDialog
+              bookingId={booking.id}
+              bookingNumber={booking.bookingNumber}
+              variant="button"
+              onDeleted={() => router.push('/bookings')}
+            />
           </div>
         </div>
       </div>
@@ -173,10 +182,15 @@ export default function BookingDetailPage() {
       <div className="max-w-7xl mx-auto px-6 py-6">
         {activeTab === 'Overview' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {/* Travellers — every pax captured at booking creation */}
+            <div className="md:col-span-2">
+              <PaxDetailsPanel booking={booking} />
+            </div>
+
             {/* Customer */}
             <Panel title="Customer" icon={<Users className="w-4 h-4" />}>
-              <InfoRow label="Name" value={booking.customerName} />
-              <InfoRow label="Email" value={booking.customerEmail} />
+              <InfoRow label="Name" value={booking.customerName ?? '—'} />
+              <InfoRow label="Email" value={booking.customerEmail ?? '—'} />
               {booking.customerPhone && <InfoRow label="Phone" value={booking.customerPhone} />}
             </Panel>
 
@@ -335,6 +349,74 @@ function Panel({ title, icon, children }: {
         <span className="text-xs font-semibold uppercase tracking-wide">{title}</span>
       </div>
       <div className="px-5 py-4 space-y-3">{children}</div>
+    </div>
+  );
+}
+
+function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booking }) {
+  const pax = booking.paxDetails ?? [];
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
+        <div className="flex items-center gap-2">
+          <Users className="w-4 h-4" />
+          <span className="text-xs font-semibold uppercase tracking-wide">Travellers</span>
+        </div>
+        <span className="text-[11px] text-slate-400">
+          {pax.length > 0
+            ? `${pax.length} pax`
+            : `${booking.adultsCount} adult${booking.adultsCount !== 1 ? 's' : ''}${booking.childrenCount ? `, ${booking.childrenCount} child` : ''}${booking.infantsCount ? `, ${booking.infantsCount} infant` : ''}`}
+        </span>
+      </div>
+
+      {pax.length === 0 ? (
+        <div className="px-5 py-8 text-center">
+          <Users className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+          <p className="text-sm text-slate-400">No individual traveller details were captured for this booking.</p>
+        </div>
+      ) : (
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {pax.map((p, i) => (
+            <PaxCard key={p.id ?? i} pax={p} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
+  const detailRows: { icon: React.ReactNode; label: string; value: string }[] = [
+    { icon: <Globe2 className="w-3 h-3" />, label: 'Nationality', value: pax.nationality || '—' },
+    { icon: <Cake className="w-3 h-3" />, label: 'DOB', value: pax.dob ? new Date(pax.dob).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
+    { icon: <BookKey className="w-3 h-3" />, label: 'Passport No.', value: pax.passportNo || '—' },
+    { icon: <CalendarClock className="w-3 h-3" />, label: 'Passport Exp.', value: pax.passportExpiry ? new Date(pax.passportExpiry).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
+    { icon: <Utensils className="w-3 h-3" />, label: 'Dietary', value: pax.dietaryRestriction || '—' },
+    { icon: <BedDouble className="w-3 h-3" />, label: 'Room', value: pax.roomTypeName || 'Not assigned' },
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+      <div className="flex items-center gap-2.5 mb-3">
+        <div className="w-7 h-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center text-[11px] font-bold shrink-0">
+          {pax.label}
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-slate-800 truncate">{pax.paxName || 'Unnamed traveller'}</p>
+          {pax.gender && <p className="text-[10px] text-slate-400 capitalize">{pax.gender}</p>}
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        {detailRows.map((r) => (
+          <div key={r.label} className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 text-slate-400 shrink-0">{r.icon}{r.label}</span>
+            <span className={`text-right truncate ${r.value === '—' || r.value === 'Not assigned' ? 'text-slate-300' : 'text-slate-700 font-medium'}`}>
+              {r.value}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

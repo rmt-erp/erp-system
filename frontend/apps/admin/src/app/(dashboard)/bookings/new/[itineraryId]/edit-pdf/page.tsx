@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { useToast } from '@/hooks/use-toast';
 import { CoverPageEditor } from '../../../components/CoverPageEditor';
+import { CoverPagePreview } from '../../../components/CoverPagePreview';
 import { PagedPdfPreview } from '../../../components/PagedPdfPreview';
 import {
   ArrowLeft, Download, Loader2, RotateCcw, Save, FileEdit,
@@ -91,6 +92,11 @@ export default function EditPdfPage() {
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
 
+  const downloadMutation = useMutation({
+    mutationFn: () => bookingApi.downloadPdf(bookingId, `${data?.booking.bookingNumber ?? bookingId}-itinerary.pdf`),
+    onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
+  });
+
   // Safety net: if the document comes back with no body content at all (e.g. a
   // booking created before this editor existed, or the itinerary snapshot was
   // empty at the time), pull it from the live itinerary automatically instead
@@ -143,15 +149,17 @@ export default function EditPdfPage() {
               {regenerateMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
               Regenerate from Itinerary
             </button>
-            <a
-              href={bookingApi.pdfDownloadUrl(bookingId)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+            <button
+              type="button"
+              onClick={() => downloadMutation.mutate()}
+              disabled={downloadMutation.isPending}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" />
+              {downloadMutation.isPending
+                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                : <Download className="w-3.5 h-3.5" />}
               Download PDF
-            </a>
+            </button>
             <button
               onClick={() => saveMutation.mutate()}
               disabled={saveMutation.isPending}
@@ -205,7 +213,22 @@ export default function EditPdfPage() {
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Live Page Preview</span>
           </div>
           <div className="flex-1 overflow-auto max-h-[calc(100vh-160px)]">
-            <PagedPdfPreview html={bodyHtml} />
+            <PagedPdfPreview
+              html={bodyHtml}
+              coverPage={
+                /* Page 1 — rendered as its own separate Puppeteer PDF on the
+                   backend (see renderWysiwygPdfBuffer) and merged in front of
+                   the paginated body, so Paged.js never sees it as part of
+                   `bodyHtml`. Rendered here as a static page, passed into
+                   PagedPdfPreview itself (not as a sibling) so it's included
+                   when the user clicks "View full page" / fullscreen. */
+                <CoverPagePreview
+                  imageUrl={coverImage?.imageUrl}
+                  title={coverTitle}
+                  subtitle={coverSubtitle}
+                />
+              }
+            />
           </div>
         </div>
       </div>

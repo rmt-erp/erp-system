@@ -32,9 +32,9 @@ export interface BookingCostingSummary {
 
 /** One passenger's travel-document details, collected at booking time. */
 export interface BookingPaxDetail {
-    /** Stable client-generated id used to link this pax to a room assignment. */
+    /** Stable client-generated id for this pax. */
     id: string;
-    /** Display label, e.g. "A", "B", "C" — one per pax, in form order. */
+    /** Display label, e.g. "1", "2", "3" — one per pax, in form order. */
     label: string;
     paxName: string;
     nationality: string | null;
@@ -43,6 +43,10 @@ export interface BookingPaxDetail {
     passportNo: string | null;
     passportExpiry: string | null;
     dietaryRestriction: string | null;
+    /** Room type UUID this pax is booked into, selected from inventory. */
+    roomTypeId: string | null;
+    /** Room type display name, sent alongside roomTypeId. */
+    roomTypeName: string | null;
 }
 
 /** A room booked for this trip, and which pax (by id) are sharing it. */
@@ -96,10 +100,10 @@ export class Booking {
     customerId: string | null;
 
     @Column({ name: 'customer_name', type: 'varchar', nullable: true })
-    customerName: string;
+    customerName: string | null;
 
     @Column({ name: 'customer_email', type: 'varchar', nullable: true })
-    customerEmail: string;
+    customerEmail: string | null;
 
     @Column({ name: 'customer_phone', type: 'varchar', nullable: true })
     customerPhone: string | null;

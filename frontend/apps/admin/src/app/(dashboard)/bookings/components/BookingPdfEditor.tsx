@@ -159,6 +159,11 @@ export function BookingPdfEditor({ booking }: { booking: Booking }) {
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
 
+  const downloadMutation = useMutation({
+    mutationFn: () => bookingApi.downloadPdf(booking.id, `${booking.bookingNumber}-itinerary.pdf`),
+    onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
+  });
+
   const coverImage = images?.find((i) => i.dayNumber === null);
 
   const toggleDay = (dayNumber: number) =>
@@ -405,15 +410,17 @@ export function BookingPdfEditor({ booking }: { booking: Booking }) {
               <span className="text-sm font-semibold text-slate-800">PDF Preview</span>
               {previewFetching && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
             </div>
-            <a
-              href={bookingApi.pdfDownloadUrl(booking.id)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+            <button
+              type="button"
+              onClick={() => downloadMutation.mutate()}
+              disabled={downloadMutation.isPending}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
-              <Download className="w-3.5 h-3.5" />
+              {downloadMutation.isPending
+                ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                : <Download className="w-3.5 h-3.5" />}
               Download PDF
-            </a>
+            </button>
           </div>
           {previewHtml ? (
             <iframe

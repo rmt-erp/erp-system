@@ -908,3 +908,86 @@ export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: 
 
   return subTotal + tourLeaderTotalPerPax;
 }
+
+/**
+ * Flattens the exact same numbers shown in the quote sheet (buildPricing +
+ * sectionTotal + tour leader costing — the same building blocks
+ * grandTotalForPax uses) into a flat line-item list, for the given pax
+ * column. This is what the booking's "Cost Breakdown" costing summary
+ * should be built from at booking-creation time, instead of an independent
+ * recalculation — otherwise the two views can drift apart.
+ *
+ * category values line up with BookingCostingLine['category'] on the
+ * backend/booking API ('hotel' | 'transport' | 'airline' | 'guide' |
+ * 'permit' | 'activity' | 'custom'); activitySuppliers and tour-leader
+ * lines are folded into 'activity' / 'custom' respectively since the
+ * booking costing schema has no dedicated slot for them.
+ */
+export interface FlatCostingLine {
+  category: 'hotel' | 'transport' | 'airline' | 'guide' | 'permit' | 'activity' | 'custom';
+  label: string;
+  currency: string;
+  unitPrice: number;
+  quantity: number;
+  total: number;
+}
+
+export function buildCostingLinesFromPricing(
+  itinerary: any,
+  nprPerUsd: number,
+  agentNames: string[],
+  paxIdx: number,
+  currency = 'USD',
+): FlatCostingLine[] {
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
+  const lines: FlatCostingLine[] = [];
+
+  const addSection = (items: LineItem[], category: FlatCostingLine['category']) => {
+    for (const item of items) {
+      const total = item.costs[paxIdx] ?? 0;
+      if (!total) continue;
+      lines.push({ category, label: item.label, currency, unitPrice: total, quantity: 1, total });
+    }
+  };
+
+  addSection(pricing.hotels, 'hotel');
+  addSection(pricing.transport, 'transport');
+  addSection(pricing.airlines, 'airline');
+  addSection(pricing.guides, 'guide');
+  addSection(pricing.permits, 'permit');
+  addSection(pricing.activities, 'activity');
+  addSection(pricing.activitySuppliers, 'activity');
+
+  // Tour Leader costing (hotel + item lines) — same source grandTotalForPax
+  // adds on top of the section subtotal — folded in as 'custom' lines so the
+  // grand total reconciles exactly with what the quote sheet displays.
+  const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
+  const gitFitType: GitFitType =
+    storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
+      ? (storedGitFit as GitFitType)
+      : (itinerary.groupSize > 6 ? "git" : "fit");
+  const paxListForTL = pricing.paxList;
+
+  const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
+  const tourLeaderHotelLines = hasTourLeader
+    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxListForTL)
+    : [];
+
+  const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
+  const tourLeaderItemLines = hasTourLeaderCount
+    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxListForTL)
+    : [];
+
+  for (const l of tourLeaderHotelLines) {
+    const total = l.costs[paxIdx] ?? 0;
+    if (!total) continue;
+    lines.push({ category: 'custom', label: `Tour Leader — ${l.vendorName}`, currency, unitPrice: total, quantity: 1, total });
+  }
+  for (const l of tourLeaderItemLines) {
+    const total = l.costs[paxIdx] ?? 0;
+    if (!total) continue;
+    lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total });
+  }
+
+  return lines;
+}

@@ -35,6 +35,16 @@ import {
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
 import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
 
+// Generates a short unique key used to distinguish multiple instances of the
+// SAME vendor/service added to the same day (e.g. two rooms of the same
+// hotel, two rotations of the same guide). Stored on the selection object as
+// `_instanceKey` so rows, drag-order, delete, and update can all target the
+// exact instance instead of accidentally matching every row that shares the
+// same vendorId/serviceId.
+function genInstanceKey(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
 interface DayAccordionProps {
   day: ItineraryDay;
   itinerary: Itinerary;
@@ -156,39 +166,55 @@ export function DayAccordion({
       } else {
         summary = "No rooms/packages assigned";
       }
-      items.push({ id: `h-${h.vendorId}`, type: "hotel", name: h.vendorName, summary, selectionData: h });
+      // _instanceKey (present on every newly-added selection) disambiguates
+      // multiple rows for the same vendor; legacy rows without it fall back
+      // to the old vendorId-based id.
+      const hKey = (h as any)._instanceKey;
+      items.push({ id: hKey ? `h-${hKey}` : `h-${h.vendorId}`, type: "hotel", name: h.vendorName, summary, selectionData: h });
     }
     for (const t of day.transportSelections ?? []) {
       if (!t.vendorId) continue;
       const qty = (t as any)._vehicleQty ?? 1;
       const vName = t.vehicleTypeName ?? "Vehicle";
-      items.push({ id: `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
+      const tKey = (t as any)._instanceKey;
+      items.push({ id: tKey ? `t-${tKey}` : `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
     }
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId) continue;
-      items.push({ id: `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
+      const aKey = (a as any)._instanceKey;
+      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
     }
     for (const g of day.guideSelections ?? []) {
       if (!g.serviceId) continue;
       const qty = (g as any)._guideQty ?? 1;
-      items.push({ id: `g-${g.serviceId}`, type: "guide", name: g.serviceName, summary: `${qty}× ${g.roleName ?? "Guide"}`, selectionData: g });
+      const gKey = (g as any)._instanceKey;
+      items.push({ id: gKey ? `g-${gKey}` : `g-${g.serviceId}`, type: "guide", name: g.serviceName, summary: `${qty}× ${g.roleName ?? "Guide"}`, selectionData: g });
     }
     for (const p of day.permitSelections ?? []) {
       if (!p.serviceId) continue;
-      items.push({ id: `p-${p.serviceId}`, type: "permit", name: p.serviceName, summary: p.permitName ?? "Permit", selectionData: p });
+      const pKey = (p as any)._instanceKey;
+      items.push({ id: pKey ? `p-${pKey}` : `p-${p.serviceId}`, type: "permit", name: p.serviceName, summary: p.permitName ?? "Permit", selectionData: p });
     }
     for (const ac of day.activitySelections ?? []) {
       if (!ac.activityId) continue;
       const desc = (ac as any).description;
-      items.push({ id: `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
+      const acKey = (ac as any)._instanceKey;
+      items.push({ id: acKey ? `ac-${acKey}` : `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
     }
     for (const sup of day.activitySupplierSelections ?? []) {
       if (!sup.vendorId) continue;
       // Entries created via the multi-activity picker carry a _rateKey so
       // several activities from the SAME vendor can coexist as separate rows;
-      // legacy entries (no _rateKey) keep the original id shape untouched.
+      // _instanceKey (present on every newly-added selection, including
+      // repeated adds of the same vendor+rate) takes priority when present.
+      // Legacy entries with neither fall back to the original id shape.
+      const supKey = (sup as any)._instanceKey;
       const rateKey = (sup as any)._rateKey;
-      const itemId = rateKey != null ? `as-${sup.vendorId}-${rateKey}` : `as-${sup.vendorId}`;
+      const itemId = supKey
+        ? `as-${supKey}`
+        : rateKey != null
+        ? `as-${sup.vendorId}-${rateKey}`
+        : `as-${sup.vendorId}`;
       items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
     }
 
@@ -235,19 +261,17 @@ export function DayAccordion({
     const item = localItems.find((i) => i.id === itemId);
     if (!item) return;
     let updated = { ...day };
-    if (item.type === "hotel")     updated.hotelSelections     = (day.hotelSelections ?? []).filter((h) => h.vendorId !== item.selectionData.vendorId);
-    if (item.type === "transport") updated.transportSelections = (day.transportSelections ?? []).filter((t) => t.vendorId !== item.selectionData.vendorId);
-    if (item.type === "airline")   updated.airlineSelections   = (day.airlineSelections ?? []).filter((a) => a.vendorId !== item.selectionData.vendorId);
-    if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g.serviceId !== item.selectionData.serviceId);
-    if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p.serviceId !== item.selectionData.serviceId);
-    if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a.activityId !== item.selectionData.activityId);
+    // Match on object identity (the exact selection instance), not on
+    // vendorId/serviceId — several rows can now share the same vendor/service,
+    // and deleting one must not remove its siblings.
+    if (item.type === "hotel")     updated.hotelSelections     = (day.hotelSelections ?? []).filter((h) => h !== item.selectionData);
+    if (item.type === "transport") updated.transportSelections = (day.transportSelections ?? []).filter((t) => t !== item.selectionData);
+    if (item.type === "airline")   updated.airlineSelections   = (day.airlineSelections ?? []).filter((a) => a !== item.selectionData);
+    if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g !== item.selectionData);
+    if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p !== item.selectionData);
+    if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a !== item.selectionData);
     if (item.type === "activitySupplier") {
-      const rateKey = (item.selectionData as any)._rateKey;
-      updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s: any) =>
-        rateKey != null
-          ? !(s.vendorId === item.selectionData.vendorId && s._rateKey === rateKey)
-          : s.vendorId !== item.selectionData.vendorId,
-      );
+      updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s: any) => s !== item.selectionData);
     }
     const prevOrder: string[] = (day as any)._itemOrder ?? [];
     (updated as any)._itemOrder = prevOrder.filter((id) => id !== itemId);
@@ -261,8 +285,10 @@ export function DayAccordion({
       const merged = { ...item.selectionData, ...updated };
       merged._nprPerUsd = nprPerUsd;
       merged._pricing = buildHotelPricing(merged, nprPerUsd);
+      // Match by object identity — multiple hotel rows can share a vendorId,
+      // so update only the exact instance being edited.
       updatedDay.hotelSelections = (day.hotelSelections ?? []).map((h) =>
-        h.vendorId === item.selectionData.vendorId ? merged : h,
+        h === item.selectionData ? merged : h,
       );
     } else if (item.type === "transport") {
       const merged = { ...item.selectionData, ...updated };
@@ -272,7 +298,7 @@ export function DayAccordion({
       // in sync with the current exchange rate — see resolveTransportAgentNettUsd.
       merged._pricing = buildTransportPricing(merged, merged, nprPerUsd);
       updatedDay.transportSelections = (day.transportSelections ?? []).map((t) =>
-        t.vendorId === item.selectionData.vendorId ? merged : t,
+        t === item.selectionData ? merged : t,
       );
     } else if (item.type === "guide") {
       const merged = { ...item.selectionData, ...updated };
@@ -283,7 +309,7 @@ export function DayAccordion({
         };
       }
       updatedDay.guideSelections = (day.guideSelections ?? []).map((g) =>
-        g.serviceId === item.selectionData.serviceId ? merged : g,
+        g === item.selectionData ? merged : g,
       );
     }
 
@@ -329,8 +355,6 @@ export function DayAccordion({
     let updated = { ...day };
 
     if (addingType === "hotel") {
-      // Guard: skip if this hotel is already on this day
-      if ((day.hotelSelections ?? []).some(h => h.vendorId === opt.id)) return;
       try {
         const vRes = await apiClient.get<any>(`/vendors/${opt.id}`);
         const v = vRes.data;
@@ -348,6 +372,7 @@ export function DayAccordion({
           const hotelSel: any = {
             vendorId: opt.id,
             vendorName: opt.label,
+            _instanceKey: genInstanceKey(),
             packages: vendorPackages,
             _assignedPackages: [], // user will select packages from PackageSelectionEditor
             rooms: [],
@@ -508,6 +533,7 @@ export function DayAccordion({
         const hotelSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: genInstanceKey(),
           rooms: flatRooms,
           hotelInventory,
           selectedInventoryName,
@@ -536,6 +562,7 @@ export function DayAccordion({
           {
             vendorId: opt.id,
             vendorName: opt.label,
+            _instanceKey: genInstanceKey(),
             rooms: [],
             packages: [],
             _assignedPackages: [],
@@ -553,7 +580,6 @@ export function DayAccordion({
     }
 
     if (addingType === "transport") {
-      if ((day.transportSelections ?? []).some(t => t.vendorId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rates = (res.data.transportVendorRates ?? []).map((rate: any) => {
@@ -578,6 +604,7 @@ export function DayAccordion({
         const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: genInstanceKey(),
           vehicleTypeId: bestRate?.vehicleTypeId ?? null,
           vehicleTypeName: bestRate?.vehicleTypeName ?? null,
           totalPrice: 0,
@@ -596,6 +623,7 @@ export function DayAccordion({
           ...(day.transportSelections ?? []),
           {
             vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
+            _instanceKey: genInstanceKey(),
             currency: "USD", _vehicleQty: 1,
             _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false, agentPricePerVehicle: null },
           } as any,
@@ -604,7 +632,6 @@ export function DayAccordion({
     }
 
     if (addingType === "airline") {
-      if ((day.airlineSelections ?? []).some(a => a.vendorId === opt.id)) return;
       const selectedAirlineType: "local" | "foreigner" =
         opt.raw?._selectedAirlineType ?? "local";
       try {
@@ -613,6 +640,7 @@ export function DayAccordion({
         const airlineSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: genInstanceKey(),
           sectorId: sector?.inventorySectorId ?? sector?.id,
           sectorName: sector?.sectorName ?? null,
           sellingPrice: 0,
@@ -629,6 +657,7 @@ export function DayAccordion({
           {
             vendorId: opt.id,
             vendorName: opt.label,
+            _instanceKey: genInstanceKey(),
             sellingPrice: 0,
             currency: "USD",
             _selectedAirlineType: selectedAirlineType,
@@ -639,7 +668,6 @@ export function DayAccordion({
     }
 
     if (addingType === "guide") {
-      if ((day.guideSelections ?? []).some(g => g.serviceId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rate = res.data.guideStaffRates?.[0];
@@ -660,6 +688,7 @@ export function DayAccordion({
         const guideSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
+          _instanceKey: genInstanceKey(),
           roleId: rate?.roleId ?? null,
           roleName,
           paymentPerDay: 0,
@@ -676,19 +705,19 @@ export function DayAccordion({
       } catch {
         updated.guideSelections = [
           ...(day.guideSelections ?? []),
-          { serviceId: opt.id, serviceName: opt.label, paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1, _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null } } as any,
+          { serviceId: opt.id, serviceName: opt.label, _instanceKey: genInstanceKey(), paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1, _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null } } as any,
         ];
       }
     }
 
     if (addingType === "permit") {
-      if ((day.permitSelections ?? []).some(p => p.serviceId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rate = res.data.permitRates?.[0];
         const permitSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
+          _instanceKey: genInstanceKey(),
           permitName: rate?.name ?? null,
           totalNpr: 0,
           totalUsd: 0,
@@ -700,17 +729,17 @@ export function DayAccordion({
       } catch {
         updated.permitSelections = [
           ...(day.permitSelections ?? []),
-          { serviceId: opt.id, serviceName: opt.label, totalNpr: 0, totalUsd: 0, _pricing: { type: "permit", pricePerPerson: 0 } },
+          { serviceId: opt.id, serviceName: opt.label, _instanceKey: genInstanceKey(), totalNpr: 0, totalUsd: 0, _pricing: { type: "permit", pricePerPerson: 0 } },
         ];
       }
     }
 
     if (addingType === "activity") {
-      if ((day.activitySelections ?? []).some(a => a.activityId === opt.id)) return;
       const svc = opt.raw;
       const actSel: any = {
         activityId: opt.id,
         activityName: opt.label,
+        _instanceKey: genInstanceKey(),
         description: svc?.serviceActivities?.[0]?.description ?? null,
         currency: "USD",
       };
@@ -741,11 +770,14 @@ export function DayAccordion({
         }
 
         // Single (or zero) activity — keep the original one-step add behavior.
-        if ((day.activitySupplierSelections ?? []).some((s: any) => s.vendorId === opt.id)) return;
+        // (Duplicates of the same vendor are now allowed — each gets its own
+        // _instanceKey below.)
         const rate = rates[0];
+        const supInstanceKey = genInstanceKey();
         const supSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: supInstanceKey,
           activityName: rate?.name ?? null,
           totalUsd: 0,
           currency: "USD",
@@ -755,24 +787,31 @@ export function DayAccordion({
         supSel.totalUsd = supSel._pricing.pricePerPerson;
         updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), supSel];
       } catch {
-        if ((day.activitySupplierSelections ?? []).some((s: any) => s.vendorId === opt.id)) return;
+        const fallbackInstanceKey = genInstanceKey();
         updated.activitySupplierSelections = [
           ...(day.activitySupplierSelections ?? []),
-          { vendorId: opt.id, vendorName: opt.label, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
+          { vendorId: opt.id, vendorName: opt.label, _instanceKey: fallbackInstanceKey, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
         ];
       }
     }
 
     // Append the new item's ID to _itemOrder so insertion order is preserved.
     // Without this, items are grouped by type (all hotels, then all transports…).
+    // Read back the just-added selection's _instanceKey (set above) so the
+    // order id matches the id the localItems builder will assign it.
+    const lastAdded: any =
+      addingType === "hotel"     ? updated.hotelSelections?.[updated.hotelSelections.length - 1] :
+      addingType === "transport" ? updated.transportSelections?.[updated.transportSelections.length - 1] :
+      addingType === "airline"   ? updated.airlineSelections?.[updated.airlineSelections.length - 1] :
+      addingType === "guide"     ? updated.guideSelections?.[updated.guideSelections.length - 1] :
+      addingType === "permit"    ? updated.permitSelections?.[updated.permitSelections.length - 1] :
+      addingType === "activity"  ? updated.activitySelections?.[updated.activitySelections.length - 1] :
+      addingType === "activitySupplier" ? updated.activitySupplierSelections?.[updated.activitySupplierSelections.length - 1] :
+      null;
     const newItemId =
-      addingType === "hotel"     ? `h-${opt.id}`  :
-      addingType === "transport" ? `t-${opt.id}`  :
-      addingType === "airline"   ? `a-${opt.id}`  :
-      addingType === "guide"     ? `g-${opt.id}`  :
-      addingType === "permit"    ? `p-${opt.id}`  :
-      addingType === "activity"  ? `ac-${opt.id}` :
-      addingType === "activitySupplier" ? `as-${opt.id}` : null;
+      lastAdded?._instanceKey
+        ? { hotel: "h", transport: "t", airline: "a", guide: "g", permit: "p", activity: "ac", activitySupplier: "as" }[addingType as string] + `-${lastAdded._instanceKey}`
+        : null;
     if (newItemId) {
       const prevOrder: string[] = (day as any)._itemOrder ?? [];
       (updated as any)._itemOrder = [...prevOrder, newItemId];
@@ -794,11 +833,13 @@ export function DayAccordion({
     const newItemIds: string[] = [];
 
     for (const rate of selected) {
-      // Skip if this exact vendor + activity is already on this day.
-      if (existing.some((s: any) => s.vendorId === vendorId && s._rateKey === rate.key)) continue;
+      // Duplicates of the same vendor + activity are allowed — each pick
+      // becomes its own row via a unique _instanceKey.
+      const instanceKey = genInstanceKey();
       const supSel: any = {
         vendorId,
         vendorName,
+        _instanceKey: instanceKey,
         activityName: rate.name,
         totalUsd: rate.resolvedPrice,
         currency: "USD",
@@ -809,7 +850,7 @@ export function DayAccordion({
       // stays correct later if the itinerary's selected agent changes.
       supSel._pricing = buildActivitySupplierRatePricing(vendor, rate, nprPerUsd);
       newSelections.push(supSel);
-      newItemIds.push(`as-${vendorId}-${rate.key}`);
+      newItemIds.push(`as-${instanceKey}`);
     }
 
     if (newSelections.length > 0) {

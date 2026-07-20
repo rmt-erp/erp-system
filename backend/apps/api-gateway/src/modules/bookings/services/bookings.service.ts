@@ -58,6 +58,19 @@ export class BookingsService {
     });
   }
 
+  // ── Delete ───────────────────────────────────────────────────────────────
+
+  async remove(id: string): Promise<{ success: true }> {
+    const booking = await this.findOne(id);
+
+    // Clean up dependent PDF image rows first so nothing is left orphaned.
+    const images = await this.imageRepository.find({ where: { bookingId: id } });
+    if (images.length) await this.imageRepository.remove(images);
+
+    await this.bookingRepository.remove(booking);
+    return { success: true };
+  }
+
   // ── Step 1: preview costing for an itinerary before creating a booking ────
 
   async previewCosting(itineraryId: string, groupSize?: number) {
@@ -83,67 +96,104 @@ export class BookingsService {
 
     const groupSize = (dto.adultsCount ?? 2) + (dto.childrenCount ?? 0);
     const currency = dto.currency ?? itinerary.currency ?? 'USD';
-    const costing = calculateItineraryCosting(itinerary.days, groupSize, currency);
-    const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
 
-    const bookingNumber = await generateSequenceNumber('BK');
+    // Prefer the costing the office already reviewed on the "new costing
+    // breakdown" (quote sheet) screen — it's computed with the full pricing
+    // engine (agent nett pricing, package pricing, GIT/FIT scaling, tour
+    // leader costing, per-cell overrides) which this backend recalculation
+    // does not replicate. Falling back to the simplified itinerary-based
+    // calculation only when the client doesn't send one (e.g. older clients,
+    // direct API callers) keeps this endpoint backward compatible.
+    const costing = dto.costing?.lines?.length
+      ? {
+          lines: dto.costing.lines,
+          totalsByCurrency:
+            dto.costing.totalsByCurrency ??
+            dto.costing.lines.reduce<Record<string, number>>((acc, l) => {
+              acc[l.currency] = (acc[l.currency] ?? 0) + Number(l.total || 0);
+              return acc;
+            }, {}),
+          groupSize: dto.costing.groupSize ?? groupSize,
+          generatedAt: dto.costing.generatedAt ?? new Date().toISOString(),
+        }
+      : calculateItineraryCosting(itinerary.days, groupSize, currency);
+    const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
 
     // Pax size defaults to the itinerary's group size when the office doesn't override it.
     const paxSize = dto.paxSize ?? itinerary.groupSize ?? dto.adultsCount ?? 2;
 
-    const booking = this.bookingRepository.create({
-      bookingNumber,
-      itineraryId: itinerary.id,
-      itinerarySnapshot: itinerary.days,
-      itineraryTitle: itinerary.title,
-      destination: itinerary.destination,
-      agentId: dto.agentId ?? null,
-      agentName: dto.agentName ?? null,
-      bookingFileName: dto.bookingFileName ?? null,
-      customerId: dto.customerId ?? null,
-      customerName: dto.customerName,
-      customerEmail: dto.customerEmail,
-      customerPhone: dto.customerPhone ?? null,
-      departureDate: new Date(dto.departureDate),
-      returnDate: new Date(dto.returnDate),
-      adultsCount: dto.adultsCount ?? 2,
-      childrenCount: dto.childrenCount ?? 0,
-      infantsCount: dto.infantsCount ?? 0,
-      paxSize,
-      paxDetails: (dto.paxDetails ?? []).map((p, i) => ({
-        id: p.id ?? `pax-${i + 1}`,
-        label: p.label ?? String.fromCharCode(65 + i),
-        paxName: p.paxName,
-        nationality: p.nationality ?? null,
-        gender: p.gender ?? '',
-        dob: p.dob ?? null,
-        passportNo: p.passportNo ?? null,
-        passportExpiry: p.passportExpiry ?? null,
-        dietaryRestriction: p.dietaryRestriction ?? null,
-      })),
-      roomAssignments: (dto.roomAssignments ?? []).map((r, i) => ({
-        id: r.id ?? `room-${i + 1}`,
-        roomTypeId: r.roomTypeId ?? null,
-        roomTypeName: r.roomTypeName ?? null,
-        paxIds: r.paxIds ?? [],
-      })),
-      costing,
-      totalAmount: grandTotal,
-      balanceAmount: grandTotal,
-      currency,
-      status: BookingStatus.DRAFT,
-      pdfIntro: `Dear ${dto.customerName},\n\nThank you for choosing us. Please find your personalised itinerary for ${itinerary.destination ?? 'your trip'} below.`,
-      pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
-      pdfDayOverrides: {},
-      showCostingInPdf: true,
-      notes: dto.notes ?? null,
-      createdBy,
-    });
+    const buildBooking = (bookingNumber: string) =>
+      this.bookingRepository.create({
+        bookingNumber,
+        itineraryId: itinerary.id,
+        itinerarySnapshot: itinerary.days,
+        itineraryTitle: itinerary.title,
+        destination: itinerary.destination,
+        agentId: dto.agentId ?? null,
+        agentName: dto.agentName ?? null,
+        bookingFileName: dto.bookingFileName ?? null,
+        customerId: dto.customerId ?? null,
+        customerName: dto.customerName ?? null,
+        customerEmail: dto.customerEmail ?? null,
+        customerPhone: dto.customerPhone ?? null,
+        departureDate: new Date(dto.departureDate),
+        returnDate: new Date(dto.returnDate),
+        adultsCount: dto.adultsCount ?? 2,
+        childrenCount: dto.childrenCount ?? 0,
+        infantsCount: dto.infantsCount ?? 0,
+        paxSize,
+        paxDetails: (dto.paxDetails ?? []).map((p, i) => ({
+          id: p.id ?? `pax-${i + 1}`,
+          label: p.label ?? String(i + 1),
+          paxName: p.paxName,
+          nationality: p.nationality ?? null,
+          gender: p.gender ?? '',
+          dob: p.dob ?? null,
+          passportNo: p.passportNo ?? null,
+          passportExpiry: p.passportExpiry ?? null,
+          dietaryRestriction: p.dietaryRestriction ?? null,
+          roomTypeId: p.roomTypeId ?? null,
+          roomTypeName: p.roomTypeName ?? null,
+        })),
+        // Room assignment is now captured per-pax above; kept as an empty array
+        // here for backward compatibility with the existing jsonb column.
+        roomAssignments: [],
+        costing,
+        totalAmount: grandTotal,
+        balanceAmount: grandTotal,
+        currency,
+        status: BookingStatus.DRAFT,
+        pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your personalised itinerary for ${itinerary.destination ?? 'your trip'} below.`,
+        pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
+        pdfDayOverrides: {},
+        showCostingInPdf: true,
+        notes: dto.notes ?? null,
+        createdBy,
+      });
 
-    const saved = await this.bookingRepository.save(booking);
+    // The booking number comes from a shared sequence generator; under rare
+    // concurrent creates (or a stale cached sequence) two requests can land on
+    // the same number, which trips the unique constraint on booking_number and
+    // otherwise surfaces to the office as a confusing 409. Retry a few times
+    // with a freshly generated number instead of failing the whole request.
+    const MAX_ATTEMPTS = 5;
+    let saved: Booking | undefined;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const bookingNumber = await generateSequenceNumber('BK');
+      try {
+        saved = await this.bookingRepository.save(buildBooking(bookingNumber));
+        break;
+      } catch (err: any) {
+        const isDuplicateBookingNumber =
+          (err?.code === '23505' || err?.driverError?.code === '23505') &&
+          `${err?.detail ?? err?.driverError?.detail ?? ''}`.includes('booking_number');
+        if (isDuplicateBookingNumber && attempt < MAX_ATTEMPTS) continue;
+        throw err;
+      }
+    }
 
     // Render an initial PDF preview immediately so the office can review it.
-    return this.regeneratePdfHtml(saved.id);
+    return this.regeneratePdfHtml(saved!.id);
   }
 
   async update(id: string, dto: UpdateBookingDto): Promise<Booking> {
@@ -290,7 +340,7 @@ export class BookingsService {
     const pdfBuffer = await this.getPdfBuffer(bookingId);
     const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
     const bodyHtml = `
-      <p>${(dto.message ?? `Dear ${booking.customerName},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
+      <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
     `;
 
     await this.mailService.send({
