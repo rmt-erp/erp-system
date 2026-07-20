@@ -79,7 +79,7 @@ function loadPagedJs(): Promise<{ Previewer: new () => any }> {
   return pagedjsScriptPromise;
 }
 
-export function PagedPdfPreview({ html }: { html: string }) {
+export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?: React.ReactNode }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const [isPaginating, setIsPaginating] = useState(false);
@@ -201,6 +201,12 @@ export function PagedPdfPreview({ html }: { html: string }) {
         </div>
       )}
 
+      {/* Rendered inside this same wrapper (not as a sibling in the parent
+         page) so that requestFullscreen() below — which only shows the
+         element it's called on plus its descendants — actually includes
+         the cover page when the user clicks "View full page". */}
+      {coverPage}
+
       <div ref={targetRef} className="pagedjs-target" />
 
       <style jsx global>{`
@@ -209,7 +215,11 @@ export function PagedPdfPreview({ html }: { html: string }) {
           flex-direction: column;
           align-items: center;
           gap: 20px;
-          padding: 20px 0 40px;
+          /* Extra top padding (was 20px) so the floating "View full page" /
+             "Repaginating…" pills — absolutely positioned at top-2 over this
+             wrapper — don't sit on top of the document's own header logo
+             band on page 1, especially in the fullscreen "full page" view. */
+          padding: 56px 0 40px;
         }
         .pagedjs-target .pagedjs_page {
           background: white;

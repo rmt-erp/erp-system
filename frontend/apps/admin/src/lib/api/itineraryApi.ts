@@ -83,6 +83,9 @@ export interface ItineraryHotelSelection {
   hotelInventory?: any[] | null;
   selectedInventoryName?: string | null;
   _selectedSeasonName?: string | null;
+  // Unique per-row id so multiple bookings of the SAME hotel can coexist as
+  // separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryTransportSelection {
@@ -113,6 +116,9 @@ export interface ItineraryTransportSelection {
   _pricing?: any;
   _vehicleQty?: number | null;
   _vehicleCap?: number | null;
+  // Unique per-row id so multiple bookings of the SAME vendor/vehicle can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryAirlineSelection {
@@ -130,6 +136,9 @@ export interface ItineraryAirlineSelection {
   // UI-only runtime fields
   _pricing?: any;
   _selectedAirlineType?: "local" | "foreigner";
+  // Unique per-row id so multiple bookings of the SAME airline/sector can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryGuideSelection {
@@ -146,6 +155,9 @@ export interface ItineraryGuideSelection {
   _pricing?: any;
   _guideQty?: number | null;
   _guideRole?: any | null;
+  // Unique per-row id so multiple bookings of the SAME guide service can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryPermitSelection {
@@ -158,6 +170,9 @@ export interface ItineraryPermitSelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Unique per-row id so multiple bookings of the SAME permit service can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryActivitySelection {
@@ -171,6 +186,9 @@ export interface ItineraryActivitySelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Unique per-row id so multiple bookings of the SAME activity can coexist
+  // as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryActivitySupplierSelection {
@@ -188,6 +206,9 @@ export interface ItineraryActivitySupplierSelection {
   // from, so multiple activities from the SAME vendor can coexist as separate
   // selections on a day. Undefined for legacy single-activity selections.
   _rateKey?: string;
+  // Unique per-row id so multiple bookings of the SAME vendor+activity can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 // A photo attached directly to a day (not tied to any vendor selection)

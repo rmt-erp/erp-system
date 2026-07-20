@@ -199,6 +199,35 @@ export const bookingApi = {
   pdfDownloadUrl: (id: string) =>
     `${apiClient.defaults.baseURL}/bookings/${id}/pdf`,
 
+  /**
+   * Downloads the rendered itinerary PDF and saves it in the browser.
+   *
+   * We deliberately do NOT just point an <a href> at the `/pdf` endpoint —
+   * that endpoint requires a Bearer token (see `RequirePermission` on
+   * BookingsController#downloadPdf), and the token here lives in a
+   * `token` cookie that's only ever attached as an Authorization header by
+   * the apiClient request interceptor. A bare anchor click is a normal
+   * browser navigation, not an axios request, so it never gets that
+   * header and the backend responds 401 — which looked like "download
+   * doesn't work" since the request just silently failed in a new tab.
+   *
+   * Fetching the PDF as a blob through apiClient attaches the token like
+   * every other request, then we turn the blob into a temporary object URL
+   * and click a throwaway link to trigger the browser's native save.
+   */
+  downloadPdf: async (id: string, filename?: string): Promise<void> => {
+    const response = await apiClient.get(`/bookings/${id}/pdf`, { responseType: 'blob' });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || `${id}-itinerary.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
+
   listImages: (id: string) =>
     apiClient.get<BookingPdfImage[]>(`/bookings/${id}/images`).then((r) => r.data),
 
