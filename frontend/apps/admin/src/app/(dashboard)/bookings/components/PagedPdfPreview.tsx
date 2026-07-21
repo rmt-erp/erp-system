@@ -11,7 +11,7 @@
 // Requires: npm install pagedjs, plus a one-time copy of its UMD build into
 // /public/pdf-assets/paged.js — see the comment above loadPagedJs() below.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Loader2, Maximize2, Minimize2 } from 'lucide-react';
 
 declare global {
@@ -52,6 +52,11 @@ declare global {
 // (`node scripts/copy-pagedjs.js`) if this ever 404s unexpectedly.
 const PAGEDJS_SCRIPT_SRC = '/pdf-assets/paged.js';
 
+// A4 at 96dpi — the fixed design width every page (cover included) is laid
+// out at. The scaling wrapper below shrinks/grows this to whatever width
+// the panel actually has, so the preview never overflows its column.
+const PAGE_DESIGN_WIDTH = 793;
+
 let pagedjsScriptPromise: Promise<{ Previewer: new () => any }> | null = null;
 function loadPagedJs(): Promise<{ Previewer: new () => any }> {
   if (window.Paged) {
@@ -79,12 +84,59 @@ function loadPagedJs(): Promise<{ Previewer: new () => any }> {
   return pagedjsScriptPromise;
 }
 
+/**
+ * Scales its children (fixed at PAGE_DESIGN_WIDTH) down or up so they always
+ * fill the available width of `outerRef`'s parent — the "make the preview
+ * more responsive / stop it overflowing the screen" fix. Pure CSS transform
+ * (no re-layout of the underlying content), so text stays crisp at any size.
+ * The outer frame's height is kept in sync with the *scaled* content height
+ * via ResizeObserver so it doesn't leave a tall blank gap below the pages.
+ */
+function useFitWidthScale(
+  outerRef: React.RefObject<HTMLDivElement | null>,
+  innerRef: React.RefObject<HTMLDivElement | null>,
+  recomputeKey: unknown,
+) {
+  const [scale, setScale] = useState(1);
+  const [naturalHeight, setNaturalHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+
+    const recompute = () => {
+      const availableWidth = outer.clientWidth;
+      // Capped at 1 — shrink to fit a narrow panel, but never blow the page
+      // up past its natural size. This is what keeps a wide/fullscreen view
+      // looking like the original (page centered at its real size, roomy
+      // margins around it) instead of stretching it edge-to-edge.
+      const nextScale = availableWidth > 0 ? Math.min(1, availableWidth / PAGE_DESIGN_WIDTH) : 1;
+      setScale(nextScale);
+      setNaturalHeight(inner.scrollHeight);
+    };
+
+    recompute();
+    const ro = new ResizeObserver(recompute);
+    ro.observe(outer);
+    ro.observe(inner);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recomputeKey]);
+
+  return { scale, naturalHeight };
+}
+
 export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?: React.ReactNode }) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
+  const scaleOuterRef = useRef<HTMLDivElement>(null);
+  const scaleInnerRef = useRef<HTMLDivElement>(null);
   const [isPaginating, setIsPaginating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const { scale, naturalHeight } = useFitWidthScale(scaleOuterRef, scaleInnerRef, isPaginating);
 
   // Track fullscreen state from the browser itself (not just our own toggle)
   // so the button/icon stays correct if the user exits via Escape or the
@@ -180,15 +232,15 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
       <button
         type="button"
         onClick={toggleFullscreen}
-        className="absolute top-2 right-2 z-10 flex items-center gap-1.5 bg-white/90 border border-slate-200 rounded-full px-2.5 py-1 text-[10px] text-slate-600 shadow-sm hover:bg-white"
+        className="absolute top-3 right-3 z-30 flex items-center gap-1.5 bg-white border border-slate-200 rounded-full px-3 py-1.5 text-[11px] font-medium text-slate-600 shadow-sm hover:bg-slate-50 hover:border-slate-300 transition-colors"
         title={isFullscreen ? 'Exit full page view' : 'View full page'}
       >
-        {isFullscreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+        {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         {isFullscreen ? 'Exit full page' : 'View full page'}
       </button>
 
       {isPaginating && (
-        <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 bg-white/90 border border-slate-200 rounded-full px-2.5 py-1 text-[10px] text-slate-500 shadow-sm">
+        <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5 bg-white/90 border border-slate-200 rounded-full px-2.5 py-1 text-[10px] text-slate-500 shadow-sm">
           <Loader2 className="w-3 h-3 animate-spin" />
           Repaginating…
         </div>
@@ -201,13 +253,41 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
         </div>
       )}
 
-      {/* Rendered inside this same wrapper (not as a sibling in the parent
-         page) so that requestFullscreen() below — which only shows the
-         element it's called on plus its descendants — actually includes
-         the cover page when the user clicks "View full page". */}
-      {coverPage}
+      {/* Fit-to-width scaling frame — shrinks the fixed-width A4 pages to
+         match this panel's width by default, and rescales live as the
+         panel/window resizes or fullscreen is toggled. `overflow-x-auto`
+         (rather than `-hidden`) so that if the scale calculation is ever
+         stale (e.g. right after a resize, before the ResizeObserver has
+         re-measured) the page becomes horizontally scrollable instead of
+         being clipped — the user can always reach the full page width.
+         Never `overflow-y`/height-capped, so a stale measurement can only
+         ever leave a little extra/missing whitespace below the pages. */}
+      <div ref={scaleOuterRef} className="w-full overflow-x-auto">
+        <div
+          ref={scaleInnerRef}
+          style={{
+            width: PAGE_DESIGN_WIDTH,
+            transform: `scale(${scale})`,
+            transformOrigin: 'top center',
+            marginLeft: 'auto',
+            marginRight: 'auto',
+            // `transform` doesn't change the element's own layout size, so
+            // without this the browser would still reserve the natural
+            // (un-scaled) height below it, leaving a tall blank gap
+            // whenever scale < 1. Pull that reserved space back up to
+            // match what's actually visible.
+            marginBottom: naturalHeight * (scale - 1),
+          }}
+        >
+          {/* Rendered inside this same wrapper (not as a sibling in the parent
+             page) so that requestFullscreen() below — which only shows the
+             element it's called on plus its descendants — actually includes
+             the cover page when the user clicks "View full page". */}
+          {coverPage}
 
-      <div ref={targetRef} className="pagedjs-target" />
+          <div ref={targetRef} className="pagedjs-target" />
+        </div>
+      </div>
 
       <style jsx global>{`
         .pagedjs-target .pagedjs_pages {
@@ -216,7 +296,7 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
           align-items: center;
           gap: 20px;
           /* Extra top padding (was 20px) so the floating "View full page" /
-             "Repaginating…" pills — absolutely positioned at top-2 over this
+             "Repaginating…" pills — absolutely positioned at top-3 over this
              wrapper — don't sit on top of the document's own header logo
              band on page 1, especially in the fullscreen "full page" view. */
           padding: 56px 0 40px;
