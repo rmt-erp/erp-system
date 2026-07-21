@@ -70,6 +70,89 @@ function deriveRoute(days: any[]): string {
   return deduped.join(' - ');
 }
 
+/** Same ordered, de-duplicated destination list as deriveRoute(), as an array for narrative text. */
+function deriveDestinationList(days: any[]): string[] {
+  const route = deriveRoute(days);
+  return route ? route.split(' - ').filter(Boolean) : [];
+}
+
+/**
+ * Best-effort split of a destination name that's been chained with hyphens
+ * (e.g. a single day titled "Kathmandu-Pokhara-Narchyang") into its parts, so
+ * the narrative sections below read naturally instead of quoting one long
+ * hyphenated day title as if it were a single place.
+ */
+function splitDestinationSegments(destinations: string[]): string[] {
+  const out: string[] = [];
+  for (const d of destinations) {
+    for (const part of d.split('-').map((p) => p.trim()).filter(Boolean)) {
+      if (out[out.length - 1] !== part) out.push(part);
+    }
+  }
+  return out;
+}
+
+/** Heuristic: does this accommodation name read as a community homestay rather than a hotel/lodge? */
+function isHomestay(accommodationName: string): boolean {
+  return /homestay|\bch\b/i.test(accommodationName);
+}
+
+/**
+ * Company intro — identical on every itinerary's default PDF body,
+ * regardless of destination. Reproduced as-is from the company's standard
+ * "Namaste from Nepal!" opening.
+ */
+const RMT_INTRO_HTML = `
+  <p>Namaste from Nepal!</p>
+  <p>At Royal Mountain Travel (RMT), we believe in the power of change through tourism.</p>
+  <p>Established in 2005, Royal Mountain Travel is a Nepal‑based tour operator renowned for its steadfast commitment to sustainable tourism and community empowerment. Guided by internationally recognized accreditations including Travelife, Skal International, PATA, and IIPT, our team of travel experts designs transformative journeys across Nepal, Tibet, and Bhutan.</p>
+  <p>At the heart of our approach is a deep dedication to Community Empowerment, Environmental Stewardship and Giving Back. Through initiatives like our Community Homestay Network that has impacted over 2000 beneficiaries, featuring over 40 community homestays and 10 artisan experiences across several rural and urban communities led primarily by women, we continuously champion authentic cultural engagement and socioeconomic upliftment. From replacing single-use plastics on expeditions to piloting electric vehicles and supporting local conservation efforts, we weave sustainability into every facet of our operations.</p>
+  <p>Since our inception, we have curated journeys that celebrate Nepal's iconic natural beauty and cultural heritage, while creating meaningful opportunities for travelers to connect with local communities on a deeper level.</p>
+`;
+
+/**
+ * General-info tail — identical on every itinerary's default PDF body,
+ * regardless of destination. Covers RMT's standing policies and Nepal travel
+ * info (meals, transport, guides, money, tipping, health, visas, weather)
+ * that don't change trip to trip, reproduced as-is from the company's
+ * standard document.
+ */
+const RMT_GENERAL_INFO_HTML = `
+  <h3>Wellness</h3>
+  <p>Avata Wellness is a sanctuary for balance and renewal, offering yoga, meditation, sound healing, spa therapies, and nature walks in a serene setting. At its heart is Nourish by Avata, a vegan and vegetarian restaurant serving creative plant-based cuisine in a calm, inviting atmosphere. Together, these experiences make Avata a unique destination for holistic wellbeing in Nepal.</p>
+
+  <h3>Meals</h3>
+  <p>While staying at hotels in Nepal, guests can expect a wide variety of meals ranging from traditional Nepali dishes to popular international cuisines such as Indian, Chinese, and Continental. Most hotels offer buffet breakfasts and à la carte options for lunch and dinner, prepared by professional chefs with a focus on comfort and flavour. Depending upon the lunch place of the day, especially while you are on an excursion, the guide may suggest you some delicacies. The quality of meals prepared may not be of the quality like you may find in big cities of Nepal but they will be delicious and hygienically prepared.</p>
+  <p>At community homestays, meals are a warm and authentic part of the cultural experience. Guests are served freshly prepared home-cooked meals made with locally sourced ingredients. Typical dishes include dal bhat (lentils and rice), seasonal vegetables, pickles, and sometimes local specialities of the destination. Meals are often shared with the host family, offering a deeper connection to local customs and everyday life.</p>
+
+  <h3>Transportation</h3>
+  <p>In order to meet the safety standards, we have been working to make sure that the vehicles used during the tours are of high quality. We have a fleet of our own vehicles and we continuously make sure that the vehicles are in good condition. All safety requirements such as first aid box, fire extinguishers, and seat belts are available in every vehicle of ours. We annually give First Aid Training to our drivers too. First Aid Training is provided by Red Cross Society of Bhaktapur, which is a branch of Nepal Red Cross Society. Our drivers are well trained to make sure that your journey is safe and smooth.</p>
+
+  <h3>Guide and Support Staff</h3>
+  <p>Our tour guides are all well trained and well-educated. They all have gained their professional license from the Government of Nepal to tour in Nepal. In addition to their professional license, we train them to provide magical, unique and unforgettable experiences to clients whether it is during their sightseeing tours in historical sites or hikes through the beautiful landscapes.</p>
+
+  <h3>Money Exchange</h3>
+  <p>As currency exchange rates in Asia fluctuate often we ask that you refer to the following website for daily exchange rates: www.xe.com. There are many ATM machines that accept both Visa and MasterCard but these are limited to major cities. Major credit cards are accepted in most shops but they may charge a 2-4% transaction fee.</p>
+
+  <h3>Tipping</h3>
+  <p>It is customary in Asia to tip service providers such as waiters, at approximately 10%, depending on the service. Tipping is expected, though not compulsory, and shows an expression of satisfaction with the people who have assisted you on your tour. Although it may not be customary to you, it is of considerable significance to the people who will take care of you during your travels.</p>
+  <p>Recommendations for tipping drivers and local guides would range from $4-$7 USD per person per day depending on the quality and length of the service. Also at the end of each trip if you felt your Community Homestay guide did an outstanding job, tipping is appreciated. The amount is entirely a personal preference; however, as a guideline $7-10 USD per day, can be used.</p>
+
+  <h3>Health</h3>
+  <p>There are no specific health requirements for entry into Nepal. However, you should consult your doctor for up-to-date information regarding vaccinations and medications for any reasonably foreseeable illnesses whilst traveling in Nepal.</p>
+  <p>Be aware that some drugs, including anti-malarial, have side effects at altitude. Please discuss this carefully with your doctor.</p>
+
+  <h3>Visas</h3>
+  <p>Please note it is your responsibility to arrange visas before you travel. Below are the visa requirements at the time of printing. NEPAL: All foreign nationals (except Indians) require a visa to enter Nepal. Visas are obtainable from embassies abroad or on arrival at Kathmandu's Tribhuvan airport. If getting the visa at the airport be prepared for long queues. You will also need to provide one passport photo and the following fees in US dollars' cash only: multiple entry visa valid for 15 days - US $30: multiple Entry Visa for 30 days - US $50 and multiple entry visa valid for 90 days - US $125.</p>
+
+  <h3>Weather Information</h3>
+  <p>Nepal has a generally temperate climate, but varying altitudes lead to distinct variations. The monsoon sweeps up from India each summer, making mid-June to mid-September humid and wet.</p>
+  <p>Winter (December-February) winter is cold and you will need to be prepared, but the air is very clear providing the best mountain views.</p>
+  <p>Spring (March-May) Days are increasingly warm; mist and clouds are not uncommon.</p>
+  <p>Summer (June-August) The monsoon season. It will rain every day, although not all day.</p>
+  <p>Autumn (September - November) the most pleasant season, in which days are warm but not hot and skies are clear.</p>
+`;
+
 @Injectable()
 export class ItineraryPdfService {
   /**
@@ -88,6 +171,17 @@ export class ItineraryPdfService {
       : '';
     const route = deriveRoute(sortedDays);
     const nightsTable = deriveNightsTable(sortedDays);
+
+    // Ordered, de-duplicated destinations used to fill in the "Trip Summary",
+    // "Why This Circuit Matters", "Trip Highlights" and "Trip Impact"
+    // sections below — these read like the source template's narrative
+    // copy, but with the place names driven live from this itinerary
+    // instead of being hardcoded to one trip.
+    const destinations = splitDestinationSegments(deriveDestinationList(sortedDays));
+    const firstDestination = destinations[0] ?? itinerary.destination ?? 'Nepal';
+    const lastDestination = destinations[destinations.length - 1] ?? firstDestination;
+    const midDestinations = destinations.slice(1, -1);
+    const destinationTour = destinations.length > 1 ? destinations.join(', ') : (itinerary.destination ?? firstDestination);
 
     const dayBlocks = sortedDays
       .map((day) => {
@@ -116,15 +210,107 @@ export class ItineraryPdfService {
           .join('')}</tbody></table>`
       : '';
 
-    return `
-      <p>Namaste from Nepal!</p>
-      <p>Thank you for considering us for this personalised journey.</p>
-
+    // ── Trip Summary — same paragraph shape as the source template, with
+    //    the itinerary's own destinations dropped in live.
+    const tripSummaryHtml = `
       <h3>Trip Summary</h3>
-      <p>Write a short overview of the trip here — what it covers, the pace, and what makes it special.</p>
+      <p>We proudly present to you, "${escapeHtml(itinerary.title)}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>
+      <p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable. <em>(Detailed itinerary below)</em></p>
+    `;
 
-      <h3>Why This Trip Matters</h3>
-      <ul><li>Highlight one</li><li>Highlight two</li><li>Highlight three</li></ul>
+    // ── Why This Circuit Matters — bullet template, one per destination
+    //    (capped so a long multi-stop itinerary doesn't produce an
+    //    overlong list), cycling through a few phrasing patterns.
+    const circuitMatterTemplates = [
+      (d: string) => `Engage with the rich local heritage of ${escapeHtml(d)}, whose traditions have shaped the cultural fabric of the region for generations.`,
+      (d: string) => `Support community-led tourism in ${escapeHtml(d)}, where your visit directly benefits local households and encourages local leadership.`,
+      (d: string) => `Traverse the landscapes around ${escapeHtml(d)} on a route planned with respect for the terrain and the communities that call it home.`,
+      (d: string) => `Take part in cultural exchange in ${escapeHtml(d)}, learning age-old practices preserved through intergenerational wisdom.`,
+    ];
+    const circuitMatterBullets = destinations
+      .slice(0, 4)
+      .map((d, i) => `<li>${circuitMatterTemplates[i % circuitMatterTemplates.length](d)}</li>`)
+      .join('');
+    const whyCircuitMattersHtml = `
+      <h3>Why This Circuit Matters</h3>
+      <ul>${circuitMatterBullets || `<li>Engage with the rich local heritage of ${escapeHtml(destinationTour)}, whose traditions have shaped the region for generations.</li>`}</ul>
+    `;
+
+    // ── Trip Highlights — one bullet per day, naming the day's destination
+    //    plus its lead activity (experiential activity preferred, since
+    //    those are usually the most distinctive part of the day).
+    const highlightBullets = sortedDays
+      .map((day) => {
+        const activities: any[] = day.activities ?? [];
+        const lead = activities.find((a) => a.type === 'activity') ?? activities[0];
+        const place = (day.title ?? '').trim();
+        if (!place) return null;
+        return lead
+          ? `<li>${escapeHtml(place)} — ${escapeHtml(lead.title)}.</li>`
+          : `<li>Discover ${escapeHtml(place)} and its surroundings.</li>`;
+      })
+      .filter(Boolean)
+      .join('');
+    const tripHighlightsHtml = `
+      <h3>Trip Highlights</h3>
+      <ul>${highlightBullets || `<li>Discover ${escapeHtml(destinationTour)} at your own pace.</li>`}</ul>
+    `;
+
+    // ── Trip Impact — generic community/sustainability bullets, calling
+    //    out homestay destinations specifically wherever this itinerary
+    //    actually includes one.
+    const homestayDestinations = nightsTable.filter((r) => isHomestay(r.accommodation)).map((r) => r.destination);
+    const tripImpactBullets: string[] = [];
+    if (homestayDestinations.length) {
+      tripImpactBullets.push(
+        `This journey directly channels tourism income to rural communities through authentic homestay experiences in ${escapeHtml(homestayDestinations.join(', '))} — ensuring the economic benefits stay local and long-term.`,
+        `Every night spent in a community homestay strengthens local livelihoods and supports women-led hospitality in the local tourism economy.`,
+      );
+    }
+    tripImpactBullets.push(
+      `Your presence fosters dialogue, dignity, and exchange — empowering hosts to become storytellers, entrepreneurs, and educators in their own right.`,
+      `This route minimizes environmental impact by using overland logistics where possible and favouring locally run accommodations.`,
+    );
+    const tripImpactHtml = `
+      <h3>Trip Impact</h3>
+      <ul>${tripImpactBullets.map((b) => `<li>${b}</li>`).join('')}</ul>
+    `;
+
+    // ── Accommodation — grouped Hotel vs Homestay, listing each unique
+    //    property this itinerary actually stays at (deduped from the
+    //    nights table), in the same "Hotel Accommodation" / "Homestay
+    //    Accommodation" format as the source template. Descriptive copy per
+    //    property is left as an editable placeholder since that's bespoke
+    //    marketing text the office writes per venue.
+    const uniqueStays = new Map<string, { accommodation: string; destination: string }>();
+    for (const r of nightsTable) {
+      if (!uniqueStays.has(r.accommodation)) uniqueStays.set(r.accommodation, r);
+    }
+    const hotelStays = [...uniqueStays.values()].filter((s) => !isHomestay(s.accommodation));
+    const homestayStays = [...uniqueStays.values()].filter((s) => isHomestay(s.accommodation));
+
+    const accommodationHtml = `
+      <h2>Accommodation</h2>
+      ${hotelStays.length ? `
+        <h3>Hotel Accommodation</h3>
+        ${hotelStays.map((s) => `<p><strong>${escapeHtml(s.accommodation)}</strong> (${escapeHtml(s.destination)}) — <em>Add a short description of this property here.</em></p>`).join('')}
+      ` : ''}
+      ${homestayStays.length ? `
+        <h3>Homestay Accommodation</h3>
+        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${escapeHtml(s.accommodation)}</strong> — <em>add a short description of the host community and what to expect here.</em></p>`).join('')}
+      ` : ''}
+    `;
+
+    return `
+      ${RMT_INTRO_HTML}
+
+      ${tripSummaryHtml}
+
+      ${whyCircuitMattersHtml}
+
+      ${tripHighlightsHtml}
+
+      ${tripImpactHtml}
 
       <p><mark><strong>TRIP NAME: ${escapeHtml(itinerary.title)}</strong></mark></p>
       <p><strong>DURATION: </strong>${escapeHtml(duration)}</p>
@@ -141,6 +327,10 @@ export class ItineraryPdfService {
 
       <h2>SERVICES EXCLUDED IN THE PACKAGE</h2>
       <ul><li>List what's excluded…</li></ul>
+
+      ${accommodationHtml}
+
+      ${RMT_GENERAL_INFO_HTML}
 
       <p>We look forward to hosting you. Please reach out with any questions.</p>
     `;

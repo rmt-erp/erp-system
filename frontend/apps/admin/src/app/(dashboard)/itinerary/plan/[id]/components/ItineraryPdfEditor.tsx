@@ -1,12 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { itineraryApi } from '@/lib/api/itineraryApi';
 import { useToast } from '@/hooks/use-toast';
-import { CoverPageEditor } from '@/app/(dashboard)/bookings/components/CoverPageEditor';
-import { CoverPagePreview } from '@/app/(dashboard)/bookings/components/CoverPagePreview';
+import {
+  ItineraryCoverPreview,
+  DEFAULT_COVER_TRANSFORM,
+  type CoverImageTransform,
+} from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
 import { Download, Loader2, RotateCcw, Save } from 'lucide-react';
 
@@ -16,12 +19,33 @@ const RichTextEditor = dynamic(
   { ssr: false, loading: () => <EditorSkeleton /> },
 );
 
+const WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
+
+/**
+ * By default, every itinerary PDF body should end with the weather graphic.
+ * Appends it (wrapped the way CKEditor's own Image feature would, so it's
+ * fully editable/resizable/removable like any other image once it's in the
+ * document) unless it's already present — safe to call on every load/
+ * regenerate without ever duplicating it.
+ */
+function withDefaultWeatherImage(html: string): string {
+  if (!html) {
+    return `<figure class="image"><img src="${WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+  }
+  if (html.includes(WEATHER_IMAGE_SRC)) return html;
+  return `${html}<figure class="image"><img src="${WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+}
+
 /**
  * Same authoring experience as the booking "Edit PDF" page (cover editor +
  * rich-text body + live paginated preview), but wired to the itinerary
  * directly so the office can build out the document before a booking exists.
  * Embedded inline as a tab (no back-link/top-bar chrome), matching how
  * BookingPdfEditor is embedded in the booking detail page.
+ *
+ * Layout: two equal-height columns — the CKEditor source on the left, the
+ * live page preview (cover page merged right into it, editable in place) on
+ * the right. Scrolling either panel scrolls the other in sync.
  */
 export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const queryClient = useQueryClient();
@@ -36,16 +60,49 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const [coverSubtitle, setCoverSubtitle] = useState('');
   const [bodyHtml, setBodyHtml] = useState('');
   const [dirty, setDirty] = useState(false);
+  const [coverTransform, setCoverTransform] = useState<CoverImageTransform>(DEFAULT_COVER_TRANSFORM);
 
-  // Seed local editor state once, when the document first loads.
+  // Seed local editor state once, when the document first loads. The
+  // default weather graphic is always appended to the bottom of the body
+  // if it isn't there already (e.g. a document authored before this was
+  // added, or one that's been regenerated).
   useEffect(() => {
     if (!data) return;
     setCoverTitle(data.coverTitle);
     setCoverSubtitle(data.coverSubtitle);
-    setBodyHtml(data.bodyHtml);
+    setBodyHtml(withDefaultWeatherImage(data.bodyHtml));
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const coverImage = data?.images.find((i) => i.dayNumber === null) ?? null;
+
+  // Cover photo zoom/pan framing is a client-side preview aid (the real
+  // cover is rendered server-side separately — see ItineraryCoverPreview's
+  // doc comment), so it's kept per-image in localStorage rather than sent
+  // to the API. Reset to a fresh frame whenever the underlying image changes.
+  useEffect(() => {
+    if (!coverImage) {
+      setCoverTransform(DEFAULT_COVER_TRANSFORM);
+      return;
+    }
+    const key = `itinerary-cover-transform:${coverImage.id}`;
+    try {
+      const saved = window.localStorage.getItem(key);
+      setCoverTransform(saved ? JSON.parse(saved) : DEFAULT_COVER_TRANSFORM);
+    } catch {
+      setCoverTransform(DEFAULT_COVER_TRANSFORM);
+    }
+  }, [coverImage?.id]);
+
+  const handleChangeCoverTransform = (t: CoverImageTransform) => {
+    setCoverTransform(t);
+    if (coverImage) {
+      try {
+        window.localStorage.setItem(`itinerary-cover-transform:${coverImage.id}`, JSON.stringify(t));
+      } catch {
+        // localStorage unavailable — framing just won't persist across reloads.
+      }
+    }
+  };
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['itinerary-pdf-document', itineraryId] });
 
@@ -82,7 +139,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const regenerateMutation = useMutation({
     mutationFn: () => itineraryApi.regenerateDefaultBody(itineraryId),
     onSuccess: (html) => {
-      setBodyHtml(html);
+      setBodyHtml(withDefaultWeatherImage(html));
       setDirty(true);
       toast({ title: 'Body regenerated from itinerary' });
     },
@@ -103,6 +160,47 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, data?.bodyHtml]);
+
+  // ── Synced scrolling between the CKEditor source panel and the live
+  // preview panel. Mapped by scroll *ratio* (not raw pixels) since the two
+  // panels have different content heights. A guard flag stops the two
+  // scroll listeners from bouncing off each other.
+  const editorScrollRef = useRef<HTMLDivElement>(null);
+  const previewScrollRef = useRef<HTMLDivElement>(null);
+  const syncingFrom = useRef<'editor' | 'preview' | null>(null);
+
+  useEffect(() => {
+    const editorEl = editorScrollRef.current;
+    const previewEl = previewScrollRef.current;
+    if (!editorEl || !previewEl) return;
+
+    const onEditorScroll = () => {
+      if (syncingFrom.current === 'preview') return;
+      syncingFrom.current = 'editor';
+      const range = editorEl.scrollHeight - editorEl.clientHeight;
+      const ratio = range > 0 ? editorEl.scrollTop / range : 0;
+      const previewRange = previewEl.scrollHeight - previewEl.clientHeight;
+      previewEl.scrollTop = ratio * previewRange;
+      requestAnimationFrame(() => { syncingFrom.current = null; });
+    };
+
+    const onPreviewScroll = () => {
+      if (syncingFrom.current === 'editor') return;
+      syncingFrom.current = 'preview';
+      const range = previewEl.scrollHeight - previewEl.clientHeight;
+      const ratio = range > 0 ? previewEl.scrollTop / range : 0;
+      const editorRange = editorEl.scrollHeight - editorEl.clientHeight;
+      editorEl.scrollTop = ratio * editorRange;
+      requestAnimationFrame(() => { syncingFrom.current = null; });
+    };
+
+    editorEl.addEventListener('scroll', onEditorScroll, { passive: true });
+    previewEl.addEventListener('scroll', onPreviewScroll, { passive: true });
+    return () => {
+      editorEl.removeEventListener('scroll', onEditorScroll);
+      previewEl.removeEventListener('scroll', onPreviewScroll);
+    };
+  }, [isLoading]);
 
   if (isLoading || !data) {
     return (
@@ -156,33 +254,21 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
         </div>
       </div>
 
-      {/* Body */}
-      <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr_1fr] gap-6">
-        {/* Cover */}
-        <div className="space-y-4">
-          <CoverPageEditor
-            coverImageUrl={coverImage?.imageUrl}
-            coverTitle={coverTitle}
-            coverSubtitle={coverSubtitle}
-            onChangeCoverTitle={(v) => { setCoverTitle(v); setDirty(true); }}
-            onChangeCoverSubtitle={(v) => { setCoverSubtitle(v); setDirty(true); }}
-            onUploadCoverImage={(file) => uploadCoverMutation.mutate(file)}
-            onRemoveCoverImage={() => coverImage && removeCoverMutation.mutate(coverImage.id)}
-            isUploading={uploadCoverMutation.isPending}
-          />
-          <p className="text-[11px] text-slate-400 px-1 leading-relaxed">
-            This is page 1 of the PDF — a full-bleed cover photo, matching the source template.
-            Every page after it repeats the Royal Mountain Travel and Travelife logos in the
-            header and the destination-photo strip in the footer automatically.
-          </p>
-        </div>
-
+      {/* Body — editor and preview as two equal-height, scroll-synced columns.
+         NOTE: each panel gets an explicit height directly (h-[70vh] on
+         mobile, h-[calc(100vh-220px)] from lg up) rather than relying on
+         the grid parent to stretch an implicit `auto` row to a shared
+         height — CSS Grid doesn't reliably do that, and when it didn't the
+         panels could collapse to ~0px tall, which is why nothing in the
+         editor was clickable. Giving each column its own height sidesteps
+         that entirely. */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* CKEditor — the source you actually edit */}
-        <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col">
-          <div className="px-4 py-3 border-b border-slate-100">
+        <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col h-[70vh] lg:h-[calc(100vh-220px)]">
+          <div className="px-4 py-3 border-b border-slate-100 shrink-0">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Document Content</span>
           </div>
-          <div className="flex-1">
+          <div ref={editorScrollRef} className="flex-1 min-h-0 overflow-auto">
             <RichTextEditor
               value={bodyHtml}
               onChange={(html) => { setBodyHtml(html); setDirty(true); }}
@@ -191,19 +277,26 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
           </div>
         </div>
 
-        {/* Live paginated preview */}
-        <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-100 flex flex-col">
-          <div className="px-4 py-3 border-b border-slate-200 bg-white">
+        {/* Live paginated preview — page 1 (cover, editable in place) + body */}
+        <div className="rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-100 flex flex-col h-[70vh] lg:h-[calc(100vh-220px)]">
+          <div className="px-4 py-3 border-b border-slate-200 bg-white shrink-0">
             <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Live Page Preview</span>
           </div>
-          <div className="flex-1 overflow-auto max-h-[calc(100vh-260px)]">
+          <div ref={previewScrollRef} className="flex-1 min-h-0 overflow-auto">
             <PagedPdfPreview
               html={bodyHtml}
               coverPage={
-                <CoverPagePreview
+                <ItineraryCoverPreview
                   imageUrl={coverImage?.imageUrl}
                   title={coverTitle}
                   subtitle={coverSubtitle}
+                  onChangeTitle={(v) => { setCoverTitle(v); setDirty(true); }}
+                  onChangeSubtitle={(v) => { setCoverSubtitle(v); setDirty(true); }}
+                  onUploadImage={(file) => uploadCoverMutation.mutate(file)}
+                  onRemoveImage={() => coverImage && removeCoverMutation.mutate(coverImage.id)}
+                  isUploading={uploadCoverMutation.isPending}
+                  transform={coverTransform}
+                  onChangeTransform={handleChangeCoverTransform}
                 />
               }
             />
