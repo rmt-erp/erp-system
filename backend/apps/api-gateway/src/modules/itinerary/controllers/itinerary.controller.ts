@@ -1,13 +1,44 @@
 import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query,
-  HttpCode, HttpStatus, ParseUUIDPipe,
+  HttpCode, HttpStatus, ParseUUIDPipe, Res, Req,
+  UseInterceptors, UploadedFile, BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import * as fs from 'fs';
+import type { Response, Request as ExpressRequest } from 'express';
 import { ItineraryService } from '../services/itinerary.service';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+
+// ── Upload storage for itinerary PDF images ──────────────────────────────────
+const UPLOAD_ROOT = join(process.cwd(), 'uploads');
+const ITINERARY_IMAGE_DIR = join(UPLOAD_ROOT, 'itinerary-pdf-images');
+if (!fs.existsSync(ITINERARY_IMAGE_DIR)) fs.mkdirSync(ITINERARY_IMAGE_DIR, { recursive: true });
+
+const storage = diskStorage({
+  destination: (_req, _file, cb) => cb(null, ITINERARY_IMAGE_DIR),
+  filename: (_req, file, cb) => {
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    cb(null, `${unique}${extname(file.originalname).toLowerCase()}`);
+  },
+});
+
+const imageFilter = (_req: any, file: Express.Multer.File, cb: any) => {
+  if (!file.mimetype.startsWith('image/')) {
+    return cb(new BadRequestException('Only image files are allowed'), false);
+  }
+  cb(null, true);
+};
 
 @Controller('itineraries')
 export class ItineraryController {
   constructor(private readonly itineraryService: ItineraryService) {}
+
+  private baseUrl(req: ExpressRequest): string {
+    return process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}`;
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -61,5 +92,65 @@ export class ItineraryController {
       body.sourceFiscalYearId,
       body.targetFiscalYearId,
     );
+  }
+
+  // ── WYSIWYG "Edit PDF" tab (CKEditor) ────────────────────────────────────
+
+  @Get(':id/pdf-document')
+  getWysiwygDocument(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.getWysiwygDocument(id);
+  }
+
+  @Patch(':id/pdf-content')
+  updatePdfContent(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateItineraryPdfDto) {
+    return this.itineraryService.updatePdfContent(id, dto);
+  }
+
+  @Post(':id/pdf-document/regenerate')
+  regenerateDefaultBody(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.regenerateDefaultBody(id);
+  }
+
+  @Get(':id/pdf')
+  async downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const itinerary = await this.itineraryService.findOne(id);
+    const buffer = await this.itineraryService.getPdfBuffer(id);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  // ── Images for the itinerary PDF (cover image or per-day images) ────────────
+
+  @Get(':id/images')
+  listImages(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.listImages(id);
+  }
+
+  @Post(':id/images')
+  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 5 * 1024 * 1024 } }))
+  async uploadImage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('dayNumber') dayNumber: string | undefined,
+    @Body('caption') caption: string | undefined,
+    @Req() req: ExpressRequest,
+  ) {
+    if (!file) throw new BadRequestException('No file received');
+    const url = `${this.baseUrl(req)}/static/itinerary-pdf-images/${file.filename}`;
+    return this.itineraryService.addImage(
+      id,
+      url,
+      dayNumber !== undefined && dayNumber !== '' ? Number(dayNumber) : null,
+      caption,
+    );
+  }
+
+  @Delete(':id/images/:imageId')
+  removeImage(@Param('id', ParseUUIDPipe) id: string, @Param('imageId', ParseUUIDPipe) imageId: string) {
+    return this.itineraryService.removeImage(id, imageId);
   }
 }

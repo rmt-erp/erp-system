@@ -2,7 +2,7 @@
 // Plan page shared types & constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type SectionKey = "overview" | "itinerary" | "client-preview" | "office-preview";
+export type SectionKey = "overview" | "itinerary" | "edit-pdf";
 export type StatusKey   = "draft" | "confirmed" | "cancelled";
 export type AddItemType = "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier";
 

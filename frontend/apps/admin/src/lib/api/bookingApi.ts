@@ -175,6 +175,9 @@ export const bookingApi = {
   previewCosting: (itineraryId: string, groupSize?: number) =>
     apiClient.get<ItineraryCostingPreview>(`/bookings/itinerary/${itineraryId}/costing`, { params: { groupSize } }).then((r) => r.data),
 
+  previewNextNumber: () =>
+    apiClient.get<{ bookingNumber: string }>('/bookings/next-number').then((r) => r.data.bookingNumber),
+
   createFromItinerary: (payload: CreateBookingFromItineraryPayload) =>
     apiClient.post<Booking>('/bookings/from-itinerary', payload).then((r) => r.data),
 

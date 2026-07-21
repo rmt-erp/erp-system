@@ -18,18 +18,15 @@ import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Booking ref number preview
-// A real, authoritative booking ref number is assigned by the backend on
-// create. This client-side preview is shown up-front so the flow feels
-// immediate — it's replaced by the server value the moment the booking is
-// created.
+// The real, authoritative booking ref number (e.g. "026QT0001") is assigned by
+// the backend on create. We fetch that same value up front (via a read-only
+// preview endpoint) so it's shown accurately before the office even hits
+// Create — this placeholder is only used for the instant before that request
+// resolves, or if it fails.
 // ─────────────────────────────────────────────────────────────────────────────
 function generateBookingNumberPreview(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `BK-${y}${m}${d}-${rand}`;
+  const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, "0");
+  return `${yearPrefix}QT----`;
 }
 
 function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
@@ -89,7 +86,7 @@ export default function NewBookingFromItineraryPage() {
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
 
-  const [bookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
+  const [bookingNumberPreview, setBookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
 
   // Agent + booking file
   const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
@@ -112,16 +109,18 @@ export default function NewBookingFromItineraryPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [itData, usdRate, allAgents, allRoomTypes] = await Promise.all([
+        const [itData, usdRate, allAgents, allRoomTypes, nextNumber] = await Promise.all([
           itineraryApi.get(itineraryId),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
+          bookingApi.previewNextNumber().catch(() => null),
         ]);
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);
         setAgents(allAgents ?? []);
         setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
+        if (nextNumber) setBookingNumberPreview(nextNumber);
 
         const selectedIds: string[] = (itData as any)?.selectedAgentIds ?? [];
         const names = (allAgents as any[])
@@ -241,7 +240,11 @@ export default function NewBookingFromItineraryPage() {
     <div style={{ minHeight: "100vh", background: "#F8FAFC", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", overflowX: "hidden" }}>
       <style>{`
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-        @media print{.no-print{display:none!important}body{background:#fff!important}}
+        @media print{
+          .no-print{display:none!important}
+          body{background:#fff!important}
+          .booking-left-col,.booking-right-col{max-height:none!important;overflow:visible!important}
+        }
       `}</style>
 
       {/* ── TOP BAR ──────────────────────────────────────────────────── */}
@@ -320,8 +323,17 @@ export default function NewBookingFromItineraryPage() {
       {/* ── BODY ─────────────────────────────────────────────────────── */}
       <div style={{ maxWidth: "auto", margin: "0 auto", display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
 
-        {/* Left column: booking details + dates */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+        {/* Left column: booking details + dates.
+            Fixed height + own scrollbar, same as the right column, so both
+            panes scroll independently side-by-side instead of the left
+            content disappearing up the page as the right column scrolls. */}
+        <div
+          className="booking-left-col"
+          style={{
+            display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+            maxHeight: "calc(100vh - 100px)", overflowY: "auto",
+          }}
+        >
 
           <div style={cardStyle}>
             <StepLabel icon={Building2} title="Booking Details" subtitle="Agent, file reference, and pax size" />
@@ -383,8 +395,17 @@ export default function NewBookingFromItineraryPage() {
           </div>
         </div>
 
-        {/* Right column: day accordion + pax details + rooms + pricing */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
+        {/* Right column: day accordion + pax details + rooms + pricing.
+            Same fixed-height + own scrollbar treatment as the left column, so
+            both panes scroll independently side-by-side instead of one long
+            page scroll. */}
+        <div
+          className="booking-right-col"
+          style={{
+            display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+            maxHeight: "calc(100vh - 100px)", overflowY: "auto",
+          }}
+        >
 
           <div style={cardStyle}>
             <StepLabel

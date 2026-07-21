@@ -5,9 +5,12 @@ import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
+import { itineraryApi } from '@/lib/api/itineraryApi';
 import { BookingPdfEditor } from '../components/BookingPdfEditor';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
+import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
+import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -36,7 +39,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   custom:    'bg-slate-100 text-slate-500',
 };
 
-const TABS = ['Overview', 'Cost Breakdown', 'Itinerary PDF'] as const;
+const TABS = ['Overview', 'Cost Breakdown', 'Itinerary PDF', 'Office Sheet', 'Client Sheet'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
@@ -48,6 +51,17 @@ export default function BookingDetailPage() {
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
+  });
+
+  // Office Sheet / Client Sheet render the live itinerary (not the frozen
+  // itinerarySnapshot) so they always reflect the current vendor selections —
+  // same data source these tabs used on the itinerary plan page before moving
+  // here. Only fetched once we know which itinerary this booking came from,
+  // and only while one of those two tabs is actually active.
+  const { data: liveItinerary, isLoading: itineraryLoading } = useQuery({
+    queryKey: ['itinerary-for-booking-sheets', booking?.itineraryId],
+    queryFn: () => itineraryApi.get(booking!.itineraryId),
+    enabled: !!booking?.itineraryId && (activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
   });
 
   if (isLoading) {
@@ -317,6 +331,36 @@ export default function BookingDetailPage() {
 
         {activeTab === 'Itinerary PDF' && (
           <BookingPdfEditor booking={booking} />
+        )}
+
+        {activeTab === 'Office Sheet' && (
+          itineraryLoading || !liveItinerary ? (
+            <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
+              <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
+              <p className="text-sm text-slate-400">Loading office sheet…</p>
+            </div>
+          ) : (
+            <div>
+              <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Office Booking Sheet</h1>
+              <p className="text-slate-500 text-sm mb-6">Internal operational view with editable fields.</p>
+              <OfficeItinerary itinerary={liveItinerary} />
+            </div>
+          )
+        )}
+
+        {activeTab === 'Client Sheet' && (
+          itineraryLoading || !liveItinerary ? (
+            <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
+              <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
+              <p className="text-sm text-slate-400">Loading client sheet…</p>
+            </div>
+          ) : (
+            <div>
+              <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Client Itinerary</h1>
+              <p className="text-slate-500 text-sm mb-6">Preview exactly what the client will receive.</p>
+              <ClientItinerary itinerary={liveItinerary} />
+            </div>
+          )
         )}
       </div>
     </div>

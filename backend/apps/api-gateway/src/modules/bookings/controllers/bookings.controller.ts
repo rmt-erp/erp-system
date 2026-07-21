@@ -70,6 +70,13 @@ export class BookingsController {
     return this.bookingsService.findAll(filterDto);
   }
 
+  @Get('next-number')
+  @ApiOperation({ summary: 'Preview the booking number that would be assigned right now (not reserved)' })
+  @RequirePermission('bookings.create')
+  previewNextBookingNumber() {
+    return this.bookingsService.previewNextBookingNumber();
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get booking by ID' })
   @RequirePermission('bookings.view')
