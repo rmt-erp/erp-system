@@ -6,13 +6,11 @@ import {
   ArrowLeft, Save, Loader2, Globe, LayoutList,
   CheckCircle, ChevronDown, ChevronRight,
   Users, BarChart2, Edit3, X, Check, Plus,
-  Search, Share2, Calendar,
+  Search, Calendar, FileEdit,
   MapPin, ArrowRight, UserCog,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
-import { ClientItinerary } from "../../components/ClientItinerary";
-import { OfficeItinerary } from "../../components/OfficeItinerary";
 import { DayAccordion } from "./components/DayAccordion";
 import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
 import { getHotelCapacityTiers } from "./components/types";
@@ -37,10 +35,9 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const NAV_SECTIONS = [
-  { id: "overview"       as SectionKey, label: "Overview",    icon: Globe      },
-  { id: "itinerary"      as SectionKey, label: "Itinerary",   icon: LayoutList },
-  { id: "client-preview" as SectionKey, label: "Client View", icon: Share2     },
-  { id: "office-preview" as SectionKey, label: "Office Sheet",icon: BarChart2  },
+  { id: "overview"  as SectionKey, label: "Overview",  icon: Globe      },
+  { id: "itinerary" as SectionKey, label: "Itinerary", icon: LayoutList },
+  { id: "edit-pdf"  as SectionKey, label: "Edit PDF",  icon: FileEdit   },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -280,6 +277,17 @@ export default function PlanItineraryPage() {
   const [activeDay, setActiveDay] = useState(1);
   const [openDays, setOpenDays]   = useState<Record<number, boolean>>({ 1: true });
   const [vehicleTypes, setVehicleTypes]             = useState<any[]>([]);
+
+  // "Edit PDF" needs the full page (cover editor + rich-text + live preview
+  // side by side), so it opens as its own route instead of an in-page tab —
+  // every other nav item just switches the local `section` state.
+  const goToSection = (sid: SectionKey) => {
+    if (sid === "edit-pdf") {
+      router.push(`/itinerary/plan/${id}/edit-pdf`);
+    } else {
+      setSection(sid);
+    }
+  };
   const [guideRoles, setGuideRoles]                 = useState<any[]>([]);
   const [nprPerUsd, setNprPerUsd] = useState<number>(134);
   const [inventoryRoomTypes, setInventoryRoomTypes] = useState<InventoryRoomType[]>([]);
@@ -553,7 +561,7 @@ export default function PlanItineraryPage() {
 
         <div style={{ padding: "10px 12px", borderBottom: "1px solid #F8FAFC" }}>
           {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-            <button key={sid} onClick={() => setSection(sid)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: section === sid ? "#EFF6FF" : "none", cursor: "pointer", fontSize: 13, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#1D4ED8" : "#64748B", marginBottom: 1, textAlign: "left" }}>
+            <button key={sid} onClick={() => goToSection(sid)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: section === sid ? "#EFF6FF" : "none", cursor: "pointer", fontSize: 13, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#1D4ED8" : "#64748B", marginBottom: 1, textAlign: "left" }}>
               <Icon size={15} /> {label}
             </button>
           ))}
@@ -617,7 +625,7 @@ export default function PlanItineraryPage() {
           </nav>
           <div style={{ display: "flex", background: "#F8FAFC", borderRadius: 10, padding: 3, gap: 2 }}>
             {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-              <button key={sid} onClick={() => setSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
+              <button key={sid} onClick={() => goToSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
                 <Icon size={14} /> {label}
               </button>
             ))}
@@ -907,24 +915,6 @@ export default function PlanItineraryPage() {
                     }}
                   />
                 )}
-              </div>
-            )}
-
-            {/* ── CLIENT PREVIEW ── */}
-            {section === "client-preview" && (
-              <div>
-                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Client Itinerary</h1>
-                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Preview exactly what the client will receive.</p>
-                <ClientItinerary itinerary={itinerary} />
-              </div>
-            )}
-
-            {/* ── OFFICE SHEET ── */}
-            {section === "office-preview" && (
-              <div>
-                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Office Booking Sheet</h1>
-                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Internal operational view with editable fields.</p>
-                <OfficeItinerary itinerary={itinerary} />
               </div>
             )}
 

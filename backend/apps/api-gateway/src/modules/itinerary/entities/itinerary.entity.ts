@@ -324,6 +324,33 @@ export class Itinerary {
   @Column({ name: 'created_by', type: 'varchar', length: 255, nullable: true })
   createdBy: string | null;
 
+  // ── Editable itinerary PDF (WYSIWYG "Edit PDF" editor) ───────────────────
+  // Mirrors the equivalent fields on Booking, but lives on the itinerary
+  // itself so the office can author the document BEFORE a booking exists.
+  // When a booking is later created from this itinerary, its own pdfBodyHtml
+  // starts out generated fresh from the (by-then live) itinerary — these
+  // fields are not copied automatically, keeping the two documents distinct
+  // once a booking exists.
+
+  /** Big headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS". */
+  @Column({ name: 'cover_title', type: 'varchar', nullable: true })
+  coverTitle: string | null;
+
+  /** Small kicker line above the cover title, e.g. "Stories from our". */
+  @Column({ name: 'cover_subtitle', type: 'varchar', nullable: true })
+  coverSubtitle: string | null;
+
+  /**
+   * Full rich-text HTML body of the itinerary document, authored in the
+   * CKEditor-based "Edit PDF" tab. Left null until the office first opens
+   * the editor, at which point it's seeded from the live itinerary content.
+   */
+  @Column({ name: 'pdf_body_html', type: 'text', nullable: true })
+  pdfBodyHtml: string | null;
+
+  @Column({ name: 'pdf_generated_at', type: 'timestamptz', nullable: true })
+  pdfGeneratedAt: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
 

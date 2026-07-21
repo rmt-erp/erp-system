@@ -4,13 +4,19 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Itinerary } from '../entities/itinerary.entity';
+import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { ItineraryPdfService } from './itinerary-pdf.service';
 
 @Injectable()
 export class ItineraryService {
   constructor(
     @InjectRepository(Itinerary)
     private readonly repo: Repository<Itinerary>,
+    @InjectRepository(ItineraryPdfImage)
+    private readonly pdfImageRepo: Repository<ItineraryPdfImage>,
+    private readonly pdfService: ItineraryPdfService,
   ) {}
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
@@ -210,5 +216,91 @@ export class ItineraryService {
 
     await this.repo.save(copies);
     return { imported: copies.length };
+  }
+
+  // ── WYSIWYG "Edit PDF" tab (CKEditor) ────────────────────────────────────
+  // Lets the office author the itinerary document BEFORE a booking exists.
+  // Mirrors BookingsService's equivalent methods, but reads live itinerary
+  // days directly instead of a frozen booking snapshot.
+
+  private async getImages(itineraryId: string): Promise<ItineraryPdfImage[]> {
+    return this.pdfImageRepo.find({
+      where: { itineraryId },
+      order: { dayNumber: 'ASC', sortOrder: 'ASC' },
+    });
+  }
+
+  async getWysiwygDocument(itineraryId: string) {
+    const itinerary = await this.findOne(itineraryId);
+    const images = await this.getImages(itineraryId);
+
+    let bodyHtml = itinerary.pdfBodyHtml;
+    if (!bodyHtml) {
+      bodyHtml = this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []);
+    }
+
+    return {
+      itinerary,
+      images,
+      bodyHtml,
+      coverTitle: itinerary.coverTitle ?? 'STORIES FROM OUR HIMALAYAS',
+      coverSubtitle: itinerary.coverSubtitle ?? 'Stories from our',
+    };
+  }
+
+  async updatePdfContent(id: string, dto: UpdateItineraryPdfDto): Promise<Itinerary> {
+    const itinerary = await this.findOne(id);
+
+    if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
+    if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
+    if (dto.pdfBodyHtml !== undefined) itinerary.pdfBodyHtml = dto.pdfBodyHtml;
+    itinerary.pdfGeneratedAt = new Date();
+
+    return this.repo.save(itinerary);
+  }
+
+  /** Regenerates the body content from the live itinerary, discarding manual edits. */
+  async regenerateDefaultBody(id: string): Promise<{ bodyHtml: string }> {
+    const itinerary = await this.findOne(id);
+    return { bodyHtml: this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []) };
+  }
+
+  async addImage(
+    itineraryId: string,
+    imageUrl: string,
+    dayNumber: number | null,
+    caption?: string,
+  ): Promise<ItineraryPdfImage[]> {
+    await this.findOne(itineraryId); // 404s if missing
+    const count = await this.pdfImageRepo.count({ where: { itineraryId } });
+    await this.pdfImageRepo.save(
+      this.pdfImageRepo.create({
+        itineraryId,
+        dayNumber,
+        imageUrl,
+        caption: caption ?? null,
+        sortOrder: count,
+      }),
+    );
+    return this.getImages(itineraryId);
+  }
+
+  async removeImage(itineraryId: string, imageId: string): Promise<ItineraryPdfImage[]> {
+    const image = await this.pdfImageRepo.findOne({ where: { id: imageId, itineraryId } });
+    if (!image) throw new NotFoundException('Image not found on this itinerary');
+    await this.pdfImageRepo.remove(image);
+    return this.getImages(itineraryId);
+  }
+
+  async listImages(itineraryId: string) {
+    await this.findOne(itineraryId);
+    return this.getImages(itineraryId);
+  }
+
+  async getPdfBuffer(itineraryId: string): Promise<Buffer> {
+    const itinerary = await this.findOne(itineraryId);
+    const images = await this.getImages(itineraryId);
+    const coverImage = images.find((i) => i.dayNumber === null);
+    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
   }
 }

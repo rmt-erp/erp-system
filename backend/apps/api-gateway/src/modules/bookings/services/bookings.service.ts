@@ -8,7 +8,6 @@ import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
-import { generateSequenceNumber } from '@app/common';
 import { ItineraryService } from '../../itinerary/services/itinerary.service';
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { BookingPdfService } from './booking-pdf.service';
@@ -86,6 +85,50 @@ export class BookingsService {
       },
       costing: calculateItineraryCosting(itinerary.days, size, itinerary.currency),
     };
+  }
+
+  // ── Booking number generation ───────────────────────────────────────────────
+
+  /**
+   * Booking numbers look like `026QT0001`:
+   *  - `026` — last 3 digits of the current year (2026 → "026", 2027 → "027")
+   *  - `QT`  — fixed booking-file marker
+   *  - `0001` — a 4-digit sequence that resets to 0001 every new year
+   *
+   * The sequence is derived from the highest existing booking number for the
+   * current year's prefix rather than a separate counter table, so it stays
+   * correct even if rows are deleted. Because every number for a given year
+   * has the same fixed width, a plain string DESC sort reliably returns the
+   * highest one.
+   */
+  private async generateNextBookingNumber(): Promise<string> {
+    const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, '0');
+    const prefix = `${yearPrefix}QT`;
+
+    const last = await this.bookingRepository
+      .createQueryBuilder('booking')
+      .where('booking.bookingNumber LIKE :pattern', { pattern: `${prefix}%` })
+      .orderBy('booking.bookingNumber', 'DESC')
+      .getOne();
+
+    let nextSeq = 1;
+    if (last?.bookingNumber) {
+      const parsed = parseInt(last.bookingNumber.slice(prefix.length), 10);
+      if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
+    }
+
+    return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+  }
+
+  /**
+   * Read-only preview of the booking number that would be assigned right now
+   * (e.g. for the "New Booking" screen to show before the office hits
+   * Create). It's not reserved — if another booking is created first, the
+   * previewed number may be taken by that booking instead, and this office's
+   * booking gets the next one when they actually submit.
+   */
+  async previewNextBookingNumber(): Promise<{ bookingNumber: string }> {
+    return { bookingNumber: await this.generateNextBookingNumber() };
   }
 
   // ── Step 2: create the booking from the selected itinerary ────────────────
@@ -171,15 +214,15 @@ export class BookingsService {
         createdBy,
       });
 
-    // The booking number comes from a shared sequence generator; under rare
-    // concurrent creates (or a stale cached sequence) two requests can land on
-    // the same number, which trips the unique constraint on booking_number and
+    // The booking number is derived from the current highest number for the
+    // year; under rare concurrent creates two requests can compute the same
+    // "next" number, which trips the unique constraint on booking_number and
     // otherwise surfaces to the office as a confusing 409. Retry a few times
-    // with a freshly generated number instead of failing the whole request.
+    // with a freshly (re)computed number instead of failing the whole request.
     const MAX_ATTEMPTS = 5;
     let saved: Booking | undefined;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const bookingNumber = await generateSequenceNumber('BK');
+      const bookingNumber = await this.generateNextBookingNumber();
       try {
         saved = await this.bookingRepository.save(buildBooking(bookingNumber));
         break;

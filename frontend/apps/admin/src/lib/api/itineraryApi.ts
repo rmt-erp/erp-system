@@ -318,6 +318,37 @@ export interface Itinerary {
   hasMarkup?: boolean;
   /** Markup percentage (e.g. 10 = 10%) applied to every Quote column to derive Selling Price */
   markupPercent?: number | null;
+  // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────
+  coverTitle?: string | null;
+  coverSubtitle?: string | null;
+  pdfBodyHtml?: string | null;
+  pdfGeneratedAt?: string | null;
+}
+
+// ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────────
+
+export interface ItineraryPdfImage {
+  id: string;
+  itineraryId: string;
+  dayNumber: number | null;
+  imageUrl: string;
+  caption: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface UpdateItineraryPdfPayload {
+  coverTitle?: string;
+  coverSubtitle?: string;
+  pdfBodyHtml?: string;
+}
+
+export interface WysiwygItineraryPdfDocument {
+  itinerary: Itinerary;
+  images: ItineraryPdfImage[];
+  bodyHtml: string;
+  coverTitle: string;
+  coverSubtitle: string;
 }
 
 export interface CreateItineraryPayload {
@@ -388,4 +419,49 @@ export const itineraryApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),
+
+  // ── Editable PDF (WYSIWYG "Edit PDF" tab) ──────────────────────────────────
+
+  getWysiwygDocument: (id: string) =>
+    apiClient.get<WysiwygItineraryPdfDocument>(`/itineraries/${id}/pdf-document`).then(r => r.data),
+
+  updatePdfContent: (id: string, payload: UpdateItineraryPdfPayload) =>
+    apiClient.patch<Itinerary>(`/itineraries/${id}/pdf-content`, payload).then(r => r.data),
+
+  regenerateDefaultBody: (id: string) =>
+    apiClient.post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`).then(r => r.data.bodyHtml),
+
+  /**
+   * Downloads the rendered itinerary PDF and saves it in the browser. Fetched
+   * as a blob (not a bare <a href>) so the request goes through apiClient and
+   * carries the auth token — see bookingApi.downloadPdf for the full reasoning.
+   */
+  downloadPdf: async (id: string, filename?: string): Promise<void> => {
+    const response = await apiClient.get(`/itineraries/${id}/pdf`, { responseType: 'blob' });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || `${id}-itinerary.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
+
+  listImages: (id: string) =>
+    apiClient.get<ItineraryPdfImage[]>(`/itineraries/${id}/images`).then(r => r.data),
+
+  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
+    if (caption) form.append('caption', caption);
+    return apiClient
+      .post<ItineraryPdfImage[]>(`/itineraries/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then(r => r.data);
+  },
+
+  removeImage: (id: string, imageId: string) =>
+    apiClient.delete<ItineraryPdfImage[]>(`/itineraries/${id}/images/${imageId}`).then(r => r.data),
 };
