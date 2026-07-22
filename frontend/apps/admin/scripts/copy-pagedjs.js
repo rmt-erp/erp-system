@@ -1,44 +1,76 @@
 #!/usr/bin/env node
-// Copies pagedjs's pre-bundled UMD build into public/pdf-assets so it can be
-// served as a plain <script> tag (see PagedPdfPreview.tsx for why we load it
-// this way instead of importing the package through webpack).
-//
-// Uses require.resolve('pagedjs/package.json') rather than a hardcoded
-// relative path so this works no matter where your package manager hoists
-// `pagedjs` to (workspace root, this package's own node_modules, etc.).
-// Run manually with: node scripts/copy-pagedjs.js
-// Wired into postinstall/predev/prebuild in package.json so it normally
-// happens automatically — see this repo's package.json "scripts".
 
-const fs = require('fs');
-const path = require('path');
+/**
+ * Copies pagedjs's pre-bundled UMD build into public/pdf-assets so it can be
+ * served as a plain <script> tag.
+ *
+ * Works with npm, pnpm and Yarn workspaces and avoids resolving
+ * "pagedjs/package.json", which is blocked by modern Node.js when the package
+ * uses an "exports" field.
+ */
+
+const fs = require("fs");
+const path = require("path");
+
+function findPackageRoot(packageName) {
+  try {
+    // Resolve the package entrypoint
+    const entry = require.resolve(packageName);
+
+    let dir = path.dirname(entry);
+
+    while (dir !== path.dirname(dir)) {
+      const pkg = path.join(dir, "package.json");
+
+      if (fs.existsSync(pkg)) {
+        const json = JSON.parse(fs.readFileSync(pkg, "utf8"));
+        if (json.name === packageName) {
+          return dir;
+        }
+      }
+
+      dir = path.dirname(dir);
+    }
+
+    throw new Error(`Could not locate package root for "${packageName}".`);
+  } catch (err) {
+    if (
+      err.code === "MODULE_NOT_FOUND" ||
+      err.code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
+    ) {
+      console.warn(
+        '[copy-pagedjs] Skipping: "pagedjs" is not available yet. ' +
+        "This can happen during postinstall before dependencies are fully linked."
+      );
+      return null;
+    }
+
+    throw err;
+  }
+}
 
 function main() {
-  let pkgJsonPath;
-  try {
-    pkgJsonPath = require.resolve('pagedjs/package.json');
-  } catch (err) {
-    console.warn(
-      '[copy-pagedjs] Skipping: the "pagedjs" package is not installed yet ' +
-      '(this is expected on a fresh clone before `npm install` finishes, or ' +
-      'if the postinstall hook ran before the dependency was linked). ' +
-      'Run `npm install pagedjs` and then `node scripts/copy-pagedjs.js` manually if the PDF preview 404s.',
-    );
+  const pkgRoot = findPackageRoot("pagedjs");
+  if (!pkgRoot) {
     return;
   }
 
-  const src = path.join(path.dirname(pkgJsonPath), 'dist', 'paged.js');
+  const src = path.join(pkgRoot, "dist", "paged.js");
+
   if (!fs.existsSync(src)) {
-    console.error(`[copy-pagedjs] Found pagedjs's package.json but not ${src} — is this an unexpected pagedjs version?`);
+    console.error(
+      `[copy-pagedjs] Expected file not found: ${src}`
+    );
     process.exitCode = 1;
     return;
   }
 
-  const destDir = path.join(__dirname, '..', 'public', 'pdf-assets');
-  const dest = path.join(destDir, 'paged.js');
+  const destDir = path.join(__dirname, "..", "public", "pdf-assets");
+  const dest = path.join(destDir, "paged.js");
 
   fs.mkdirSync(destDir, { recursive: true });
   fs.copyFileSync(src, dest);
+
   console.log(`[copy-pagedjs] Copied ${src} -> ${dest}`);
 }
 
