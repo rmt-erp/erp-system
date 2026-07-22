@@ -98,5 +98,19 @@ figcaption {
   margin-top: 4px;
 }
 
+/* The auto-appended weather graphic is always the trailing element in the
+   body. Paged.js has an open bug (pagedjs/pagedjs#271) where a childless
+   overflowing element — which an <img> always is — gets silently discarded
+   instead of flowed onto a new page, rather than a real "cut off" like text
+   content gets. Forcing a page break *before* it sidesteps that buggy
+   overflow-detection path entirely: it always renders as the first, fresh
+   content of its own page instead of ever being "discovered" as overflow.
+   Targeted by `alt` (not a class) since CKEditor 5 without GeneralHtmlSupport
+   strips custom classes/inline styles it doesn't recognize on save — `alt`
+   is a standard attribute that always survives the editor round-trip. */
+img[alt="Weather"] {
+  break-before: page;
+}
+
 hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 a { color: inherit; }

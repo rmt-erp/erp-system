@@ -168,27 +168,60 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const syncingFrom = useRef<'editor' | 'preview' | null>(null);
+  // Set while PagedPdfPreview is mid-rebuild (its debounced Paged.js re-run
+  // after every edit). During that window it briefly clears and re-populates
+  // its DOM, which collapses the preview panel's scrollHeight and makes the
+  // browser force previewEl.scrollTop back to 0 — a purely mechanical side
+  // effect, not the user scrolling. Without this guard, onPreviewScroll below
+  // treated that as "the user scrolled the preview to the top" and mirrored
+  // it onto the editor, which is exactly what was yanking the editor back to
+  // the top every time typing paused long enough for the debounce to fire.
+  const previewRepaginating = useRef(false);
 
   useEffect(() => {
     const editorEl = editorScrollRef.current;
     const previewEl = previewScrollRef.current;
     if (!editorEl || !previewEl) return;
 
+    // The preview panel renders a cover page before the body pages; the
+    // editor has no equivalent (CKEditor only ever holds body content). A
+    // plain scrollTop-ratio mapping between the two panels therefore drifts
+    // by however tall the cover page is — "50% scrolled" means a different
+    // point in each panel. Measure the cover's actual on-screen height
+    // (getBoundingClientRect reflects the preview's fit-to-width CSS scale,
+    // so this is accurate regardless of zoom/fullscreen) and treat it as a
+    // fixed offset: the editor's 0–100% range maps to the preview's
+    // [coverHeight, scrollHeight] range — i.e. "start of body page 1" to
+    // "end" — not the whole panel including the cover.
+    const getCoverHeight = () => {
+      const coverEl = previewEl.querySelector<HTMLElement>('.pagedjs-cover-page');
+      return coverEl ? coverEl.getBoundingClientRect().height : 0;
+    };
+
     const onEditorScroll = () => {
       if (syncingFrom.current === 'preview') return;
       syncingFrom.current = 'editor';
       const range = editorEl.scrollHeight - editorEl.clientHeight;
       const ratio = range > 0 ? editorEl.scrollTop / range : 0;
-      const previewRange = previewEl.scrollHeight - previewEl.clientHeight;
-      previewEl.scrollTop = ratio * previewRange;
+      const coverHeight = getCoverHeight();
+      const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
+      previewEl.scrollTop = coverHeight + ratio * Math.max(previewRange, 0);
       requestAnimationFrame(() => { syncingFrom.current = null; });
     };
 
     const onPreviewScroll = () => {
       if (syncingFrom.current === 'editor') return;
+      // Paged.js is mid-rebuild — any scrollTop change on the preview right
+      // now is the DOM-clear side effect described above, not a real user
+      // scroll. Don't forward it to the editor.
+      if (previewRepaginating.current) return;
       syncingFrom.current = 'preview';
-      const range = previewEl.scrollHeight - previewEl.clientHeight;
-      const ratio = range > 0 ? previewEl.scrollTop / range : 0;
+      const coverHeight = getCoverHeight();
+      const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
+      // Scrolled up into the cover itself — there's no corresponding editor
+      // position, so just pin the editor to the top rather than guessing.
+      const effectiveScrollTop = Math.max(0, previewEl.scrollTop - coverHeight);
+      const ratio = previewRange > 0 ? effectiveScrollTop / previewRange : 0;
       const editorRange = editorEl.scrollHeight - editorEl.clientHeight;
       editorEl.scrollTop = ratio * editorRange;
       requestAnimationFrame(() => { syncingFrom.current = null; });
@@ -201,6 +234,29 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
       previewEl.removeEventListener('scroll', onPreviewScroll);
     };
   }, [isLoading]);
+
+  // Called by PagedPdfPreview around each debounced Paged.js rebuild. While
+  // active, onPreviewScroll above ignores the preview's scroll events. Once
+  // the rebuild settles, the preview's scrollTop may be sitting wherever the
+  // DOM-clear side effect left it (typically 0) rather than where it should
+  // be for the editor's current position — re-derive it from the editor
+  // (same math as onEditorScroll) so the two panels stay in sync instead of
+  // the preview visibly snapping to the top after every pause.
+  const handlePreviewRepaginatingChange = (active: boolean) => {
+    previewRepaginating.current = active;
+    if (active) return;
+    const editorEl = editorScrollRef.current;
+    const previewEl = previewScrollRef.current;
+    if (!editorEl || !previewEl) return;
+    const coverEl = previewEl.querySelector<HTMLElement>('.pagedjs-cover-page');
+    const coverHeight = coverEl ? coverEl.getBoundingClientRect().height : 0;
+    const editorRange = editorEl.scrollHeight - editorEl.clientHeight;
+    const ratio = editorRange > 0 ? editorEl.scrollTop / editorRange : 0;
+    const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
+    syncingFrom.current = 'editor';
+    previewEl.scrollTop = coverHeight + ratio * Math.max(previewRange, 0);
+    requestAnimationFrame(() => { syncingFrom.current = null; });
+  };
 
   if (isLoading || !data) {
     return (
@@ -285,6 +341,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
           <div ref={previewScrollRef} className="flex-1 min-h-0 overflow-auto">
             <PagedPdfPreview
               html={bodyHtml}
+              onRepaginatingChange={handlePreviewRepaginatingChange}
               coverPage={
                 <ItineraryCoverPreview
                   imageUrl={coverImage?.imageUrl}
