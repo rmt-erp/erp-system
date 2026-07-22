@@ -76,6 +76,14 @@ function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTML
   );
 }
 
+// Fixed height for both the left (Booking Details + Travel Dates) and right
+// (Itinerary Days + Pax Details) columns. Each column scrolls its own content
+// internally; overscrollBehavior is left at its default ("auto") on purpose so
+// that once a column hits the bottom of its own scroll, further scrolling
+// chains up to the page instead of getting trapped — that's what carries the
+// user down to the Cost Breakdown section below.
+const COLUMN_HEIGHT = "620px";
+
 export default function NewBookingFromItineraryPage() {
   const { itineraryId } = useParams<{ itineraryId: string }>();
   const router = useRouter();
@@ -243,7 +251,7 @@ export default function NewBookingFromItineraryPage() {
         @media print{
           .no-print{display:none!important}
           body{background:#fff!important}
-          .booking-left-col,.booking-right-col{max-height:none!important;overflow:visible!important}
+          .booking-left-col,.booking-right-col{max-height:none!important;height:auto!important;overflow:visible!important}
         }
       `}</style>
 
@@ -321,117 +329,121 @@ export default function NewBookingFromItineraryPage() {
       )}
 
       {/* ── BODY ─────────────────────────────────────────────────────── */}
-      <div style={{ maxWidth: "auto", margin: "0 auto", display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
+      <div style={{ maxWidth: "auto", margin: "0 auto", padding: "20px 24px 0" }}>
 
-        {/* Left column: booking details + dates.
-            Fixed height + own scrollbar, same as the right column, so both
-            panes scroll independently side-by-side instead of the left
-            content disappearing up the page as the right column scrolls. */}
-        <div
-          className="booking-left-col"
-          style={{
-            display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
-            maxHeight: "calc(100vh - 100px)", overflowY: "auto",
-          }}
-        >
+        {/* Top row: Booking Details + Travel Dates (left) and Itinerary Days +
+            Pax Details (right). Both columns share the same fixed height and
+            scroll their own content internally. Neither sets
+            overscrollBehavior: "contain", so once the user scrolls to the
+            bottom of a column's inner content, the scroll gesture naturally
+            chains to the page and carries them down into Cost Breakdown. */}
+        <div style={{ display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
 
-          <div style={cardStyle}>
-            <StepLabel icon={Building2} title="Booking Details" subtitle="Agent, file reference, and pax size" />
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <div>
-                <label style={fieldLabelStyle}>Choose Agent</label>
-                <select
-                  style={plainInputStyle}
-                  value={agentId}
-                  onChange={(e) => setAgentId(e.target.value)}
-                >
-                  <option value="">No agent (direct booking)</option>
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={fieldLabelStyle}>Booking File Name</label>
-                <InputWithIcon
-                  icon={FileText}
-                  value={bookingFileName}
-                  onChange={(e) => setBookingFileName(e.target.value)}
-                  placeholder="e.g. Sharma Family - Oct 2026"
-                />
-              </div>
-              <div style={{ display: "flex", gap: 12 }}>
-                <div style={{ flex: 1 }}>
-                  <label style={fieldLabelStyle}>Pax Size</label>
-                  <div style={{
-                    display: "flex", alignItems: "center", gap: 8, height: 40, borderRadius: 10,
-                    border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
-                    fontSize: 13, fontWeight: 700, color: "#0F172A",
-                  }}>
-                    <Users size={14} color="#94A3B8" /> {paxSize} PAX
-                  </div>
+          {/* Left column: booking details + dates */}
+          <div
+            className="booking-left-col"
+            style={{
+              display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+              height: COLUMN_HEIGHT, overflowY: "auto", paddingRight: 4,
+            }}
+          >
+
+            <div style={cardStyle}>
+              <StepLabel icon={Building2} title="Booking Details" subtitle="Agent, file reference, and pax size" />
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div>
+                  <label style={fieldLabelStyle}>Choose Agent</label>
+                  <select
+                    style={plainInputStyle}
+                    value={agentId}
+                    onChange={(e) => setAgentId(e.target.value)}
+                  >
+                    <option value="">No agent (direct booking)</option>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name}</option>
+                    ))}
+                  </select>
                 </div>
-                <div style={{ flex: 1 }}>
-                  <label style={fieldLabelStyle}>Booking Ref Number</label>
-                  <div style={{
-                    display: "flex", alignItems: "center", height: 40, borderRadius: 10,
-                    border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
-                    fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                  }}>
-                    {bookingNumberPreview}
+                <div>
+                  <label style={fieldLabelStyle}>Booking File Name</label>
+                  <InputWithIcon
+                    icon={FileText}
+                    value={bookingFileName}
+                    onChange={(e) => setBookingFileName(e.target.value)}
+                    placeholder="e.g. Sharma Family - Oct 2026"
+                  />
+                </div>
+                <div style={{ display: "flex", gap: 12 }}>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Pax Size</label>
+                    <div style={{
+                      display: "flex", alignItems: "center", gap: 8, height: 40, borderRadius: 10,
+                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                      fontSize: 13, fontWeight: 700, color: "#0F172A",
+                    }}>
+                      <Users size={14} color="#94A3B8" /> {paxSize} PAX
+                    </div>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Booking Ref Number</label>
+                    <div style={{
+                      display: "flex", alignItems: "center", height: 40, borderRadius: 10,
+                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                      fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    }}>
+                      {bookingNumberPreview}
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
+
+            <div style={cardStyle}>
+              <StepLabel icon={CalendarRange} title="Travel Dates" subtitle="Click to set departure, click again to set return" />
+              <DateRangeCalendar
+                departureDate={departureDate}
+                returnDate={returnDate}
+                onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }}
+              />
+            </div>
           </div>
 
-          <div style={cardStyle}>
-            <StepLabel icon={CalendarRange} title="Travel Dates" subtitle="Click to set departure, click again to set return" />
-            <DateRangeCalendar
-              departureDate={departureDate}
-              returnDate={returnDate}
-              onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }}
-            />
+          {/* Right column: itinerary days + pax details */}
+          <div
+            className="booking-right-col"
+            style={{
+              display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+              height: COLUMN_HEIGHT, overflowY: "auto", paddingRight: 4,
+            }}
+          >
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={ClipboardList}
+                title="Itinerary Days"
+                subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
+              />
+              <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
+            </div>
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={Users}
+                title="Pax Details"
+                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size · each pax picks their own room type`}
+              />
+              <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
+            </div>
           </div>
         </div>
 
-        {/* Right column: day accordion + pax details + rooms + pricing.
-            Same fixed-height + own scrollbar treatment as the left column, so
-            both panes scroll independently side-by-side instead of one long
-            page scroll. */}
-        <div
-          className="booking-right-col"
-          style={{
-            display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
-            maxHeight: "calc(100vh - 100px)", overflowY: "auto",
-          }}
-        >
-
-          <div style={cardStyle}>
-            <StepLabel
-              icon={ClipboardList}
-              title="Itinerary Days"
-              subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
-            />
-            <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
-          </div>
-
-          <div style={cardStyle}>
-            <StepLabel
-              icon={Users}
-              title="Pax Details"
-              subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size · each pax picks their own room type`}
-            />
-            <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
-          </div>
-
-          {/* Cost Breakdown: the sheet inside is wider than the card on itineraries
-              with many pax columns, so this card scrolls its own content horizontally
-              instead of letting the table push the page layout sideways. */}
-          <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto" }}>
-            <StepLabel icon={ReceiptText} title="Cost Breakdown" subtitle="Exact pricing sheet from the itinerary pricing page" />
-            <PricingSheet itinerary={itinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
-          </div>
+        {/* Cost Breakdown: full width, below both columns. The sheet inside is
+            wider than the card on itineraries with many pax columns, so this
+            card scrolls its own content horizontally instead of letting the
+            table push the page layout sideways. */}
+        <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto", marginTop: 20 }}>
+          <StepLabel icon={ReceiptText} title="Cost Breakdown" subtitle="Exact pricing sheet from the itinerary pricing page" />
+          <PricingSheet itinerary={itinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
         </div>
       </div>
 

@@ -57,6 +57,85 @@ const PAGEDJS_SCRIPT_SRC = '/pdf-assets/paged.js';
 // the panel actually has, so the preview never overflows its column.
 const PAGE_DESIGN_WIDTH = 793;
 
+/**
+ * Paged.js paginates the HTML string synchronously as soon as `preview()` is
+ * called — it does NOT reliably wait for <img> tags in that HTML to finish
+ * loading (and reflowing) before measuring layout. Any image without an
+ * explicit `width`/`height` attribute — like the weather graphic that's
+ * auto-appended to every booking's content, not authored in the editor —
+ * therefore gets measured as 0-height while Paged.js lays out the page.
+ * Since it's the trailing element, a 0-height box doesn't get pushed onto
+ * its own page — it just gets silently dropped from the output entirely.
+ *
+ * A previous version of this file only *warmed the browser's image cache*
+ * (via a throwaway `new Image()` per src) before calling preview(). That
+ * doesn't actually fix this: even a cached image needs a layout/paint tick
+ * before `naturalWidth`/`naturalHeight` are available on the *new* <img>
+ * element Paged.js itself creates when it clones the content — cache hits
+ * make that tick fast, but Paged.js's own layout pass doesn't wait for it.
+ *
+ * The real fix: rewrite the HTML string itself, setting real pixel
+ * `width`/`height` attributes on every image, before it's ever handed to
+ * Paged.js. HTML width/height attributes reserve the box's aspect ratio
+ * synchronously, independent of whether the image has actually finished
+ * loading/decoding yet — this is the standard fix for image-collapse /
+ * layout-shift, and it's what makes Paged.js give the image a stable box
+ * (and, since it no longer collapses to 0, its own page if it doesn't fit
+ * on the current one) instead of dropping it.
+ *
+ * The print stylesheet's `img { max-width: 100%; height: auto; }` (or
+ * equivalent) still makes the image scale responsively to the page's
+ * content width — these attributes only fix the *aspect ratio* used while
+ * scaling, they don't force the image to render at its raw pixel size.
+ */
+function withImageDimensions(html: string): Promise<string> {
+  if (!html || !html.trim()) return Promise.resolve(html);
+
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  if (!imgs.length) return Promise.resolve(html);
+
+  const jobs = imgs.map(
+    (img) =>
+      new Promise<void>((resolve) => {
+        const src = img.getAttribute('src');
+        if (!src) { resolve(); return; }
+
+        // Already has both dimensions authored (e.g. an editor-inserted
+        // image the user resized) — nothing to fix, don't override it.
+        if (img.hasAttribute('width') && img.hasAttribute('height')) {
+          resolve();
+          return;
+        }
+
+        const probe = new window.Image();
+        // Never let a slow/broken image hang pagination forever — if it
+        // times out, we just leave that one image without dimensions
+        // rather than blocking every other page from rendering.
+        const timeout = setTimeout(resolve, 4000);
+
+        const applyDims = () => {
+          if (probe.naturalWidth && probe.naturalHeight) {
+            img.setAttribute('width', String(probe.naturalWidth));
+            img.setAttribute('height', String(probe.naturalHeight));
+          }
+          clearTimeout(timeout);
+          resolve();
+        };
+
+        probe.onload = applyDims;
+        probe.onerror = () => { clearTimeout(timeout); resolve(); };
+        probe.src = src;
+        // Already in the browser's cache from a previous render — apply
+        // immediately instead of waiting on an onload that may never fire
+        // again for an already-complete image.
+        if (probe.complete) applyDims();
+      }),
+  );
+
+  return Promise.all(jobs).then(() => doc.body.innerHTML);
+}
+
 let pagedjsScriptPromise: Promise<{ Previewer: new () => any }> | null = null;
 function loadPagedJs(): Promise<{ Previewer: new () => any }> {
   if (window.Paged) {
@@ -127,7 +206,20 @@ function useFitWidthScale(
   return { scale, naturalHeight };
 }
 
-export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?: React.ReactNode }) {
+export function PagedPdfPreview({
+  html,
+  coverPage,
+  onRepaginatingChange,
+}: {
+  html: string;
+  coverPage?: React.ReactNode;
+  /** Fires true right before the debounced rebuild below starts touching
+   * the DOM, and false once it's fully settled again. A consuming page that
+   * syncs this panel's scroll with another (see ItineraryPdfEditor) should
+   * ignore 'scroll' events on this panel's scrollable ancestor while this
+   * is true — see the comment above `scrollParent` below for why. */
+  onRepaginatingChange?: (active: boolean) => void;
+}) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const scaleOuterRef = useRef<HTMLDivElement>(null);
@@ -167,6 +259,7 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
     const timer = setTimeout(async () => {
       if (!targetRef.current) return;
       setIsPaginating(true);
+      onRepaginatingChange?.(true);
       setError(null);
       try {
         const pagedGlobal = await loadPagedJs().catch((err: any) => {
@@ -196,9 +289,19 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
           throw new Error(`Could not load the print stylesheet: ${cssErr?.message ?? cssErr}`);
         }
 
+        // Rewrite the HTML so every <img> carries real width/height
+        // attributes before Paged.js ever sees it — see the doc comment
+        // above withImageDimensions() for why this (not just cache-warming)
+        // is what actually keeps trailing images from collapsing to
+        // 0-height and getting dropped from the output.
+        const paginatedHtml = await withImageDimensions(html);
+        if (cancelled || !targetRef.current) return;
+
         const previewer = new Previewer();
         const flow = await previewer.preview(
-          html && html.trim() ? html : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
+          paginatedHtml && paginatedHtml.trim()
+            ? paginatedHtml
+            : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
           ['/pdf-assets/pdf-body-print.css'],
           targetRef.current,
         );
@@ -217,7 +320,10 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
         console.error('Paged.js pagination failed', err);
         if (!cancelled) setError(err?.message ?? String(err));
       } finally {
-        if (!cancelled) setIsPaginating(false);
+        if (!cancelled) {
+          setIsPaginating(false);
+          onRepaginatingChange?.(false);
+        }
       }
     }, 500); // debounce so we don't re-paginate on every keystroke
 
@@ -225,6 +331,7 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
       cancelled = true;
       clearTimeout(timer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html]);
 
   return (
@@ -282,8 +389,13 @@ export function PagedPdfPreview({ html, coverPage }: { html: string; coverPage?:
           {/* Rendered inside this same wrapper (not as a sibling in the parent
              page) so that requestFullscreen() below — which only shows the
              element it's called on plus its descendants — actually includes
-             the cover page when the user clicks "View full page". */}
-          {coverPage}
+             the cover page when the user clicks "View full page".
+             The wrapping div itself carries no styling — it's purely a
+             stable hook (`.pagedjs-cover-page`) so an ancestor (the editor
+             page's scroll-sync effect) can measure the cover's actual
+             rendered height and treat it as a fixed offset, since the
+             CKEditor panel has no equivalent cover content to scroll past. */}
+          <div className="pagedjs-cover-page">{coverPage}</div>
 
           <div ref={targetRef} className="pagedjs-target" />
         </div>

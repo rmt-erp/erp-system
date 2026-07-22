@@ -21,6 +21,23 @@ function assetDataUri(filename: string, mime: string): string {
 const HEADER_LOGO_LEFT = () => assetDataUri('header-logo-left.png', 'image/png');
 const HEADER_LOGO_RIGHT = () => assetDataUri('header-logo-right.png', 'image/png');
 const FOOTER_STRIP = () => assetDataUri('footer-strip.jpg', 'image/jpeg');
+const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
+
+// The frontend's CKEditor auto-appends the weather graphic to every body
+// using this frontend-relative path (see ItineraryPdfEditor.tsx). That path
+// only resolves in the browser (Next.js serves it from its own /public
+// folder) — Puppeteer, running here on the backend with no page origin to
+// resolve a relative URL against, can never load it. Rather than baking a
+// ~1.7MB base64 string into itinerary.pdfBodyHtml itself (bloats every save/
+// load of the editor), we keep the cheap path reference in the stored HTML
+// and swap it for the cached data URI only at render time, right before
+// Puppeteer sees it — same technique as the header/footer assets above.
+const FRONTEND_WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
+
+function resolveWeatherImageForRender(html: string): string {
+  if (!html.includes(FRONTEND_WEATHER_IMAGE_SRC)) return html;
+  return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
+}
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
 
@@ -354,6 +371,10 @@ export class ItineraryPdfService {
       table th { font-weight: 700; }
       figure { margin: 10px 0; }
       figure img, img { max-width: 100%; }
+      /* Keep the real PDF visually consistent with the live browser preview's
+         forced page-break for the trailing weather graphic — see the matching
+         comment in public/pdf-assets/pdf-body-print.css. */
+      img[alt="Weather"] { break-before: page; }
       figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
       hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
       a { color: inherit; }
@@ -397,6 +418,9 @@ export class ItineraryPdfService {
 
   /** Body pages: the office-authored CKEditor HTML, styled to match the template's flowing pages. */
   buildBodyDocumentHtml(bodyHtml: string): string {
+    // Resolve the frontend-only weather image path to an embeddable data URI
+    // before this ever reaches Puppeteer — see resolveWeatherImageForRender().
+    const resolvedBodyHtml = resolveWeatherImageForRender(bodyHtml || '');
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
@@ -405,7 +429,7 @@ export class ItineraryPdfService {
   ${this.bodyStyles()}
 </style>
 </head>
-<body><div class="doc">${bodyHtml || ''}</div></body></html>`;
+<body><div class="doc">${resolvedBodyHtml}</div></body></html>`;
   }
 
   /** Header/footer templates repeated on every body page by Puppeteer's page.pdf(). */
