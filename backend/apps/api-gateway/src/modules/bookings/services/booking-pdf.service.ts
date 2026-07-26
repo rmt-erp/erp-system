@@ -624,7 +624,11 @@ export class BookingPdfService {
     const coverHtml = this.buildCoverHtml(booking, coverImageUrl);
     const bodyHtml = this.buildBodyDocumentHtml(booking.pdfBodyHtml || '');
 
-    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    const browser = await puppeteer.launch({
+      headless: 'new',
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    });
     try {
       const coverPage = await browser.newPage();
       await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });
@@ -682,8 +686,9 @@ export class BookingPdfService {
     }
 
     const browser = await puppeteer.launch({
-      headless: true,
-      args: ['--no-sandbox', '--disable-setuid-sandbox'],
+      headless: 'new',
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
     });
     try {
       const page = await browser.newPage();

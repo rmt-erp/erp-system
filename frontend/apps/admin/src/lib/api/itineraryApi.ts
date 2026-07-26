@@ -432,6 +432,18 @@ export const itineraryApi = {
     apiClient.post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`).then(r => r.data.bodyHtml),
 
   /**
+   * Fetches the rendered itinerary PDF as a blob and returns a temporary
+   * object URL suitable for an <iframe src="..."> preview. Same auth
+   * reasoning as downloadPdf below. Callers must revoke the returned URL
+   * (window.URL.revokeObjectURL) once done.
+   */
+  getPdfBlobUrl: async (id: string): Promise<string> => {
+    const response = await apiClient.get(`/itineraries/${id}/pdf`, { responseType: 'blob' });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    return window.URL.createObjectURL(blob);
+  },
+
+  /**
    * Downloads the rendered itinerary PDF and saves it in the browser. Fetched
    * as a blob (not a bare <a href>) so the request goes through apiClient and
    * carries the auth token — see bookingApi.downloadPdf for the full reasoning.

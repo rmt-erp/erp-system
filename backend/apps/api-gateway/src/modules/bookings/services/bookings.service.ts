@@ -189,6 +189,7 @@ export class BookingsService {
           id: p.id ?? `pax-${i + 1}`,
           label: p.label ?? String(i + 1),
           paxName: p.paxName,
+          email: p.email ?? null,
           nationality: p.nationality ?? null,
           gender: p.gender ?? '',
           dob: p.dob ?? null,
@@ -380,7 +381,10 @@ export class BookingsService {
       throw new BadRequestException('At least one recipient email is required');
     }
 
-    const pdfBuffer = await this.getPdfBuffer(bookingId);
+    // The PDF the office actually edits lives on the linked itinerary
+    // (WYSIWYG pdfBodyHtml), not on the booking's legacy fields — render
+    // from there so what's sent matches what's shown in the "Edit PDF" tab.
+    const pdfBuffer = await this.itineraryService.getPdfBuffer(booking.itineraryId);
     const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
     const bodyHtml = `
       <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>

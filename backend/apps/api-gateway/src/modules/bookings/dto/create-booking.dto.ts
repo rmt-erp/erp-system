@@ -85,6 +85,11 @@ export class BookingPaxDetailDto {
   @IsString()
   paxName: string;
 
+  @ApiPropertyOptional({ description: "Traveller's own email — used as a send-to address for the itinerary PDF" })
+  @IsEmail()
+  @IsOptional()
+  email?: string;
+
   @ApiPropertyOptional({ description: 'Room type UUID selected from inventory for this pax' })
   @IsUUID()
   @IsOptional()

@@ -28,6 +28,8 @@ export interface BookingPaxDetail {
   id: string;
   label: string;
   paxName: string;
+  /** Traveller's own email — used as a send-to address for the itinerary PDF. */
+  email: string | null;
   nationality: string | null;
   gender: 'male' | 'female' | 'other' | '' | null;
   dob: string | null;
@@ -201,6 +203,19 @@ export const bookingApi = {
 
   pdfDownloadUrl: (id: string) =>
     `${apiClient.defaults.baseURL}/bookings/${id}/pdf`,
+
+  /**
+   * Fetches the rendered itinerary PDF as a blob and returns a temporary
+   * object URL suitable for an <iframe src="..."> preview. Same auth
+   * reasoning as downloadPdf below — a bare <iframe src="/bookings/:id/pdf">
+   * would hit the backend with no Authorization header and 401. Callers
+   * must revoke the returned URL (window.URL.revokeObjectURL) once done.
+   */
+  getPdfBlobUrl: async (id: string): Promise<string> => {
+    const response = await apiClient.get(`/bookings/${id}/pdf`, { responseType: 'blob' });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    return window.URL.createObjectURL(blob);
+  },
 
   /**
    * Downloads the rendered itinerary PDF and saves it in the browser.

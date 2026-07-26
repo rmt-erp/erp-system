@@ -72,52 +72,6 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  // ── SALES / CRM ─────────────────────────────────────────────────────────
-  {
-    id: "sales",
-    name: "Sales",
-    href: "/sales/leads",
-    requiredPermission: "crm.leads.view",
-    subLinks: [
-      {
-        id: "leads",
-        name: "Leads",
-        href: "/sales/leads",
-        requiredPermission: "crm.leads.view",
-      },
-      {
-        id: "customers-agencies",
-        name: "Customers & Agencies",
-        href: "/sales/customers-agencies",
-        requiredPermission: "crm.customers.view",
-      },
-      {
-        id: "package-builder",
-        name: "Package Builder",
-        href: "/sales/package-builder",
-        requiredPermission: "packages.view",
-      },
-      {
-        id: "quotations",
-        name: "Quotations",
-        href: "/sales/quotations",
-        requiredPermission: "crm.quotations.view",
-      },
-      {
-        id: "series-template",
-        name: "Series Template",
-        href: "/sales/series-template",
-        requiredPermission: "seriesTemplates.manage",
-      },
-      {
-        id: "package-catalog",
-        name: "Package Catalog",
-        href: "/sales/package-catalog",
-        requiredPermission: "packages.view",
-      },
-    ],
-  },
-
   // ── BOOKINGS ─────────────────────────────────────────────────────────────
   {
     id: "bookings",
@@ -126,34 +80,16 @@ export const navLinks: NavLink[] = [
     requiredPermission: "bookings.view",
     subLinks: [
       {
-        id: "active-orders",
-        name: "Active Orders",
-        href: "/bookings/active-orders",
-        requiredPermission: "bookings.view",
-      },
-      {
         id: "all-bookings",
         name: "All Bookings",
-        href: "/bookings/all-bookings",
+        href: "/bookings",
         requiredPermission: "bookings.view",
       },
       {
-        id: "passengers",
-        name: "Passengers",
-        href: "/bookings/passengers",
-        requiredPermission: "passengers.manage",
-      },
-      {
-        id: "payments-receipts",
-        name: "Payments & Receipts",
-        href: "/bookings/payments-receipts",
-        requiredPermission: "payments.view",
-      },
-      {
-        id: "invoices",
-        name: "Invoices",
-        href: "/bookings/invoices",
-        requiredPermission: "invoice.view",
+        id: "new-bookings",
+        name: "New Bookings",
+        href: "/bookings/new",
+        requiredPermission: "bookings.create",
       },
     ],
   },

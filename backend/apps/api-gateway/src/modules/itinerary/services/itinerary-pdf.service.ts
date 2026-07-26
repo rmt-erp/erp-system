@@ -471,7 +471,14 @@ export class ItineraryPdfService {
     const coverHtml = this.buildCoverHtml(itinerary, coverImageUrl);
     const bodyHtml = this.buildBodyDocumentHtml(itinerary.pdfBodyHtml || '');
 
-    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    const browser = await puppeteer.launch({
+      headless: 'new',
+      // Lets you point at a system-installed Chrome (e.g.
+      // /usr/bin/google-chrome-stable) instead of Puppeteer's bundled
+      // Chromium build, in case that bundled build segfaults on your distro.
+      executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    });
     try {
       const coverPage = await browser.newPage();
       await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });

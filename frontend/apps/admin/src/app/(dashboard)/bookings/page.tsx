@@ -129,7 +129,6 @@ export default function BookingsPage() {
                 <thead>
                   <tr className="border-b border-slate-100">
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-5 py-3">Booking</th>
-                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Customer</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Itinerary</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Dates</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Group</th>
@@ -157,10 +156,6 @@ export default function BookingsPage() {
                           <p className="text-[10px] text-slate-400 mt-0.5">
                             {new Date(b.createdAt).toLocaleDateString()}
                           </p>
-                        </td>
-                        <td className="px-4 py-3.5">
-                          <p className="text-sm font-medium text-slate-800">{b.customerName ?? '—'}</p>
-                          <p className="text-[11px] text-slate-400">{b.customerEmail ?? ''}</p>
                         </td>
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-1.5">

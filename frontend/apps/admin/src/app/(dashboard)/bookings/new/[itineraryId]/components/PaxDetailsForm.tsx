@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
+import { User, Mail, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
 import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 
@@ -91,6 +91,18 @@ export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormP
                   value={pax.paxName}
                   onChange={(e) => updatePax(i, { paxName: e.target.value })}
                   placeholder="Full name as printed on passport"
+                />
+              </Field>
+            </div>
+
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={Mail} label="Email">
+                <input
+                  type="email"
+                  style={inputStyle}
+                  value={pax.email ?? ""}
+                  onChange={(e) => updatePax(i, { email: e.target.value })}
+                  placeholder="traveller@example.com — used to send the itinerary PDF"
                 />
               </Field>
             </div>
@@ -186,6 +198,7 @@ export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
       id: `pax-${i + 1}`,
       label: String(i + 1),
       paxName: "",
+      email: null,
       nationality: null,
       gender: "",
       dob: null,
@@ -212,6 +225,7 @@ export function resizePaxList(current: BookingPaxDetail[], size: number): Bookin
       id: `pax-${i + 1}`,
       label: String(i + 1),
       paxName: "",
+      email: null,
       nationality: null,
       gender: "",
       dob: null,
