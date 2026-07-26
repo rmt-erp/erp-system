@@ -37,6 +37,8 @@ export interface BookingPaxDetail {
     /** Display label, e.g. "1", "2", "3" — one per pax, in form order. */
     label: string;
     paxName: string;
+    /** Traveller's own email — used as a send-to address for the itinerary PDF. */
+    email: string | null;
     nationality: string | null;
     gender: 'male' | 'female' | 'other' | '' | null;
     dob: string | null;

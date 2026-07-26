@@ -6,16 +6,18 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
 import { itineraryApi } from '@/lib/api/itineraryApi';
-import { BookingPdfEditor } from '../components/BookingPdfEditor';
+import { inventoryApi } from '@/lib/api/vendorApi';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
 import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
 import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
+import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
+import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
   CheckCircle2, Clock, Ban, Plane, Pencil,
-  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble,
+  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
@@ -29,17 +31,7 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
   cancelled:      { label: 'Cancelled',      icon: <Ban className="w-3 h-3" />,          className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };
 
-const CATEGORY_COLORS: Record<string, string> = {
-  hotel:     'bg-violet-50 text-violet-600',
-  transport: 'bg-sky-50 text-sky-600',
-  airline:   'bg-blue-50 text-blue-600',
-  guide:     'bg-amber-50 text-amber-600',
-  permit:    'bg-rose-50 text-rose-500',
-  activity:  'bg-emerald-50 text-emerald-600',
-  custom:    'bg-slate-100 text-slate-500',
-};
-
-const TABS = ['Overview', 'Cost Breakdown', 'Itinerary PDF', 'Office Sheet', 'Client Sheet'] as const;
+const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
@@ -53,16 +45,37 @@ export default function BookingDetailPage() {
     queryFn: () => bookingApi.getOne(bookingId),
   });
 
-  // Office Sheet / Client Sheet render the live itinerary (not the frozen
-  // itinerarySnapshot) so they always reflect the current vendor selections —
-  // same data source these tabs used on the itinerary plan page before moving
-  // here. Only fetched once we know which itinerary this booking came from,
-  // and only while one of those two tabs is actually active.
+  // Cost Breakdown / Office Sheet / Client Sheet all render the live itinerary
+  // (not the frozen itinerarySnapshot) so they always reflect the current
+  // vendor selections — same data source these tabs used on the itinerary
+  // plan page before moving here. Only fetched once we know which itinerary
+  // this booking came from, and only while one of those tabs is active.
   const { data: liveItinerary, isLoading: itineraryLoading } = useQuery({
     queryKey: ['itinerary-for-booking-sheets', booking?.itineraryId],
     queryFn: () => itineraryApi.get(booking!.itineraryId),
-    enabled: !!booking?.itineraryId && (activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
+    enabled: !!booking?.itineraryId && (activeTab === 'Cost Breakdown' || activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
   });
+
+  // Same two inputs the pricing sheet needs on the new-booking page — the
+  // live USD conversion rate and the itinerary's selected agent names.
+  const { data: nprPerUsd = 135 } = useQuery({
+    queryKey: ['usd-rate-for-booking-pricing'],
+    queryFn: () => inventoryApi.getUSDRate().then((r) => r ?? 135).catch(() => 135),
+    enabled: activeTab === 'Cost Breakdown',
+  });
+
+  const { data: agents = [] } = useQuery({
+    queryKey: ['agents-for-booking-pricing'],
+    queryFn: () => inventoryApi.getAgents().catch(() => []),
+    enabled: activeTab === 'Cost Breakdown',
+  });
+
+  const agentNames: string[] = (() => {
+    const selectedIds: string[] = (liveItinerary as any)?.selectedAgentIds ?? [];
+    return (agents as any[])
+      .filter((a: any) => selectedIds.includes(a.id))
+      .map((a: any) => a.name);
+  })();
 
   if (isLoading) {
     return (
@@ -100,21 +113,7 @@ export default function BookingDetailPage() {
               {sc.icon}{sc.label}
             </span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link href={`/bookings/new/${booking.id}/edit-pdf`}>
-              <button className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors">
-                <Pencil className="w-3.5 h-3.5" />
-                Edit PDF
-              </button>
-            </Link>
-            <SendBookingEmailDialog booking={booking} />
-            <DeleteBookingDialog
-              bookingId={booking.id}
-              bookingNumber={booking.bookingNumber}
-              variant="button"
-              onDeleted={() => router.push('/bookings')}
-            />
-          </div>
+          <SendItineraryPdfDialog booking={booking} />
         </div>
       </div>
 
@@ -201,32 +200,6 @@ export default function BookingDetailPage() {
               <PaxDetailsPanel booking={booking} />
             </div>
 
-            {/* Customer */}
-            <Panel title="Customer" icon={<Users className="w-4 h-4" />}>
-              <InfoRow label="Name" value={booking.customerName ?? '—'} />
-              <InfoRow label="Email" value={booking.customerEmail ?? '—'} />
-              {booking.customerPhone && <InfoRow label="Phone" value={booking.customerPhone} />}
-            </Panel>
-
-            {/* Payment */}
-            <Panel title="Payment" icon={<Receipt className="w-4 h-4" />}>
-              <InfoRow
-                label="Total"
-                value={`${booking.currency} ${Number(booking.totalAmount).toLocaleString()}`}
-                valueClass="font-bold text-slate-900"
-              />
-              <InfoRow
-                label="Paid"
-                value={`${booking.currency} ${Number(booking.paidAmount).toLocaleString()}`}
-                valueClass="text-emerald-600 font-semibold"
-              />
-              <InfoRow
-                label="Balance"
-                value={`${booking.currency} ${Number(booking.balanceAmount).toLocaleString()}`}
-                valueClass={booking.balanceAmount > 0 ? 'text-rose-500 font-semibold' : 'text-slate-600'}
-              />
-            </Panel>
-
             {/* PDF Status */}
             <Panel title="PDF & Communication" icon={<Send className="w-4 h-4" />}>
               {booking.pdfSentAt ? (
@@ -268,69 +241,18 @@ export default function BookingDetailPage() {
         )}
 
         {activeTab === 'Cost Breakdown' && (
-          booking.costing ? (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-800">Line Items</h2>
-                <span className="text-xs text-slate-400">{booking.costing.lines.length} items · group of {booking.costing.groupSize}</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b border-slate-50">
-                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-5 py-2.5">Day</th>
-                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-2.5">Category</th>
-                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-2.5">Item</th>
-                      <th className="text-center text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-2.5">Qty</th>
-                      <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-2.5">Unit</th>
-                      <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-5 py-2.5">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-50">
-                    {booking.costing.lines.map((l, i) => (
-                      <tr key={i} className="hover:bg-slate-50 transition-colors">
-                        <td className="px-5 py-3 text-xs text-slate-400">
-                          {l.dayNumber != null ? `Day ${l.dayNumber}` : '—'}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${CATEGORY_COLORS[l.category] ?? 'bg-slate-100 text-slate-500'}`}>
-                            {l.category}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-slate-700">{l.label}</td>
-                        <td className="px-4 py-3 text-sm text-slate-600 text-center">{l.quantity}</td>
-                        <td className="px-4 py-3 text-sm text-slate-600 text-right">
-                          {l.currency} {Number(l.unitPrice).toLocaleString()}
-                        </td>
-                        <td className="px-5 py-3 text-sm font-semibold text-slate-900 text-right">
-                          {l.currency} {Number(l.total).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="px-5 py-4 bg-slate-50 border-t border-slate-100">
-                <div className="flex justify-end gap-8">
-                  {Object.entries(booking.costing.totalsByCurrency).map(([cur, total]) => (
-                    <div key={cur} className="text-right">
-                      <p className="text-[10px] text-slate-400 uppercase tracking-wide">{cur} Total</p>
-                      <p className="text-xl font-bold text-slate-900">{Number(total).toLocaleString()}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
+          itineraryLoading || !liveItinerary ? (
+            <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
+              <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
+              <p className="text-sm text-slate-400">Loading pricing sheet…</p>
             </div>
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
-              <Receipt className="w-10 h-10 text-slate-200 mx-auto mb-3" />
-              <p className="text-sm text-slate-400">No costing data available for this booking.</p>
+            <div>
+              <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Pricing Sheet</h1>
+              <p className="text-slate-500 text-sm mb-6">Exact pricing sheet from the itinerary, same as shown when this booking was created.</p>
+              <PricingSheet itinerary={liveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
             </div>
           )
-        )}
-
-        {activeTab === 'Itinerary PDF' && (
-          <BookingPdfEditor booking={booking} />
         )}
 
         {activeTab === 'Office Sheet' && (
@@ -432,6 +354,7 @@ function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').
 
 function PaxCard({ pax }: { pax: import('@/lib/api/bookingApi').BookingPaxDetail }) {
   const detailRows: { icon: React.ReactNode; label: string; value: string }[] = [
+    { icon: <Mail className="w-3 h-3" />, label: 'Email', value: pax.email || '—' },
     { icon: <Globe2 className="w-3 h-3" />, label: 'Nationality', value: pax.nationality || '—' },
     { icon: <Cake className="w-3 h-3" />, label: 'DOB', value: pax.dob ? new Date(pax.dob).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
     { icon: <BookKey className="w-3 h-3" />, label: 'Passport No.', value: pax.passportNo || '—' },
