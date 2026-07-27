@@ -428,8 +428,10 @@ export const itineraryApi = {
   updatePdfContent: (id: string, payload: UpdateItineraryPdfPayload) =>
     apiClient.patch<Itinerary>(`/itineraries/${id}/pdf-content`, payload).then(r => r.data),
 
-  regenerateDefaultBody: (id: string) =>
-    apiClient.post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`).then(r => r.data.bodyHtml),
+  regenerateDefaultBody: (id: string, detailLevel: 'full' | 'short' = 'full') =>
+    apiClient
+      .post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`, null, { params: { detailLevel } })
+      .then(r => r.data.bodyHtml),
 
   /**
    * Fetches the rendered itinerary PDF as a blob and returns a temporary

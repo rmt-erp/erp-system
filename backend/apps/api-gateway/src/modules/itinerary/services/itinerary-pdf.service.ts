@@ -1,7 +1,16 @@
 import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { Itinerary } from '../entities/itinerary.entity';
+import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
+import { Vendor } from '../../vendors/entities/vendor.entity';
+import { Service } from '../../services/entities/service.entity';
+import { Activity } from '../../inventory/entities/inventory.entity';
+import { calculateItineraryCosting } from '../../bookings/utils/booking-costing.util';
+
+/** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
+export type BodyDetailLevel = 'full' | 'short';
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 // Same "Stories from our Himalayas" template assets used by the booking PDF
@@ -47,6 +56,92 @@ function escapeHtml(s: string | null | undefined): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
+}
+
+function fmtMoney(n: number, currency: string): string {
+  return `${currency} ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function fmtValidityDate(d: string | null | undefined): string {
+  if (!d) return '';
+  const dt = new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  const day = dt.getDate();
+  const suffix = day % 10 === 1 && day !== 11 ? 'st' : day % 10 === 2 && day !== 12 ? 'nd' : day % 10 === 3 && day !== 13 ? 'rd' : 'th';
+  const monthYear = dt.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+  return `${String(day).padStart(2, '0')}${suffix} ${monthYear}`;
+}
+
+// ── Description resolution (accommodation / transport / permit / guide /
+//    activity / activity-supplier) ───────────────────────────────────────────
+//
+// The itinerary's day selections (hotelSelections, transportSelections, etc.)
+// only carry pricing + a name/id reference — no descriptive copy. The actual
+// marketing/informational description for each lives on the vendor or
+// service record it was selected from:
+//   • Accommodation      → Vendor.customRoomTypes[].description (per room
+//                           type actually booked), falling back to the
+//                           vendor's own Vendor.description.
+//   • Transport           → Service.transportVendorRates[].description,
+//                           matched by vehicle type.
+//   • Permit               → Service.permitRates[].shortDescription.
+//   • Guide                → Service has no per-role description field, so
+//                           this falls back to Service.notes.
+//   • Activity              → Activity.description (inventory module).
+//   • Activity Supplier    → Vendor.activityVendorRates[].description,
+//                           matched by activity name.
+//
+// `ResolvedDescriptions` is a small lookup bundle built once per document via
+// resolveDescriptions() below, then threaded through the day-block and
+// accommodation-section builders so every place a name is rendered can also
+// render its resolved description right underneath, without re-querying the
+// DB per item.
+interface ResolvedDescriptions {
+  vendorById: Map<string, Vendor>;
+  serviceById: Map<string, Service>;
+  activityById: Map<string, Activity>;
+}
+
+function roomTypeDescription(vendor: Vendor | undefined, roomTypeName: string | undefined): string | null {
+  if (!vendor) return null;
+  const custom = roomTypeName
+    ? vendor.customRoomTypes?.find((r) => r.roomName === roomTypeName)
+    : undefined;
+  if (custom?.description) return custom.description;
+  return vendor.description ?? null;
+}
+
+function transportDescription(service: Service | undefined, vehicleTypeId?: string | null): string | null {
+  if (!service?.transportVendorRates) return null;
+  const match = vehicleTypeId
+    ? service.transportVendorRates.find((r) => r.vehicleTypeId === vehicleTypeId)
+    : service.transportVendorRates[0];
+  return match?.description ?? null;
+}
+
+function permitDescription(service: Service | undefined, permitName?: string | null): string | null {
+  if (!service?.permitRates) return null;
+  const match = permitName
+    ? service.permitRates.find((r) => r.name === permitName)
+    : service.permitRates[0];
+  return match?.shortDescription ?? null;
+}
+
+/** No dedicated description field exists for guide roles — best available fallback is the service record's own notes. */
+function guideDescription(service: Service | undefined): string | null {
+  return service?.notes ?? null;
+}
+
+function activityDescription(activity: Activity | undefined): string | null {
+  return activity?.description ?? null;
+}
+
+function activitySupplierDescription(vendor: Vendor | undefined, activityName?: string | null): string | null {
+  if (!vendor?.activityVendorRates) return null;
+  const match = activityName
+    ? vendor.activityVendorRates.find((r) => r.name === activityName)
+    : vendor.activityVendorRates[0];
+  return match?.description ?? null;
 }
 
 /**
@@ -172,6 +267,51 @@ const RMT_GENERAL_INFO_HTML = `
 
 @Injectable()
 export class ItineraryPdfService {
+  constructor(
+    @InjectRepository(Vendor)
+    private readonly vendorRepo: Repository<Vendor>,
+    @InjectRepository(Service)
+    private readonly serviceRepo: Repository<Service>,
+    @InjectRepository(Activity)
+    private readonly activityRepo: Repository<Activity>,
+  ) {}
+
+  /**
+   * Batch-fetches every vendor/service/activity referenced by this
+   * itinerary's day selections (one query per entity type, not one per
+   * selection) so buildDefaultBodyHtml can look up descriptions by id
+   * as it assembles each day block and the accommodation section.
+   */
+  private async resolveDescriptions(days: ItineraryDay[]): Promise<ResolvedDescriptions> {
+    const vendorIds = new Set<string>();
+    const serviceIds = new Set<string>();
+    const activityIds = new Set<string>();
+
+    for (const day of days) {
+      for (const h of day.hotelSelections ?? []) if (h.vendorId) vendorIds.add(h.vendorId);
+      for (const t of day.transportSelections ?? []) {
+        if (t.vendorId) vendorIds.add(t.vendorId);
+        if (t.serviceId) serviceIds.add(t.serviceId);
+      }
+      for (const g of day.guideSelections ?? []) if (g.serviceId) serviceIds.add(g.serviceId);
+      for (const p of day.permitSelections ?? []) if (p.serviceId) serviceIds.add(p.serviceId);
+      for (const a of day.activitySelections ?? []) if (a.activityId) activityIds.add(a.activityId);
+      for (const s of day.activitySupplierSelections ?? []) if (s.vendorId) vendorIds.add(s.vendorId);
+    }
+
+    const [vendors, services, activities] = await Promise.all([
+      vendorIds.size ? this.vendorRepo.find({ where: { id: In([...vendorIds]) } }) : Promise.resolve([]),
+      serviceIds.size ? this.serviceRepo.find({ where: { id: In([...serviceIds]) } }) : Promise.resolve([]),
+      activityIds.size ? this.activityRepo.find({ where: { id: In([...activityIds]) } }) : Promise.resolve([]),
+    ]);
+
+    return {
+      vendorById: new Map(vendors.map((v) => [v.id, v])),
+      serviceById: new Map(services.map((s) => [s.id, s])),
+      activityById: new Map(activities.map((a) => [a.id, a])),
+    };
+  }
+
   /**
    * Builds the seed content for the CKEditor "Edit PDF" tab the first time an
    * itinerary is opened there — a fully-editable rich-text document assembled
@@ -180,9 +320,23 @@ export class ItineraryPdfService {
    * then rewrite any part of it freely; it's just a starting point. Unlike
    * the booking version, there's no customer name or finalized costing yet
    * at this stage — those get authored once a booking exists.
+   *
+   * Async because assembling the day-by-day section and the accommodation
+   * section now resolves real descriptions from the vendor/service modules
+   * (see the ResolvedDescriptions doc comment above) instead of leaving
+   * "Add a short description here" placeholders.
    */
-  buildDefaultBodyHtml(itinerary: Itinerary, days: any[]): string {
+  async buildDefaultBodyHtml(
+    itinerary: Itinerary,
+    days: ItineraryDay[],
+    detailLevel: BodyDetailLevel = 'full',
+  ): Promise<string> {
+    if (detailLevel === 'short') {
+      return this.buildShortDetailBodyHtml(itinerary, days);
+    }
+
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+    const resolved = await this.resolveDescriptions(sortedDays);
     const duration = sortedDays.length
       ? `${sortedDays.length} Days / ${Math.max(sortedDays.length - 1, 0)} Nights`
       : '';
@@ -216,6 +370,48 @@ export class ItineraryPdfService {
           }
         }
         if (accommodation) lines.push(`<p><strong>Accommodation: </strong>${escapeHtml(accommodation)}</p>`);
+
+        // ── Resolved descriptions per selection actually made on this day —
+        // additive to the lines above (which come from the free-form
+        // `day.activities` list), since a day can carry structured
+        // selections (hotel/transport/permit/guide/activity/activity
+        // supplier) that never made it into `day.activities` at all.
+        for (const h of day.hotelSelections ?? []) {
+          const vendor = resolved.vendorById.get(h.vendorId);
+          for (const room of h.rooms ?? []) {
+            const desc = roomTypeDescription(vendor, room.roomTypeName);
+            if (desc) lines.push(`<p><em><strong>${escapeHtml(h.vendorName)} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`);
+          }
+        }
+        for (const t of day.transportSelections ?? []) {
+          const service = t.serviceId ? resolved.serviceById.get(t.serviceId) : undefined;
+          const desc = transportDescription(service, t.vehicleTypeId);
+          lines.push(`<p><strong>Transport: </strong>${escapeHtml(t.vendorName)}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+        }
+        for (const p of day.permitSelections ?? []) {
+          const service = resolved.serviceById.get(p.serviceId);
+          const desc = permitDescription(service, p.permitName ?? p.serviceName);
+          lines.push(`<p><strong>Permit: </strong>${escapeHtml(p.permitName ?? p.serviceName)}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+        }
+        for (const g of day.guideSelections ?? []) {
+          const service = resolved.serviceById.get(g.serviceId);
+          const desc = guideDescription(service);
+          lines.push(`<p><strong>Guide: </strong>${escapeHtml(g.serviceName)}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+        }
+        for (const a of day.activitySelections ?? []) {
+          const activity = resolved.activityById.get(a.activityId);
+          const desc = activityDescription(activity);
+          if (desc) lines.push(`<p><em><strong>${escapeHtml(a.activityName)}: </strong>${escapeHtml(desc)}</em></p>`);
+        }
+        for (const s of day.activitySupplierSelections ?? []) {
+          const vendor = resolved.vendorById.get(s.vendorId);
+          const desc = activitySupplierDescription(vendor, s.activityName);
+          lines.push(`<p><strong>Activity Supplier: </strong>${escapeHtml(s.vendorName)}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+        }
 
         return `<h3>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</h3>${lines.join('')}`;
       })
@@ -297,8 +493,11 @@ export class ItineraryPdfService {
     //    property this itinerary actually stays at (deduped from the
     //    nights table), in the same "Hotel Accommodation" / "Homestay
     //    Accommodation" format as the source template. Descriptive copy per
-    //    property is left as an editable placeholder since that's bespoke
-    //    marketing text the office writes per venue.
+    //    property is pulled from the vendor module: each room type actually
+    //    booked uses its own description (Vendor.customRoomTypes), and the
+    //    vendor's own Vendor.description is shown alongside as the general
+    //    property description — falling back to an editable placeholder only
+    //    when nothing has been entered for that vendor yet.
     const uniqueStays = new Map<string, { accommodation: string; destination: string }>();
     for (const r of nightsTable) {
       if (!uniqueStays.has(r.accommodation)) uniqueStays.set(r.accommodation, r);
@@ -306,15 +505,48 @@ export class ItineraryPdfService {
     const hotelStays = [...uniqueStays.values()].filter((s) => !isHomestay(s.accommodation));
     const homestayStays = [...uniqueStays.values()].filter((s) => isHomestay(s.accommodation));
 
+    // vendorId + every room type actually selected, keyed by accommodation
+    // name — the nights table only carries the name, so this is rebuilt
+    // directly from each day's hotelSelections to get at the vendor record.
+    const hotelInfoByName = new Map<string, { vendorId: string; roomTypeNames: Set<string> }>();
+    for (const day of sortedDays) {
+      for (const h of day.hotelSelections ?? []) {
+        if (!h.vendorName) continue;
+        const entry = hotelInfoByName.get(h.vendorName) ?? { vendorId: h.vendorId, roomTypeNames: new Set<string>() };
+        if (!entry.vendorId) entry.vendorId = h.vendorId;
+        for (const room of h.rooms ?? []) {
+          if (room.roomTypeName) entry.roomTypeNames.add(room.roomTypeName);
+        }
+        hotelInfoByName.set(h.vendorName, entry);
+      }
+    }
+
+    function stayDescriptionHtml(accommodationName: string): string {
+      const info = hotelInfoByName.get(accommodationName);
+      const vendor = info ? resolved.vendorById.get(info.vendorId) : undefined;
+      const parts: string[] = [];
+      if (vendor?.description) parts.push(escapeHtml(vendor.description));
+      if (info && vendor) {
+        for (const roomTypeName of info.roomTypeNames) {
+          const custom = vendor.customRoomTypes?.find((r) => r.roomName === roomTypeName);
+          // Only surface a room type's own description here — the general
+          // vendor description above already covers the property as a
+          // whole, so this stays additive rather than repeating it per room.
+          if (custom?.description) parts.push(`<strong>${escapeHtml(roomTypeName)}:</strong> ${escapeHtml(custom.description)}`);
+        }
+      }
+      return parts.length ? parts.join('<br/>') : 'Add a short description of this property here.';
+    }
+
     const accommodationHtml = `
       <h2>Accommodation</h2>
       ${hotelStays.length ? `
         <h3>Hotel Accommodation</h3>
-        ${hotelStays.map((s) => `<p><strong>${escapeHtml(s.accommodation)}</strong> (${escapeHtml(s.destination)}) — <em>Add a short description of this property here.</em></p>`).join('')}
+        ${hotelStays.map((s) => `<p><strong>${escapeHtml(s.accommodation)}</strong> (${escapeHtml(s.destination)}) — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
       ` : ''}
       ${homestayStays.length ? `
         <h3>Homestay Accommodation</h3>
-        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${escapeHtml(s.accommodation)}</strong> — <em>add a short description of the host community and what to expect here.</em></p>`).join('')}
+        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${escapeHtml(s.accommodation)}</strong> — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
       ` : ''}
     `;
 
@@ -371,6 +603,24 @@ export class ItineraryPdfService {
       table th { font-weight: 700; }
       figure { margin: 10px 0; }
       figure img, img { max-width: 100%; }
+      /* Support for CKEditor's image alignment styles in the rendered PDF —
+         without these, an image aligned left/right/centered/as a "side"
+         image in the editor would silently render as a plain full-width
+         block here instead, since these are CKEditor's own semantic classes
+         (see ckeditor5-image/theme/imagestyle.css) and have to be styled
+         again for any surface outside the editor itself. Mirrors the
+         equivalent rules in public/pdf-assets/pdf-body-print.css so the
+         live preview and the real PDF always match. */
+      figure.image-style-side,
+      figure.image-style-align-left,
+      figure.image-style-align-center,
+      figure.image-style-align-right { max-width: 50%; }
+      figure.image-style-side { float: right; margin-left: 16px; clear: both; }
+      figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
+      figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
+      figure.image-style-align-center { margin-left: auto; margin-right: auto; }
+      figure.image_resized { max-width: 100%; }
+      figure.image_resized img { width: 100%; }
       /* Keep the real PDF visually consistent with the live browser preview's
          forced page-break for the trailing weather graphic — see the matching
          comment in public/pdf-assets/pdf-body-print.css. */
@@ -378,6 +628,102 @@ export class ItineraryPdfService {
       figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
       hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
       a { color: inherit; }
+    `;
+  }
+
+  /**
+   * "Short Detail" variant — the bare-facts quotation format the office also
+   * sends as a plain Word doc (see SHORT_VERSION_SAMPLE.docx): agency/pax/
+   * validity header, the accommodation list as a table, one line per fact
+   * per day (no resolved vendor/service descriptions, no narrative
+   * sections), a per-pax-group land-package quote table, and the same
+   * included/excluded placeholders "Full Detail" uses. Everything the
+   * office hasn't entered yet (agency name, validity window, meals, extra
+   * services, surcharge) is left as an editable placeholder — same
+   * convention as "List what's included…" in the full version — rather
+   * than guessed at.
+   */
+  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[]): string {
+    const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+    const nightsTable = deriveNightsTable(sortedDays);
+
+    const agencyName = itinerary.agentOverride?.agentName || '[Add agency name]';
+    const validity = itinerary.startDate && itinerary.endDate
+      ? `${fmtValidityDate(itinerary.startDate)} - ${fmtValidityDate(itinerary.endDate)}`
+      : '[Add validity dates]';
+
+    const accommodationListHtml = nightsTable.length
+      ? `<table>
+          <thead><tr><th>DESTINATION</th><th>ACCOMMODATION NAME</th><th>NO OF NIGHTS</th></tr></thead>
+          <tbody>${nightsTable
+            .map((r) => `<tr><td>${escapeHtml(r.destination)}</td><td>${escapeHtml(r.accommodation)}</td><td>${r.nights}</td></tr>`)
+            .join('')}</tbody>
+        </table>`
+      : '';
+
+    const dayBlocks = sortedDays
+      .map((day) => {
+        const activities: any[] = day.activities ?? [];
+        // Short detail lists every activity on one line (not split into
+        // "regular" vs "experiential" — that distinction is Full Detail's
+        // narrative flourish), matching the sample's single "Activity of
+        // the day:" line per day.
+        const activityLine = activities.length
+          ? activities.map((a: any) => escapeHtml(a.title)).join(', ')
+          : 'None';
+        const accommodation = day.hotelSelections?.[0]?.vendorName;
+
+        return `
+          <p><strong>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</strong></p>
+          <p><strong>Activity of the day: </strong>${activityLine}</p>
+          <p><strong>Accommodation: </strong>${accommodation ? escapeHtml(accommodation) : 'None'}</p>
+          <p><strong>Meals Included: </strong>[Add meals]</p>
+        `;
+      })
+      .join('');
+
+    // ── Per-pax-group land package quotes — reuses the exact same costing
+    //    engine bookings use (calculateItineraryCosting), just run once per
+    //    group size from 1 up to this itinerary's configured groupSize
+    //    instead of once at the booking's actual pax count. Fixed-cost
+    //    lines (hotel rooms, transport, guide, permits) stay constant
+    //    regardless of pax count while per-person lines (airline,
+    //    activities) scale with it, so the per-person total naturally
+    //    decreases as the group grows — same shape as the sample doc.
+    const maxPax = Math.max(itinerary.groupSize || 1, 1);
+    const landPackageRows: string[] = [];
+    for (let n = 1; n <= maxPax; n += 1) {
+      const costing = calculateItineraryCosting(sortedDays as any[], n, itinerary.currency);
+      const perPersonLine = Object.entries(costing.totalsByCurrency)
+        .map(([cur, total]) => fmtMoney(total / n, cur))
+        .join(' + ');
+      landPackageRows.push(`<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${perPersonLine || 'N/A'} per person</p>`);
+    }
+
+    return `
+      <p><strong>AGENCY: </strong>${escapeHtml(agencyName)}</p>
+      <p><strong>GROUP NAME: </strong>${escapeHtml(itinerary.title)}</p>
+      <p><strong>MAXIMUM PAX: </strong>${maxPax}</p>
+      <p><strong>VALIDITY: </strong>${escapeHtml(validity)}</p>
+
+      <h3>ACCOMMODATION LIST:</h3>
+      ${accommodationListHtml}
+
+      <h2>ITINERARY:</h2>
+      ${dayBlocks}
+
+      <h3>LAND PACKAGE QUOTES BASED ON:</h3>
+      ${landPackageRows.join('')}
+      <p><strong>Single Room Supplement Surcharge: </strong>[Add surcharge] per single room occupied</p>
+
+      <h3>EXTRA SERVICES QUOTES:</h3>
+      <ul><li>[Add extra services here — e.g. pre/post-night accommodation, airport transfers…]</li></ul>
+
+      <h2>SERVICES INCLUDED IN THE PACKAGE</h2>
+      <ul><li>List what's included…</li></ul>
+
+      <h2>SERVICES EXCLUDED IN THE PACKAGE</h2>
+      <ul><li>List what's excluded…</li></ul>
     `;
   }
 

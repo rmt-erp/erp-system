@@ -7,7 +7,7 @@ import { Itinerary } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
-import { ItineraryPdfService } from './itinerary-pdf.service';
+import { ItineraryPdfService, BodyDetailLevel } from './itinerary-pdf.service';
 
 @Injectable()
 export class ItineraryService {
@@ -236,7 +236,7 @@ export class ItineraryService {
 
     let bodyHtml = itinerary.pdfBodyHtml;
     if (!bodyHtml) {
-      bodyHtml = this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []);
+      bodyHtml = await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []);
     }
 
     return {
@@ -260,9 +260,9 @@ export class ItineraryService {
   }
 
   /** Regenerates the body content from the live itinerary, discarding manual edits. */
-  async regenerateDefaultBody(id: string): Promise<{ bodyHtml: string }> {
+  async regenerateDefaultBody(id: string, detailLevel: BodyDetailLevel = 'full'): Promise<{ bodyHtml: string }> {
     const itinerary = await this.findOne(id);
-    return { bodyHtml: this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []) };
+    return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], detailLevel) };
   }
 
   async addImage(

@@ -107,8 +107,11 @@ export class ItineraryController {
   }
 
   @Post(':id/pdf-document/regenerate')
-  regenerateDefaultBody(@Param('id', ParseUUIDPipe) id: string) {
-    return this.itineraryService.regenerateDefaultBody(id);
+  regenerateDefaultBody(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('detailLevel') detailLevel?: 'full' | 'short',
+  ) {
+    return this.itineraryService.regenerateDefaultBody(id, detailLevel === 'short' ? 'short' : 'full');
   }
 
   @Get(':id/pdf')

@@ -1,11 +1,16 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeorm';
 
 /**
- * An image attached to an itinerary's "Edit PDF" document — either the
- * full-bleed cover photo (dayNumber = null) or a photo illustrating a
- * specific day. Mirrors BookingPdfImage, scoped to an itinerary instead of
- * a booking so the office can build out the document before a booking
- * exists.
+ * An image attached to an itinerary's "Edit PDF" document:
+ *  - dayNumber = null → the full-bleed cover photo (exactly one per itinerary).
+ *  - dayNumber = 0    → an image inserted inline in the CKEditor body content,
+ *                       not tied to any specific day (real days start at 1 —
+ *                       see planHelpers.ts on the frontend). Kept distinct
+ *                       from `null` so uploading a content image can never
+ *                       be mistaken for (and overwrite) the cover photo.
+ *  - dayNumber > 0    → a photo illustrating that specific day.
+ * Mirrors BookingPdfImage, scoped to an itinerary instead of a booking so the
+ * office can build out the document before a booking exists.
  */
 @Entity({ schema: 'auth_schema', name: 'itinerary_pdf_images' })
 export class ItineraryPdfImage {

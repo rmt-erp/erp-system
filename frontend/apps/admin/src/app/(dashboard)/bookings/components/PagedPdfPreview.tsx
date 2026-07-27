@@ -255,6 +255,11 @@ export function PagedPdfPreview({
 
   useEffect(() => {
     let cancelled = false;
+    // The off-screen container Paged.js renders the *new* pages into for
+    // this run — see the comment below on why this exists. Tracked here
+    // (not just a local variable inside the async closure) so the effect's
+    // cleanup can remove it if the run is cancelled mid-flight.
+    let staging: HTMLDivElement | null = null;
 
     const timer = setTimeout(async () => {
       if (!targetRef.current) return;
@@ -275,7 +280,6 @@ export function PagedPdfPreview({
           throw new Error(`${PAGEDJS_SCRIPT_SRC} loaded but window.Paged.Previewer is missing — check the installed version.`);
         }
         if (cancelled || !targetRef.current) return;
-        targetRef.current.innerHTML = '';
 
         // Confirm the print stylesheet Paged.js needs is actually reachable —
         // a 404 here (wrong path, or the file missing from /public) makes
@@ -297,29 +301,69 @@ export function PagedPdfPreview({
         const paginatedHtml = await withImageDimensions(html);
         if (cancelled || !targetRef.current) return;
 
+        // Render the new pages into a detached, off-screen container rather
+        // than clearing/rebuilding the *visible* targetRef in place. Paged.js
+        // takes real async time here (the awaits above, plus its own layout
+        // passes) — the previous version cleared targetRef's innerHTML right
+        // before that work started, so the visible preview sat empty for the
+        // whole stretch. An empty container has ~0 scrollHeight, which forces
+        // the browser to immediately clamp the panel's scrollTop to 0 — that's
+        // the visible "jumps to the top" on every keystroke pause, followed by
+        // handlePreviewRepaginatingChange snapping it back down once done
+        // (the "goes up and down a lot" the user was seeing). Building
+        // off-screen and swapping the finished result into targetRef in one
+        // synchronous DOM operation means the old pages (and the current
+        // scroll position) stay visible the entire time — there's nothing to
+        // jump, because the container is never empty while it's on screen.
+        staging = document.createElement('div');
+        staging.style.position = 'fixed';
+        staging.style.top = '-99999px';
+        staging.style.left = '0';
+        staging.style.width = `${PAGE_DESIGN_WIDTH}px`;
+        staging.style.visibility = 'hidden';
+        staging.style.pointerEvents = 'none';
+        document.body.appendChild(staging);
+
         const previewer = new Previewer();
         const flow = await previewer.preview(
           paginatedHtml && paginatedHtml.trim()
             ? paginatedHtml
             : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
           ['/pdf-assets/pdf-body-print.css'],
-          targetRef.current,
+          staging,
         );
+
+        if (cancelled || !targetRef.current) {
+          staging.remove();
+          staging = null;
+          return;
+        }
 
         // preview() can resolve without throwing yet still produce zero
         // pages (e.g. malformed HTML, or a stylesheet parse error Paged.js
         // swallows internally) — catch that case explicitly instead of
         // leaving a silent blank panel.
-        if (cancelled) return;
-        const pageCount = flow?.total ?? targetRef.current.querySelectorAll('.pagedjs_page').length;
+        const pageCount = flow?.total ?? staging.querySelectorAll('.pagedjs_page').length;
         if (!pageCount) {
+          staging.remove();
+          staging = null;
           throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
         }
+
+        // Single synchronous swap — old and new content never co-exist as
+        // "container is empty" at any point the browser can paint.
+        targetRef.current.replaceChildren(...Array.from(staging.childNodes));
+        staging.remove();
+        staging = null;
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error('Paged.js pagination failed', err);
         if (!cancelled) setError(err?.message ?? String(err));
       } finally {
+        if (staging) {
+          staging.remove();
+          staging = null;
+        }
         if (!cancelled) {
           setIsPaginating(false);
           onRepaginatingChange?.(false);
@@ -330,6 +374,10 @@ export function PagedPdfPreview({
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (staging) {
+        staging.remove();
+        staging = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html]);
