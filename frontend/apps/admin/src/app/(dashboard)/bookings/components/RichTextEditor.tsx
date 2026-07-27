@@ -21,6 +21,7 @@
 // `window`/`document` at editor-creation time) — the page that uses it
 // imports it via `next/dynamic` with `{ ssr: false }`.
 
+import { useEffect, useRef } from 'react';
 import { CKEditor } from '@ckeditor/ckeditor5-react';
 import {
   ClassicEditor,
@@ -39,6 +40,12 @@ import {
   ImageStyle,
   ImageResize,
   ImageUpload,
+  ImageInsert,
+  ImageInsertViaUrl,
+  ImageCaption,
+  ImageTextAlternative,
+  LinkImage,
+  AutoImage,
   FileRepository,
   MediaEmbed,
   PageBreak,
@@ -78,6 +85,28 @@ class BookingImageUploadAdapter {
 }
 
 export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: RichTextEditorProps) {
+  // CKEditor's `data` prop only seeds the editor's INITIAL content — once
+  // mounted, it's an uncontrolled component, and changing `value` again
+  // (e.g. after "Regenerate from Itinerary") is silently ignored by
+  // CKEditor itself. This ref holds the live editor instance so we can
+  // push external value changes in imperatively via editor.setData().
+  const editorInstanceRef = useRef<any>(null);
+  // Tracks the last HTML *this component itself* emitted via onChange, so
+  // the sync effect below can tell "value changed because the user typed"
+  // (skip — already reflected in the editor, and re-applying would reset
+  // the cursor/selection on every keystroke) apart from "value changed
+  // because something external replaced it" (apply via setData).
+  const lastEmittedValueRef = useRef(value);
+
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    if (!editor) return;
+    if (value === lastEmittedValueRef.current) return; // our own edit echoing back — no-op
+    if (value === editor.getData()) return; // already in sync
+    editor.setData(value ?? '');
+    lastEmittedValueRef.current = value;
+  }, [value]);
+
   return (
     <div className="rte-shell">
       <CKEditor
@@ -102,6 +131,12 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
             ImageStyle,
             ImageResize,
             ImageUpload,
+            ImageInsert,
+            ImageInsertViaUrl,
+            ImageCaption,
+            ImageTextAlternative,
+            LinkImage,
+            AutoImage,
             FileRepository,
             MediaEmbed,
             PageBreak,
@@ -112,20 +147,61 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
             'bold', 'italic', '|',
             'bulletedList', 'numberedList', '|',
             'link', 'insertTable', 'blockQuote', '|',
-            'imageUpload', 'mediaEmbed', '|',
+            // Unified "Insert image" dropdown (upload from computer, or
+            // paste a URL) — the WordPress "Add Media" button equivalent.
+            // Once an image is in the document, clicking it opens the
+            // WordPress-style floating toolbar configured under `image.
+            // toolbar` below (alignment, caption, alt text, link, size).
+            'insertImage', 'mediaEmbed', '|',
             'pageBreak', '|',
             'undo', 'redo',
           ],
           table: {
             contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'],
           },
+          image: {
+            // WordPress-style alignment set: left/right float the image and
+            // wrap body text around it, center/side are block-level, "full"
+            // is the plain, unstyled default (spans the content width).
+            styles: {
+              options: ['alignLeft', 'alignCenter', 'alignRight', 'side', 'full'],
+            },
+            // Percentage-based sizing, closer to WordPress's discrete
+            // Thumbnail/Medium/Large/Full presets than raw pixel dragging —
+            // the resize handles on the image itself still work too for
+            // free-form sizing in between these.
+            resizeUnit: '%',
+            resizeOptions: [
+              { name: 'resizeImage:original', value: null, label: 'Original' },
+              { name: 'resizeImage:25', value: '25', label: '25%' },
+              { name: 'resizeImage:50', value: '50', label: '50%' },
+              { name: 'resizeImage:75', value: '75', label: '75%' },
+            ],
+            // Insert-image dropdown offers both "Upload" (wired to
+            // BookingImageUploadAdapter below) and "Insert via URL" tabs —
+            // the two ways WordPress's media modal lets you add an image.
+            insert: {
+              integrations: ['upload', 'url'],
+            },
+            toolbar: [
+              'imageStyle:alignLeft', 'imageStyle:alignCenter', 'imageStyle:alignRight', '|',
+              'imageStyle:side', 'imageStyle:full', '|',
+              'toggleImageCaption', 'linkImage', 'imageTextAlternative', '|',
+              'resizeImage',
+            ],
+          },
         }}
         onReady={(editor) => {
+          editorInstanceRef.current = editor;
           if (!onUploadImage) return;
           (editor.plugins.get('FileRepository') as any).createUploadAdapter = (loader: any) =>
             new BookingImageUploadAdapter(loader, onUploadImage);
         }}
-        onChange={(_event, editor) => onChange(editor.getData())}
+        onChange={(_event, editor) => {
+          const html = editor.getData();
+          lastEmittedValueRef.current = html;
+          onChange(html);
+        }}
       />
 
       <style jsx global>{`

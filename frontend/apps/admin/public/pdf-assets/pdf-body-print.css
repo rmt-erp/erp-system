@@ -91,6 +91,26 @@ table th { font-weight: 700; }
 
 figure { margin: 10px 0; }
 figure img, img { max-width: 100%; }
+
+/* Support for CKEditor's image alignment styles in the rendered preview —
+   without these, an image aligned left/right/centered/as a "side" image in
+   the editor would silently render as a plain full-width block here instead,
+   since these are CKEditor's own semantic classes (see
+   ckeditor5-image/theme/imagestyle.css) and have to be styled again for any
+   surface outside the editor itself. Mirrors the equivalent rules in
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so the
+   live preview and the real PDF always match. */
+figure.image-style-side,
+figure.image-style-align-left,
+figure.image-style-align-center,
+figure.image-style-align-right { max-width: 50%; }
+figure.image-style-side { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
+figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-center { margin-left: auto; margin-right: auto; }
+figure.image_resized { max-width: 100%; }
+figure.image_resized img { width: 100%; }
+
 figcaption {
   font-size: 9pt;
   color: #444;

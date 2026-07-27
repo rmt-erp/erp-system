@@ -21,6 +21,12 @@ const RichTextEditor = dynamic(
 
 const WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 
+// Sentinel dayNumber for images inserted inline in the CKEditor body content
+// (not the cover, not tied to any specific day). Real days are numbered
+// starting at 1 (see planHelpers.ts), and the cover uses `null`, so `0` can
+// never collide with either.
+const CONTENT_IMAGE_DAY_NUMBER = 0;
+
 /**
  * By default, every itinerary PDF body should end with the weather graphic.
  * Appends it (wrapped the way CKEditor's own Image feature would, so it's
@@ -61,6 +67,11 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const [bodyHtml, setBodyHtml] = useState('');
   const [dirty, setDirty] = useState(false);
   const [coverTransform, setCoverTransform] = useState<CoverImageTransform>(DEFAULT_COVER_TRANSFORM);
+  // Which body variant "Regenerate from Itinerary" assembles — see the
+  // dropdown next to that button below. Purely a regeneration-time choice
+  // (there's nothing to persist): once generated, the result is just
+  // ordinary editable body HTML like any other edit.
+  const [detailLevel, setDetailLevel] = useState<'full' | 'short'>('full');
 
   // Seed local editor state once, when the document first loads. The
   // default weather graphic is always appended to the bottom of the body
@@ -119,11 +130,22 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   });
 
   const bodyImageUpload = async (file: File) => {
-    const images = await itineraryApi.uploadImage(itineraryId, file, null);
+    // IMPORTANT: must NOT use dayNumber = null here — null is reserved for
+    // the single cover/header image (see `coverImage` above, and
+    // ItineraryPdfImage's doc comment: "null = cover/header image"). This
+    // upload is for an image dropped in the middle of the CKEditor body
+    // content, which isn't the cover and isn't tied to any specific day
+    // either, so it needs its own sentinel that can never collide with a
+    // real day (days are numbered starting at 1 — see planHelpers.ts). Using
+    // null here was the bug: every inline content image was being stored as
+    // *the* cover image, so adding a photo mid-document silently replaced
+    // the cover photo instead of appearing where it was inserted.
+    const images = await itineraryApi.uploadImage(itineraryId, file, CONTENT_IMAGE_DAY_NUMBER);
     invalidate();
     // Most recently added image is the one just uploaded.
     return images[images.length - 1]?.imageUrl ?? '';
   };
+
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -137,11 +159,11 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: () => itineraryApi.regenerateDefaultBody(itineraryId),
+    mutationFn: () => itineraryApi.regenerateDefaultBody(itineraryId, detailLevel),
     onSuccess: (html) => {
       setBodyHtml(withDefaultWeatherImage(html));
       setDirty(true);
-      toast({ title: 'Body regenerated from itinerary' });
+      toast({ title: `Body regenerated from itinerary (${detailLevel === 'short' ? 'Short Detail' : 'Full Detail'})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
   });
@@ -279,6 +301,16 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={detailLevel}
+            onChange={(e) => setDetailLevel(e.target.value as 'full' | 'short')}
+            disabled={regenerateMutation.isPending}
+            className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 transition-colors disabled:opacity-50"
+            title="Choose how much detail 'Regenerate from Itinerary' fills in"
+          >
+            <option value="full">Full Detail</option>
+            <option value="short">Short Detail</option>
+          </select>
           <button
             onClick={() => regenerateMutation.mutate()}
             disabled={regenerateMutation.isPending}
