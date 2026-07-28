@@ -14,11 +14,10 @@ async function bootstrap() {
     logger: ['error', 'warn', 'log', 'debug'],
   });
 
-  // ── Body size limit (must be before other middleware) ────────────────────────
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ limit: '10mb', extended: true }));
-
-  // ── CORS ────────────────────────────────────────────────────────────────────
+  // ── CORS (must be registered before body parsers — if a parser ever
+  // rejects a request, the response must still carry CORS headers, or the
+  // browser blocks it with a misleading "Network Error" instead of showing
+  // the real error status) ─────────────────────────────────────────────────
   const allowedOrigins = [
     process.env.CORS_ORIGIN,
     "http://localhost:3005",
@@ -33,6 +32,10 @@ async function bootstrap() {
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
   });
+
+  // ── Body size limit ───────────────────────────────────────────────────────
+  app.use(express.json({ limit: '10mb', strict: false }));
+  app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
   // ── Global prefix & versioning ───────────────────────────────────────────────
   app.setGlobalPrefix('api');

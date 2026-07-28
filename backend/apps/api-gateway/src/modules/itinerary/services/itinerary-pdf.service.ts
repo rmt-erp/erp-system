@@ -48,6 +48,20 @@ function resolveWeatherImageForRender(html: string): string {
   return html.split(FRONTEND_WEATHER_IMAGE_SRC).join(WEATHER_GRAPHIC());
 }
 
+/**
+ * Backend twin of ItineraryPdfEditor.tsx's withDefaultWeatherImage() — every
+ * itinerary PDF body should end with the weather graphic. The frontend only
+ * appends it to `bodyHtml` in React state and on Save, so a body built here
+ * from buildDefaultBodyHtml() (the pre-Save fallback in getPdfBuffer) would
+ * otherwise render without it, unlike the live preview. Safe to call
+ * unconditionally — it's a no-op if the image is already present.
+ */
+function withDefaultWeatherImage(html: string): string {
+  if (!html) return `<figure class="image"><img src="${FRONTEND_WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+  if (html.includes(FRONTEND_WEATHER_IMAGE_SRC)) return html;
+  return `${html}<figure class="image"><img src="${FRONTEND_WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+}
+
 // ── Small helpers ─────────────────────────────────────────────────────────────
 
 function escapeHtml(s: string | null | undefined): string {
@@ -84,6 +98,12 @@ function fmtValidityDate(d: string | null | undefined): string {
 //                           vendor's own Vendor.description.
 //   • Transport           → Service.transportVendorRates[].description,
 //                           matched by vehicle type.
+//   • Airline               → No dedicated description field exists on the
+//                           airline Service, so this resolves via the
+//                           selection's serviceId → Service.notes (same
+//                           fallback Guide uses), falling back further to
+//                           the airline Vendor's own Vendor.description if
+//                           the service has no notes.
 //   • Permit               → Service.permitRates[].shortDescription.
 //   • Guide                → Service has no per-role description field, so
 //                           this falls back to Service.notes.
@@ -112,19 +132,27 @@ function roomTypeDescription(vendor: Vendor | undefined, roomTypeName: string | 
 }
 
 function transportDescription(service: Service | undefined, vehicleTypeId?: string | null): string | null {
-  if (!service?.transportVendorRates) return null;
+  if (!service?.transportVendorRates?.length) return null;
   const match = vehicleTypeId
     ? service.transportVendorRates.find((r) => r.vehicleTypeId === vehicleTypeId)
-    : service.transportVendorRates[0];
-  return match?.description ?? null;
+    : undefined;
+  // Fall back to the service's first rate entry if the specific vehicle
+  // type couldn't be matched (or wasn't provided) — same safety net
+  // roomTypeDescription() uses, so a stale/renamed vehicleTypeId degrades
+  // gracefully instead of silently dropping the description.
+  return (match ?? service.transportVendorRates[0])?.description ?? null;
 }
 
 function permitDescription(service: Service | undefined, permitName?: string | null): string | null {
-  if (!service?.permitRates) return null;
+  if (!service?.permitRates?.length) return null;
   const match = permitName
     ? service.permitRates.find((r) => r.name === permitName)
-    : service.permitRates[0];
-  return match?.shortDescription ?? null;
+    : undefined;
+  // Fall back to the service's first permit rate entry if the specific
+  // name couldn't be matched (or wasn't provided) — same safety net
+  // roomTypeDescription() uses, so a stale/mismatched permitName degrades
+  // gracefully instead of silently dropping the description.
+  return (match ?? service.permitRates[0])?.shortDescription ?? null;
 }
 
 /** No dedicated description field exists for guide roles — best available fallback is the service record's own notes. */
@@ -134,6 +162,17 @@ function guideDescription(service: Service | undefined): string | null {
 
 function activityDescription(activity: Activity | undefined): string | null {
   return activity?.description ?? null;
+}
+
+/**
+ * No dedicated "airline" description field exists on either Service or
+ * Vendor, so this resolves the same way Guide does — via the selected
+ * Service's own notes (now that airline selections carry a serviceId,
+ * same as transport) — falling back to the airline vendor's own
+ * Vendor.description if the service has no notes.
+ */
+function airlineDescription(service: Service | undefined, vendor: Vendor | undefined): string | null {
+  return service?.notes ?? vendor?.description ?? null;
 }
 
 function activitySupplierDescription(vendor: Vendor | undefined, activityName?: string | null): string | null {
@@ -293,6 +332,10 @@ export class ItineraryPdfService {
         if (t.vendorId) vendorIds.add(t.vendorId);
         if (t.serviceId) serviceIds.add(t.serviceId);
       }
+      for (const air of day.airlineSelections ?? []) {
+        if (air.vendorId) vendorIds.add(air.vendorId);
+        if (air.serviceId) serviceIds.add(air.serviceId);
+      }
       for (const g of day.guideSelections ?? []) if (g.serviceId) serviceIds.add(g.serviceId);
       for (const p of day.permitSelections ?? []) if (p.serviceId) serviceIds.add(p.serviceId);
       for (const a of day.activitySelections ?? []) if (a.activityId) activityIds.add(a.activityId);
@@ -387,24 +430,39 @@ export class ItineraryPdfService {
           const service = t.serviceId ? resolved.serviceById.get(t.serviceId) : undefined;
           const desc = transportDescription(service, t.vehicleTypeId);
           lines.push(`<p><strong>Transport: </strong>${escapeHtml(t.vendorName)}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>`);
+          lines.push(`<p><em>${escapeHtml(t.description)}</em></p>`);
+        }
+        for (const air of day.airlineSelections ?? []) {
+          const vendor = resolved.vendorById.get(air.vendorId);
+          const service = air.serviceId ? resolved.serviceById.get(air.serviceId) : undefined;
+          const desc = airlineDescription(service, vendor);
+          lines.push(`<p><strong>Airline: </strong>${escapeHtml(air.vendorName)}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>`);
           if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const p of day.permitSelections ?? []) {
           const service = resolved.serviceById.get(p.serviceId);
           const desc = permitDescription(service, p.permitName ?? p.serviceName);
           lines.push(`<p><strong>Permit: </strong>${escapeHtml(p.permitName ?? p.serviceName)}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          lines.push(`<p><em>${escapeHtml(p.shortDescription)}</em></p>`);
         }
         for (const g of day.guideSelections ?? []) {
           const service = resolved.serviceById.get(g.serviceId);
           const desc = guideDescription(service);
           lines.push(`<p><strong>Guide: </strong>${escapeHtml(g.serviceName)}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          lines.push(`<p><em>${escapeHtml(g.shortDescription)}</em></p>`);
         }
         for (const a of day.activitySelections ?? []) {
           const activity = resolved.activityById.get(a.activityId);
           const desc = activityDescription(activity);
-          if (desc) lines.push(`<p><em><strong>${escapeHtml(a.activityName)}: </strong>${escapeHtml(desc)}</em></p>`);
+          console.log(a);
+          // Previously this only pushed a line when a description existed,
+          // which silently dropped the selected activity from the day block
+          // entirely whenever Activity.description was empty. Now the
+          // selected activity name always shows (matching every other
+          // selection type below), with its description underneath only
+          // when one is actually available.
+          lines.push(`<p><strong>Activity: </strong>${escapeHtml(a.activityName)}</p>`);
+          lines.push(`<p><em>${escapeHtml(a.description)}</em></p>`);
         }
         for (const s of day.activitySupplierSelections ?? []) {
           const vendor = resolved.vendorById.get(s.vendorId);
@@ -764,9 +822,12 @@ export class ItineraryPdfService {
 
   /** Body pages: the office-authored CKEditor HTML, styled to match the template's flowing pages. */
   buildBodyDocumentHtml(bodyHtml: string): string {
-    // Resolve the frontend-only weather image path to an embeddable data URI
-    // before this ever reaches Puppeteer — see resolveWeatherImageForRender().
-    const resolvedBodyHtml = resolveWeatherImageForRender(bodyHtml || '');
+    // Guarantee the weather graphic is present (same as the editor does
+    // client-side — see withDefaultWeatherImage() above), then resolve the
+    // frontend-only weather image path to an embeddable data URI before
+    // this ever reaches Puppeteer — see resolveWeatherImageForRender().
+    const withWeather = withDefaultWeatherImage(bodyHtml || '');
+    const resolvedBodyHtml = resolveWeatherImageForRender(withWeather);
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />

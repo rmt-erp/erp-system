@@ -126,6 +126,47 @@ export class ItineraryController {
     res.end(buffer);
   }
 
+  /**
+   * Renders the PDF from content posted straight from the "Edit PDF" page's
+   * live editor state, instead of whatever was last persisted with "Save".
+   *
+   * GET :id/pdf above (unchanged, still used by the booking "Send PDF"
+   * flow — see SendItineraryPdfDialog) always renders `itinerary.pdfBodyHtml`/
+   * `coverTitle`/`coverSubtitle` as stored in the DB. That's exactly right
+   * for "send the document I already saved", but it's the reason "Download
+   * PDF" on the edit page could look different from the live preview right
+   * next to it: the preview renders the office's *in-progress* React state
+   * (body edits, a just-regenerated body, a freshly-typed cover title/
+   * subtitle) the instant it changes, while the old download only ever saw
+   * that state after an explicit "Save" click. Any unsaved edit — including
+   * the auto-appended weather graphic or a freshly inserted content image,
+   * both of which only land in `itinerary.pdfBodyHtml` on Save — simply
+   * wasn't in the downloaded file yet, which is what looked like "images
+   * aren't coming through".
+   *
+   * This endpoint takes the same three fields as PATCH :id/pdf-content but
+   * renders them directly (via ItineraryService#getPdfBuffer's `overrides`
+   * param) without writing anything to the database, so a download always
+   * matches the preview pixel-for-pixel regardless of save state. The
+   * office still has to click "Save" separately to persist their edits —
+   * this only affects what comes out of this one download.
+   */
+  @Post(':id/pdf/live')
+  async downloadLivePdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateItineraryPdfDto,
+    @Res() res: Response,
+  ) {
+    const itinerary = await this.itineraryService.findOne(id);
+    const buffer = await this.itineraryService.getPdfBuffer(id, dto);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
   // ── Images for the itinerary PDF (cover image or per-day images) ────────────
 
   @Get(':id/images')
