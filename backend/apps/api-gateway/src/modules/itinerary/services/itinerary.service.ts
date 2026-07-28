@@ -297,10 +297,41 @@ export class ItineraryService {
     return this.getImages(itineraryId);
   }
 
-  async getPdfBuffer(itineraryId: string): Promise<Buffer> {
+  /**
+   * @param overrides Live (possibly unsaved) editor content — coverTitle /
+   * coverSubtitle / pdfBodyHtml — from the "Edit PDF" page's POST :id/pdf/live
+   * endpoint. When a field is provided here, it's used for this render only
+   * and is NOT written back to `itinerary` in the database; this is what
+   * lets "Download PDF" match the live preview exactly without requiring a
+   * "Save" first. Omitted entirely (undefined) by every other caller (the
+   * GET :id/pdf route, and Bookings#getPdfBuffer), which keeps their
+   * existing "render whatever's persisted" behavior unchanged.
+   */
+  async getPdfBuffer(
+    itineraryId: string,
+    overrides?: { coverTitle?: string; coverSubtitle?: string; pdfBodyHtml?: string },
+  ): Promise<Buffer> {
     const itinerary = await this.findOne(itineraryId);
     const images = await this.getImages(itineraryId);
     const coverImage = images.find((i) => i.dayNumber === null);
+
+    if (overrides?.coverTitle !== undefined) itinerary.coverTitle = overrides.coverTitle;
+    if (overrides?.coverSubtitle !== undefined) itinerary.coverSubtitle = overrides.coverSubtitle;
+
+    // Body resolution, in priority order:
+    //   1. `overrides.pdfBodyHtml` — the live editor's current content, if
+    //      this call came from the "Download PDF" button on the edit page.
+    //   2. `itinerary.pdfBodyHtml` — whatever was last persisted with Save.
+    //   3. Generated fresh from the live itinerary — covers the case where
+    //      the editor has never been opened/saved for this itinerary at
+    //      all. Same fallback getWysiwygDocument() uses for the preview, so
+    //      a first-ever download still matches instead of coming back with
+    //      a genuinely empty body.
+    itinerary.pdfBodyHtml =
+      overrides?.pdfBodyHtml ??
+      itinerary.pdfBodyHtml ??
+      (await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []));
+
     return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
   }
 }

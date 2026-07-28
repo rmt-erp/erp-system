@@ -169,7 +169,16 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   });
 
   const downloadMutation = useMutation({
-    mutationFn: () => itineraryApi.downloadPdf(itineraryId, `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`),
+    // Send the *current* React state — not whatever's persisted — so the
+    // downloaded PDF always matches what's on screen in the live preview
+    // to the right, save or no save. See itineraryApi.downloadPdf's doc
+    // comment for why this used to drift.
+    mutationFn: () =>
+      itineraryApi.downloadPdf(
+        itineraryId,
+        { coverTitle, coverSubtitle, pdfBodyHtml: bodyHtml },
+        `${data?.itinerary.title ?? itineraryId}-itinerary.pdf`,
+      ),
     onError: () => toast({ title: 'Download failed', variant: 'destructive' }),
   });
 

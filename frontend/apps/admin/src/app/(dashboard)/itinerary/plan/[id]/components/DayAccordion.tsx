@@ -604,6 +604,11 @@ export function DayAccordion({
         const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          // opt.id is the Service's own id (fetched above via /services/${opt.id}) —
+          // store it as serviceId too so itinerary-pdf.service.ts can resolve this
+          // selection's description via transportVendorRates. Previously only
+          // vendorId was set, so the backend's serviceId-based lookup always missed.
+          serviceId: opt.id,
           _instanceKey: genInstanceKey(),
           vehicleTypeId: bestRate?.vehicleTypeId ?? null,
           vehicleTypeName: bestRate?.vehicleTypeName ?? null,
@@ -622,7 +627,7 @@ export function DayAccordion({
         updated.transportSelections = [
           ...(day.transportSelections ?? []),
           {
-            vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
+            vendorId: opt.id, vendorName: opt.label, serviceId: opt.id, totalPrice: 0, isReserved: false,
             _instanceKey: genInstanceKey(),
             currency: "USD", _vehicleQty: 1,
             _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false, agentPricePerVehicle: null },
@@ -640,6 +645,11 @@ export function DayAccordion({
         const airlineSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          // opt.id is the Service's own id (fetched above via /services/${opt.id}) —
+          // there's no separate Vendor record for an airline, so store it as
+          // serviceId as well so the PDF builder can fall back to the Service's
+          // own notes for a description (same pattern as Guide).
+          serviceId: opt.id,
           _instanceKey: genInstanceKey(),
           sectorId: sector?.inventorySectorId ?? sector?.id,
           sectorName: sector?.sectorName ?? null,
@@ -657,6 +667,7 @@ export function DayAccordion({
           {
             vendorId: opt.id,
             vendorName: opt.label,
+            serviceId: opt.id,
             _instanceKey: genInstanceKey(),
             sellingPrice: 0,
             currency: "USD",
@@ -736,8 +747,14 @@ export function DayAccordion({
 
     if (addingType === "activity") {
       const svc = opt.raw;
+      // opt.id is the Service's own id — the real inventory Activity id (what
+      // itinerary-pdf.service.ts looks descriptions up by) lives nested at
+      // serviceActivities[0].activityId instead. Falling back to opt.id keeps
+      // old behavior if a service was ever configured without one, though the
+      // description just won't resolve in that case.
+      const activityId = svc?.serviceActivities?.[0]?.activityId ?? opt.id;
       const actSel: any = {
-        activityId: opt.id,
+        activityId,
         activityName: opt.label,
         _instanceKey: genInstanceKey(),
         description: svc?.serviceActivities?.[0]?.description ?? null,

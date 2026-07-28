@@ -663,33 +663,28 @@ function permitCostPerPax(
 }
 
 /**
- * Activity Supplier: flat price for all pax sizes, resolved with a 3-tier
- * priority:
+ * Activity Supplier: flat price for all pax sizes.
  *   1. The itinerary has a selected agent AND this supplier has that same
  *      agent's price configured on its Agent tab (vendor.agentPricing,
  *      matched by name) → use that agent's specific price.
- *   2. Otherwise, if the supplier has ANY Agent tab pricing configured at
- *      all (just not for the itinerary's selected agent) → fall back to
- *      that default Agent tab price.
- *   3. Otherwise → fall back to the plain selling price.
+ *   2. Otherwise (no selected agent, or the selected agent doesn't match
+ *      any agent configured on this supplier — e.g. itinerary has Agent A
+ *      but the supplier only has Agent B's pricing) → use the plain
+ *      selling price. A supplier's agent-specific pricing must never be
+ *      applied for a different, unmatched agent.
  */
 export function activitySupplierCostPerPax(
   pricing: Extract<SelectionPricing, { type: "activitySupplier" }>,
   sel: any,
   selectedAgentNames?: string[] | null,
 ): number {
-  // Tier 1: itinerary-selected agent has its own matching price on this supplier.
+  // Only use agent pricing when the itinerary's selected agent has its own
+  // matching price on this supplier — never fall back to some other agent's price.
   if (selectedAgentNames?.length && pricing.agentPrices) {
     for (const name of selectedAgentNames) {
       if (pricing.agentPrices[name] != null) return pricing.agentPrices[name];
     }
   }
-  // Tier 2: no itinerary-agent match, but the supplier has Agent tab pricing —
-  // use its default (first-entry) agent price.
-  if (pricing.agentPricePerPerson != null) {
-    return pricing.agentPricePerPerson;
-  }
-  // Tier 3: no agent pricing at all on this supplier — plain selling price.
   return pricing.pricePerPerson;
 }
 

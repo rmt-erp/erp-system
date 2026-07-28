@@ -86,6 +86,7 @@ export interface ItineraryTransportSelection {
   totalPrice: number;
   perPersonPrice?: number | null;
   currency?: string;
+  description?: string;
   notes?: string | null;
 }
 
@@ -94,6 +95,7 @@ export interface ItineraryTransportSelection {
 export interface ItineraryAirlineSelection {
   vendorId: string;
   vendorName: string;
+  serviceId?: string | null;
   sectorId?: string | null;
   sectorName?: string | null;
   flightNumber?: string | null;
@@ -114,6 +116,7 @@ export interface ItineraryGuideSelection {
   totalPrice: number;
   perPersonPrice?: number | null;
   currency?: string;
+  shortDescription?: string;
   notes?: string | null;
 }
 
@@ -126,6 +129,7 @@ export interface ItineraryPermitSelection {
   totalNpr: number;
   totalUsd: number;
   currency?: string;
+  shortDescription?: string;
   notes?: string | null;
 }
 
@@ -137,6 +141,7 @@ export interface ItineraryActivitySelection {
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
+  description?: string;
   notes?: string | null;
 }
 

@@ -124,6 +124,7 @@ export interface ItineraryTransportSelection {
 export interface ItineraryAirlineSelection {
   vendorId: string;
   vendorName: string;
+  serviceId?: string | null;
   sectorId?: string | null;
   sectorName?: string | null;
   flightNumber?: string | null;
@@ -430,8 +431,21 @@ export const itineraryApi = {
 
   regenerateDefaultBody: (id: string, detailLevel: 'full' | 'short' = 'full') =>
     apiClient
-      .post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`, null, { params: { detailLevel } })
+      .post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`, undefined, { params: { detailLevel } })
       .then(r => r.data.bodyHtml),
+
+  /**
+   * The /pdf endpoint renders through Puppeteer on the backend (a fresh
+   * headless browser launch + two full-page `networkidle0` renders + a
+   * pdf-lib merge), which routinely takes well past the apiClient default
+   * of 30s — especially on a cold browser launch. Without this override,
+   * axios aborts the request with ECONNABORTED ("timeout of 30000ms
+   * exceeded") well before the backend is done, which is what was making
+   * "Download PDF" look broken even though generation itself was fine.
+   * Scoped to just this request so the rest of the app keeps its fast
+   * 30s default.
+   */
+  PDF_RENDER_TIMEOUT_MS: 120_000,
 
   /**
    * Fetches the rendered itinerary PDF as a blob and returns a temporary
@@ -440,18 +454,39 @@ export const itineraryApi = {
    * (window.URL.revokeObjectURL) once done.
    */
   getPdfBlobUrl: async (id: string): Promise<string> => {
-    const response = await apiClient.get(`/itineraries/${id}/pdf`, { responseType: 'blob' });
+    const response = await apiClient.get(`/itineraries/${id}/pdf`, {
+      responseType: 'blob',
+      timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+    });
     const blob = new Blob([response.data], { type: 'application/pdf' });
     return window.URL.createObjectURL(blob);
   },
 
   /**
-   * Downloads the rendered itinerary PDF and saves it in the browser. Fetched
-   * as a blob (not a bare <a href>) so the request goes through apiClient and
-   * carries the auth token — see bookingApi.downloadPdf for the full reasoning.
+   * Downloads the rendered itinerary PDF and saves it in the browser.
+   *
+   * POSTs to /pdf/live with the editor's *current* in-memory content
+   * (`liveContent` — coverTitle/coverSubtitle/pdfBodyHtml straight from
+   * ItineraryPdfEditor's React state), rather than GET-ing /pdf, which only
+   * ever renders whatever was last written to the DB via "Save". Without
+   * this, clicking "Download PDF" without saving first produced a file
+   * missing whatever hadn't been saved yet — new body edits, a just-
+   * regenerated body, a freshly-typed cover title, even the auto-appended
+   * weather graphic — while the live preview right next to it showed all of
+   * it, since the preview renders straight from that same React state. This
+   * is fetched as a blob (not a bare <a href>) so the request goes through
+   * apiClient and carries the auth token — see bookingApi.downloadPdf for
+   * the full reasoning.
    */
-  downloadPdf: async (id: string, filename?: string): Promise<void> => {
-    const response = await apiClient.get(`/itineraries/${id}/pdf`, { responseType: 'blob' });
+  downloadPdf: async (
+    id: string,
+    liveContent: { coverTitle: string; coverSubtitle: string; pdfBodyHtml: string },
+    filename?: string,
+  ): Promise<void> => {
+    const response = await apiClient.post(`/itineraries/${id}/pdf/live`, liveContent, {
+      responseType: 'blob',
+      timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+    });
     const blob = new Blob([response.data], { type: 'application/pdf' });
     const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
