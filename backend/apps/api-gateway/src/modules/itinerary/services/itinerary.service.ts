@@ -8,6 +8,7 @@ import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { ItineraryPdfService, BodyDetailLevel } from './itinerary-pdf.service';
+import { ItineraryAiService, AiTone, DEFAULT_AI_TONE } from './itinerary-ai.service';
 
 @Injectable()
 export class ItineraryService {
@@ -17,6 +18,7 @@ export class ItineraryService {
     @InjectRepository(ItineraryPdfImage)
     private readonly pdfImageRepo: Repository<ItineraryPdfImage>,
     private readonly pdfService: ItineraryPdfService,
+    private readonly aiService: ItineraryAiService,
   ) {}
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
@@ -263,6 +265,27 @@ export class ItineraryService {
   async regenerateDefaultBody(id: string, detailLevel: BodyDetailLevel = 'full'): Promise<{ bodyHtml: string }> {
     const itinerary = await this.findOne(id);
     return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], detailLevel) };
+  }
+
+  /**
+   * "Generate with AI" on the Edit PDF page — takes the editor's *current*
+   * body HTML (same live-state convention as getPdfBuffer's `overrides` /
+   * POST :id/pdf/live), rephrases everything except the ITINERARY and
+   * ACCOMMODATION sections via ChatGPT, and returns the result. Purely a
+   * transform of the input; nothing is read from or written to the
+   * itinerary in the database other than the 404 existence check — the
+   * office still has to click "Save" separately to persist it, same as a
+   * manual edit or a "Regenerate from Itinerary" run.
+   */
+  async aiRephraseBody(
+    id: string,
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+  ): Promise<{ bodyHtml: string }> {
+    await this.findOne(id); // 404s if missing
+    const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone);
+    return { bodyHtml: rephrased };
   }
 
   async addImage(

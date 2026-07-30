@@ -7,7 +7,9 @@ import { ItineraryService } from './services/itinerary.service';
 import { ItineraryPdfService } from './services/itinerary-pdf.service';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { Service } from '../services/entities/service.entity';
-import { Activity } from '../inventory/entities/inventory.entity';
+import { Activity, Agent } from '../inventory/entities/inventory.entity';
+import { ItineraryAiService } from './services/itinerary-ai.service';
+import { AiSettingsModule } from '../ai-settings/ai-settings.module';
 
 @Module({
   // Vendor/Service/Activity are read-only lookups here — the PDF builder
@@ -17,9 +19,19 @@ import { Activity } from '../inventory/entities/inventory.entity';
   // repositories here (in addition to wherever their own modules already
   // do) is safe — TypeORM just gives each module its own injectable
   // Repository<T> for the same underlying table.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity])],
+  //
+  // AiSettingsModule is imported so ItineraryAiService can read the
+  // office's stored ChatGPT credentials for the "Generate with AI" button
+  // on the Edit PDF page.
+  //
+  // Agent is registered so ItineraryPdfService can resolve
+  // itinerary.selectedAgentIds -> agent names for the "QUOTES FOR LAND
+  // PACKAGE" section's agent-specific pricing (see resolveAgentNames() /
+  // buildLandPackageQuotes()) — same table the Inventory Setup -> Agents tab
+  // and the Itinerary -> Pricing page already read from.
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent]), AiSettingsModule],
   controllers: [ItineraryController],
-  providers:   [ItineraryService, ItineraryPdfService],
+  providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],
 })
 export class ItineraryModule {}

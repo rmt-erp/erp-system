@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { itineraryApi } from '@/lib/api/itineraryApi';
+import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from '@/lib/api/itineraryApi';
 import { useToast } from '@/hooks/use-toast';
 import {
   ItineraryCoverPreview,
@@ -11,7 +11,21 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack } from 'lucide-react';
+import type { AxiosError } from 'axios';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 // CKEditor touches `window` on mount — must be client-only, no SSR.
 const RichTextEditor = dynamic(
@@ -67,21 +81,26 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const [bodyHtml, setBodyHtml] = useState('');
   const [dirty, setDirty] = useState(false);
   const [coverTransform, setCoverTransform] = useState<CoverImageTransform>(DEFAULT_COVER_TRANSFORM);
-  // Which body variant "Regenerate from Itinerary" assembles — see the
-  // dropdown next to that button below. Purely a regeneration-time choice
-  // (there's nothing to persist): once generated, the result is just
+  // Tone applied by "Generate with AI" — the office picks this from the
+  // dropdown before firing Full Detail / Short Detail; sent through on
+  // every aiRephraseBody call so the model replies using that tone only.
+  const [aiTone, setAiTone] = useState<AiTone>(DEFAULT_AI_TONE);
+  // Which body variant "Regenerate from Itinerary" assembles is chosen per
+  // click from that button's dropdown (Full Detail / Short Detail — see the
+  // action bar below) rather than a separate persistent selector, since
+  // there's nothing to persist: once generated, the result is just
   // ordinary editable body HTML like any other edit.
-  const [detailLevel, setDetailLevel] = useState<'full' | 'short'>('full');
 
-  // Seed local editor state once, when the document first loads. The
-  // default weather graphic is always appended to the bottom of the body
-  // if it isn't there already (e.g. a document authored before this was
-  // added, or one that's been regenerated).
+  // Seed local editor state once, when the document first loads. Whether
+  // the weather graphic is present depends on detail level and is decided
+  // at generation time (see the regenerate/AI-rephrase mutations below), so
+  // it's never forced on here — that would re-add it to a Short Detail
+  // document that intentionally has none.
   useEffect(() => {
     if (!data) return;
     setCoverTitle(data.coverTitle);
     setCoverSubtitle(data.coverSubtitle);
-    setBodyHtml(withDefaultWeatherImage(data.bodyHtml));
+    setBodyHtml(data.bodyHtml);
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const coverImage = data?.images.find((i) => i.dayNumber === null) ?? null;
@@ -159,13 +178,36 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   });
 
   const regenerateMutation = useMutation({
-    mutationFn: () => itineraryApi.regenerateDefaultBody(itineraryId, detailLevel),
-    onSuccess: (html) => {
-      setBodyHtml(withDefaultWeatherImage(html));
+    mutationFn: (level: 'full' | 'short') => itineraryApi.regenerateDefaultBody(itineraryId, level),
+    onSuccess: (html, level) => {
+      setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
       setDirty(true);
-      toast({ title: `Body regenerated from itinerary (${detailLevel === 'short' ? 'Short Detail' : 'Full Detail'})` });
+      toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Short Detail' : 'Full Detail'})` });
     },
     onError: () => toast({ title: 'Regenerate failed', variant: 'destructive' }),
+  });
+
+  // "Generate with AI" — rephrases everything in the current body EXCEPT
+  // the ITINERARY and ACCOMMODATION sections via the office's own ChatGPT
+  // key (Settings → AI Integration). Triggered straight from the dropdown
+  // below — clicking "Full Detail" or "Short Detail" fires this immediately
+  // with that level, no separate selector + button click. Operates on
+  // whatever's currently in the editor (bodyHtml), same as a manual edit —
+  // nothing is auto-saved, the office still clicks "Save" to persist it.
+  const aiRephraseMutation = useMutation({
+    mutationFn: (level: 'full' | 'short') => itineraryApi.aiRephraseBody(itineraryId, bodyHtml, level, aiTone),
+    onSuccess: (html, level) => {
+      setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
+      setDirty(true);
+      const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
+      toast({ title: `Content rewritten with AI (${level === 'short' ? 'Short Detail' : 'Full Detail'} · ${toneLabel})` });
+    },
+    onError: (err) => {
+      const message =
+        (err as AxiosError<{ message?: string }>)?.response?.data?.message ||
+        'AI generation failed';
+      toast({ title: 'Generate with AI failed', description: message, variant: 'destructive' });
+    },
   });
 
   const downloadMutation = useMutation({
@@ -185,9 +227,10 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   // Safety net: if the document comes back with no body content at all (e.g.
   // the editor has never been opened for this itinerary), pull it from the
   // live itinerary automatically instead of leaving the editor blank.
+  // Defaults to Full Detail — same as the old persistent selector's default.
   useEffect(() => {
     if (data && !data.bodyHtml && !regenerateMutation.isPending) {
-      regenerateMutation.mutate();
+      regenerateMutation.mutate('full');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, data?.bodyHtml]);
@@ -309,26 +352,103 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
           {dirty && <span className="text-[10px] text-amber-600 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">Unsaved</span>}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <select
-            value={detailLevel}
-            onChange={(e) => setDetailLevel(e.target.value as 'full' | 'short')}
-            disabled={regenerateMutation.isPending}
-            className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 bg-white hover:bg-slate-50 transition-colors disabled:opacity-50"
-            title="Choose how much detail 'Regenerate from Itinerary' fills in"
-          >
-            <option value="full">Full Detail</option>
-            <option value="short">Short Detail</option>
-          </select>
-          <button
-            onClick={() => regenerateMutation.mutate()}
-            disabled={regenerateMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
-            title="Rebuild the body content from the live itinerary (discards manual edits)"
-          >
-            {regenerateMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-            Regenerate from Itinerary
-          </button>
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                disabled={regenerateMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
+                title="Rebuild the body content from the live itinerary (discards manual edits)"
+              >
+                {regenerateMutation.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                Regenerate from Itinerary
+                <ChevronDown className="w-3 h-3 opacity-60" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem
+                onClick={() => regenerateMutation.mutate('full')}
+                disabled={regenerateMutation.isPending}
+                className="cursor-pointer gap-2"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-500" />
+                <div className="flex flex-col">
+                  <span className="text-xs font-medium">Full Detail</span>
+                  <span className="text-[11px] text-slate-400">Rebuild the full narrative document</span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => regenerateMutation.mutate('short')}
+                disabled={regenerateMutation.isPending}
+                className="cursor-pointer gap-2"
+              >
+                <FileStack className="w-3.5 h-3.5 text-slate-500" />
+                <div className="flex flex-col">
+                  <span className="text-xs font-medium">Short Detail</span>
+                  <span className="text-[11px] text-slate-400">Rebuild the bare-facts quotation format</span>
+                </div>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <div className="h-4 w-px bg-slate-200 shrink-0" />
+          <Select value={aiTone} onValueChange={(value) => setAiTone(value as AiTone)}>
+            <SelectTrigger
+              size="sm"
+              className="h-[34px] text-xs border-violet-200 bg-violet-50/60 text-violet-700 hover:bg-violet-100 focus:ring-violet-300"
+              title="Tone the AI should reply in for Generate with AI"
+            >
+              <SelectValue placeholder="Tone" />
+            </SelectTrigger>
+            <SelectContent align="end" className="max-h-72">
+              {AI_TONE_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value} className="cursor-pointer">
+                  <div className="flex flex-col">
+                    <span className="text-xs font-medium">{option.label}</span>
+                    <span className="text-[11px] text-slate-400">{option.description}</span>
+                  </div>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                disabled={aiRephraseMutation.isPending}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-violet-200 bg-violet-50 text-xs font-medium text-violet-700 hover:bg-violet-100 transition-colors disabled:opacity-50"
+                title="Rephrase everything except the Itinerary and Accommodation sections using ChatGPT, in the selected tone"
+              >
+                {aiRephraseMutation.isPending
+                  ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  : <Sparkles className="w-3.5 h-3.5" />}
+                Generate with AI
+                <ChevronDown className="w-3 h-3 opacity-60" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem
+                onClick={() => aiRephraseMutation.mutate('full')}
+                disabled={aiRephraseMutation.isPending}
+                className="cursor-pointer gap-2"
+              >
+                <FileText className="w-3.5 h-3.5 text-violet-500" />
+                <div className="flex flex-col">
+                  <span className="text-xs font-medium">Full Detail</span>
+                  <span className="text-[11px] text-slate-400">Rephrase, keep the same length</span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => aiRephraseMutation.mutate('short')}
+                disabled={aiRephraseMutation.isPending}
+                className="cursor-pointer gap-2"
+              >
+                <FileStack className="w-3.5 h-3.5 text-violet-500" />
+                <div className="flex flex-col">
+                  <span className="text-xs font-medium">Short Detail</span>
+                  <span className="text-[11px] text-slate-400">Rephrase and condense</span>
+                </div>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <button
             type="button"
             onClick={() => downloadMutation.mutate()}

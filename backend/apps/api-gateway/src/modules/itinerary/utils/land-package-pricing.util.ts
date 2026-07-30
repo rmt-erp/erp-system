@@ -1,0 +1,154 @@
+import {
+  GitFitType,
+  SelectionPricing,
+  buildHotelPricing,
+  buildTransportPricing,
+  buildPermitPricing,
+  buildGuidePricing,
+  costPerPax,
+  computeSingleSupplement,
+} from './resolve-pricing.util';
+
+/**
+ * Mirrors frontend/app/(dashboard)/itinerary/components/PricingSheet.tsx's
+ * `buildPricing()` — same day-walking logic, same `costPerPax()` calls, same
+ * git/fit resolution (`groupSize > 6 ? "git" : "fit"`) — but instead of
+ * returning a full per-line breakdown for a spreadsheet UI, it only returns
+ * what the "QUOTES FOR LAND PACKAGE" PDF section needs:
+ *
+ *   - `landPerPax[i]`   — everything EXCEPT flights (hotel, transport, guide,
+ *                         permit, activity, activity supplier), summed per
+ *                         pax count. This is the "01/02/03… Paying Pax
+ *                         Group: USD X.XX per person" figure.
+ *   - `flightPerPax[i]` — airline selections only, summed per pax count.
+ *                         Shown separately under "Additional Cost: Domestic
+ *                         Flight Fare" — flights are quoted apart from the
+ *                         land package, same as the office's Word-doc quotes.
+ *   - `singleSupplementUsd` — via `computeSingleSupplement()`, same as the
+ *                         Pricing page's "Single Supplement" figure.
+ *
+ * Every returned number is already resolved to USD internally (hotel/permit/
+ * guide/transport pricing converts NPR line items via `toUSD` deep inside
+ * ResolvePricing.ts), so there's never a separate NPR figure to add on top —
+ * that's what makes the "USD 0.00 + NPR 0.00" bug in the old naive costing
+ * calculator go away.
+ *
+ * NOTE on data sources: airline/activity/activitySupplier selections are
+ * read from their stored `_pricing` snapshot (set on the selection object by
+ * the frontend at add-time — see ResolvePricing.ts's buildSelectionPricing
+ * doc comment), exactly like the Pricing page does. Hotel/transport/permit/
+ * guide selections are instead rebuilt fresh from the stored selection data
+ * with the live `nprPerUsd` rate, also exactly like the Pricing page.
+ */
+export interface LandPackageQuotes {
+  /** 1, 2, 3, … up to the itinerary's configured group size. */
+  paxList: number[];
+  /** Per-person USD land-package total for each entry in `paxList` (excludes flights). */
+  landPerPax: number[];
+  /** Per-person USD domestic/local flight total for each entry in `paxList`. */
+  flightPerPax: number[];
+  /**
+   * Display label(s) for the domestic/local flight sector(s) that fed
+   * `flightPerPax` (e.g. "Kathmandu – Lukla – Kathmandu"), joined with " / "
+   * when an itinerary has more than one. Empty when there are no local
+   * (domestic-priced) airline selections.
+   */
+  flightLabel: string;
+  /** USD single-room-supplement surcharge, per single room occupied. */
+  singleSupplementUsd: number;
+}
+
+/**
+ * Same fallback the frontend's Pricing page uses when the live USD↔NPR rate
+ * hasn't loaded yet (see `useState<number>(135)` in itinerary/pricing/[id]/
+ * page.tsx). This backend bundle doesn't have a currency/settings module to
+ * pull a live rate from, so it uses the same constant the office already
+ * relies on as a fallback everywhere else in this pricing engine.
+ */
+export const DEFAULT_NPR_PER_USD = 135;
+
+export function buildLandPackageQuotes(
+  itinerary: {
+    groupSize?: number;
+    hasTourLeader?: boolean;
+    tourLeaderCount?: number | null;
+    selectedAgentIds?: string[] | null;
+  },
+  days: any[],
+  agentNames: string[] = [],
+  nprPerUsd: number = DEFAULT_NPR_PER_USD,
+): LandPackageQuotes {
+  const groupSize = Math.max(itinerary.groupSize || 1, 1);
+  // Same rule PricingSheet.buildPricing() uses — NOT itinerary.gitFitType.
+  const gitFitType: GitFitType = groupSize > 6 ? 'git' : 'fit';
+  const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
+  const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
+  const tourLeaderCount: number = itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0;
+
+  const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
+  const landPerPax = paxList.map(() => 0);
+  const flightPerPax = paxList.map(() => 0);
+  const flightLabels = new Set<string>();
+
+  const addToLand = (pricing: SelectionPricing, sel: any, extraTourLeader?: number) => {
+    paxList.forEach((pax, i) => {
+      landPerPax[i] += costPerPax(pricing, sel, pax, gitFitType, resolvedAgentNames, extraTourLeader);
+    });
+  };
+
+  for (const day of days ?? []) {
+    for (const t of day.transportSelections ?? []) {
+      if (!t.vendorId) continue;
+      const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
+      addToLand(pricing, t, tourLeaderCount);
+    }
+
+    for (const a of day.airlineSelections ?? []) {
+      if (!a.vendorId || !a._pricing) continue;
+      const pricing = a._pricing as SelectionPricing;
+      const contributesFlight = pricing.type === 'airline' && pricing.airlineType !== 'foreigner' && pricing.pricePerPerson > 0;
+      if (contributesFlight && a.sectorName) flightLabels.add(a.sectorName);
+      paxList.forEach((pax, i) => {
+        flightPerPax[i] += costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames);
+      });
+    }
+
+    for (const h of day.hotelSelections ?? []) {
+      if (!h.vendorId) continue;
+      const pricing: SelectionPricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+      addToLand(pricing, h);
+    }
+
+    for (const g of day.guideSelections ?? []) {
+      if (!g.serviceId) continue;
+      const pricing: SelectionPricing | undefined = g.guideStaffRates
+        ? buildGuidePricing(g, nprPerUsd)
+        : (g._pricing as SelectionPricing | undefined);
+      if (!pricing) continue;
+      addToLand(pricing, g);
+    }
+
+    for (const p of day.permitSelections ?? []) {
+      if (!p.serviceId) continue;
+      const pricing = p.permitRates
+        ? buildPermitPricing(p, nprPerUsd)
+        : (p._pricing as SelectionPricing | undefined);
+      if (!pricing) continue;
+      addToLand(pricing, p);
+    }
+
+    for (const ac of day.activitySelections ?? []) {
+      if (!ac.activityId || !ac._pricing) continue;
+      addToLand(ac._pricing as SelectionPricing, ac);
+    }
+
+    for (const sup of day.activitySupplierSelections ?? []) {
+      if (!sup.vendorId || !sup._pricing) continue;
+      addToLand(sup._pricing as SelectionPricing, sup);
+    }
+  }
+
+  const singleSupplementUsd = computeSingleSupplement(days ?? [], nprPerUsd, gitFitType, resolvedAgentNames);
+
+  return { paxList, landPerPax, flightPerPax, flightLabel: [...flightLabels].join(' / '), singleSupplementUsd };
+}
