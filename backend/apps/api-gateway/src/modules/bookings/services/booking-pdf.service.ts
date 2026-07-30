@@ -3,19 +3,29 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { Booking } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad } from '../../shared/pdf-render.util';
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 // Extracted once from the "Stories from our Himalayas" Word template:
 // header-logo-left.png  = Royal Mountain Travel wordmark
 // header-logo-right.png = Travelife Certified badge
 // footer-strip.jpg      = the row of destination photos along the page foot
-const ASSET_DIR = join(__dirname, '..', '..', 'assets', 'pdf-template');
+// backend/apps/api-gateway/src/modules/bookings/services/booking-pdf.service.ts
+// → up 3 (services → bookings → modules) lands at .../src, where assets/
+// pdf-template lives as a sibling of modules/ — NOT inside modules/.
+const ASSET_DIR = join(__dirname, '..', '..', '..', 'assets', 'pdf-template');
 const assetCache = new Map<string, string>();
 
 function assetDataUri(filename: string, mime: string): string {
   if (assetCache.has(filename)) return assetCache.get(filename)!;
   const p = join(ASSET_DIR, filename);
-  const uri = existsSync(p) ? `data:${mime};base64,${readFileSync(p).toString('base64')}` : '';
+  if (!existsSync(p)) {
+    // eslint-disable-next-line no-console
+    console.warn(`[booking-pdf] Missing PDF template asset "${filename}" at ${p} — it will render blank in the header/footer/cover.`);
+    assetCache.set(filename, '');
+    return '';
+  }
+  const uri = `data:${mime};base64,${readFileSync(p).toString('base64')}`;
   assetCache.set(filename, uri);
   return uri;
 }
@@ -238,7 +248,7 @@ export class BookingPdfService {
               .map(
                 (img) => `
                 <figure>
-                  <img src="${img.imageUrl}" />
+                  <img src="${resolveImageSrcForRender(img.imageUrl)}" />
                   ${img.caption ? `<figcaption>${escapeHtml(img.caption)}</figcaption>` : ''}
                 </figure>`,
               )
@@ -386,7 +396,7 @@ export class BookingPdfService {
 </head>
 <body>
 
-  ${coverImage ? `<div class="cover-page"><img src="${coverImage.imageUrl}" /></div>` : ''}
+  ${coverImage ? `<div class="cover-page"><img src="${resolveImageSrcForRender(coverImage.imageUrl)}" /></div>` : ''}
 
   <div class="content">
 
@@ -451,6 +461,7 @@ export class BookingPdfService {
   buildCoverHtml(booking: Booking, coverImageUrl?: string | null): string {
     const title = escapeHtml(booking.coverTitle || 'STORIES FROM OUR HIMALAYAS');
     const subtitle = escapeHtml(booking.coverSubtitle || 'Stories from our');
+    const resolvedCoverImageUrl = resolveImageSrcForRender(coverImageUrl);
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
@@ -469,7 +480,7 @@ export class BookingPdfService {
 </head>
 <body>
   <div class="cover">
-    ${coverImageUrl ? `<img class="bg" src="${coverImageUrl}" />` : ''}
+    ${resolvedCoverImageUrl ? `<img class="bg" src="${resolvedCoverImageUrl}" />` : ''}
     <div class="cover-logos">
       <img src="${HEADER_LOGO_LEFT()}" />
       <img src="${HEADER_LOGO_RIGHT()}" />
@@ -484,6 +495,14 @@ export class BookingPdfService {
 
   /** Body pages: the office-authored CKEditor HTML, styled to match the template's flowing pages. */
   buildBodyDocumentHtml(bodyHtml: string): string {
+    // Any content image the office drops into the CKEditor body is stored
+    // as an absolute "https://<this-server>/static/booking-pdf-images/..."
+    // URL, which resolves fine in the browser preview but is exactly the
+    // kind of request that silently fails when Puppeteer (running on this
+    // same server) tries to fetch it back over the network. Read it
+    // straight off disk as a data URI instead — see
+    // backend/modules/shared/pdf-render.util.ts for the full reasoning.
+    const resolvedBodyHtml = rewriteHtmlImgSrcsForRender(bodyHtml || '');
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
@@ -492,7 +511,7 @@ export class BookingPdfService {
   ${this.bodyStyles()}
 </style>
 </head>
-<body><div class="doc">${bodyHtml || ''}</div></body></html>`;
+<body><div class="doc">${resolvedBodyHtml}</div></body></html>`;
   }
 
   /** Header/footer templates repeated on every body page by Puppeteer's page.pdf(). */
@@ -632,6 +651,7 @@ export class BookingPdfService {
     try {
       const coverPage = await browser.newPage();
       await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });
+      await waitForImagesToLoad(coverPage);
       const coverBuffer = await coverPage.pdf({
         format: 'A4',
         printBackground: true,
@@ -640,6 +660,7 @@ export class BookingPdfService {
 
       const bodyPage = await browser.newPage();
       await bodyPage.setContent(bodyHtml, { waitUntil: 'networkidle0' });
+      await waitForImagesToLoad(bodyPage);
       const bodyBuffer = await bodyPage.pdf({
         format: 'A4',
         printBackground: true,
@@ -693,6 +714,7 @@ export class BookingPdfService {
     try {
       const page = await browser.newPage();
       await page.setContent(html, { waitUntil: 'networkidle0' });
+      await waitForImagesToLoad(page);
       const buffer = await page.pdf({
         format: 'A4',
         printBackground: true,

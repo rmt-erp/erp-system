@@ -1,6 +1,34 @@
 // lib/api/itineraryApi.ts
 import { apiClient } from './client';
 
+// ── "Generate with AI" tone presets ─────────────────────────────────────────
+// Mirrors AI_TONE_PRESETS in backend/modules/itinerary/services/itinerary-ai.service.ts —
+// keep both in sync if a tone is added/renamed.
+
+export const AI_TONE_OPTIONS = [
+  { value: 'formal', label: 'Formal', description: 'Professional and respectful' },
+  { value: 'semi-formal', label: 'Semi-formal', description: 'Professional but conversational' },
+  { value: 'neutral', label: 'Neutral', description: 'Straightforward and objective' },
+  { value: 'friendly', label: 'Friendly', description: 'Warm and approachable' },
+  { value: 'polite', label: 'Polite', description: 'Courteous and respectful' },
+  { value: 'passive', label: 'Passive', description: 'Indirect and non-confrontational' },
+  { value: 'passive-aggressive', label: 'Passive-aggressive', description: 'Indirectly critical or sarcastic' },
+  { value: 'diplomatic', label: 'Diplomatic', description: 'Tactful and solution-oriented' },
+  { value: 'empathetic', label: 'Empathetic', description: 'Understanding and compassionate' },
+  { value: 'persuasive', label: 'Persuasive', description: 'Designed to convince' },
+  { value: 'confident', label: 'Confident', description: 'Self-assured' },
+  { value: 'humble', label: 'Humble', description: 'Modest and respectful' },
+  { value: 'respectful', label: 'Respectful', description: 'Maintains courtesy throughout' },
+  { value: 'professional', label: 'Professional', description: 'Business-appropriate' },
+  { value: 'customer-service', label: 'Customer-service', description: 'Helpful and reassuring' },
+  { value: 'enthusiastic', label: 'Enthusiastic', description: 'Positive and energetic' },
+  { value: 'encouraging', label: 'Encouraging', description: 'Motivating and supportive' },
+] as const;
+
+export type AiTone = (typeof AI_TONE_OPTIONS)[number]['value'];
+
+export const DEFAULT_AI_TONE: AiTone = 'professional';
+
 // ── Sub-types ─────────────────────────────────────────────────────────────────
 
 export interface ItineraryDayActivity {
@@ -432,6 +460,27 @@ export const itineraryApi = {
   regenerateDefaultBody: (id: string, detailLevel: 'full' | 'short' = 'full') =>
     apiClient
       .post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`, undefined, { params: { detailLevel } })
+      .then(r => r.data.bodyHtml),
+
+  /**
+   * "Generate with AI" — sends the editor's *current* body HTML to the
+   * backend, which rephrases everything except the ITINERARY and
+   * ACCOMMODATION sections via the office's own ChatGPT key (configured
+   * under Settings → AI Integration), in the requested tone (see
+   * AI_TONE_OPTIONS above; defaults to "professional"), and returns the
+   * rephrased HTML. A longer timeout than the apiClient default (30s) is
+   * used since a ChatGPT round-trip routinely takes longer than a normal
+   * API call — same reasoning as PDF_RENDER_TIMEOUT_MS below.
+   */
+  AI_REPHRASE_TIMEOUT_MS: 90_000,
+
+  aiRephraseBody: (id: string, bodyHtml: string, detailLevel: 'full' | 'short' = 'full', tone: AiTone = DEFAULT_AI_TONE) =>
+    apiClient
+      .post<{ bodyHtml: string }>(
+        `/itineraries/${id}/pdf-document/ai-rephrase`,
+        { bodyHtml, detailLevel, tone },
+        { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
+      )
       .then(r => r.data.bodyHtml),
 
   /**

@@ -6,8 +6,9 @@ import { join } from 'path';
 import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
-import { Activity } from '../../inventory/entities/inventory.entity';
-import { calculateItineraryCosting } from '../../bookings/utils/booking-costing.util';
+import { Activity, Agent } from '../../inventory/entities/inventory.entity';
+import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
 export type BodyDetailLevel = 'full' | 'short';
@@ -16,13 +17,22 @@ export type BodyDetailLevel = 'full' | 'short';
 // Same "Stories from our Himalayas" template assets used by the booking PDF
 // editor (backend/assets/pdf-template), reused here so the itinerary-level
 // document looks identical before it's ever attached to a booking.
-const ASSET_DIR = join(__dirname, '..', '..', 'assets', 'pdf-template');
+// backend/apps/api-gateway/src/modules/itinerary/services/itinerary-pdf.service.ts
+// → up 3 (services → itinerary → modules) lands at .../src, where assets/
+// pdf-template lives as a sibling of modules/ — NOT inside modules/.
+const ASSET_DIR = join(__dirname, '..', '..', '..', 'assets', 'pdf-template');
 const assetCache = new Map<string, string>();
 
 function assetDataUri(filename: string, mime: string): string {
   if (assetCache.has(filename)) return assetCache.get(filename)!;
   const p = join(ASSET_DIR, filename);
-  const uri = existsSync(p) ? `data:${mime};base64,${readFileSync(p).toString('base64')}` : '';
+  if (!existsSync(p)) {
+    // eslint-disable-next-line no-console
+    console.warn(`[itinerary-pdf] Missing PDF template asset "${filename}" at ${p} — it will render blank in the header/footer/body.`);
+    assetCache.set(filename, '');
+    return '';
+  }
+  const uri = `data:${mime};base64,${readFileSync(p).toString('base64')}`;
   assetCache.set(filename, uri);
   return uri;
 }
@@ -49,12 +59,36 @@ function resolveWeatherImageForRender(html: string): string {
 }
 
 /**
+ * Same root cause as the weather graphic above, generalized: the cover photo
+ * and any image dropped into the CKEditor body (uploadImage's return value —
+ * see ItineraryPdfEditor.tsx's bodyImageUpload/uploadCoverMutation) are
+ * stored as absolute "https://<this-server>/static/itinerary-pdf-images/..."
+ * URLs (built from the request's own host in ItineraryController#uploadImage).
+ * That URL resolves fine in the browser preview, but asking Puppeteer —
+ * running as a headless browser on this same server — to fetch that same
+ * "public" URL back over the network is exactly the kind of request that
+ * silently fails in production (the container/VM often can't hairpin back
+ * to its own public domain, a reverse proxy rejects a request with no real
+ * browser headers, a self-signed cert gets rejected outright, etc.), even
+ * though the identical URL loads fine in an actual browser tab. Since the
+ * file is already sitting on this server's own disk,
+ * resolveImageSrcForRender / rewriteHtmlImgSrcsForRender
+ * (backend/modules/shared/pdf-render.util.ts) recognize our own
+ * "/static/..." uploads and read them straight off disk as a data URI
+ * instead of ever making that network round-trip — see that file's doc
+ * comments for the full explanation. Any other root-relative src still
+ * gets absolutized as a fallback, same as before.
+ */
+
+/**
  * Backend twin of ItineraryPdfEditor.tsx's withDefaultWeatherImage() — every
- * itinerary PDF body should end with the weather graphic. The frontend only
- * appends it to `bodyHtml` in React state and on Save, so a body built here
- * from buildDefaultBodyHtml() (the pre-Save fallback in getPdfBuffer) would
- * otherwise render without it, unlike the live preview. Safe to call
- * unconditionally — it's a no-op if the image is already present.
+ * Full Detail itinerary PDF body should end with the weather graphic (Short
+ * Detail deliberately doesn't get one — see buildShortDetailBodyHtml). Only
+ * called from the tail of buildDefaultBodyHtml()'s Full Detail branch, so
+ * the weather graphic is baked in once at generation time and every caller
+ * (getWysiwygDocument's fallback, getPdfBuffer's fallback, etc.) inherits it
+ * automatically without needing to force it back in at render time. Safe to
+ * call unconditionally — it's a no-op if the image is already present.
  */
 function withDefaultWeatherImage(html: string): string {
   if (!html) return `<figure class="image"><img src="${FRONTEND_WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
@@ -313,7 +347,24 @@ export class ItineraryPdfService {
     private readonly serviceRepo: Repository<Service>,
     @InjectRepository(Activity)
     private readonly activityRepo: Repository<Activity>,
+    @InjectRepository(Agent)
+    private readonly agentRepo: Repository<Agent>,
   ) {}
+
+  /**
+   * Resolves itinerary.selectedAgentIds -> agent NAMES — the land-package
+   * pricing engine (buildLandPackageQuotes / ResolvePricing.ts) matches
+   * agent-specific pricing by name, not id, exactly like the Pricing page's
+   * own resolution (see itinerary/pricing/[id]/page.tsx: agents are fetched,
+   * then filtered down to the itinerary's selectedAgentIds, then mapped to
+   * `.name`).
+   */
+  private async resolveAgentNames(itinerary: Itinerary): Promise<string[]> {
+    const selectedAgentIds = itinerary.selectedAgentIds ?? [];
+    if (!selectedAgentIds.length) return [];
+    const agents = await this.agentRepo.find({ where: { id: In(selectedAgentIds) } });
+    return agents.map((a) => a.name);
+  }
 
   /**
    * Batch-fetches every vendor/service/activity referenced by this
@@ -374,12 +425,18 @@ export class ItineraryPdfService {
     days: ItineraryDay[],
     detailLevel: BodyDetailLevel = 'full',
   ): Promise<string> {
+    const agentNames = await this.resolveAgentNames(itinerary);
+
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days);
+      return this.buildShortDetailBodyHtml(itinerary, days, agentNames);
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const resolved = await this.resolveDescriptions(sortedDays);
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, {
+      heading: 'QUOTES FOR LAND PACKAGE BASED ON:',
+      includeAdditionalCost: true,
+    });
     const duration = sortedDays.length
       ? `${sortedDays.length} Days / ${Math.max(sortedDays.length - 1, 0)} Nights`
       : '';
@@ -608,7 +665,12 @@ export class ItineraryPdfService {
       ` : ''}
     `;
 
-    return `
+    // Only the Full Detail branch reaches this return (Short Detail returns
+    // earlier, via buildShortDetailBodyHtml) — so this is the one place the
+    // weather graphic gets baked in at generation time. See
+    // withDefaultWeatherImage()'s doc comment for why nothing downstream
+    // (render, load) needs to force it back in.
+    return withDefaultWeatherImage(`
       ${RMT_INTRO_HTML}
 
       ${tripSummaryHtml}
@@ -629,6 +691,8 @@ export class ItineraryPdfService {
       <h2>ITINERARY</h2>
       ${dayBlocks}
 
+      ${landPackageHtml}
+
       <h2>SERVICES INCLUDED IN THE PACKAGE</h2>
       <ul><li>List what's included…</li></ul>
 
@@ -640,7 +704,7 @@ export class ItineraryPdfService {
       ${RMT_GENERAL_INFO_HTML}
 
       <p>We look forward to hosting you. Please reach out with any questions.</p>
-    `;
+    `);
   }
 
   /** Shared typography so CKEditor's plain h2/h3/table/ul output matches the template look. */
@@ -690,6 +754,52 @@ export class ItineraryPdfService {
   }
 
   /**
+   * Builds the "QUOTES FOR LAND PACKAGE" block shared by both Full Detail
+   * and Short Detail — real per-pax-tier figures from `buildLandPackageQuotes`
+   * (the same engine that powers the Itinerary → Pricing page), not the
+   * flat/naive "sum of line totals ÷ pax" approximation used previously.
+   * Every figure comes back already resolved to plain USD, so there's never
+   * a second "+ NPR ..." amount to show alongside it.
+   *
+   * Full Detail also gets the "Additional Cost: Domestic Flight Fare" line
+   * (flights are quoted separately from the land package, same as the
+   * office's own Word-doc quotes) — Short Detail's sample format doesn't
+   * carry that line, so `includeAdditionalCost` is false there.
+   */
+  private buildLandPackageSectionHtml(
+    itinerary: Itinerary,
+    sortedDays: ItineraryDay[],
+    agentNames: string[],
+    opts: { heading: string; includeAdditionalCost: boolean },
+  ): string {
+    const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, DEFAULT_NPR_PER_USD);
+
+    const landRows = quotes.paxList
+      .map((n, i) => `<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${fmtMoney(quotes.landPerPax[i], 'USD')} per person</p>`)
+      .join('');
+
+    const singleSupplementLine = quotes.singleSupplementUsd > 0
+      ? fmtMoney(quotes.singleSupplementUsd, 'USD')
+      : '[Add surcharge]';
+
+    const hasFlights = quotes.flightPerPax.some((v) => v > 0);
+    const additionalCostHtml = opts.includeAdditionalCost && hasFlights
+      ? `
+        <h3>Additional Cost:</h3>
+        <p><strong>Domestic Flight Fare${quotes.flightLabel ? ` – ${escapeHtml(quotes.flightLabel)}` : ''}: </strong>${fmtMoney(quotes.flightPerPax[quotes.flightPerPax.length - 1], 'USD')} per person</p>
+        <p><em>** Note: Flight fare are subject to change without prior notice at the time of issuing flight ticket. We will notify the change in flight fare as we receive.</em></p>
+      `
+      : '';
+
+    return `
+      <h3>${opts.heading}</h3>
+      ${landRows || '<p>N/A</p>'}
+      <p><strong>Single Room Supplement Surcharge: </strong>${singleSupplementLine} per single room occupied</p>
+      ${additionalCostHtml}
+    `;
+  }
+
+  /**
    * "Short Detail" variant — the bare-facts quotation format the office also
    * sends as a plain Word doc (see SHORT_VERSION_SAMPLE.docx): agency/pax/
    * validity header, the accommodation list as a table, one line per fact
@@ -701,11 +811,13 @@ export class ItineraryPdfService {
    * convention as "List what's included…" in the full version — rather
    * than guessed at.
    */
-  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[]): string {
+  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[], agentNames: string[]): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const nightsTable = deriveNightsTable(sortedDays);
 
-    const agencyName = itinerary.agentOverride?.agentName || '[Add agency name]';
+    const agencyName = agentNames.length
+      ? agentNames.join(', ')
+      : itinerary.agentOverride?.agentName || '[Add agency name]';
     const validity = itinerary.startDate && itinerary.endDate
       ? `${fmtValidityDate(itinerary.startDate)} - ${fmtValidityDate(itinerary.endDate)}`
       : '[Add validity dates]';
@@ -740,23 +852,14 @@ export class ItineraryPdfService {
       })
       .join('');
 
-    // ── Per-pax-group land package quotes — reuses the exact same costing
-    //    engine bookings use (calculateItineraryCosting), just run once per
-    //    group size from 1 up to this itinerary's configured groupSize
-    //    instead of once at the booking's actual pax count. Fixed-cost
-    //    lines (hotel rooms, transport, guide, permits) stay constant
-    //    regardless of pax count while per-person lines (airline,
-    //    activities) scale with it, so the per-person total naturally
-    //    decreases as the group grows — same shape as the sample doc.
+    // ── Per-pax-group land package quotes — real tiered figures from the
+    //    same pricing engine as the Itinerary → Pricing page (see
+    //    buildLandPackageSectionHtml), not a flat/naive approximation.
     const maxPax = Math.max(itinerary.groupSize || 1, 1);
-    const landPackageRows: string[] = [];
-    for (let n = 1; n <= maxPax; n += 1) {
-      const costing = calculateItineraryCosting(sortedDays as any[], n, itinerary.currency);
-      const perPersonLine = Object.entries(costing.totalsByCurrency)
-        .map(([cur, total]) => fmtMoney(total / n, cur))
-        .join(' + ');
-      landPackageRows.push(`<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${perPersonLine || 'N/A'} per person</p>`);
-    }
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, {
+      heading: 'LAND PACKAGE QUOTES BASED ON:',
+      includeAdditionalCost: false,
+    });
 
     return `
       <p><strong>AGENCY: </strong>${escapeHtml(agencyName)}</p>
@@ -770,9 +873,7 @@ export class ItineraryPdfService {
       <h2>ITINERARY:</h2>
       ${dayBlocks}
 
-      <h3>LAND PACKAGE QUOTES BASED ON:</h3>
-      ${landPackageRows.join('')}
-      <p><strong>Single Room Supplement Surcharge: </strong>[Add surcharge] per single room occupied</p>
+      ${landPackageHtml}
 
       <h3>EXTRA SERVICES QUOTES:</h3>
       <ul><li>[Add extra services here — e.g. pre/post-night accommodation, airport transfers…]</li></ul>
@@ -789,6 +890,7 @@ export class ItineraryPdfService {
   buildCoverHtml(itinerary: Itinerary, coverImageUrl?: string | null): string {
     const title = escapeHtml(itinerary.coverTitle || 'STORIES FROM OUR HIMALAYAS');
     const subtitle = escapeHtml(itinerary.coverSubtitle || 'Stories from our');
+    const resolvedCoverImageUrl = resolveImageSrcForRender(coverImageUrl);
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
@@ -807,7 +909,7 @@ export class ItineraryPdfService {
 </head>
 <body>
   <div class="cover">
-    ${coverImageUrl ? `<img class="bg" src="${coverImageUrl}" />` : ''}
+    ${resolvedCoverImageUrl ? `<img class="bg" src="${resolvedCoverImageUrl}" />` : ''}
     <div class="cover-logos">
       <img src="${HEADER_LOGO_LEFT()}" />
       <img src="${HEADER_LOGO_RIGHT()}" />
@@ -822,12 +924,18 @@ export class ItineraryPdfService {
 
   /** Body pages: the office-authored CKEditor HTML, styled to match the template's flowing pages. */
   buildBodyDocumentHtml(bodyHtml: string): string {
-    // Guarantee the weather graphic is present (same as the editor does
-    // client-side — see withDefaultWeatherImage() above), then resolve the
-    // frontend-only weather image path to an embeddable data URI before
-    // this ever reaches Puppeteer — see resolveWeatherImageForRender().
-    const withWeather = withDefaultWeatherImage(bodyHtml || '');
-    const resolvedBodyHtml = resolveWeatherImageForRender(withWeather);
+    // Render exactly what's persisted — whether the weather graphic is
+    // present depends on detail level and was already decided at
+    // generation time (see withDefaultWeatherImage()'s doc comment above),
+    // so this just resolves the frontend-only weather image path to an
+    // embeddable data URI before this ever reaches Puppeteer, without
+    // forcing the graphic back in for Short Detail bodies that never had
+    // one — see resolveWeatherImageForRender(). Any other content image
+    // that happens to be one of our own "/static/..." uploads (or any other
+    // root-relative src) is likewise rewritten — read straight off disk as a
+    // data URI when possible — via rewriteHtmlImgSrcsForRender, so Puppeteer
+    // never has to fetch it back over the network at all.
+    const resolvedBodyHtml = rewriteHtmlImgSrcsForRender(resolveWeatherImageForRender(bodyHtml || ''));
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
@@ -889,6 +997,7 @@ export class ItineraryPdfService {
     try {
       const coverPage = await browser.newPage();
       await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });
+      await waitForImagesToLoad(coverPage);
       const coverBuffer = await coverPage.pdf({
         format: 'A4',
         printBackground: true,
@@ -897,6 +1006,7 @@ export class ItineraryPdfService {
 
       const bodyPage = await browser.newPage();
       await bodyPage.setContent(bodyHtml, { waitUntil: 'networkidle0' });
+      await waitForImagesToLoad(bodyPage);
       const bodyBuffer = await bodyPage.pdf({
         format: 'A4',
         printBackground: true,

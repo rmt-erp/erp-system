@@ -11,6 +11,7 @@ import type { Response, Request as ExpressRequest } from 'express';
 import { ItineraryService } from '../services/itinerary.service';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { AiRephraseDto } from '../dto/ai-rephrase.dto';
 
 // ── Upload storage for itinerary PDF images ──────────────────────────────────
 const UPLOAD_ROOT = join(process.cwd(), 'uploads');
@@ -112,6 +113,20 @@ export class ItineraryController {
     @Query('detailLevel') detailLevel?: 'full' | 'short',
   ) {
     return this.itineraryService.regenerateDefaultBody(id, detailLevel === 'short' ? 'short' : 'full');
+  }
+
+  /**
+   * "Generate with AI" — rephrases the current editor body HTML (everything
+   * except the ITINERARY and ACCOMMODATION sections) via the office's own
+   * ChatGPT API key (Settings → AI Integration), in the tone selected from
+   * the tone dropdown (defaults to "professional"). Returns the rephrased
+   * HTML; doesn't touch the database. See ItineraryAiService for the
+   * split/rephrase/tone logic and ItineraryService#aiRephraseBody for the
+   * wiring.
+   */
+  @Post(':id/pdf-document/ai-rephrase')
+  aiRephrase(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AiRephraseDto) {
+    return this.itineraryService.aiRephraseBody(id, dto.bodyHtml, dto.detailLevel ?? 'full', dto.tone ?? 'professional');
   }
 
   @Get(':id/pdf')
