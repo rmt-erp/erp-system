@@ -194,6 +194,68 @@ export function resolveTransportAgentNettUsd(
   return Math.ceil(nettNpr / nprPerUsd);
 }
 
+/**
+ * Given vehicle rates sorted ascending by capacity, pick the vehicle(s)
+ * needed to cover `vehicleSelectionPax` people:
+ *   - If a single vehicle fits everyone, return just that one (smallest that fits).
+ *   - Otherwise greedily combine vehicles (largest-first) until everyone is covered.
+ *
+ * This is the exact selection rule used for every pax column in the pricing
+ * sheet (see transportCostPerPax below) — extracted here so the Day
+ * Accordion's vehicle checklist (computeAutoFitVehicleTypeIds) can mirror it
+ * precisely instead of drifting out of sync with the costing logic.
+ */
+function pickVehiclesForPax(
+  sortedAsc: VehicleRate[],
+  vehicleSelectionPax: number,
+): VehicleRate[] {
+  if (!sortedAsc.length) return [];
+
+  const fits = sortedAsc.filter((r) => (r._inventoryCap ?? 0) >= vehicleSelectionPax);
+  if (fits.length > 0) return [fits[0]];
+
+  const descSorted = [...sortedAsc].reverse();
+  let remaining = vehicleSelectionPax;
+  const picked: VehicleRate[] = [];
+  while (remaining > 0) {
+    const candidate =
+      descSorted.find((r) => (r._inventoryCap ?? 0) <= remaining) ??
+      descSorted[descSorted.length - 1];
+    picked.push(candidate);
+    remaining -= candidate._inventoryCap ?? 1;
+  }
+  return picked;
+}
+
+/**
+ * Computes every vehicleTypeId that the auto-fit algorithm would select
+ * across the full 1..groupSize pax range (mirroring transportCostPerPax's
+ * per-column logic exactly, tour-leader seats included). Used by the Day
+ * Accordion's transport item editor so the checklist shown to the user
+ * reflects every vehicle type actually used for pricing in the costing
+ * sheet — not just a single "best fit for the whole group" vehicle.
+ */
+export function computeAutoFitVehicleTypeIds(
+  rates: VehicleRate[],
+  groupSize: number,
+  tourLeaderCount: number = 0,
+): string[] {
+  const ratesWithCap = (rates ?? []).filter((r) => r._inventoryCap != null && r._inventoryCap > 0);
+  if (!ratesWithCap.length) return [];
+
+  const sorted = [...ratesWithCap].sort((a, b) => (a._inventoryCap ?? 0) - (b._inventoryCap ?? 0));
+  const used = new Set<string>();
+  const maxPax = Math.max(1, Math.floor(groupSize) || 1);
+
+  for (let pax = 1; pax <= maxPax; pax++) {
+    const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
+    for (const r of pickVehiclesForPax(sorted, vehicleSelectionPax)) {
+      used.add(r.vehicleTypeId);
+    }
+  }
+  return Array.from(used);
+}
+
 export function buildTransportPricing(
   sel: any,
   rawService: any,
@@ -245,7 +307,23 @@ function transportCostPerPax(
 
   const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
 
-  const rates: VehicleRate[] = pricing.allRates ?? [];
+  const allRates: VehicleRate[] = pricing.allRates ?? [];
+
+  // A user-chosen override (checked/unchecked in the Day Accordion's vehicle
+  // picker) restricts which vehicle types the auto-fit algorithm is allowed
+  // to choose from for this transport item. Falls back to the full rate
+  // list when nothing has been manually saved yet, or if the saved ids no
+  // longer match any rate (stale/edited vendor data) — never silently
+  // produces zero candidates.
+  const overrideIds: string[] | null =
+    Array.isArray(sel?._selectedVehicleTypeIds) && sel._selectedVehicleTypeIds.length > 0
+      ? sel._selectedVehicleTypeIds
+      : null;
+  const overriddenRates = overrideIds
+    ? allRates.filter((r) => overrideIds.includes(r.vehicleTypeId))
+    : null;
+  const rates: VehicleRate[] = overriddenRates && overriddenRates.length > 0 ? overriddenRates : allRates;
+
   const ratesWithCap = rates.filter(r => r._inventoryCap != null && r._inventoryCap > 0);
 
   // If no multi-rate data available, fall back to original single-vehicle logic
@@ -282,26 +360,13 @@ function transportCostPerPax(
     return base;
   };
 
-  // Find the smallest vehicle whose capacity >= pax+tourLeaders (fits everyone, including leaders, in one vehicle).
-  const fits = sorted.filter(r => (r._inventoryCap ?? 0) >= vehicleSelectionPax);
-  if (fits.length > 0) {
-    return effectivePrice(fits[0]) / pax;
-  }
-
-  // No single vehicle can fit all pax+leaders — use a greedy combination:
-  // Repeatedly pick the largest available vehicle until everyone is covered.
-  // e.g. pax+leaders=10, caps=[2,4,8] → pick 8 (rem=2) → pick 2 (rem=0) → total cost = cost(8)+cost(2)
-  const descSorted = [...sorted].reverse(); // largest first
-  let remaining = vehicleSelectionPax;
-  let totalCost = 0;
-  while (remaining > 0) {
-    // Pick the largest vehicle whose capacity <= remaining, or the smallest overall
-    const candidate =
-      descSorted.find(r => (r._inventoryCap ?? 0) <= remaining) ??
-      descSorted[descSorted.length - 1]; // smallest vehicle (fits in leftover)
-    totalCost += effectivePrice(candidate);
-    remaining -= candidate._inventoryCap ?? 1;
-  }
+  // Find the smallest vehicle whose capacity >= pax+tourLeaders (fits everyone,
+  // including leaders, in one vehicle); otherwise greedily combine vehicles
+  // (largest-first) until everyone is covered. Uses the same shared rule as
+  // computeAutoFitVehicleTypeIds so the Day Accordion checklist and this
+  // costing calculation never disagree on which vehicle(s) get used.
+  const picked = pickVehiclesForPax(sorted, vehicleSelectionPax);
+  const totalCost = picked.reduce((sum, r) => sum + effectivePrice(r), 0);
   return totalCost / pax;
 }
 

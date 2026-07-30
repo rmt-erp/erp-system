@@ -383,6 +383,9 @@ interface DayItemRowProps {
   onDragEnd: () => void;
   /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
   selectedAgentNames?: string[] | null;
+  /** Tour leaders travel with the group — used by the transport item's
+   * vehicle picker so its auto-fit checklist matches the costing sheet. */
+  tourLeaderCount?: number;
 }
 
 export function DayItemRow({
@@ -396,6 +399,7 @@ export function DayItemRow({
   onDragEnter,
   onDragEnd,
   selectedAgentNames,
+  tourLeaderCount = 0,
 }: DayItemRowProps) {
   const [expanded, setExpanded] = useState(false);
   const meta = TYPE_META[item.type];
@@ -768,14 +772,17 @@ export function DayItemRow({
             <VehicleAssignmentEditor
               allRates={sel.allVehicleRates ?? []}
               selectedVehicleTypeId={sel.vehicleTypeId ?? null}
+              selectedVehicleTypeIds={sel._selectedVehicleTypeIds ?? null}
               vehicleQty={sel._vehicleQty ?? 1}
               groupSize={groupSize}
-              onUpdate={(vtId, vtName, qty) =>
+              tourLeaderCount={tourLeaderCount}
+              onUpdate={(vtId, vtName, qty, selectedIds) =>
                 onUpdateSelection({
                   ...sel,
                   vehicleTypeId: vtId,
                   vehicleTypeName: vtName,
                   _vehicleQty: qty,
+                  _selectedVehicleTypeIds: selectedIds,
                 })
               }
             />

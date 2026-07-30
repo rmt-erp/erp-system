@@ -1048,6 +1048,7 @@ export function DayAccordion({
                 onDragEnter={handleItemDragEnter}
                 onDragEnd={handleItemDragEnd}
                 selectedAgentNames={selectedAgentNames}
+                tourLeaderCount={itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0}
               />
             ))}
 

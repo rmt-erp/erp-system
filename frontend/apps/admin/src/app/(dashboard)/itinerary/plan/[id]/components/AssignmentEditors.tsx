@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { Check } from "lucide-react";
+import { computeAutoFitVehicleTypeIds } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // VehicleAssignmentEditor
@@ -10,18 +11,38 @@ import { Check } from "lucide-react";
 interface VehicleAssignmentEditorProps {
   allRates: any[];
   selectedVehicleTypeId: string | null;
+  /**
+   * Persisted manual override — the full set of vehicleTypeIds the user has
+   * explicitly checked for this transport item. When present, this (not the
+   * auto-fit algorithm) determines both what's checked here AND what the
+   * pricing sheet uses for this item. `null`/empty means "no manual choice
+   * yet — show and use the auto-fit selection".
+   */
+  selectedVehicleTypeIds?: string[] | null;
   vehicleQty: number;
   groupSize: number;
-  onUpdate: (vehicleTypeId: string, vehicleTypeName: string, qty: number) => void;
+  /** Tour leaders travel with the group and need a seat too — included when
+   * figuring out which vehicle(s) fit, same as the costing sheet does. */
+  tourLeaderCount?: number;
+  onUpdate: (
+    vehicleTypeId: string,
+    vehicleTypeName: string,
+    qty: number,
+    selectedVehicleTypeIds: string[],
+  ) => void;
 }
 
 export function VehicleAssignmentEditor({
   allRates,
   selectedVehicleTypeId,
+  selectedVehicleTypeIds,
   vehicleQty,
   groupSize,
+  tourLeaderCount = 0,
   onUpdate,
 }: VehicleAssignmentEditorProps) {
+  const vehicleSelectionPax = groupSize + Math.max(0, tourLeaderCount || 0);
+
   const [selections, setSelections] = useState<
     Array<{
       vehicleTypeId: string;
@@ -32,6 +53,51 @@ export function VehicleAssignmentEditor({
   >(() => {
     if (!allRates.length) return [];
 
+    const suggestedQtyFor = (cap: number | null) =>
+      cap ? Math.ceil(vehicleSelectionPax / cap) : 1;
+
+    // 1. A manual override was already saved for this item — rebuild the
+    //    checklist from exactly those vehicle types (this is what fix #2
+    //    needs: the user's own choice always wins over the auto pick).
+    if (selectedVehicleTypeIds && selectedVehicleTypeIds.length > 0) {
+      const built = selectedVehicleTypeIds
+        .map((id) => allRates.find((r) => r.vehicleTypeId === id))
+        .filter(Boolean)
+        .map((rate: any) => ({
+          vehicleTypeId: rate.vehicleTypeId,
+          vehicleTypeName: rate.vehicleTypeName,
+          cap: rate._inventoryCap ?? null,
+          qty: suggestedQtyFor(rate._inventoryCap ?? null),
+        }));
+      if (built.length) return built;
+    }
+
+    // 2. No manual override yet — check every vehicle type the auto-fit
+    //    pricing algorithm would actually use across the full 1..groupSize
+    //    pax range (this is fix #1: previously only a single "best fit for
+    //    the whole group" vehicle was checked here).
+    const withCap = allRates.filter(
+      (r) => r._inventoryCap != null && r._inventoryCap > 0,
+    );
+    if (withCap.length) {
+      const autoIds = computeAutoFitVehicleTypeIds(
+        withCap,
+        groupSize,
+        tourLeaderCount,
+      );
+      const built = autoIds
+        .map((id) => withCap.find((r) => r.vehicleTypeId === id))
+        .filter(Boolean)
+        .map((rate: any) => ({
+          vehicleTypeId: rate.vehicleTypeId,
+          vehicleTypeName: rate.vehicleTypeName,
+          cap: rate._inventoryCap ?? null,
+          qty: suggestedQtyFor(rate._inventoryCap ?? null),
+        }));
+      if (built.length) return built;
+    }
+
+    // 3. Fallback — no capacity data at all on any rate; behave like before.
     if (selectedVehicleTypeId) {
       const rate = allRates.find((r) => r.vehicleTypeId === selectedVehicleTypeId);
       if (rate) {
@@ -45,56 +111,16 @@ export function VehicleAssignmentEditor({
         ];
       }
     }
-
-    const withCap = allRates
-      .filter((r) => r._inventoryCap != null && r._inventoryCap > 0)
-      .sort((a, b) => (b._inventoryCap ?? 0) - (a._inventoryCap ?? 0));
-    if (!withCap.length)
-      return allRates[0]
-        ? [
-            {
-              vehicleTypeId: allRates[0].vehicleTypeId,
-              vehicleTypeName: allRates[0].vehicleTypeName,
-              cap: null,
-              qty: 1,
-            },
-          ]
-        : [];
-
-    const fits = withCap.filter((r) => (r._inventoryCap ?? 0) >= groupSize);
-    if (fits.length) {
-      const best = fits[fits.length - 1];
-      return [
-        {
-          vehicleTypeId: best.vehicleTypeId,
-          vehicleTypeName: best.vehicleTypeName,
-          cap: best._inventoryCap,
-          qty: 1,
-        },
-      ];
-    }
-
-    let remaining = groupSize;
-    const tally = new Map<
-      string,
-      { vehicleTypeId: string; vehicleTypeName: string; cap: number; qty: number }
-    >();
-    while (remaining > 0) {
-      const candidate =
-        withCap.find((r) => (r._inventoryCap ?? 0) <= remaining) ??
-        withCap[withCap.length - 1];
-      const key = candidate.vehicleTypeId;
-      if (tally.has(key)) tally.get(key)!.qty++;
-      else
-        tally.set(key, {
-          vehicleTypeId: candidate.vehicleTypeId,
-          vehicleTypeName: candidate.vehicleTypeName,
-          cap: candidate._inventoryCap ?? 1,
-          qty: 1,
-        });
-      remaining -= candidate._inventoryCap ?? 1;
-    }
-    return Array.from(tally.values());
+    return allRates[0]
+      ? [
+          {
+            vehicleTypeId: allRates[0].vehicleTypeId,
+            vehicleTypeName: allRates[0].vehicleTypeName,
+            cap: null,
+            qty: 1,
+          },
+        ]
+      : [];
   });
 
   useEffect(() => {
@@ -102,7 +128,12 @@ export function VehicleAssignmentEditor({
     const primary = [...selections].sort(
       (a, b) => (b.cap ?? 0) - (a.cap ?? 0),
     )[0];
-    onUpdate(primary.vehicleTypeId, primary.vehicleTypeName, primary.qty);
+    onUpdate(
+      primary.vehicleTypeId,
+      primary.vehicleTypeName,
+      primary.qty,
+      selections.map((s) => s.vehicleTypeId),
+    );
   }, [selections]);
 
   const totalPaxCovered = selections.reduce(
@@ -117,7 +148,7 @@ export function VehicleAssignmentEditor({
       setSelections((prev) => prev.filter((s) => s.vehicleTypeId !== id));
     } else {
       const cap = rate._inventoryCap ?? null;
-      const suggestedQty = cap ? Math.ceil(groupSize / cap) : 1;
+      const suggestedQty = cap ? Math.ceil(vehicleSelectionPax / cap) : 1;
       setSelections((prev) => [
         ...prev,
         {
@@ -168,7 +199,7 @@ export function VehicleAssignmentEditor({
           const isSel = isSelected(rate.vehicleTypeId);
           const cap = rate._inventoryCap ?? null;
           const sel = selections.find((s) => s.vehicleTypeId === rate.vehicleTypeId);
-          const suggestedQty = cap ? Math.ceil(groupSize / cap) : 1;
+          const suggestedQty = cap ? Math.ceil(vehicleSelectionPax / cap) : 1;
 
           return (
             <div
