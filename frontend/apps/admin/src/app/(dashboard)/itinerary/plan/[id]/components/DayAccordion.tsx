@@ -411,6 +411,20 @@ export function DayAccordion({
         }
 
         // ── Room rates path (existing logic) ─────────────────────────────
+        // IMPORTANT: `v.roomTypeRates` is an array with ONE ENTRY PER PHYSICAL
+        // ROOM / INVENTORY SLOT (e.g. "Sun 1", "Sun 2", "Moon 1", "Moon 2" —
+        // see Vendor Step 2 "Hotel Inventory"). Each entry's `roomTypeName` is
+        // that SLOT's name, and its own `seasons[]` holds that slot's season
+        // + tier (Single BB / Double BB / Extra Bed BB / …) pricing — i.e.
+        // pricing is per-slot, not shared hotel-wide.
+        //
+        // The old code below used to walk EVERY slot's seasons into one
+        // shared `seasonMap` keyed only by season NAME, and dedup room tiers
+        // by TIER NAME across slots. That silently collapsed e.g. "Sun 1"'s
+        // and "Sun 2"'s "Double BB" rates into a single entry — whichever
+        // slot happened to be processed first "won" for every slot, so
+        // selecting "Sun 2" in the dropdown could still price using "Sun 1"'s
+        // rate. Each slot must keep its OWN seasons/room-types instead.
         const resolvedRoomTypes: ResolvedRoomType[] = (
           v.roomTypeRates ?? []
         ).map((r: any) => ({
@@ -421,91 +435,63 @@ export function DayAccordion({
           git: r.git ?? {},
         }));
 
-        const seasonMap = new Map<
-          string,
-          { dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }
-        >();
-
-        for (const r of v.roomTypeRates ?? []) {
+        // Build one independent seasons[] array per rate entry (per slot) —
+        // no cross-slot merging.
+        function buildSeasonsForRate(r: any): { name: string; dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }[] {
           const roomCap = resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes);
           const hasSeasonsData = Array.isArray(r.seasons) && r.seasons.length > 0;
 
           if (hasSeasonsData) {
-            for (const season of r.seasons) {
-              const sName: string = season.name ?? "Default";
-              if (!seasonMap.has(sName)) {
-                seasonMap.set(sName, { dateFrom: season.dateFrom, dateTo: season.dateTo, roomTypes: [] });
-              }
-              const sEntry = seasonMap.get(sName)!;
-              for (const tierName of Object.keys(season.nettPayable ?? {})) {
-                const tierCap = inferCapacityFromTierName(tierName, roomCap);
-                if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
-                  sEntry.roomTypes.push({
-                    roomTypeName: tierName,
-                    capacity: tierCap,
-                    nettPayable: { [tierName]: Number(season.nettPayable?.[tierName] ?? 0) },
-                    fit: { [tierName]: Number(season.fit?.[tierName] ?? 0) },
-                    git: { [tierName]: Number(season.git?.[tierName] ?? 0) },
-                  });
-                }
-              }
-            }
-          } else {
-            const sName = "Default";
-            if (!seasonMap.has(sName)) seasonMap.set(sName, { roomTypes: [] });
-            const sEntry = seasonMap.get(sName)!;
-            for (const tierName of Object.keys(r.nettPayable ?? {})) {
-              const tierCap = inferCapacityFromTierName(tierName, roomCap);
-              if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
-                sEntry.roomTypes.push({
-                  roomTypeName: tierName,
-                  capacity: tierCap,
-                  nettPayable: { [tierName]: Number(r.nettPayable?.[tierName] ?? 0) },
-                  fit: { [tierName]: Number(r.fit?.[tierName] ?? 0) },
-                  git: { [tierName]: Number(r.git?.[tierName] ?? 0) },
-                });
-              }
-            }
+            return r.seasons.map((season: any) => {
+              const roomTypes: ResolvedRoomType[] = Object.keys(season.nettPayable ?? {}).map((tierName) => ({
+                roomTypeName: tierName,
+                capacity: inferCapacityFromTierName(tierName, roomCap),
+                nettPayable: { [tierName]: Number(season.nettPayable?.[tierName] ?? 0) },
+                fit: { [tierName]: Number(season.fit?.[tierName] ?? 0) },
+                git: { [tierName]: Number(season.git?.[tierName] ?? 0) },
+              }));
+              return { name: season.name ?? "Default", dateFrom: season.dateFrom, dateTo: season.dateTo, roomTypes };
+            });
           }
+
+          const roomTypes: ResolvedRoomType[] = Object.keys(r.nettPayable ?? {}).map((tierName) => ({
+            roomTypeName: tierName,
+            capacity: inferCapacityFromTierName(tierName, roomCap),
+            nettPayable: { [tierName]: Number(r.nettPayable?.[tierName] ?? 0) },
+            fit: { [tierName]: Number(r.fit?.[tierName] ?? 0) },
+            git: { [tierName]: Number(r.git?.[tierName] ?? 0) },
+          }));
+          return [{ name: "Default", roomTypes }];
         }
 
-        const seasons = Array.from(seasonMap.entries()).map(([name, val]) => ({
-          name,
-          dateFrom: val.dateFrom,
-          dateTo: val.dateTo,
-          roomTypes: val.roomTypes,
-        }));
-
+        const rateEntries: any[] = v.roomTypeRates ?? [];
+        // Fallback bucket used only when a hotelRooms slot has no matching
+        // rate entry at all (kept identical to the old cross-slot fallback
+        // so hotels without per-slot rates still show something).
         const fallbackSeasons =
-          seasons.length > 0
-            ? seasons
-            : resolvedRoomTypes.length > 0
-            ? [
-                {
-                  name: "Default",
-                  roomTypes: resolvedRoomTypes.flatMap((rt) =>
-                    Object.keys(rt.nettPayable).map((tier) => ({
-                      roomTypeName: tier,
-                      capacity: inferCapacityFromTierName(tier, rt.capacity),
-                      nettPayable: { [tier]: Number(rt.nettPayable[tier] ?? 0) },
-                      fit: { [tier]: Number(rt.fit[tier] ?? 0) },
-                      git: { [tier]: Number(rt.git[tier] ?? 0) },
-                    })),
-                  ),
-                },
-              ]
+          rateEntries.length > 0
+            ? rateEntries.flatMap((r) => buildSeasonsForRate(r))
             : [];
 
         const hotelRoomsList: Array<{ name: string; quantity: number }> =
           v.hotelRooms ?? [];
+
         const hotelInventory: HotelInventorySlot[] =
           hotelRoomsList.length > 0
-            ? hotelRoomsList.map((slot) => ({
-                name: slot.name,
-                quantity: slot.quantity,
-                seasons: fallbackSeasons,
-                roomTypes: resolvedRoomTypes,
-              }))
+            ? hotelRoomsList.map((slot) => {
+                const matchingRate = rateEntries.find(
+                  (r: any) => r.roomTypeName?.trim().toLowerCase() === slot.name.trim().toLowerCase(),
+                );
+                const slotSeasons = matchingRate
+                  ? buildSeasonsForRate(matchingRate)
+                  : fallbackSeasons;
+                return {
+                  name: slot.name,
+                  quantity: slot.quantity,
+                  seasons: slotSeasons,
+                  roomTypes: resolvedRoomTypes,
+                };
+              })
             : resolvedRoomTypes.length > 0 || fallbackSeasons.length > 0
             ? [
                 {
@@ -518,6 +504,14 @@ export function DayAccordion({
             : [];
 
         const selectedInventoryName = hotelInventory[0]?.name ?? null;
+        // Track the EXACT season the default room comes from, so the
+        // dropdown (inventory / season / room-type chips) and the pricing
+        // snapshot below all agree on the same season from the very start —
+        // previously `_selectedSeasonName` was left unset at add-time, so it
+        // only existed implicitly (as a same-index fallback) until the user
+        // touched the editor, which could drift out of sync from what was
+        // actually auto-assigned.
+        const firstSeasonName = hotelInventory[0]?.seasons[0]?.name ?? null;
         const firstSeasonRoomTypes =
           hotelInventory[0]?.seasons[0]?.roomTypes ?? resolvedRoomTypes;
         const autoRooms = autoAssignRooms(firstSeasonRoomTypes, groupSize);
@@ -537,8 +531,14 @@ export function DayAccordion({
           rooms: flatRooms,
           hotelInventory,
           selectedInventoryName,
+          _selectedSeasonName: firstSeasonName,
           _assignedRoomTypes: autoRooms,
           _assignedRooms: autoRooms,
+          // Rooms were already auto-assigned above — mark it done so the
+          // RoomAssignmentEditor's own auto-assign effect never re-runs and
+          // silently reintroduces a default room after the user has since
+          // changed or cleared the selection.
+          _roomsAutoAssigned: autoRooms.length > 0,
           // attach packages too (vendor may have both)
           packages: hasPackages ? vendorPackages : [],
           _assignedPackages: [],

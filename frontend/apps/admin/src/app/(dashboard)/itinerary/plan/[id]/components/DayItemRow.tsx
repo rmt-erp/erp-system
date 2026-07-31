@@ -15,7 +15,7 @@ import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { VehicleAssignmentEditor, GuideAssignmentEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
-import { toUSD } from "../../../components/ResolvePricing";
+import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EditableDayTitle
@@ -665,7 +665,14 @@ export function DayItemRow({
                 </div>
               )}
 
-              {/* Rooms tab */}
+              {/* Rooms tab — this single block handles BOTH the "has tabs"
+                  case and the "rooms only, no tab switcher" case. There used
+                  to be a second, near-identical block gated on
+                  `!hasPackageEditor && !hasMealsEditor && hasRoomEditor`, but
+                  that condition is also true whenever hotelTab === "rooms"
+                  (the default tab when there are no packages/meals), so both
+                  blocks rendered at the same time — the duplicate
+                  room-inventory table bug. Keeping only one block fixes it. */}
               {hotelTab === "rooms" && hasRoomEditor && (
                 <RoomAssignmentEditor
                   hotelInventory={
@@ -680,8 +687,8 @@ export function DayItemRow({
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
                   hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) =>
-                    onUpdateSelection({
+                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) => {
+                    const merged = {
                       ...sel,
                       selectedInventoryName: newInventoryName,
                       _assignedRoomTypes: newAssignedRoomTypes,
@@ -689,37 +696,16 @@ export function DayItemRow({
                       _selectedSeasonName: newSeasonName,
                       _roomsAutoAssigned: autoAssigned ?? false,
                       _usePackagePricing: false,
-                    })
-                  }
-                />
-              )}
-
-              {/* Show rooms when no tab switcher needed and only rooms */}
-              {!hasPackageEditor && !hasMealsEditor && hasRoomEditor && (
-                <RoomAssignmentEditor
-                  hotelInventory={
-                    sel.hotelInventory && sel.hotelInventory.length > 0
-                      ? sel.hotelInventory
-                      : sel.rooms && sel.rooms.length > 0
-                      ? [{ name: "Rooms", quantity: 1, roomTypes: sel.rooms }]
-                      : []
-                  }
-                  selectedInventoryName={sel.selectedInventoryName ?? null}
-                  selectedSeasonName={(sel as any)._selectedSeasonName ?? null}
-                  assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
-                  hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
-                  groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) =>
-                    onUpdateSelection({
-                      ...sel,
-                      selectedInventoryName: newInventoryName,
-                      _assignedRoomTypes: newAssignedRoomTypes,
-                      _assignedRooms: newAssignedRoomTypes,
-                      _selectedSeasonName: newSeasonName,
-                      _roomsAutoAssigned: autoAssigned ?? false,
-                      _usePackagePricing: false,
-                    })
-                  }
+                    };
+                    // Rebuild the hotel's price snapshot from the NEW
+                    // inventory/season/room-type selection — without this,
+                    // the costing page keeps using whatever room-type
+                    // pricing was captured at add-time (or a previous
+                    // season), even after the user overrides the room type
+                    // or switches season/inventory.
+                    merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
+                    onUpdateSelection(merged);
+                  }}
                 />
               )}
 
