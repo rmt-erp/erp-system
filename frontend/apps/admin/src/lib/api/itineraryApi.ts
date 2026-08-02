@@ -484,6 +484,82 @@ export const itineraryApi = {
       .then(r => r.data.bodyHtml),
 
   /**
+   * Streaming twin of aiRephraseBody, over Server-Sent Events — lets the
+   * caller show live progress (`onChunk`) instead of a silent 20-30s wait
+   * for the whole rephrase to finish. Uses raw `fetch` rather than axios:
+   * axios (in the browser) buffers the whole response and only resolves
+   * once it's complete, which defeats the purpose of streaming — `fetch`'s
+   * `response.body` is a real incremental `ReadableStream`.
+   *
+   * Resolves with the same final `bodyHtml` string `aiRephraseBody` above
+   * returns (apply this to the editor once the promise resolves — the
+   * per-chunk `onChunk` text is raw, possibly-mid-tag model output and
+   * must never be written into the CKEditor document directly).
+   */
+  aiRephraseBodyStream: async (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    onChunk?: (delta: string) => void,
+  ): Promise<string> => {
+    const token = typeof document !== 'undefined'
+      ? document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1]
+      : undefined;
+
+    const response = await fetch(`${apiClient.defaults.baseURL}/itineraries/${id}/pdf-document/ai-rephrase/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${decodeURIComponent(token)}` } : {}),
+      },
+      body: JSON.stringify({ bodyHtml, detailLevel, tone }),
+    });
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw new Error(text || `AI generation failed (${response.status})`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE frames are separated by a blank line ("\n\n").
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? ''; // last (possibly incomplete) frame carried over
+
+      for (const frame of frames) {
+        const eventLine = frame.split('\n').find((l) => l.startsWith('event:'));
+        const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
+        if (!eventLine || !dataLine) continue;
+        const event = eventLine.slice('event:'.length).trim();
+        let payload: any;
+        try {
+          payload = JSON.parse(dataLine.slice('data:'.length).trim());
+        } catch {
+          continue;
+        }
+
+        if (event === 'chunk') {
+          onChunk?.(payload.delta ?? '');
+        } else if (event === 'done') {
+          return payload.bodyHtml ?? '';
+        } else if (event === 'error') {
+          throw new Error(payload.message || 'AI generation failed');
+        }
+      }
+    }
+
+    throw new Error('AI generation stream ended unexpectedly');
+  },
+
+  /**
    * The /pdf endpoint renders through Puppeteer on the backend (a fresh
    * headless browser launch + two full-page `networkidle0` renders + a
    * pdf-lib merge), which routinely takes well past the apiClient default
@@ -550,13 +626,21 @@ export const itineraryApi = {
   listImages: (id: string) =>
     apiClient.get<ItineraryPdfImage[]>(`/itineraries/${id}/images`).then(r => r.data),
 
+  /**
+   * Returns `{ image, images }` — `image` is the row that was just created
+   * (use this to know exactly what was uploaded), `images` is the full,
+   * freshly-sorted list (use this to refresh UI state). Do NOT try to infer
+   * "the image just uploaded" from `images` by position — that list is
+   * sorted `dayNumber ASC, sortOrder ASC`, not by upload recency, so e.g.
+   * the cover image (`dayNumber: null`) can sort after every content image.
+   */
   uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
     const form = new FormData();
     form.append('file', file);
     if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
     if (caption) form.append('caption', caption);
     return apiClient
-      .post<ItineraryPdfImage[]>(`/itineraries/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .post<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }>(`/itineraries/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
       .then(r => r.data);
   },
 

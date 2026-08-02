@@ -129,6 +129,64 @@ export class ItineraryController {
     return this.itineraryService.aiRephraseBody(id, dto.bodyHtml, dto.detailLevel ?? 'full', dto.tone ?? 'professional');
   }
 
+  /**
+   * Streaming twin of the endpoint above, over Server-Sent Events. Kept as
+   * a separate route (rather than a `?stream=1` flag on the same one) since
+   * it needs a completely different response shape — `@Res()` + manual
+   * `res.write()`, bypassing Nest's normal JSON-envelope interceptor
+   * entirely, same pattern as the PDF download endpoints below.
+   *
+   * Event shapes written to the stream (each as `event: <name>\ndata: <json>\n\n`):
+   *   - "chunk": { delta: string }               — one token/fragment of raw model output, as it arrives
+   *   - "done":  { bodyHtml: string }             — the final, fully-reassembled body HTML (same shape the
+   *                                                  non-streaming endpoint above returns) — this is what the
+   *                                                  editor actually applies once the stream finishes
+   *   - "error": { message: string }              — generation failed; stream ends without a "done" event
+   *
+   * The raw per-token "chunk" text is NOT valid partial HTML (a token can
+   * land mid-tag) and must never be fed into the CKEditor document directly
+   * — it's only meant to be shown as a live "AI is writing…" progress
+   * readout so the person isn't staring at a blank spinner for 20-30s.
+   */
+  @Post(':id/pdf-document/ai-rephrase/stream')
+  async aiRephraseStream(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiRephraseDto,
+    @Res() res: Response,
+  ) {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      // Disables buffering on nginx-style reverse proxies so chunks aren't
+      // held back until the response closes, which would defeat the whole
+      // point of streaming.
+      'X-Accel-Buffering': 'no',
+    });
+    // Flush headers immediately so the browser's fetch reader resolves
+    // right away instead of waiting for the first chunk of body.
+    (res as any).flushHeaders?.();
+
+    const send = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const { bodyHtml } = await this.itineraryService.aiRephraseBodyStream(
+        id,
+        dto.bodyHtml,
+        dto.detailLevel ?? 'full',
+        dto.tone ?? 'professional',
+        (delta) => send('chunk', { delta }),
+      );
+      send('done', { bodyHtml });
+    } catch (err: any) {
+      send('error', { message: err?.message || 'AI generation failed' });
+    } finally {
+      res.end();
+    }
+  }
+
   @Get(':id/pdf')
   async downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
     const itinerary = await this.itineraryService.findOne(id);

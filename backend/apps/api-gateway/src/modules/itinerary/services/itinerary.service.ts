@@ -288,15 +288,48 @@ export class ItineraryService {
     return { bodyHtml: rephrased };
   }
 
+  /** Streaming twin of aiRephraseBody — see ItineraryAiService#rephraseBodyHtmlStream. */
+  async aiRephraseBodyStream(
+    id: string,
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    onChunk?: (delta: string) => void,
+  ): Promise<{ bodyHtml: string }> {
+    await this.findOne(id); // 404s if missing
+    const rephrased = await this.aiService.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, onChunk);
+    return { bodyHtml: rephrased };
+  }
+
+  /**
+   * Returns the newly-created image explicitly (`image`), not just the full
+   * re-fetched list (`images`) — callers that need to know exactly which
+   * image was just uploaded (e.g. the CKEditor upload adapter, which must
+   * hand back *that* image's URL to the editor) previously guessed by
+   * reading `images[images.length - 1]` off the full list. That list is
+   * sorted `dayNumber ASC, sortOrder ASC` (see getImages), NOT by upload
+   * recency, so "last in the array" only ever coincidentally matched "just
+   * uploaded":
+   *   - The cover image (`dayNumber: null`) sorts LAST under Postgres's
+   *     default NULLS LAST for ASC — so the instant an itinerary has a cover
+   *     photo, uploading ANY content image made `images[images.length - 1]`
+   *     resolve to the *cover* image instead, and the editor inserted the
+   *     cover photo in place of the image the office had just added.
+   *   - Even without a cover image, a content image (`dayNumber: 0`) sorts
+   *     BEFORE any per-day image (`dayNumber >= 1`), so on an itinerary that
+   *     already has a day photo, the same lookup would resolve to that day's
+   *     photo instead — same bug, different trigger.
+   * Returning the created row directly sidesteps sort order entirely.
+   */
   async addImage(
     itineraryId: string,
     imageUrl: string,
     dayNumber: number | null,
     caption?: string,
-  ): Promise<ItineraryPdfImage[]> {
+  ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
     await this.findOne(itineraryId); // 404s if missing
     const count = await this.pdfImageRepo.count({ where: { itineraryId } });
-    await this.pdfImageRepo.save(
+    const image = await this.pdfImageRepo.save(
       this.pdfImageRepo.create({
         itineraryId,
         dayNumber,
@@ -305,7 +338,7 @@ export class ItineraryService {
         sortOrder: count,
       }),
     );
-    return this.getImages(itineraryId);
+    return { image, images: await this.getImages(itineraryId) };
   }
 
   async removeImage(itineraryId: string, imageId: string): Promise<ItineraryPdfImage[]> {

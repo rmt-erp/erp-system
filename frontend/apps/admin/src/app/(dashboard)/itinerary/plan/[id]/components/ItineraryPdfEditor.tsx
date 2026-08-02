@@ -159,10 +159,17 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     // null here was the bug: every inline content image was being stored as
     // *the* cover image, so adding a photo mid-document silently replaced
     // the cover photo instead of appearing where it was inserted.
-    const images = await itineraryApi.uploadImage(itineraryId, file, CONTENT_IMAGE_DAY_NUMBER);
+    const { image } = await itineraryApi.uploadImage(itineraryId, file, CONTENT_IMAGE_DAY_NUMBER);
     invalidate();
-    // Most recently added image is the one just uploaded.
-    return images[images.length - 1]?.imageUrl ?? '';
+    // Use the row the server confirms it just created — NOT
+    // `images[images.length - 1]`. That list is sorted `dayNumber ASC,
+    // sortOrder ASC`, and the cover image (`dayNumber: null`) sorts AFTER
+    // every content/day image under Postgres's default NULLS LAST, so
+    // "last in the array" resolved to the cover photo (or, on an itinerary
+    // that already had a later-day photo, to that day's photo) instead of
+    // the image just uploaded here — the CKEditor adapter then inserted
+    // that wrong URL in place of the one the office had just added.
+    return image.imageUrl;
   };
 
 
@@ -194,17 +201,38 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   // with that level, no separate selector + button click. Operates on
   // whatever's currently in the editor (bodyHtml), same as a manual edit —
   // nothing is auto-saved, the office still clicks "Save" to persist it.
+  //
+  // Streamed via SSE (aiRephraseBodyStream) rather than one blocking
+  // request: a rephrase routinely takes 20-30s, and with a plain request
+  // the person just watched a spinner the whole time with zero feedback
+  // that anything was actually happening. aiStreamText accumulates the raw
+  // token stream as it arrives purely so the action bar can show a live
+  // "AI is writing…" readout — it's NOT valid partial HTML (a chunk can
+  // land mid-tag) and is never written into bodyHtml/the CKEditor document.
+  // The editor is only ever updated once, in onSuccess, with the final
+  // fully-reassembled HTML the stream resolves with — identical to what the
+  // old non-streaming call used to return in one shot.
+  const [aiStreamText, setAiStreamText] = useState('');
+
   const aiRephraseMutation = useMutation({
-    mutationFn: (level: 'full' | 'short') => itineraryApi.aiRephraseBody(itineraryId, bodyHtml, level, aiTone),
+    mutationFn: (level: 'full' | 'short') => {
+      setAiStreamText('');
+      return itineraryApi.aiRephraseBodyStream(itineraryId, bodyHtml, level, aiTone, (delta) => {
+        setAiStreamText((prev) => prev + delta);
+      });
+    },
     onSuccess: (html, level) => {
       setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
       setDirty(true);
+      setAiStreamText('');
       const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
       toast({ title: `Content rewritten with AI (${level === 'short' ? 'Short Detail' : 'Full Detail'} · ${toneLabel})` });
     },
     onError: (err) => {
+      setAiStreamText('');
       const message =
         (err as AxiosError<{ message?: string }>)?.response?.data?.message ||
+        (err instanceof Error ? err.message : undefined) ||
         'AI generation failed';
       toast({ title: 'Generate with AI failed', description: message, variant: 'destructive' });
     },
@@ -470,6 +498,22 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
           </button>
         </div>
       </div>
+
+      {/* Live "AI is writing…" readout — only shown while a streamed
+         Generate with AI call is in flight. Shows the raw token stream as
+         it arrives purely for visible progress; the editor itself is only
+         updated once, with the final parsed HTML, in onSuccess above. */}
+      {aiRephraseMutation.isPending && (
+        <div className="rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-violet-700">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI is writing…
+          </div>
+          <p className="text-[11px] leading-relaxed text-violet-900/70 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono">
+            {aiStreamText || 'Connecting…'}
+          </p>
+        </div>
+      )}
 
       {/* Body — editor and preview as two equal-height, scroll-synced columns.
          NOTE: each panel gets an explicit height directly (h-[70vh] on

@@ -1,14 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
 import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
 export type BodyDetailLevel = 'full' | 'short';
@@ -17,30 +15,63 @@ export type BodyDetailLevel = 'full' | 'short';
 // Same "Stories from our Himalayas" template assets used by the booking PDF
 // editor (backend/assets/pdf-template), reused here so the itinerary-level
 // document looks identical before it's ever attached to a booking.
-// backend/apps/api-gateway/src/modules/itinerary/services/itinerary-pdf.service.ts
-// → up 3 (services → itinerary → modules) lands at .../src, where assets/
-// pdf-template lives as a sibling of modules/ — NOT inside modules/.
-const ASSET_DIR = join(__dirname, '..', '..', '..', 'assets', 'pdf-template');
-const assetCache = new Map<string, string>();
-
+//
+// Resolution now goes through pdfTemplateAssetDataUri() (pdf-render.util.ts),
+// which tries several plausible asset-directory layouts instead of one
+// hardcoded guess — see that function's doc comment for why the old
+// single-guess path was the actual cause of "header/footer not showing up
+// in the downloaded PDF" (it silently resolved to a missing file in
+// production and rendered as `<img src="">`, i.e. nothing).
 function assetDataUri(filename: string, mime: string): string {
-  if (assetCache.has(filename)) return assetCache.get(filename)!;
-  const p = join(ASSET_DIR, filename);
-  if (!existsSync(p)) {
-    // eslint-disable-next-line no-console
-    console.warn(`[itinerary-pdf] Missing PDF template asset "${filename}" at ${p} — it will render blank in the header/footer/body.`);
-    assetCache.set(filename, '');
-    return '';
-  }
-  const uri = `data:${mime};base64,${readFileSync(p).toString('base64')}`;
-  assetCache.set(filename, uri);
-  return uri;
+  return pdfTemplateAssetDataUri(__dirname, filename, mime);
 }
 
 const HEADER_LOGO_LEFT = () => assetDataUri('header-logo-left.png', 'image/png');
 const HEADER_LOGO_RIGHT = () => assetDataUri('header-logo-right.png', 'image/png');
 const FOOTER_STRIP = () => assetDataUri('footer-strip.jpg', 'image/jpeg');
 const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
+
+// ── Single source of truth for the 3-band body-page layout ──────────────────
+// header band (logos) / content band (the actual document) / footer band
+// (brand strip) — repeated identically on EVERY body page.
+//
+// These are consumed in exactly two places: the `margin` passed to
+// bodyPage.pdf() (which reserves this much space for content to flow inside
+// on every single printed page) and headerTemplate()/footerTemplate() (which
+// size their own box to match). Both MUST derive from these same constants —
+// they used to be two separate hardcoded numbers that had quietly drifted
+// out of sync with each other, which is exactly how a header/footer ends up
+// overlapping the page edge or the body text despite "looking" set up
+// correctly at a glance.
+//
+// The numbers themselves are deliberately generous, not a tight pixel-perfect
+// fit: Chromium/Puppeteer's header/footer box sizing has several long-standing
+// upstream reports of the box and the reserved content margin coming out a
+// handful of pixels out of sync depending on Chromium version (e.g.
+// puppeteer/puppeteer#10505, #4132, #4191). A tight fit turns that drift into
+// a visible overlap; a wide buffer between the logo/strip and both the page
+// edge and the content absorbs it completely.
+//
+// IMPORTANT — these MUST stay numerically identical to the `@page` margin box
+// and header-logo/footer-strip sizing in
+// frontend/public/pdf-assets/pdf-body-print.css (the stylesheet the live
+// "Live Page Preview" panel renders with, via Paged.js — see
+// PagedPdfPreview.tsx). That file is the office's only WYSIWYG signal for
+// "is my document going to look right" before they click Download, so if
+// these two ever drift apart, the preview and the actual downloaded PDF
+// paginate differently and the office sees content sitting in a completely
+// different place than what they just proofread — paragraphs/rows land on
+// different pages, margins look inconsistent, images that fit cleanly in the
+// preview crowd the footer band in the real file, etc. That drift (this file
+// previously reserved 150/130/70px while the preview stylesheet reserves
+// 110/90/60px) was the actual cause of "the downloaded PDF looks scattered
+// even though the preview looks fine" — the preview was never wrong, the
+// download just wasn't reserving the same page geometry it promised.
+const HEADER_BAND_HEIGHT = 110; // px reserved at the top of every body page — matches pdf-body-print.css `@page` top margin
+const FOOTER_BAND_HEIGHT = 90; // px reserved at the bottom of every body page — matches pdf-body-print.css `@page` bottom margin
+const SIDE_MARGIN = 60; // px reserved on the left/right of every body page — matches pdf-body-print.css `@page` left/right margin
+const HEADER_LOGO_HEIGHT = 46; // px — matches the header logo height used elsewhere in the template (see .cover-logos img)
+const FOOTER_STRIP_HEIGHT = 50; // px — matches pdf-body-print.css's `@bottom-center` strip height
 
 // The frontend's CKEditor auto-appends the weather graphic to every body
 // using this frontend-relative path (see ItineraryPdfEditor.tsx). That path
@@ -712,7 +743,15 @@ export class ItineraryPdfService {
     return `
       * { box-sizing: border-box; }
       body { margin: 0; padding: 0; color: #000; font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif; font-size: 11.5pt; line-height: 1.5; }
-      .doc { padding: 8px 4px; }
+      /* No extra inset here — pdf-body-print.css (the live preview) reserves
+         all of its spacing via the @page margin alone with nothing added
+         on top of it, so .doc must not add its own padding either. The
+         previous "padding: 8px 4px" nudged every body page's content a few
+         px further from the page margin than the preview showed — small on
+         its own, but compounding page after page it's part of why the
+         download's line/page breaks didn't line up with what was proofread
+         in the preview. */
+      .doc { padding: 0; }
       h2 { font-size: 13pt; font-weight: 700; text-decoration: underline; margin: 22px 0 10px; }
       h3 { font-size: 12pt; font-weight: 700; margin: 18px 0 6px; }
       h4 { font-size: 11.5pt; font-weight: 700; margin: 16px 0 6px; }
@@ -720,7 +759,7 @@ export class ItineraryPdfService {
       mark { background: #FFFF00; padding: 0 2px; }
       ul, ol { margin: 0 0 14px; padding-left: 20px; }
       li { margin-bottom: 6px; }
-      table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 11pt; }
+      table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 11pt; break-inside: avoid; page-break-inside: avoid; }
       table th, table td { border: 1px solid #000; padding: 6px 10px; text-align: left; }
       table th { font-weight: 700; }
       figure { margin: 10px 0; }
@@ -743,10 +782,73 @@ export class ItineraryPdfService {
       figure.image-style-align-center { margin-left: auto; margin-right: auto; }
       figure.image_resized { max-width: 100%; }
       figure.image_resized img { width: 100%; }
+      /* THE FIX for "images all end up dumped at the bottom of the downloaded
+         PDF, everything else unstyled": this is a well-documented Chromium
+         print-engine bug, not a Paged.js one — which is exactly why the live
+         preview (rendered by the Paged.js polyfill) always looked right
+         while only the Puppeteer-rendered download broke, even though both
+         share this same CSS. The two use completely different pagination
+         engines.
+         Chromium's native page.pdf() pagination does not correctly handle a
+         float (or any block) that would need to be split across a page
+         boundary inside a container spanning many printed pages (here,
+         .doc, which is the entire multi-page body). Rather than flowing the
+         element's remainder onto the next page like it does for ordinary
+         text, Chromium's print layout silently detaches the whole box from
+         its in-flow position and re-renders it after all other content —
+         i.e. exactly "every image ends up at the bottom". And because every
+         paragraph that was supposed to float/wrap around that image now
+         renders full-width instead, the rest of the page reads as plain,
+         unstyled text.
+         "break-inside: avoid" (plus the legacy "page-break-inside: avoid"
+         for older Chromium/Skia print paths) forces Chromium to treat each
+         figure/table as one atomic, unsplittable unit: it either fits
+         entirely on the current page or moves whole onto the next one — it
+         is never partially split, so the relocation-to-the-end bug never
+         triggers. This has no effect on the Paged.js preview's own
+         pagination (which already handled float pagination correctly), so
+         both renders end up visually identical. */
+      figure,
+      figure.image-style-side,
+      figure.image-style-align-left,
+      figure.image-style-align-right,
+      figure.image-style-align-center,
+      figure.image_resized { break-inside: avoid; page-break-inside: avoid; }
+      /* Same fix, extended to any bare <img> that ISN'T wrapped in a
+         <figure> — e.g. a row of partner/accreditation logos pasted or
+         inserted without CKEditor's figure wrapper. An un-wrapped <img> hits
+         the identical Chromium relocation bug described above whenever it
+         falls near a page boundary, and it was previously unprotected since
+         only figure/table were covered. Also guards the immediate parent
+         paragraph, since CKEditor commonly wraps a bare image in a plain
+         <p>, and it's the <p> — not the <img> — that Chromium actually
+         tries to split across the page boundary. */
+      img { break-inside: avoid; page-break-inside: avoid; }
+      p:has(> img), p:has(> a > img) { break-inside: avoid; page-break-inside: avoid; }
       /* Keep the real PDF visually consistent with the live browser preview's
-         forced page-break for the trailing weather graphic — see the matching
-         comment in public/pdf-assets/pdf-body-print.css. */
-      img[alt="Weather"] { break-before: page; }
+         forced page-break for the TRAILING weather graphic — see the
+         matching comment in public/pdf-assets/pdf-body-print.css.
+
+         Scoped to .doc > figure:last-child (not a bare img[alt="Weather"]
+         selector) on purpose: withDefaultWeatherImage() always APPENDS this
+         figure as the final element of a freshly generated body, which is
+         exactly the case this break-before exists for. But the office can
+         freely drag that same image anywhere else in the CKEditor body
+         afterward — e.g. floating it inline next to the "Weather
+         Information" heading, as a nicer layout — and it keeps its
+         alt="Weather" attribute wherever it ends up (that attribute is what
+         survives the editor round-trip; see the matching frontend comment).
+         A bare img[alt="Weather"] selector can't tell those two cases
+         apart: it fired on ANY weather image anywhere in the document,
+         which meant a manually repositioned, floated weather image got
+         yanked out of its place next to the paragraph it was floated
+         against and stranded alone at the top of a fresh page — exactly the
+         "editor shows it inline, download shows it isolated on its own
+         page" bug. Scoping to :last-child means the forced break only ever
+         fires on a weather image that's still genuinely the last thing in
+         the document — i.e. never touches one the office has moved
+         elsewhere. */
+      .doc > figure:last-child img[alt="Weather"] { break-before: page; page-break-before: always; }
       figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
       hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
       a { color: inherit; }
@@ -940,26 +1042,86 @@ export class ItineraryPdfService {
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
 <style>
-  @page { size: A4; margin: 0; }
+  /* Deliberately NO @page rule here (unlike buildCoverHtml's @page with
+     margin: 0). This body document is rendered with displayHeaderFooter
+     plus a JS-side margin option on page.pdf() (see renderWysiwygPdfBuffer)
+     — that margin is what reserves HEADER_BAND_HEIGHT/FOOTER_BAND_HEIGHT/
+     SIDE_MARGIN of space on every page for the header/footer templates.
+     Declaring an @page margin:0 rule here as well used to fight that
+     same-page JS-side margin — this is a known Chromium/Puppeteer footgun
+     where a CSS @page margin and the printToPDF margin option don't
+     reliably reconcile when both are present, and the CSS one silently
+     won. The visible result was the entire reserved margin collapsing to
+     0: side margins disappeared, content ran edge-to-edge, and the header
+     logos / footer strip — still generated at their intended size — ended
+     up stamped directly on top of the body text instead of sitting in the
+     empty band that was supposed to exist above/below it. Leaving page
+     size and margin unset here means page.pdf()'s own format:A4 plus
+     margin options (set once, in the one place that also defines
+     HEADER_BAND_HEIGHT etc.) are the only source of truth for this page's
+     geometry. */
   ${this.bodyStyles()}
 </style>
 </head>
 <body><div class="doc">${resolvedBodyHtml}</div></body></html>`;
   }
 
-  /** Header/footer templates repeated on every body page by Puppeteer's page.pdf(). */
+  /**
+   * Header/footer templates repeated on every body page by Puppeteer's page.pdf().
+   *
+   * Puppeteer/Chromium renders these into a box that spans the FULL page
+   * width (ignoring the left/right margin passed to page.pdf()) and is sized
+   * to exactly match whatever is passed as `margin.top` (header) /
+   * `margin.bottom` (footer) — anchored flush against the physical page edge
+   * (y=0 for the header, the page's bottom edge for the footer). None of
+   * that inner spacing is given to you automatically.
+   *
+   * Setting the wrapper's own `height` to the exact same HEADER_BAND_HEIGHT /
+   * FOOTER_BAND_HEIGHT passed as the page margin (+ `box-sizing:border-box`
+   * + `align-items:center`) centers the logo/strip inside that full box,
+   * which — since the logo/strip itself is much smaller than the box —
+   * leaves a wide, even buffer between it and both the physical page edge
+   * above/below AND the body content on the other side of that same box.
+   * `padding:0 SIDE_MARGIN` insets the header logos horizontally to line up
+   * with where the body text itself starts and ends, matching the preview's
+   * `@top-left`/`@top-right` boxes. The footer strip below deliberately does
+   * NOT get that same padding — see footerTemplate()'s comment — since the
+   * preview's `@bottom-center` box renders it full-bleed edge to edge.
+   */
   private headerTemplate(): string {
     return `
-      <div style="width:100%; padding:0 48px; margin:0; display:flex; justify-content:space-between; align-items:center; -webkit-print-color-adjust:exact;">
-        <img src="${HEADER_LOGO_LEFT()}" style="height:28px; object-fit:contain;" />
-        <img src="${HEADER_LOGO_RIGHT()}" style="height:28px; object-fit:contain;" />
+      <div style="width:100%; height:${HEADER_BAND_HEIGHT}px; box-sizing:border-box; padding:0 ${SIDE_MARGIN}px; margin:0; display:flex; justify-content:space-between; align-items:center; -webkit-print-color-adjust:exact;">
+        <img src="${HEADER_LOGO_LEFT()}" style="height:${HEADER_LOGO_HEIGHT}px; object-fit:contain;" />
+        <img src="${HEADER_LOGO_RIGHT()}" style="height:${HEADER_LOGO_HEIGHT}px; object-fit:contain;" />
       </div>`;
   }
 
   private footerTemplate(): string {
+    // NOTE: no horizontal padding here, unlike headerTemplate() — the
+    // preview's `@bottom-center` page-margin box renders the footer strip
+    // edge-to-edge across the FULL page width (see pdf-body-print.css), not
+    // inset within the side margins like the header logos are. Insetting it
+    // here (as a previous version did, via `padding:0 SIDE_MARGIN`) made the
+    // real download show a narrower, differently-proportioned strip than
+    // what the preview promised.
+    //
+    // align-items:flex-start (not :center) is deliberate: this box is exactly
+    // FOOTER_BAND_HEIGHT (90px) tall, and the strip itself is only
+    // FOOTER_STRIP_HEIGHT (50px), leaving 40px of "spare" room inside the
+    // band either way — centering split that 40px into 20px above the strip
+    // (invisible — nothing above it but page-margin already reserved by
+    // page.pdf()) and 20px below it (the only part actually visible as
+    // breathing room between the strip and the physical page edge), which
+    // read as "no margin, logos jammed against the bottom of the page" once
+    // printed. Flush-top instead puts the strip right at the top of its own
+    // band and pushes the entire 40px below it, doubling the actual visible
+    // gap between the strip and the page edge — with zero effect on where
+    // body content is allowed to flow, since that's governed solely by the
+    // unchanged `margin.bottom: FOOTER_BAND_HEIGHT` passed to page.pdf(),
+    // not by how this template's own box lays itself out inside that space.
     return `
-      <div style="width:100%; padding:0; margin:0; -webkit-print-color-adjust:exact;">
-        <img src="${FOOTER_STRIP()}" style="display:block; width:100%; height:34px; object-fit:cover;" />
+      <div style="width:100%; height:${FOOTER_BAND_HEIGHT}px; box-sizing:border-box; margin:0; display:flex; align-items:flex-start; justify-content:center; -webkit-print-color-adjust:exact;">
+        <img src="${FOOTER_STRIP()}" style="display:block; width:100%; height:${FOOTER_STRIP_HEIGHT}px; object-fit:cover; -webkit-print-color-adjust:exact;" />
       </div>`;
   }
 
@@ -1013,7 +1175,17 @@ export class ItineraryPdfService {
         displayHeaderFooter: true,
         headerTemplate: this.headerTemplate(),
         footerTemplate: this.footerTemplate(),
-        margin: { top: '90px', bottom: '70px', left: '60px', right: '60px' },
+        // Must exactly match HEADER_BAND_HEIGHT / FOOTER_BAND_HEIGHT / SIDE_MARGIN
+        // above — this is what actually reserves that much space for the body
+        // content to flow inside of, on EVERY printed page (not just the
+        // first/last), so the content can never be drawn underneath the
+        // header/footer bands regardless of how many pages the document runs to.
+        margin: {
+          top: `${HEADER_BAND_HEIGHT}px`,
+          bottom: `${FOOTER_BAND_HEIGHT}px`,
+          left: `${SIDE_MARGIN}px`,
+          right: `${SIDE_MARGIN}px`,
+        },
       });
 
       const merged = await PDFLib.PDFDocument.create();

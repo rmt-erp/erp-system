@@ -2,6 +2,91 @@ import { existsSync, readFileSync } from 'fs';
 import { extname, join } from 'path';
 
 /**
+ * ── Header/footer/cover brand-asset resolution ──────────────────────────────
+ *
+ * itinerary-pdf.service.ts and booking-pdf.service.ts each hardcoded a
+ * single guessed asset directory:
+ *
+ *   const ASSET_DIR = join(__dirname, '..', '..', '..', 'assets', 'pdf-template');
+ *
+ * That one guess ("go up 3 directories from this compiled file, then into
+ * assets/pdf-template") only happens to be right for one specific build
+ * layout. The moment the actual layout differs even slightly — e.g. `tsc`/
+ * `nest build` only ever compiles `.ts` → `.js`, it does NOT copy image
+ * assets into `dist/` unless a build step explicitly does so, so
+ * `dist/modules/.../services/../../../assets/pdf-template` frequently just
+ * doesn't exist even though the *source* `backend/assets/pdf-template` does
+ * — this silently resolves to a missing file. `assetDataUri()` then quietly
+ * returned `''` for that filename, which becomes `<img src="">` in the
+ * header/footer template. Puppeteer renders that as nothing at all — not a
+ * broken-image icon, just blank — which is exactly "the header and footer
+ * are not showing up in the downloaded PDF" with no error anywhere obvious.
+ *
+ * Fix: instead of one hardcoded guess, try every layout we might plausibly
+ * be running under (dev via ts-node, compiled to dist/, run from a
+ * different cwd, one extra/one fewer nesting level after a build tweak,
+ * etc.) and use whichever one actually has the file. Resolved once per
+ * caller directory and cached, so this cost is paid a handful of times
+ * total, not per-request. If genuinely nothing is found, this now logs a
+ * loud, actionable `console.error` (old code only warned) listing every
+ * path it tried, instead of failing silently.
+ */
+const resolvedAssetCache = new Map<string, string>();
+
+function resolvePdfTemplateAssetDir(callerDir: string): { dir: string; candidates: string[] } {
+  const candidates = [
+    // Original assumption: <backend-root>/assets/pdf-template, reached by
+    // going up out of modules/<module>/services.
+    join(callerDir, '..', '..', '..', 'assets', 'pdf-template'),
+    // One extra nesting level (e.g. a dist/ layout one level deeper than expected).
+    join(callerDir, '..', '..', '..', '..', 'assets', 'pdf-template'),
+    // cwd-relative — covers `node dist/main.js` run from the backend's own
+    // root directory, the normal way a built Nest app is started.
+    join(process.cwd(), 'assets', 'pdf-template'),
+    join(process.cwd(), 'dist', 'assets', 'pdf-template'),
+    join(process.cwd(), 'backend', 'assets', 'pdf-template'),
+    // Dev run via ts-node/nodemon straight out of src/.
+    join(process.cwd(), 'src', 'assets', 'pdf-template'),
+  ];
+  const found = candidates.find((dir) => existsSync(dir));
+  return { dir: found ?? candidates[0], candidates };
+}
+
+/**
+ * Resolves one PDF-template brand asset (header logo, footer strip, etc.)
+ * to an embeddable `data:` URI, trying every plausible asset-directory
+ * layout. Cached per (callerDir, filename) after the first lookup.
+ *
+ * @param callerDir Pass the calling service's own `__dirname` — the asset
+ *   layout is resolved relative to where that file actually lives on disk,
+ *   not relative to this shared util file.
+ */
+export function pdfTemplateAssetDataUri(callerDir: string, filename: string, mime: string): string {
+  const cacheKey = `${callerDir}::${filename}`;
+  const cached = resolvedAssetCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const { dir, candidates } = resolvePdfTemplateAssetDir(callerDir);
+  const p = join(dir, filename);
+  if (!existsSync(p)) {
+    // eslint-disable-next-line no-console
+    console.error(
+      `[pdf-render] Missing PDF template asset "${filename}" — it will render ` +
+        `blank in the header/footer/cover until this is fixed. Tried:\n` +
+        candidates.map((c) => `  - ${join(c, filename)}`).join('\n') +
+        `\nMake sure "assets/pdf-template" is deployed next to your compiled ` +
+        `output (tsc/nest build does not copy non-.ts files by default — add ` +
+        `a copy step, e.g. a "postbuild" script or a nest-cli.json "assets" entry).`,
+    );
+    resolvedAssetCache.set(cacheKey, '');
+    return '';
+  }
+  const uri = `data:${mime};base64,${readFileSync(p).toString('base64')}`;
+  resolvedAssetCache.set(cacheKey, uri);
+  return uri;
+}
+
+/**
  * Must match `join(process.cwd(), 'uploads')` in main.ts's
  * `app.useStaticAssets(...)` call and the `UPLOAD_ROOT` constants in
  * ItineraryController / BookingsController — this is the same folder every

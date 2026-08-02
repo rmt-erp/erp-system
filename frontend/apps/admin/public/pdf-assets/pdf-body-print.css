@@ -111,6 +111,29 @@ figure.image-style-align-center { margin-left: auto; margin-right: auto; }
 figure.image_resized { max-width: 100%; }
 figure.image_resized img { width: 100%; }
 
+/* Keep figures/tables atomic across a page break here too, so this
+   stylesheet stays identical to backend/itinerary-pdf.service.ts's
+   bodyStyles() — see that file's matching comment for the full "images end
+   up at the bottom of the downloaded PDF" root-cause explanation (a
+   Chromium page.pdf() bug Paged.js itself doesn't have, but keeping the
+   rule here too means neither renderer can silently drift from the other
+   again). */
+figure,
+figure.image-style-side,
+figure.image-style-align-left,
+figure.image-style-align-right,
+figure.image-style-align-center,
+figure.image_resized,
+table { break-inside: avoid; page-break-inside: avoid; }
+
+/* Same fix, extended to any bare <img> that isn't wrapped in a <figure> —
+   e.g. a row of partner/accreditation logos pasted or inserted without
+   CKEditor's figure wrapper — plus its immediate parent <p>, since that's
+   commonly what CKEditor actually wraps a bare image in. Mirrors the
+   identical rule in backend/itinerary-pdf.service.ts's bodyStyles(). */
+img { break-inside: avoid; page-break-inside: avoid; }
+p:has(> img), p:has(> a > img) { break-inside: avoid; page-break-inside: avoid; }
+
 figcaption {
   font-size: 9pt;
   color: #444;
