@@ -161,10 +161,15 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
           },
           image: {
             // WordPress-style alignment set: left/right float the image and
-            // wrap body text around it, center/side are block-level, "full"
+            // wrap body text around it, center/side are block-level, "block"
             // is the plain, unstyled default (spans the content width).
+            // NOTE: CKEditor5 renamed this default preset from "full" to
+            // "block" in v25+ (ckeditor/ckeditor5#9545) — using the old name
+            // here throws image-style-configuration-definition-invalid /
+            // toolbarview-item-unavailable on every load, since "full" is no
+            // longer a recognized built-in style.
             styles: {
-              options: ['alignLeft', 'alignCenter', 'alignRight', 'side', 'full'],
+              options: ['alignLeft', 'alignCenter', 'alignRight', 'side', 'block'],
             },
             // Percentage-based sizing, closer to WordPress's discrete
             // Thumbnail/Medium/Large/Full presets than raw pixel dragging —
@@ -185,7 +190,7 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
             },
             toolbar: [
               'imageStyle:alignLeft', 'imageStyle:alignCenter', 'imageStyle:alignRight', '|',
-              'imageStyle:side', 'imageStyle:full', '|',
+              'imageStyle:side', 'imageStyle:block', '|',
               'toggleImageCaption', 'linkImage', 'imageTextAlternative', '|',
               'resizeImage',
             ],

@@ -129,6 +129,26 @@ export class ItineraryAiService {
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
   ): Promise<string> {
+    return this.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone);
+  }
+
+  /**
+   * Same rephrase as above, but streams the raw model output back through
+   * `onChunk` as it's generated (SSE from OpenAI's `stream: true`) instead
+   * of only resolving once the whole ~20-30s response is done. `onChunk` is
+   * purely a live-progress side channel for the UI ("AI is writing…") — the
+   * segments/marker extraction still only happens on the FULLY accumulated
+   * text at the end, same as the non-streaming path, since a marker like
+   * `@@AI_SECTION_2_END@@` can't be reliably matched against a half-arrived
+   * chunk. `onChunk` is optional so `rephraseBodyHtml` above can delegate
+   * straight to this without every caller needing to care about streaming.
+   */
+  async rephraseBodyHtmlStream(
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    onChunk?: (delta: string) => void,
+  ): Promise<string> {
     const credentials = await this.aiSettings.getCredentials();
     if (!credentials) {
       throw new BadRequestException(
@@ -152,7 +172,7 @@ export class ItineraryAiService {
       .map((idx) => `${this.startMarker(idx)}\n${segments[idx].html}\n${this.endMarker(idx)}`)
       .join('\n\n');
 
-    const aiResponse = await this.callChatGpt(credentials, markedInput, detailLevel, tone);
+    const aiResponse = await this.callChatGpt(credentials, markedInput, detailLevel, tone, onChunk);
     const rephrasedByIndex = this.extractSections(aiResponse, rephraseIndices);
 
     for (const idx of rephraseIndices) {
@@ -281,6 +301,7 @@ export class ItineraryAiService {
     markedInput: string,
     detailLevel: BodyDetailLevel,
     tone: AiTone,
+    onChunk?: (delta: string) => void,
   ): Promise<string> {
     const detailInstruction =
       detailLevel === 'short'
@@ -324,6 +345,7 @@ export class ItineraryAiService {
         body: JSON.stringify({
           model: credentials.model || 'gpt-4o-mini',
           temperature: 0.9,
+          stream: true,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
@@ -345,9 +367,59 @@ export class ItineraryAiService {
       throw new BadRequestException(`ChatGPT request failed (${response.status}): ${message || response.statusText}`);
     }
 
-    const data: any = await response.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new BadRequestException('ChatGPT returned an empty response.');
-    return String(content).replace(/```html|```/g, '').trim();
+    // ── Consume the SSE stream ────────────────────────────────────────────
+    // OpenAI's `stream: true` response body is a sequence of
+    // `data: {json}\n\n` lines (and a final `data: [DONE]\n\n`). We read it
+    // as raw bytes, split on newlines ourselves (chunk boundaries from the
+    // network don't line up with "one line per read" — a line can arrive
+    // split across two reads, hence the `buffer` carry-over below), and
+    // forward each token's text through `onChunk` the moment it arrives so
+    // the caller (the SSE controller endpoint) can relay it to the browser
+    // in near-real-time instead of the person staring at a spinner for the
+    // whole ~20-30s round trip.
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      // Extremely old runtime/polyfill without a streamable body — fall
+      // back to reading it all at once (still correct, just not streamed).
+      const data: any = await response.json();
+      const content = data?.choices?.[0]?.message?.content ?? '';
+      if (content && onChunk) onChunk(content);
+      if (!content) throw new BadRequestException('ChatGPT returned an empty response.');
+      return String(content).replace(/```html|```/g, '').trim();
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let full = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? ''; // last (possibly incomplete) line carried over to the next read
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice('data:'.length).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta: string | undefined = parsed?.choices?.[0]?.delta?.content;
+          if (delta) {
+            full += delta;
+            onChunk?.(delta);
+          }
+        } catch {
+          // Malformed/partial JSON on a line boundary — skip rather than
+          // crash the whole generation over one unparsable SSE frame.
+        }
+      }
+    }
+
+    if (!full) throw new BadRequestException('ChatGPT returned an empty response.');
+    return full.replace(/```html|```/g, '').trim();
   }
 }

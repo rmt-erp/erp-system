@@ -1,33 +1,22 @@
 import { Injectable } from '@nestjs/common';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
 import { Booking } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 // Extracted once from the "Stories from our Himalayas" Word template:
 // header-logo-left.png  = Royal Mountain Travel wordmark
 // header-logo-right.png = Travelife Certified badge
 // footer-strip.jpg      = the row of destination photos along the page foot
-// backend/apps/api-gateway/src/modules/bookings/services/booking-pdf.service.ts
-// → up 3 (services → bookings → modules) lands at .../src, where assets/
-// pdf-template lives as a sibling of modules/ — NOT inside modules/.
-const ASSET_DIR = join(__dirname, '..', '..', '..', 'assets', 'pdf-template');
-const assetCache = new Map<string, string>();
-
+//
+// Resolution now goes through pdfTemplateAssetDataUri() (pdf-render.util.ts),
+// which tries several plausible asset-directory layouts instead of one
+// hardcoded guess — see that function's doc comment for why the old
+// single-guess path was the actual cause of "header/footer not showing up
+// in the downloaded PDF" (it silently resolved to a missing file in
+// production and rendered as `<img src="">`, i.e. nothing).
 function assetDataUri(filename: string, mime: string): string {
-  if (assetCache.has(filename)) return assetCache.get(filename)!;
-  const p = join(ASSET_DIR, filename);
-  if (!existsSync(p)) {
-    // eslint-disable-next-line no-console
-    console.warn(`[booking-pdf] Missing PDF template asset "${filename}" at ${p} — it will render blank in the header/footer/cover.`);
-    assetCache.set(filename, '');
-    return '';
-  }
-  const uri = `data:${mime};base64,${readFileSync(p).toString('base64')}`;
-  assetCache.set(filename, uri);
-  return uri;
+  return pdfTemplateAssetDataUri(__dirname, filename, mime);
 }
 
 const HEADER_LOGO_LEFT = () => assetDataUri('header-logo-left.png', 'image/png');
