@@ -90,7 +90,7 @@ table th, table td {
 table th { font-weight: 700; }
 
 figure { margin: 10px 0; }
-figure img, img { max-width: 100%; }
+figure img, img { max-width: 100%; height: auto; }
 
 /* Support for CKEditor's image alignment styles in the rendered preview —
    without these, an image aligned left/right/centered/as a "side" image in
@@ -99,7 +99,13 @@ figure img, img { max-width: 100%; }
    ckeditor5-image/theme/imagestyle.css) and have to be styled again for any
    surface outside the editor itself. Mirrors the equivalent rules in
    backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so the
-   live preview and the real PDF always match. */
+   live preview and the real PDF always match — including keeping these
+   floated, so text genuinely wraps around a left/right/side image here the
+   same way it does in the CKEditor canvas and in the downloaded PDF. See
+   the `.force-page-break-before` rule and PagedPdfPreview.tsx's
+   findOverflowingFloatImageSrcs()/withForcedPageBreaks() for how a known
+   Paged.js bug with floats near a page boundary (pagedjs/pagedjs#153) is
+   handled WITHOUT giving up real text wrap for every aligned image. */
 figure.image-style-side,
 figure.image-style-align-left,
 figure.image-style-align-center,
@@ -108,8 +114,35 @@ figure.image-style-side { float: right; margin-left: 16px; clear: both; }
 figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
 figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
 figure.image-style-align-center { margin-left: auto; margin-right: auto; }
+/* Paged.js skips floated elements entirely when it measures whether a
+   page's content overflows (pagedjs/pagedjs#153 — "paged.js thinks that
+   floating elements never overflow"), so a floated figure that doesn't
+   actually fit in the space left on its page never flows to the next page
+   the normal way; it's just clipped in place, which reads as the image
+   having vanished. PagedPdfPreview.tsx detects exactly that after each
+   layout pass and adds this class to the specific figure(s) it happened
+   to, then lays out again — a fresh page always has its full height free,
+   so a figure forced onto one is guaranteed to fit. The figure keeps its
+   float (still wraps whatever text follows), it just starts that wrap at
+   the top of a new page instead of wherever it would've landed mid-page.
+   Every image that already fits where it is keeps rendering exactly as
+   placed — this only ever touches the ones the bug would otherwise eat. */
+.force-page-break-before { break-before: page; page-break-before: always; }
 figure.image_resized { max-width: 100%; }
-figure.image_resized img { width: 100%; }
+/* height:auto keeps the image scaling proportionally with whatever width
+   it ends up at, instead of stretching/squishing to a mismatched height —
+   see the matching comment in itinerary-pdf.service.ts's bodyStyles(). */
+figure.image_resized img { width: 100%; height: auto; }
+/* CASCADE FIX: an image that's both floated/aligned AND manually resized
+   carries both classes at once ("image-style-align-left image_resized").
+   These compound two-class selectors have higher specificity than either
+   rule alone, so the alignment's 50% cap always wins instead of silently
+   being canceled out by image_resized's 100% — see the matching comment in
+   itinerary-pdf.service.ts's bodyStyles() for the full explanation. */
+figure.image-style-side.image_resized,
+figure.image-style-align-left.image_resized,
+figure.image-style-align-center.image_resized,
+figure.image-style-align-right.image_resized { max-width: 50%; }
 
 /* Keep figures/tables atomic across a page break here too, so this
    stylesheet stays identical to backend/itinerary-pdf.service.ts's

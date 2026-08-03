@@ -136,6 +136,82 @@ function withImageDimensions(html: string): Promise<string> {
   return Promise.all(jobs).then(() => doc.body.innerHTML);
 }
 
+/**
+ * CKEditor's left/right/"side" image alignment styles are `float` (see
+ * pdf-body-print.css) — that's the only way to get real "text wraps around
+ * the image" layout, in the editor, here, and in the downloaded PDF alike.
+ * The problem is Paged.js's own pagination algorithm has a long-standing,
+ * still-open upstream bug (pagedjs/pagedjs#153): when it measures whether
+ * the current page's content overflows, it unconditionally SKIPS floated
+ * elements — "paged.js thinks that floating elements never overflow" (the
+ * maintainers' own words on that issue). So when a floated figure doesn't
+ * actually fit in whatever vertical space is left on the page it lands on,
+ * Paged.js never flows it onto the next page the way it does for ordinary
+ * content — it leaves it exactly where it was measured, clipped by the
+ * page's own overflow box, i.e. the image is silently gone.
+ *
+ * There's no CSS-only fix for this (it's a gap in Paged.js's own layout
+ * algorithm, not something a stylesheet rule can route around) — so this
+ * detects it empirically instead: after a layout pass, walk every floated
+ * figure and check whether it actually fits inside the page it landed on.
+ * Anything that doesn't is returned by `src` so the caller can force it
+ * onto a fresh page (see withForcedPageBreaks below) and re-run the pass.
+ * A figure that DOES fit is left completely alone — still floated, still
+ * wrapping text exactly like it does in the CKEditor canvas.
+ */
+function findOverflowingFloatImageSrcs(container: HTMLElement): string[] {
+  const overflowing = new Set<string>();
+  // A couple of px of slack for sub-pixel layout/rounding — not a
+  // meaningful "does it fit" signal, just avoids false positives on
+  // figures that fit exactly.
+  const TOLERANCE_PX = 2;
+
+  container.querySelectorAll('.pagedjs_page').forEach((page) => {
+    // The actual page-margin content box Paged.js lays content out inside
+    // — falls back to the page element itself if Paged.js's internal DOM
+    // structure ever changes class names, so this degrades to "no
+    // detection" rather than throwing.
+    const contentBox = page.querySelector('.pagedjs_page_content') ?? page;
+    const contentRect = contentBox.getBoundingClientRect();
+
+    page
+      .querySelectorAll('figure.image-style-side, figure.image-style-align-left, figure.image-style-align-right')
+      .forEach((fig) => {
+        const rect = fig.getBoundingClientRect();
+        if (rect.bottom > contentRect.bottom + TOLERANCE_PX) {
+          const src = fig.querySelector('img')?.getAttribute('src');
+          if (src) overflowing.add(src);
+        }
+      });
+  });
+
+  return Array.from(overflowing);
+}
+
+/**
+ * Marks the figures for the given image `src`s so pdf-body-print.css's
+ * `.force-page-break-before` rule sends them to a fresh page — see
+ * findOverflowingFloatImageSrcs above. Fresh pages always have their full
+ * content height free, so a figure forced onto one is guaranteed to fit
+ * (baring an image taller than a full page, which is a separate, much
+ * rarer problem) and never gets caught by the float-overflow bug again.
+ * The figure keeps its float — it still wraps whatever text follows it,
+ * it just always starts that wrap at the top of a page instead of
+ * mid-page. Operates on a copy of the HTML string; never touches the
+ * CKEditor source (`html`/`bodyHtml`) itself.
+ */
+function withForcedPageBreaks(html: string, srcs: Set<string>): string {
+  if (!srcs.size || !html || !html.trim()) return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('img').forEach((img) => {
+    const src = img.getAttribute('src');
+    if (!src || !srcs.has(src)) return;
+    const figure = img.closest('figure') ?? img;
+    figure.classList.add('force-page-break-before');
+  });
+  return doc.body.innerHTML;
+}
+
 let pagedjsScriptPromise: Promise<{ Previewer: new () => any }> | null = null;
 function loadPagedJs(): Promise<{ Previewer: new () => any }> {
   if (window.Paged) {
@@ -301,60 +377,119 @@ export function PagedPdfPreview({
         const paginatedHtml = await withImageDimensions(html);
         if (cancelled || !targetRef.current) return;
 
-        // Render the new pages into a detached, off-screen container rather
-        // than clearing/rebuilding the *visible* targetRef in place. Paged.js
-        // takes real async time here (the awaits above, plus its own layout
-        // passes) — the previous version cleared targetRef's innerHTML right
-        // before that work started, so the visible preview sat empty for the
-        // whole stretch. An empty container has ~0 scrollHeight, which forces
-        // the browser to immediately clamp the panel's scrollTop to 0 — that's
-        // the visible "jumps to the top" on every keystroke pause, followed by
-        // handlePreviewRepaginatingChange snapping it back down once done
-        // (the "goes up and down a lot" the user was seeing). Building
-        // off-screen and swapping the finished result into targetRef in one
-        // synchronous DOM operation means the old pages (and the current
-        // scroll position) stay visible the entire time — there's nothing to
-        // jump, because the container is never empty while it's on screen.
-        staging = document.createElement('div');
-        staging.style.position = 'fixed';
-        staging.style.top = '-99999px';
-        staging.style.left = '0';
-        staging.style.width = `${PAGE_DESIGN_WIDTH}px`;
-        staging.style.visibility = 'hidden';
-        staging.style.pointerEvents = 'none';
-        document.body.appendChild(staging);
+        // Left/right/side-aligned images are floated so text genuinely
+        // wraps around them (see pdf-body-print.css) — but Paged.js has an
+        // upstream bug (pagedjs/pagedjs#153, see findOverflowingFloatImageSrcs
+        // above) where a floated figure that doesn't fit the remaining
+        // space on its page just gets silently dropped instead of flowing
+        // to the next page. There's no way to know in advance which
+        // figures (if any) that'll hit, since it depends on exactly where
+        // pagination lands them — so this lays the document out, checks
+        // the *actual rendered result* for any floated figure that got
+        // caught by the bug, and if it finds one, forces that specific
+        // figure onto a fresh page and lays out again. Every other floated
+        // image is left completely untouched — still floated, still
+        // wrapping text — since forcing every float onto its own page
+        // would defeat the point of aligning it in the first place.
+        // Bounded to a handful of passes: each pass can only add more
+        // forced breaks, never remove them, so this always converges —
+        // the cap just guards against looping forever if some future
+        // Paged.js/CSS change makes an image "overflow" on every page it's
+        // forced onto (e.g. an image genuinely taller than one page).
+        const MAX_LAYOUT_PASSES = 4;
+        const forcedBreakSrcs = new Set<string>();
+        let finalStaging: HTMLDivElement | null = null;
+        let finalPageCount = 0;
 
-        const previewer = new Previewer();
-        const flow = await previewer.preview(
-          paginatedHtml && paginatedHtml.trim()
-            ? paginatedHtml
-            : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
-          ['/pdf-assets/pdf-body-print.css'],
-          staging,
-        );
+        for (let pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {
+          const passHtml = withForcedPageBreaks(paginatedHtml, forcedBreakSrcs);
 
-        if (cancelled || !targetRef.current) {
-          staging.remove();
+          // Render the new pages into a detached, off-screen container
+          // rather than clearing/rebuilding the *visible* targetRef in
+          // place. Paged.js takes real async time here (the awaits above,
+          // plus its own layout passes) — the previous version cleared
+          // targetRef's innerHTML right before that work started, so the
+          // visible preview sat empty for the whole stretch. An empty
+          // container has ~0 scrollHeight, which forces the browser to
+          // immediately clamp the panel's scrollTop to 0 — that's the
+          // visible "jumps to the top" on every keystroke pause, followed
+          // by handlePreviewRepaginatingChange snapping it back down once
+          // done (the "goes up and down a lot" the user was seeing).
+          // Building off-screen and swapping the finished result into
+          // targetRef in one synchronous DOM operation means the old
+          // pages (and the current scroll position) stay visible the
+          // entire time — there's nothing to jump, because the container
+          // is never empty while it's on screen.
+          staging = document.createElement('div');
+          staging.style.position = 'fixed';
+          staging.style.top = '-99999px';
+          staging.style.left = '0';
+          staging.style.width = `${PAGE_DESIGN_WIDTH}px`;
+          staging.style.visibility = 'hidden';
+          staging.style.pointerEvents = 'none';
+          document.body.appendChild(staging);
+
+          const previewer = new Previewer();
+          const flow = await previewer.preview(
+            passHtml && passHtml.trim()
+              ? passHtml
+              : '<p style="color:#94a3b8">Start typing on the left to see the paginated document here…</p>',
+            ['/pdf-assets/pdf-body-print.css'],
+            staging,
+          );
+
+          if (cancelled || !targetRef.current) {
+            staging.remove();
+            staging = null;
+            return;
+          }
+
+          // preview() can resolve without throwing yet still produce zero
+          // pages (e.g. malformed HTML, or a stylesheet parse error
+          // Paged.js swallows internally) — catch that case explicitly
+          // instead of leaving a silent blank panel.
+          const pageCount = flow?.total ?? staging.querySelectorAll('.pagedjs_page').length;
+          if (!pageCount) {
+            staging.remove();
+            staging = null;
+            throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
+          }
+
+          const overflowingSrcs = findOverflowingFloatImageSrcs(staging);
+          const newlyOverflowing = overflowingSrcs.filter((src) => !forcedBreakSrcs.has(src));
+
+          if (newlyOverflowing.length && pass < MAX_LAYOUT_PASSES - 1) {
+            // At least one floated image got caught by the bug this pass —
+            // force it (and any previously-found ones) onto a fresh page
+            // and lay out again. This pass's staging is stale; discard it.
+            newlyOverflowing.forEach((src) => forcedBreakSrcs.add(src));
+            staging.remove();
+            staging = null;
+            continue;
+          }
+
+          // Either nothing overflowed, or we've hit the pass cap — this is
+          // the layout we're going with. Hand ownership of `staging` to
+          // `finalStaging` so the outer cleanup below doesn't remove it.
+          finalStaging = staging;
           staging = null;
-          return;
+          finalPageCount = pageCount;
+          break;
         }
 
-        // preview() can resolve without throwing yet still produce zero
-        // pages (e.g. malformed HTML, or a stylesheet parse error Paged.js
-        // swallows internally) — catch that case explicitly instead of
-        // leaving a silent blank panel.
-        const pageCount = flow?.total ?? staging.querySelectorAll('.pagedjs_page').length;
-        if (!pageCount) {
-          staging.remove();
-          staging = null;
-          throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
+        if (cancelled || !targetRef.current) {
+          finalStaging?.remove();
+          return;
+        }
+        if (!finalStaging || !finalPageCount) {
+          finalStaging?.remove();
+          throw new Error('Paged.js could not produce a stable layout for the current content.');
         }
 
         // Single synchronous swap — old and new content never co-exist as
         // "container is empty" at any point the browser can paint.
-        targetRef.current.replaceChildren(...Array.from(staging.childNodes));
-        staging.remove();
-        staging = null;
+        targetRef.current.replaceChildren(...Array.from(finalStaging.childNodes));
+        finalStaging.remove();
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error('Paged.js pagination failed', err);

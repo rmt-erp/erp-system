@@ -68,7 +68,7 @@ const WEATHER_GRAPHIC = () => assetDataUri('weather.png', 'image/png');
 // even though the preview looks fine" — the preview was never wrong, the
 // download just wasn't reserving the same page geometry it promised.
 const HEADER_BAND_HEIGHT = 110; // px reserved at the top of every body page — matches pdf-body-print.css `@page` top margin
-const FOOTER_BAND_HEIGHT = 90; // px reserved at the bottom of every body page — matches pdf-body-print.css `@page` bottom margin
+const FOOTER_BAND_HEIGHT = 130; // px reserved at the bottom of every body page — matches pdf-body-print.css `@page` bottom margin
 const SIDE_MARGIN = 60; // px reserved on the left/right of every body page — matches pdf-body-print.css `@page` left/right margin
 const HEADER_LOGO_HEIGHT = 46; // px — matches the header logo height used elsewhere in the template (see .cover-logos img)
 const FOOTER_STRIP_HEIGHT = 50; // px — matches pdf-body-print.css's `@bottom-center` strip height
@@ -763,7 +763,7 @@ export class ItineraryPdfService {
       table th, table td { border: 1px solid #000; padding: 6px 10px; text-align: left; }
       table th { font-weight: 700; }
       figure { margin: 10px 0; }
-      figure img, img { max-width: 100%; }
+      figure img, img { max-width: 100%; height: auto; }
       /* Support for CKEditor's image alignment styles in the rendered PDF —
          without these, an image aligned left/right/centered/as a "side"
          image in the editor would silently render as a plain full-width
@@ -781,7 +781,35 @@ export class ItineraryPdfService {
       figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
       figure.image-style-align-center { margin-left: auto; margin-right: auto; }
       figure.image_resized { max-width: 100%; }
-      figure.image_resized img { width: 100%; }
+      /* height:auto is the actual fix here — without it, an <img> that only
+         gets a CSS width (no matching height rule) can still end up sized
+         off whatever height its own HTML height="" attribute or a stale
+         layout box carries, instead of scaling proportionally with the
+         width it's actually rendered at. That's what "the image renders the
+         right width but a totally wrong height" (stretched/squished) always
+         traces back to. Explicit height:auto forces the browser to always
+         recompute height from the image's real aspect ratio, no matter what
+         width the image ends up at — this is what keeps it looking
+         identical to what was dropped into the editor. */
+      figure.image_resized img { width: 100%; height: auto; }
+      /* CASCADE FIX: a manually resized image that's ALSO floated/aligned
+         (e.g. dragged to "Align left" AND resized with the resize handles —
+         by far the most common combination, since resizing an image is
+         usually done together with wrapping text around it) carries BOTH
+         classes at once: "image-style-align-left image_resized". Both of
+         the rules above match it at equal specificity (one class each), so
+         whichever is declared LAST in the stylesheet silently wins — which
+         used to be figure.image_resized's max-width: 100%, completely
+         canceling out the alignment rule's max-width: 50% cap immediately
+         above it. That's what let a small, intentionally-resized side image
+         balloon back out to full content width in the download. These
+         two-class compound selectors have higher specificity than either
+         rule alone, so they always win over both, restoring the intended
+         50% cap regardless of declaration order. */
+      figure.image-style-side.image_resized,
+      figure.image-style-align-left.image_resized,
+      figure.image-style-align-center.image_resized,
+      figure.image-style-align-right.image_resized { max-width: 50%; }
       /* THE FIX for "images all end up dumped at the bottom of the downloaded
          PDF, everything else unstyled": this is a well-documented Chromium
          print-engine bug, not a Paged.js one — which is exactly why the live
@@ -1084,9 +1112,8 @@ export class ItineraryPdfService {
    * above/below AND the body content on the other side of that same box.
    * `padding:0 SIDE_MARGIN` insets the header logos horizontally to line up
    * with where the body text itself starts and ends, matching the preview's
-   * `@top-left`/`@top-right` boxes. The footer strip below deliberately does
-   * NOT get that same padding — see footerTemplate()'s comment — since the
-   * preview's `@bottom-center` box renders it full-bleed edge to edge.
+   * `@top-left`/`@top-right` boxes. footerTemplate() below applies the same
+   * horizontal inset, plus its own top padding — see that method's comment.
    */
   private headerTemplate(): string {
     return `
@@ -1097,30 +1124,34 @@ export class ItineraryPdfService {
   }
 
   private footerTemplate(): string {
-    // NOTE: no horizontal padding here, unlike headerTemplate() — the
-    // preview's `@bottom-center` page-margin box renders the footer strip
-    // edge-to-edge across the FULL page width (see pdf-body-print.css), not
-    // inset within the side margins like the header logos are. Insetting it
-    // here (as a previous version did, via `padding:0 SIDE_MARGIN`) made the
-    // real download show a narrower, differently-proportioned strip than
-    // what the preview promised.
+    // Inset by SIDE_MARGIN on both sides — same as headerTemplate() — so the
+    // footer strip lines up flush with the header logos and the body content
+    // column instead of stretching edge-to-edge across the full physical
+    // page. (A previous version deliberately went full-bleed here on the
+    // assumption the preview's `@bottom-center` page-margin box was
+    // full-bleed too, but that box only spans the width between the page's
+    // own left/right margins — same as the header boxes — so the two were
+    // never actually consistent with each other; full-bleed was simply
+    // wrong. Puppeteer's header/footer templates render into a box spanning
+    // the FULL physical page width regardless of the margin passed to
+    // page.pdf(), so this padding is what actually recreates that inset
+    // here, the same way it already does for headerTemplate().)
     //
-    // align-items:flex-start (not :center) is deliberate: this box is exactly
-    // FOOTER_BAND_HEIGHT (90px) tall, and the strip itself is only
-    // FOOTER_STRIP_HEIGHT (50px), leaving 40px of "spare" room inside the
-    // band either way — centering split that 40px into 20px above the strip
-    // (invisible — nothing above it but page-margin already reserved by
-    // page.pdf()) and 20px below it (the only part actually visible as
-    // breathing room between the strip and the physical page edge), which
-    // read as "no margin, logos jammed against the bottom of the page" once
-    // printed. Flush-top instead puts the strip right at the top of its own
-    // band and pushes the entire 40px below it, doubling the actual visible
-    // gap between the strip and the page edge — with zero effect on where
-    // body content is allowed to flow, since that's governed solely by the
-    // unchanged `margin.bottom: FOOTER_BAND_HEIGHT` passed to page.pdf(),
-    // not by how this template's own box lays itself out inside that space.
+    // FOOTER_TOP_GAP is the actual fix for "content runs right up against
+    // the footer strip with zero breathing room": this box's top edge is
+    // exactly where page.pdf()'s reserved bottom margin begins, which is
+    // also exactly where the body content is forced to stop flowing — so
+    // an align-items:flex-start box with no top padding put the strip
+    // immediately flush against that same line, with nothing visually
+    // separating "last line of content" from "top of the footer strip".
+    // padding-top pushes the strip down by a real, fixed amount instead,
+    // guaranteeing that gap on every page regardless of how the content
+    // happens to end. The remaining space below the strip (FOOTER_BAND_HEIGHT
+    // - FOOTER_TOP_GAP - FOOTER_STRIP_HEIGHT) is left as-is for the gap
+    // between the strip and the physical bottom page edge.
+    const FOOTER_TOP_GAP = 40;
     return `
-      <div style="width:100%; height:${FOOTER_BAND_HEIGHT}px; box-sizing:border-box; margin:0; display:flex; align-items:flex-start; justify-content:center; -webkit-print-color-adjust:exact;">
+      <div style="width:100%; height:${FOOTER_BAND_HEIGHT}px; box-sizing:border-box; padding:${FOOTER_TOP_GAP}px ${SIDE_MARGIN}px 0; margin:0; display:flex; align-items:flex-start; justify-content:center; -webkit-print-color-adjust:exact;">
         <img src="${FOOTER_STRIP()}" style="display:block; width:100%; height:${FOOTER_STRIP_HEIGHT}px; object-fit:cover; -webkit-print-color-adjust:exact;" />
       </div>`;
   }
