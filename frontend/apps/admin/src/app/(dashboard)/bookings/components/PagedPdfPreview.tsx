@@ -137,9 +137,9 @@ function withImageDimensions(html: string): Promise<string> {
 }
 
 /**
- * Detects any image Paged.js failed to fit on the page it landed on — so the
+ * Detects any image Paged.js failed to carry through to the output — so the
  * caller can force just that one onto a fresh page and re-lay-out, instead
- * of either leaving it clipped/invisible OR unconditionally exiling every
+ * of either leaving it missing/invisible OR unconditionally exiling every
  * image (weather graphic included) to its own page regardless of whether it
  * would've fit fine where it was. Covers two distinct, unrelated upstream
  * Paged.js gaps that both happen to manifest as "the image vanished":
@@ -149,29 +149,39 @@ function withImageDimensions(html: string): Promise<string> {
  *    that's the only way to get real "text wraps around the image" layout)
  *    are unconditionally SKIPPED when Paged.js measures whether a page's
  *    content overflows — "paged.js thinks that floating elements never
- *    overflow" (the maintainers' own words on that issue). A floated figure
- *    that doesn't fit the space left on its page is never flowed to the
- *    next page the way ordinary content is — it's left exactly where it
- *    was measured, clipped by the page's own overflow box.
+ *    overflow" (the maintainers' own words on that issue). This same bug
+ *    can ALSO make `break-before` unreliable on a floated element even
+ *    once forced — see withForcedPageBreaks()/the escalation loop in
+ *    the pagination effect below for how that's handled.
  * 2. pagedjs/pagedjs#271 — separately, a childless overflowing element
  *    (which an <img> always is, floated or not — e.g. the trailing weather
  *    graphic, or any centered/inline image) gets silently discarded instead
  *    of flowed onto a new page the way text content does.
  *
- * There's no CSS-only fix for either (both are gaps in Paged.js's own layout
- * algorithm, not something a stylesheet rule can route around) — so this
- * detects them empirically instead: after a layout pass, walk every image on
- * every page (figures AND bare <img>s alike, floated or not) and check
- * whether it actually fits inside the page it landed on. Anything that
- * doesn't is returned by `src` so the caller can force it onto a fresh page
- * (see withForcedPageBreaks below) and re-run the pass. An image that DOES
- * fit — including the weather graphic, when there's room left on its page —
- * is left completely alone: still floated/wrapping text if it was, still
- * exactly where it naturally landed, never bumped to a new page it didn't
- * need.
+ * `expectedSrcs` is every image src present in the SOURCE html for this
+ * layout pass — passed in (rather than re-derived from the rendered output)
+ * because the whole point is to catch images that never made it into the
+ * rendered output at all, so there's nothing in `container` to find them
+ * from. See findOverflowingImageSrcs's primary check below.
  */
-function findOverflowingImageSrcs(container: HTMLElement): string[] {
+function findOverflowingImageSrcs(container: HTMLElement, expectedSrcs: string[]): string[] {
   const overflowing = new Set<string>();
+
+  // Primary check: images present in the source but altogether missing
+  // from the rendered output — see the doc comment above for why this is
+  // the shape the bug actually takes most of the time.
+  const renderedSrcs = new Set(
+    Array.from(container.querySelectorAll('img'))
+      .map((img) => img.getAttribute('src'))
+      .filter((src): src is string => Boolean(src)),
+  );
+  expectedSrcs.forEach((src) => {
+    if (!renderedSrcs.has(src)) overflowing.add(src);
+  });
+
+  // Secondary check: images that DID make it into the DOM but visually
+  // overflow the page content box they landed in (present-but-clipped,
+  // rather than dropped outright).
   // A couple of px of slack for sub-pixel layout/rounding — not a
   // meaningful "does it fit" signal, just avoids false positives on
   // figures/images that fit exactly.
@@ -225,15 +235,27 @@ function findOverflowingImageSrcs(container: HTMLElement): string[] {
  * it, it just always starts that wrap at the top of a page instead of
  * mid-page. Operates on a copy of the HTML string; never touches the
  * CKEditor source (`html`/`bodyHtml`) itself.
+ *
+ * `unfloatSrcs` is a second, smaller set: images where forcing the page
+ * break ALONE still wasn't enough (see the escalation comment in
+ * findOverflowingImageSrcs above — pagedjs/pagedjs#153 can make
+ * break-before unreliable on a float, not just overflow-detection). For
+ * those, `.force-unfloat` is added too, stripping the float so Paged.js
+ * paginates the element as a plain block — which it does correctly. Every
+ * src in `unfloatSrcs` is expected to already be in `breakSrcs`; both
+ * classes are applied together for it.
  */
-function withForcedPageBreaks(html: string, srcs: Set<string>): string {
-  if (!srcs.size || !html || !html.trim()) return html;
+function withForcedPageBreaks(html: string, breakSrcs: Set<string>, unfloatSrcs: Set<string>): string {
+  if (!breakSrcs.size || !html || !html.trim()) return html;
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('img').forEach((img) => {
     const src = img.getAttribute('src');
-    if (!src || !srcs.has(src)) return;
+    if (!src || !breakSrcs.has(src)) return;
     const figure = img.closest('figure') ?? img;
     figure.classList.add('force-page-break-before');
+    if (unfloatSrcs.has(src)) {
+      figure.classList.add('force-unfloat');
+    }
   });
   return doc.body.innerHTML;
 }
@@ -403,6 +425,20 @@ export function PagedPdfPreview({
         const paginatedHtml = await withImageDimensions(html);
         if (cancelled || !targetRef.current) return;
 
+        // Every image src present in the SOURCE content being laid out this
+        // run — computed once, up front, from `paginatedHtml` itself (not
+        // from any rendered output). This is what findOverflowingImageSrcs
+        // compares the rendered pages against to catch images Paged.js
+        // silently drops entirely (see its doc comment above) rather than
+        // just clips. Doesn't need to be recomputed per pass below — the
+        // underlying source/srcs never change between passes, only which
+        // images get force-page-break-before / force-unfloat added.
+        const expectedImageSrcs = Array.from(
+          new DOMParser().parseFromString(paginatedHtml, 'text/html').querySelectorAll('img'),
+        )
+          .map((img) => img.getAttribute('src'))
+          .filter((src): src is string => Boolean(src));
+
         // Left/right/side-aligned images are floated so text genuinely
         // wraps around them (see pdf-body-print.css) — but Paged.js has an
         // upstream bug (pagedjs/pagedjs#153, see findOverflowingImageSrcs
@@ -423,18 +459,30 @@ export function PagedPdfPreview({
         // and critically, the weather graphic is NOT unconditionally
         // exiled to its own page anymore: it only moves if it genuinely
         // doesn't fit the space left above it.
+        //
+        // Two-stage escalation per image (see withForcedPageBreaks and
+        // findOverflowingImageSrcs's doc comments): a floated figure first
+        // gets `.force-page-break-before` alone, keeping its text-wrap. If
+        // it's STILL missing/overflowing on the pass after that (i.e.
+        // break-before itself wasn't honored on the float — the sharper
+        // edge of #153), it gets escalated to ALSO `.force-unfloat` on the
+        // next pass, which reliably fixes it at the cost of that one
+        // image's text-wrap. Non-floated images (e.g. the weather graphic)
+        // are normally fixed by the first stage alone.
+        //
         // Bounded to a handful of passes: each pass can only add more
-        // forced breaks, never remove them, so this always converges —
-        // the cap just guards against looping forever if some future
-        // Paged.js/CSS change makes an image "overflow" on every page it's
-        // forced onto (e.g. an image genuinely taller than one page).
-        const MAX_LAYOUT_PASSES = 4;
+        // forced breaks/unfloats, never remove them, so this always
+        // converges — the cap just guards against looping forever if some
+        // future Paged.js/CSS change makes an image "overflow" even after
+        // both stages (e.g. an image genuinely taller than one page).
+        const MAX_LAYOUT_PASSES = 5;
         const forcedBreakSrcs = new Set<string>();
+        const forcedUnfloatSrcs = new Set<string>();
         let finalStaging: HTMLDivElement | null = null;
         let finalPageCount = 0;
 
         for (let pass = 0; pass < MAX_LAYOUT_PASSES; pass++) {
-          const passHtml = withForcedPageBreaks(paginatedHtml, forcedBreakSrcs);
+          const passHtml = withForcedPageBreaks(paginatedHtml, forcedBreakSrcs, forcedUnfloatSrcs);
 
           // Render the new pages into a detached, off-screen container
           // rather than clearing/rebuilding the *visible* targetRef in
@@ -487,14 +535,26 @@ export function PagedPdfPreview({
             throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
           }
 
-          const overflowingSrcs = findOverflowingImageSrcs(staging);
-          const newlyOverflowing = overflowingSrcs.filter((src) => !forcedBreakSrcs.has(src));
+          const overflowingSrcs = findOverflowingImageSrcs(staging, expectedImageSrcs);
+          // Anything already escalated to force-unfloat that's STILL
+          // overflowing is treated as unfixable within our budget (both
+          // stages tried) — don't keep re-queuing it pass after pass, or
+          // it'd just burn the remaining budget without making progress.
+          const newlyOverflowing = overflowingSrcs.filter((src) => !forcedUnfloatSrcs.has(src));
 
           if (newlyOverflowing.length && pass < MAX_LAYOUT_PASSES - 1) {
-            // At least one floated image got caught by the bug this pass —
-            // force it (and any previously-found ones) onto a fresh page
-            // and lay out again. This pass's staging is stale; discard it.
-            newlyOverflowing.forEach((src) => forcedBreakSrcs.add(src));
+            newlyOverflowing.forEach((src) => {
+              if (forcedBreakSrcs.has(src)) {
+                // Stage 1 (break-before alone, float kept) was already
+                // tried for this image and it's STILL missing/overflowing
+                // — escalate to stage 2 (also strip the float).
+                forcedUnfloatSrcs.add(src);
+              } else {
+                // First time seeing this image overflow — try the
+                // text-wrap-preserving fix first.
+                forcedBreakSrcs.add(src);
+              }
+            });
             staging.remove();
             staging = null;
             continue;
