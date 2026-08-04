@@ -56,6 +56,124 @@ function withDefaultWeatherImage(html: string): string {
   return `${html}<figure class="image"><img src="${WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
 }
 
+// ── Content-anchored scroll sync between the CKEditor panel and the live
+// preview panel (used by the effect + repagination handler inside
+// ItineraryPdfEditor below). Kept as free functions, not closures, so both
+// call sites share one implementation instead of two copies that could
+// drift apart.
+//
+// The editor and preview both render the exact same bodyHtml — the preview
+// just additionally splits it across page boxes. So the Nth heading /
+// paragraph / list item / figure / table in the editor IS the Nth one in
+// the preview, in the same order; pagination only breaks that sequence
+// across pages, it never reorders or duplicates it. Anchoring the two
+// panels on that shared sequence of real content blocks tracks what's
+// actually on screen, instead of a plain scroll-*height* ratio: a ratio
+// mapping drifts by however much blank header/footer-band space (see
+// HEADER_BAND_HEIGHT/FOOTER_BAND_HEIGHT in itinerary-pdf.service.ts) has
+// piled up by that point in the preview, and that amount isn't constant —
+// it depends on how many pages have gone by, which itself depends on how
+// densely that particular stretch of content happened to lay out. That's
+// exactly why the old ratio sync would sometimes leave the preview a page
+// ahead of the editor and sometimes a page behind, instead of a
+// consistent offset.
+const SYNC_BLOCK_SELECTOR = 'h1, h2, h3, h4, h5, h6, p, li, figure, table, blockquote';
+
+/** True if `el` sits inside another element (below `boundary`) that also
+ *  matches SYNC_BLOCK_SELECTOR — e.g. a `<p>` nested inside a `<li>`. Only
+ *  the outermost match should count as its own sync anchor, applied
+ *  identically on both sides so the two block lists stay 1:1. */
+function hasMatchingBlockAncestor(el: Element, boundary: Element): boolean {
+  let node = el.parentElement;
+  while (node && node !== boundary) {
+    if (node.matches(SYNC_BLOCK_SELECTOR)) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function getEditorSyncBlocks(editorEl: HTMLElement): HTMLElement[] {
+  return Array.from(editorEl.querySelectorAll<HTMLElement>(SYNC_BLOCK_SELECTOR)).filter(
+    (el) => !hasMatchingBlockAncestor(el, editorEl),
+  );
+}
+
+/** Only walks each page's actual content box (`.pagedjs_page_content`) —
+ *  never the running header/footer margin boxes Paged.js renders per page
+ *  (those aren't part of bodyHtml, so they'd have no editor-side match at
+ *  all) and never the cover page (rendered outside Paged.js's pagination
+ *  entirely; the editor has no equivalent of it). */
+function getPreviewSyncBlocks(previewEl: HTMLElement): HTMLElement[] {
+  const blocks: HTMLElement[] = [];
+  previewEl.querySelectorAll<HTMLElement>('.pagedjs_page_content').forEach((page) => {
+    Array.from(page.querySelectorAll<HTMLElement>(SYNC_BLOCK_SELECTOR))
+      .filter((el) => !hasMatchingBlockAncestor(el, page))
+      .forEach((el) => blocks.push(el));
+  });
+  return blocks;
+}
+
+/** `el`'s top position in `container`'s own content space — the scrollTop
+ *  value that would put el's top flush with container's top edge. Built
+ *  from getBoundingClientRect() diffs (both viewport-relative) rather than
+ *  offsetTop, since offsetTop only walks the offsetParent chain and that
+ *  breaks across Paged.js's own layout wrappers. */
+function topInContainerSpace(el: Element, container: Element): number {
+  const elRect = el.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  return elRect.top - containerRect.top + container.scrollTop;
+}
+
+/** Which block `container`'s current scrollTop currently sits inside (the
+ *  last block, in order, whose own top is at-or-above the scroll
+ *  position), and how far into that one block (0 = its top, 1 = its
+ *  bottom) the scroll position is. */
+function findScrollAnchor(blocks: HTMLElement[], container: HTMLElement): { index: number; fraction: number } {
+  const scrollTop = container.scrollTop;
+  let index = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (topInContainerSpace(blocks[i], container) <= scrollTop) {
+      index = i;
+    } else {
+      break;
+    }
+  }
+  const blockTop = topInContainerSpace(blocks[index], container);
+  const blockHeight = blocks[index].getBoundingClientRect().height;
+  const fraction = blockHeight > 0 ? Math.min(Math.max((scrollTop - blockTop) / blockHeight, 0), 1) : 0;
+  return { index, fraction };
+}
+
+/** Plain scroll-height ratio — same math the old sync used everywhere.
+ *  Kept only as a graceful degrade for when there are no matching content
+ *  blocks to anchor on yet (e.g. a brand-new, still-empty document). */
+function syncByHeightRatio(from: HTMLElement, to: HTMLElement): void {
+  const range = from.scrollHeight - from.clientHeight;
+  const ratio = range > 0 ? from.scrollTop / range : 0;
+  const toRange = to.scrollHeight - to.clientHeight;
+  to.scrollTop = ratio * Math.max(toRange, 0);
+}
+
+/** Scrolls `to` so it shows the same content `from` is currently showing,
+ *  anchored on matching block-level elements — see the doc comment above
+ *  SYNC_BLOCK_SELECTOR for why this replaced a plain height-ratio sync. */
+function syncScrollByContent(
+  from: HTMLElement,
+  fromBlocks: HTMLElement[],
+  to: HTMLElement,
+  toBlocks: HTMLElement[],
+): void {
+  if (fromBlocks.length === 0 || toBlocks.length === 0) {
+    syncByHeightRatio(from, to);
+    return;
+  }
+  const { index, fraction } = findScrollAnchor(fromBlocks, from);
+  const target = toBlocks[Math.min(index, toBlocks.length - 1)];
+  const targetTop = topInContainerSpace(target, to);
+  const targetHeight = target.getBoundingClientRect().height;
+  to.scrollTop = targetTop + fraction * targetHeight;
+}
+
 /**
  * Same authoring experience as the booking "Edit PDF" page (cover editor +
  * rich-text body + live paginated preview), but wired to the itinerary
@@ -273,10 +391,13 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, data?.bodyHtml]);
 
-  // ── Synced scrolling between the CKEditor source panel and the live
-  // preview panel. Mapped by scroll *ratio* (not raw pixels) since the two
-  // panels have different content heights. A guard flag stops the two
-  // scroll listeners from bouncing off each other.
+  // ── Synced scrolling between the CKEditor content panel and the live
+  // preview panel — see the SYNC_BLOCK_SELECTOR doc comment near the top of
+  // this file for why this anchors on matching content blocks rather than
+  // a plain scroll-height ratio. A guard flag stops the two scroll
+  // listeners from bouncing off each other; a rAF-batched "pending" flag
+  // per panel keeps the (DOM-measuring) sync work to once per frame no
+  // matter how many raw scroll events a trackpad/wheel fires in between.
   const editorScrollRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const syncingFrom = useRef<'editor' | 'preview' | null>(null);
@@ -295,48 +416,39 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     const previewEl = previewScrollRef.current;
     if (!editorEl || !previewEl) return;
 
-    // The preview panel renders a cover page before the body pages; the
-    // editor has no equivalent (CKEditor only ever holds body content). A
-    // plain scrollTop-ratio mapping between the two panels therefore drifts
-    // by however tall the cover page is — "50% scrolled" means a different
-    // point in each panel. Measure the cover's actual on-screen height
-    // (getBoundingClientRect reflects the preview's fit-to-width CSS scale,
-    // so this is accurate regardless of zoom/fullscreen) and treat it as a
-    // fixed offset: the editor's 0–100% range maps to the preview's
-    // [coverHeight, scrollHeight] range — i.e. "start of body page 1" to
-    // "end" — not the whole panel including the cover.
-    const getCoverHeight = () => {
-      const coverEl = previewEl.querySelector<HTMLElement>('.pagedjs-cover-page');
-      return coverEl ? coverEl.getBoundingClientRect().height : 0;
-    };
+    let editorSyncPending = false;
+    let previewSyncPending = false;
 
     const onEditorScroll = () => {
-      if (syncingFrom.current === 'preview') return;
-      syncingFrom.current = 'editor';
-      const range = editorEl.scrollHeight - editorEl.clientHeight;
-      const ratio = range > 0 ? editorEl.scrollTop / range : 0;
-      const coverHeight = getCoverHeight();
-      const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
-      previewEl.scrollTop = coverHeight + ratio * Math.max(previewRange, 0);
-      requestAnimationFrame(() => { syncingFrom.current = null; });
+      if (syncingFrom.current === 'preview' || editorSyncPending) return;
+      editorSyncPending = true;
+      requestAnimationFrame(() => {
+        editorSyncPending = false;
+        // The guard can have flipped to 'preview' while this frame was
+        // pending (a preview-driven sync started after this was
+        // scheduled) — re-check rather than trusting the state from when
+        // it was scheduled.
+        if (syncingFrom.current === 'preview') return;
+        syncingFrom.current = 'editor';
+        syncScrollByContent(editorEl, getEditorSyncBlocks(editorEl), previewEl, getPreviewSyncBlocks(previewEl));
+        requestAnimationFrame(() => { syncingFrom.current = null; });
+      });
     };
 
     const onPreviewScroll = () => {
-      if (syncingFrom.current === 'editor') return;
+      if (syncingFrom.current === 'editor' || previewSyncPending) return;
       // Paged.js is mid-rebuild — any scrollTop change on the preview right
       // now is the DOM-clear side effect described above, not a real user
       // scroll. Don't forward it to the editor.
       if (previewRepaginating.current) return;
-      syncingFrom.current = 'preview';
-      const coverHeight = getCoverHeight();
-      const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
-      // Scrolled up into the cover itself — there's no corresponding editor
-      // position, so just pin the editor to the top rather than guessing.
-      const effectiveScrollTop = Math.max(0, previewEl.scrollTop - coverHeight);
-      const ratio = previewRange > 0 ? effectiveScrollTop / previewRange : 0;
-      const editorRange = editorEl.scrollHeight - editorEl.clientHeight;
-      editorEl.scrollTop = ratio * editorRange;
-      requestAnimationFrame(() => { syncingFrom.current = null; });
+      previewSyncPending = true;
+      requestAnimationFrame(() => {
+        previewSyncPending = false;
+        if (syncingFrom.current === 'editor' || previewRepaginating.current) return;
+        syncingFrom.current = 'preview';
+        syncScrollByContent(previewEl, getPreviewSyncBlocks(previewEl), editorEl, getEditorSyncBlocks(editorEl));
+        requestAnimationFrame(() => { syncingFrom.current = null; });
+      });
     };
 
     editorEl.addEventListener('scroll', onEditorScroll, { passive: true });
@@ -352,22 +464,24 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   // the rebuild settles, the preview's scrollTop may be sitting wherever the
   // DOM-clear side effect left it (typically 0) rather than where it should
   // be for the editor's current position — re-derive it from the editor
-  // (same math as onEditorScroll) so the two panels stay in sync instead of
-  // the preview visibly snapping to the top after every pause.
+  // (same content-anchored sync as onEditorScroll above) so the two panels
+  // stay in sync instead of the preview visibly snapping to the top after
+  // every pause.
   const handlePreviewRepaginatingChange = (active: boolean) => {
     previewRepaginating.current = active;
     if (active) return;
     const editorEl = editorScrollRef.current;
     const previewEl = previewScrollRef.current;
     if (!editorEl || !previewEl) return;
-    const coverEl = previewEl.querySelector<HTMLElement>('.pagedjs-cover-page');
-    const coverHeight = coverEl ? coverEl.getBoundingClientRect().height : 0;
-    const editorRange = editorEl.scrollHeight - editorEl.clientHeight;
-    const ratio = editorRange > 0 ? editorEl.scrollTop / editorRange : 0;
-    const previewRange = previewEl.scrollHeight - previewEl.clientHeight - coverHeight;
-    syncingFrom.current = 'editor';
-    previewEl.scrollTop = coverHeight + ratio * Math.max(previewRange, 0);
-    requestAnimationFrame(() => { syncingFrom.current = null; });
+    // Give the just-finished repagination a frame to actually settle its
+    // layout (Paged.js finishing its rebuild doesn't guarantee the browser
+    // has committed layout for the new page boxes yet) before measuring
+    // block positions off it.
+    requestAnimationFrame(() => {
+      syncingFrom.current = 'editor';
+      syncScrollByContent(editorEl, getEditorSyncBlocks(editorEl), previewEl, getPreviewSyncBlocks(previewEl));
+      requestAnimationFrame(() => { syncingFrom.current = null; });
+    });
   };
 
   if (isLoading || !data) {

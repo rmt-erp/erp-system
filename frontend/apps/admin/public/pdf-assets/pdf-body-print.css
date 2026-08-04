@@ -128,6 +128,13 @@ figure.image-style-align-center { margin-left: auto; margin-right: auto; }
    Every image that already fits where it is keeps rendering exactly as
    placed — this only ever touches the ones the bug would otherwise eat. */
 .force-page-break-before { break-before: page; page-break-before: always; }
+.force-unfloat {
+  float: none !important;
+  max-width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  clear: both !important;
+}
 figure.image_resized { max-width: 100%; }
 /* height:auto keeps the image scaling proportionally with whatever width
    it ends up at, instead of stretching/squishing to a mismatched height —
