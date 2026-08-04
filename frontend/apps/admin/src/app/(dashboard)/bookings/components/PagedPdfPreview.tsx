@@ -137,33 +137,44 @@ function withImageDimensions(html: string): Promise<string> {
 }
 
 /**
- * CKEditor's left/right/"side" image alignment styles are `float` (see
- * pdf-body-print.css) — that's the only way to get real "text wraps around
- * the image" layout, in the editor, here, and in the downloaded PDF alike.
- * The problem is Paged.js's own pagination algorithm has a long-standing,
- * still-open upstream bug (pagedjs/pagedjs#153): when it measures whether
- * the current page's content overflows, it unconditionally SKIPS floated
- * elements — "paged.js thinks that floating elements never overflow" (the
- * maintainers' own words on that issue). So when a floated figure doesn't
- * actually fit in whatever vertical space is left on the page it lands on,
- * Paged.js never flows it onto the next page the way it does for ordinary
- * content — it leaves it exactly where it was measured, clipped by the
- * page's own overflow box, i.e. the image is silently gone.
+ * Detects any image Paged.js failed to fit on the page it landed on — so the
+ * caller can force just that one onto a fresh page and re-lay-out, instead
+ * of either leaving it clipped/invisible OR unconditionally exiling every
+ * image (weather graphic included) to its own page regardless of whether it
+ * would've fit fine where it was. Covers two distinct, unrelated upstream
+ * Paged.js gaps that both happen to manifest as "the image vanished":
  *
- * There's no CSS-only fix for this (it's a gap in Paged.js's own layout
+ * 1. pagedjs/pagedjs#153 — floated elements (CKEditor's left/right/"side"
+ *    image alignment styles are `float`, see pdf-body-print.css, since
+ *    that's the only way to get real "text wraps around the image" layout)
+ *    are unconditionally SKIPPED when Paged.js measures whether a page's
+ *    content overflows — "paged.js thinks that floating elements never
+ *    overflow" (the maintainers' own words on that issue). A floated figure
+ *    that doesn't fit the space left on its page is never flowed to the
+ *    next page the way ordinary content is — it's left exactly where it
+ *    was measured, clipped by the page's own overflow box.
+ * 2. pagedjs/pagedjs#271 — separately, a childless overflowing element
+ *    (which an <img> always is, floated or not — e.g. the trailing weather
+ *    graphic, or any centered/inline image) gets silently discarded instead
+ *    of flowed onto a new page the way text content does.
+ *
+ * There's no CSS-only fix for either (both are gaps in Paged.js's own layout
  * algorithm, not something a stylesheet rule can route around) — so this
- * detects it empirically instead: after a layout pass, walk every floated
- * figure and check whether it actually fits inside the page it landed on.
- * Anything that doesn't is returned by `src` so the caller can force it
- * onto a fresh page (see withForcedPageBreaks below) and re-run the pass.
- * A figure that DOES fit is left completely alone — still floated, still
- * wrapping text exactly like it does in the CKEditor canvas.
+ * detects them empirically instead: after a layout pass, walk every image on
+ * every page (figures AND bare <img>s alike, floated or not) and check
+ * whether it actually fits inside the page it landed on. Anything that
+ * doesn't is returned by `src` so the caller can force it onto a fresh page
+ * (see withForcedPageBreaks below) and re-run the pass. An image that DOES
+ * fit — including the weather graphic, when there's room left on its page —
+ * is left completely alone: still floated/wrapping text if it was, still
+ * exactly where it naturally landed, never bumped to a new page it didn't
+ * need.
  */
-function findOverflowingFloatImageSrcs(container: HTMLElement): string[] {
+function findOverflowingImageSrcs(container: HTMLElement): string[] {
   const overflowing = new Set<string>();
   // A couple of px of slack for sub-pixel layout/rounding — not a
   // meaningful "does it fit" signal, just avoids false positives on
-  // figures that fit exactly.
+  // figures/images that fit exactly.
   const TOLERANCE_PX = 2;
 
   container.querySelectorAll('.pagedjs_page').forEach((page) => {
@@ -174,29 +185,44 @@ function findOverflowingFloatImageSrcs(container: HTMLElement): string[] {
     const contentBox = page.querySelector('.pagedjs_page_content') ?? page;
     const contentRect = contentBox.getBoundingClientRect();
 
-    page
-      .querySelectorAll('figure.image-style-side, figure.image-style-align-left, figure.image-style-align-right')
-      .forEach((fig) => {
-        const rect = fig.getBoundingClientRect();
-        if (rect.bottom > contentRect.bottom + TOLERANCE_PX) {
-          const src = fig.querySelector('img')?.getAttribute('src');
-          if (src) overflowing.add(src);
-        }
-      });
+    // Every <figure> — floated/aligned or not (image-style-side/left/right,
+    // image-style-align-center, or a plain figure like the auto-appended
+    // weather graphic) — checked the same way, since #271 above hits ANY
+    // childless image element, not just floated ones.
+    page.querySelectorAll('figure').forEach((fig) => {
+      const rect = fig.getBoundingClientRect();
+      if (rect.bottom > contentRect.bottom + TOLERANCE_PX) {
+        const src = fig.querySelector('img')?.getAttribute('src');
+        if (src) overflowing.add(src);
+      }
+    });
+
+    // Bare <img>s not wrapped in a <figure> (e.g. an image pasted or
+    // inserted without CKEditor's figure wrapper) hit the exact same #271
+    // bug and need the same check — skip ones already covered above via
+    // their enclosing <figure>.
+    page.querySelectorAll('img').forEach((img) => {
+      if (img.closest('figure')) return;
+      const rect = img.getBoundingClientRect();
+      if (rect.bottom > contentRect.bottom + TOLERANCE_PX) {
+        const src = img.getAttribute('src');
+        if (src) overflowing.add(src);
+      }
+    });
   });
 
   return Array.from(overflowing);
 }
 
 /**
- * Marks the figures for the given image `src`s so pdf-body-print.css's
+ * Marks the figures/images for the given `src`s so pdf-body-print.css's
  * `.force-page-break-before` rule sends them to a fresh page — see
- * findOverflowingFloatImageSrcs above. Fresh pages always have their full
- * content height free, so a figure forced onto one is guaranteed to fit
+ * findOverflowingImageSrcs above. Fresh pages always have their full
+ * content height free, so an image forced onto one is guaranteed to fit
  * (baring an image taller than a full page, which is a separate, much
- * rarer problem) and never gets caught by the float-overflow bug again.
- * The figure keeps its float — it still wraps whatever text follows it,
- * it just always starts that wrap at the top of a page instead of
+ * rarer problem) and never gets caught by either overflow bug again. A
+ * floated figure keeps its float — it still wraps whatever text follows
+ * it, it just always starts that wrap at the top of a page instead of
  * mid-page. Operates on a copy of the HTML string; never touches the
  * CKEditor source (`html`/`bodyHtml`) itself.
  */
@@ -379,18 +405,24 @@ export function PagedPdfPreview({
 
         // Left/right/side-aligned images are floated so text genuinely
         // wraps around them (see pdf-body-print.css) — but Paged.js has an
-        // upstream bug (pagedjs/pagedjs#153, see findOverflowingFloatImageSrcs
+        // upstream bug (pagedjs/pagedjs#153, see findOverflowingImageSrcs
         // above) where a floated figure that doesn't fit the remaining
         // space on its page just gets silently dropped instead of flowing
-        // to the next page. There's no way to know in advance which
-        // figures (if any) that'll hit, since it depends on exactly where
-        // pagination lands them — so this lays the document out, checks
-        // the *actual rendered result* for any floated figure that got
-        // caught by the bug, and if it finds one, forces that specific
-        // figure onto a fresh page and lays out again. Every other floated
-        // image is left completely untouched — still floated, still
-        // wrapping text — since forcing every float onto its own page
-        // would defeat the point of aligning it in the first place.
+        // to the next page. Separately (pagedjs/pagedjs#271), ANY image —
+        // floated or not, including the auto-appended weather graphic —
+        // can get silently discarded the same way if it overflows, since
+        // an <img> is a childless element and Paged.js only flows
+        // *overflowing* childless elements onto a new page unreliably.
+        // There's no way to know in advance which images (if any) that'll
+        // hit, since it depends on exactly where pagination lands them —
+        // so this lays the document out, checks the *actual rendered
+        // result* for any image that got caught by either bug, and if it
+        // finds one, forces that specific image onto a fresh page and lays
+        // out again. Every image that already fits where it landed is left
+        // completely untouched — still floated/wrapping text if it was,
+        // and critically, the weather graphic is NOT unconditionally
+        // exiled to its own page anymore: it only moves if it genuinely
+        // doesn't fit the space left above it.
         // Bounded to a handful of passes: each pass can only add more
         // forced breaks, never remove them, so this always converges —
         // the cap just guards against looping forever if some future
@@ -455,7 +487,7 @@ export function PagedPdfPreview({
             throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
           }
 
-          const overflowingSrcs = findOverflowingFloatImageSrcs(staging);
+          const overflowingSrcs = findOverflowingImageSrcs(staging);
           const newlyOverflowing = overflowingSrcs.filter((src) => !forcedBreakSrcs.has(src));
 
           if (newlyOverflowing.length && pass < MAX_LAYOUT_PASSES - 1) {

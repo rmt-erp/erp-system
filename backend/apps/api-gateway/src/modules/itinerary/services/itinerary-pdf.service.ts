@@ -853,30 +853,25 @@ export class ItineraryPdfService {
          tries to split across the page boundary. */
       img { break-inside: avoid; page-break-inside: avoid; }
       p:has(> img), p:has(> a > img) { break-inside: avoid; page-break-inside: avoid; }
-      /* Keep the real PDF visually consistent with the live browser preview's
-         forced page-break for the TRAILING weather graphic — see the
-         matching comment in public/pdf-assets/pdf-body-print.css.
-
-         Scoped to .doc > figure:last-child (not a bare img[alt="Weather"]
-         selector) on purpose: withDefaultWeatherImage() always APPENDS this
-         figure as the final element of a freshly generated body, which is
-         exactly the case this break-before exists for. But the office can
-         freely drag that same image anywhere else in the CKEditor body
-         afterward — e.g. floating it inline next to the "Weather
-         Information" heading, as a nicer layout — and it keeps its
-         alt="Weather" attribute wherever it ends up (that attribute is what
-         survives the editor round-trip; see the matching frontend comment).
-         A bare img[alt="Weather"] selector can't tell those two cases
-         apart: it fired on ANY weather image anywhere in the document,
-         which meant a manually repositioned, floated weather image got
-         yanked out of its place next to the paragraph it was floated
-         against and stranded alone at the top of a fresh page — exactly the
-         "editor shows it inline, download shows it isolated on its own
-         page" bug. Scoping to :last-child means the forced break only ever
-         fires on a weather image that's still genuinely the last thing in
-         the document — i.e. never touches one the office has moved
-         elsewhere. */
-      .doc > figure:last-child img[alt="Weather"] { break-before: page; page-break-before: always; }
+      /* NOTE: there used to be a
+         ".doc > figure:last-child img[alt=\"Weather\"] { break-before: page }"
+         rule here that unconditionally sent the trailing weather graphic to
+         a fresh page — even when it would have fit fine in whatever space
+         was left on the current page. That's gone now. It's no longer
+         needed: the "figure { break-inside: avoid; page-break-inside: avoid; }"
+         rule above already makes Chromium treat the weather figure (like
+         every other figure/table) as one atomic, unsplittable box — it
+         renders on the current page if it fits, and moves whole onto the
+         next page if it doesn't, exactly like ordinary content. Forcing a
+         break unconditionally was actively wrong: it always burned a whole
+         extra page for the weather graphic even on days with a mostly-empty
+         final page, and it also fired even if the office had moved the
+         image elsewhere in the body (see the matching, now-removed
+         :last-child scoping comment that used to live here) or resized it.
+         The live preview (pdf-body-print.css / PagedPdfPreview.tsx) mirrors
+         this exact same behavior — see findOverflowingImageSrcs() there for
+         how it detects (and only then corrects) a genuinely-overflowing
+         image instead of forcing every image onto its own page. */
       figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
       hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
       a { color: inherit; }

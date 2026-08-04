@@ -174,19 +174,19 @@ figcaption {
   margin-top: 4px;
 }
 
-/* The auto-appended weather graphic is always the trailing element in the
-   body. Paged.js has an open bug (pagedjs/pagedjs#271) where a childless
-   overflowing element — which an <img> always is — gets silently discarded
-   instead of flowed onto a new page, rather than a real "cut off" like text
-   content gets. Forcing a page break *before* it sidesteps that buggy
-   overflow-detection path entirely: it always renders as the first, fresh
-   content of its own page instead of ever being "discovered" as overflow.
-   Targeted by `alt` (not a class) since CKEditor 5 without GeneralHtmlSupport
-   strips custom classes/inline styles it doesn't recognize on save — `alt`
-   is a standard attribute that always survives the editor round-trip. */
-img[alt="Weather"] {
-  break-before: page;
-}
+/* NOTE: there used to be an `img[alt="Weather"] { break-before: page; }`
+   rule here that unconditionally sent the weather graphic to a fresh page
+   even when it would have fit fine in the space left on the current page.
+   That's gone now — see the `.force-page-break-before` rule above and
+   findOverflowingImageSrcs()/withForcedPageBreaks() in PagedPdfPreview.tsx.
+   Those now detect ANY image (weather included, floated or not) that Paged.js
+   actually failed to fit on its page — covering both pagedjs/pagedjs#153
+   (floated elements are never considered overflowing) and pagedjs/pagedjs#271
+   (a childless overflowing element, which an <img> always is, gets silently
+   discarded instead of flowed onto a new page) — and only THEN force that
+   specific image onto a fresh page and re-lay-out. An image that already
+   fits where it naturally landed, weather graphic or otherwise, is left
+   completely alone on the page it's on. */
 
 hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 a { color: inherit; }
