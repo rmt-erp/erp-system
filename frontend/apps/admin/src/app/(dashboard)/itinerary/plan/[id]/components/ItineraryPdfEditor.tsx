@@ -213,6 +213,16 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   // fully-reassembled HTML the stream resolves with — identical to what the
   // old non-streaming call used to return in one shot.
   const [aiStreamText, setAiStreamText] = useState('');
+  // Auto-scrolls the "AI is writing…" readout below to its own bottom as
+  // aiStreamText grows, so the office can watch it write without having to
+  // manually scroll the little box themselves. Only that box scrolls —
+  // nothing else on the page is touched.
+  const aiStreamRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const el = aiStreamRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [aiStreamText]);
 
   const aiRephraseMutation = useMutation({
     mutationFn: (level: 'full' | 'short') => {
@@ -509,7 +519,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
             <Sparkles className="w-3.5 h-3.5" />
             AI is writing…
           </div>
-          <p className="text-[11px] leading-relaxed text-violet-900/70 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono">
+          <p ref={aiStreamRef} className="text-[11px] leading-relaxed text-violet-900/70 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono">
             {aiStreamText || 'Connecting…'}
           </p>
         </div>
