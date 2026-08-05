@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
+import { FinancialPolicy } from '@app/settings';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
@@ -380,6 +381,8 @@ export class ItineraryPdfService {
     private readonly activityRepo: Repository<Activity>,
     @InjectRepository(Agent)
     private readonly agentRepo: Repository<Agent>,
+    @InjectRepository(FinancialPolicy)
+    private readonly financialPolicyRepo: Repository<FinancialPolicy>,
   ) {}
 
   /**
@@ -395,6 +398,20 @@ export class ItineraryPdfService {
     if (!selectedAgentIds.length) return [];
     const agents = await this.agentRepo.find({ where: { id: In(selectedAgentIds) } });
     return agents.map((a) => a.name);
+  }
+
+  /**
+   * Current Settings -> Financial Policy VAT rate (global policy, same
+   * record the frontend's `/api/settings/financial-policy` reads for
+   * PricingSheet.tsx). Guide/Staff-only; used so this PDF's "QUOTES FOR
+   * LAND PACKAGE" section matches the VAT-inclusive totals shown on the
+   * Pricing page and Cost Breakdown. Falls back to 13 (same default the
+   * FinancialPolicy entity itself uses for a brand-new policy row) if no
+   * policy row exists yet.
+   */
+  private async resolveVatRate(): Promise<number> {
+    const policy = await this.financialPolicyRepo.findOne({ where: { fiscalYearId: IsNull() } });
+    return policy?.vatRate != null ? Number(policy.vatRate) : 13;
   }
 
   /**
@@ -457,14 +474,15 @@ export class ItineraryPdfService {
     detailLevel: BodyDetailLevel = 'full',
   ): Promise<string> {
     const agentNames = await this.resolveAgentNames(itinerary);
+    const vatRate = await this.resolveVatRate();
 
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days, agentNames);
+      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate);
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const resolved = await this.resolveDescriptions(sortedDays);
-    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, {
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, {
       heading: 'QUOTES FOR LAND PACKAGE BASED ON:',
       includeAdditionalCost: true,
     });
@@ -895,9 +913,10 @@ export class ItineraryPdfService {
     itinerary: Itinerary,
     sortedDays: ItineraryDay[],
     agentNames: string[],
+    vatRate: number,
     opts: { heading: string; includeAdditionalCost: boolean },
   ): string {
-    const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, DEFAULT_NPR_PER_USD);
+    const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, DEFAULT_NPR_PER_USD, vatRate);
 
     const landRows = quotes.paxList
       .map((n, i) => `<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${fmtMoney(quotes.landPerPax[i], 'USD')} per person</p>`)
@@ -936,7 +955,7 @@ export class ItineraryPdfService {
    * convention as "List what's included…" in the full version — rather
    * than guessed at.
    */
-  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[], agentNames: string[]): string {
+  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[], agentNames: string[], vatRate: number): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const nightsTable = deriveNightsTable(sortedDays);
 
@@ -981,7 +1000,7 @@ export class ItineraryPdfService {
     //    same pricing engine as the Itinerary → Pricing page (see
     //    buildLandPackageSectionHtml), not a flat/naive approximation.
     const maxPax = Math.max(itinerary.groupSize || 1, 1);
-    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, {
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, {
       heading: 'LAND PACKAGE QUOTES BASED ON:',
       includeAdditionalCost: false,
     });

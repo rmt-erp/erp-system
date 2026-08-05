@@ -10,6 +10,7 @@ import { Service } from '../services/entities/service.entity';
 import { Activity, Agent } from '../inventory/entities/inventory.entity';
 import { ItineraryAiService } from './services/itinerary-ai.service';
 import { AiSettingsModule } from '../ai-settings/ai-settings.module';
+import { FinancialPolicy } from '@app/settings';
 
 @Module({
   // Vendor/Service/Activity are read-only lookups here — the PDF builder
@@ -29,7 +30,14 @@ import { AiSettingsModule } from '../ai-settings/ai-settings.module';
   // PACKAGE" section's agent-specific pricing (see resolveAgentNames() /
   // buildLandPackageQuotes()) — same table the Inventory Setup -> Agents tab
   // and the Itinerary -> Pricing page already read from.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent]), AiSettingsModule],
+  //
+  // FinancialPolicy is registered so ItineraryPdfService can read the
+  // current Settings -> Financial Policy VAT rate and pass it into
+  // buildLandPackageQuotes(), so Guide/Staff figures in the "QUOTES FOR
+  // LAND PACKAGE" PDF section are VAT-inclusive just like the Pricing page
+  // and the booking Cost Breakdown — same table the Airline pricing on this
+  // PDF already reads from.
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy]), AiSettingsModule],
   controllers: [ItineraryController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],

@@ -63,6 +63,10 @@ export interface GuideStaffRate {
   validUntil?:      string | null;
   /** Number of people (pax) this rate applies to */
   pax?:             number | null;
+  /** VAT % applied at save time (from Settings → Financial Policy). Absent on rows saved before VAT support existed — consumers should fall back to the current policy rate. */
+  vatRateSnapshot?: number | null;
+  /** NPR VAT amount applied at save time. Absent on rows saved before VAT support existed. */
+  vatAmount?:       number | null;
 }
 
 export interface PermitRate {

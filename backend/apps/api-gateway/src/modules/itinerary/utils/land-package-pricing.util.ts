@@ -77,6 +77,8 @@ export function buildLandPackageQuotes(
   days: any[],
   agentNames: string[] = [],
   nprPerUsd: number = DEFAULT_NPR_PER_USD,
+  /** Guide/staff only — current VAT % from Settings → Financial Policy. */
+  vatPercentage: number = 0,
 ): LandPackageQuotes {
   const groupSize = Math.max(itinerary.groupSize || 1, 1);
   // Same rule PricingSheet.buildPricing() uses — NOT itinerary.gitFitType.
@@ -122,7 +124,7 @@ export function buildLandPackageQuotes(
     for (const g of day.guideSelections ?? []) {
       if (!g.serviceId) continue;
       const pricing: SelectionPricing | undefined = g.guideStaffRates
-        ? buildGuidePricing(g, nprPerUsd)
+        ? buildGuidePricing(g, nprPerUsd, vatPercentage)
         : (g._pricing as SelectionPricing | undefined);
       if (!pricing) continue;
       addToLand(pricing, g);

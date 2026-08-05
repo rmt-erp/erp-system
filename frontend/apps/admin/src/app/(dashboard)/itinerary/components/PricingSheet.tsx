@@ -10,7 +10,7 @@
 // booking PDF/print view.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   costPerPax,
   buildHotelPricing,
@@ -119,6 +119,8 @@ export function buildPricing(
   nprPerUsd: number,
   agentNames: string[],
   packageBases: PackageBasisLite[] = [],
+  /** Guide/staff only — current VAT % from Settings → Financial Policy. */
+  vatPercentage: number = 0,
 ): PricingData {
   const groupSize = itinerary.groupSize ?? 1;
   const gitFitType = (groupSize > 6 ? "git" : "fit") as GitFitType;
@@ -187,7 +189,7 @@ export function buildPricing(
     (day.guideSelections ?? []).forEach((g: any, selIndex: number) => {
       if (!g.serviceId) return;
       const pricing: SelectionPricing | undefined = g.guideStaffRates
-        ? buildGuidePricing(g, nprPerUsd)
+        ? buildGuidePricing(g, nprPerUsd, vatPercentage)
         : (g._pricing as SelectionPricing | undefined);
       if (!pricing) return;
       const overrides: (number | null)[] = g._pricingOverrides ?? [];
@@ -501,7 +503,19 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const [hoveredTourLeaderCell, setHoveredTourLeaderCell] = useState<[string, number] | null>(null);
   const [hoveredTourLeaderRowRemove, setHoveredTourLeaderRowRemove] = useState<string | null>(null);
 
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
+  // Self-fetched (not a prop) so all three PricingSheet call sites — the
+  // Itinerary Pricing page, the Proceed-to-Booking flow, and the Booking
+  // detail Cost Breakdown tab — pick up the current VAT rate without
+  // needing any changes on their end. Only used for the Guide/Staff rows.
+  const [vatRate, setVatRate] = useState<number | null>(null);
+  useEffect(() => {
+    fetch('/api/settings/financial-policy')
+      .then(r => r.json())
+      .then(fp => { if (fp?.vatRate) setVatRate(Number(fp.vatRate)); })
+      .catch(() => {});
+  }, []);
+
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13);
   const groupSize = itinerary.groupSize ?? 1;
   const { paxList } = pricing;
   const colCount = paxList.length;
@@ -870,8 +884,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 }
 
 /** Grand total (all sections + tour leader cost, split across group size) for a given pax index — handy for summary cards. */
-export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: string[], paxIdx: number): number {
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
+export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: string[], paxIdx: number, vatPercentage: number = 0): number {
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage);
   const subTotal =
     sectionTotal(pricing.transport, paxIdx) +
     sectionTotal(pricing.airlines, paxIdx) +
@@ -938,8 +952,10 @@ export function buildCostingLinesFromPricing(
   agentNames: string[],
   paxIdx: number,
   currency = 'USD',
+  /** Guide/staff only — current VAT % from Settings → Financial Policy. */
+  vatPercentage: number = 0,
 ): FlatCostingLine[] {
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames);
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage);
   const lines: FlatCostingLine[] = [];
 
   const addSection = (items: LineItem[], category: FlatCostingLine['category']) => {
