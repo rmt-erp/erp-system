@@ -93,6 +93,12 @@ export default function NewBookingFromItineraryPage() {
   const [error, setError] = useState<string | null>(null);
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
+  // VAT rate from Financial Policy settings — used so the "Direct Cost" line
+  // items built at submit-time (buildCostingLinesFromPricing) match the same
+  // VAT-inclusive Guide/Staff totals shown in the PricingSheet above, which
+  // self-fetches this same rate. Falls back to 13 if the policy isn't set yet,
+  // mirroring PricingSheet's own fallback.
+  const [vatRate, setVatRate] = useState<number>(13);
 
   const [bookingNumberPreview, setBookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
 
@@ -117,15 +123,17 @@ export default function NewBookingFromItineraryPage() {
   useEffect(() => {
     async function load() {
       try {
-        const [itData, usdRate, allAgents, allRoomTypes, nextNumber] = await Promise.all([
+        const [itData, usdRate, allAgents, allRoomTypes, nextNumber, financialPolicy] = await Promise.all([
           itineraryApi.get(itineraryId),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
           bookingApi.previewNextNumber().catch(() => null),
+          fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
         ]);
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);
+        if (financialPolicy?.vatRate) setVatRate(Number(financialPolicy.vatRate));
         setAgents(allAgents ?? []);
         setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
         if (nextNumber) setBookingNumberPreview(nextNumber);
@@ -192,7 +200,7 @@ export default function NewBookingFromItineraryPage() {
       // tab identical to the "new costing breakdown" screen.
       const groupSize = itinerary.groupSize ?? 1;
       const paxIdx = Math.max(0, groupSize - 1);
-      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD");
+      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
       const costingCurrency = itinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;

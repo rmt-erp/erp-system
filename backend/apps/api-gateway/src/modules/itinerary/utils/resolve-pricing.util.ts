@@ -86,12 +86,13 @@ export function buildSelectionPricing(
   sel: any,
   rawApiData: any,
   nprPerUsd?: number | null,
+  vatPercentage?: number | null,
 ): SelectionPricing {
   switch (type) {
     case "hotel":     return buildHotelPricing(sel, nprPerUsd);
     case "transport": return buildTransportPricing(sel, rawApiData, nprPerUsd);
     case "airline":   return buildAirlinePricing(sel, rawApiData, nprPerUsd);
-    case "guide":     return buildGuidePricing(rawApiData, nprPerUsd);
+    case "guide":     return buildGuidePricing(rawApiData, nprPerUsd, vatPercentage);
     case "permit":    return buildPermitPricing(rawApiData, nprPerUsd);
     case "activity":  return buildActivityPricing(rawApiData);
     case "activitySupplier": return buildActivitySupplierPricing(rawApiData, nprPerUsd);
@@ -489,18 +490,39 @@ function airlineCostPerPax(
 export function buildGuidePricing(
   rawService: any,
   nprPerUsd?: number | null,
+  vatPercentage?: number | null,
 ): Extract<SelectionPricing, { type: "guide" }> {
   const rates: any[] = rawService?.guideStaffRates ?? [];
 
+  // Selling price for one guide/staff rate row: paymentPerDay + markup% +
+  // VAT% (in that order — same as calcGuideRate / the Service Detail page),
+  // then converted NPR → USD. Recomputed from the raw inputs every time
+  // rather than trusting a stored totalUsd, so rows saved before VAT
+  // support existed (no vatRateSnapshot) still cost correctly here — they
+  // fall back to the *current* Financial Policy VAT rate. Rows saved after
+  // VAT support existed use their own vatRateSnapshot instead of the live
+  // rate, so a later VAT rate change doesn't retroactively alter what was
+  // actually charged at save time.
+  const resolveGuideSellingUsd = (r: any): number => {
+    const paymentPerDay = Number(r?.paymentPerDay ?? 0);
+    if (paymentPerDay <= 0) return 0;
+    const markupPct   = Number(r?.markupPercentage ?? 0);
+    const withMarkup   = paymentPerDay * (1 + markupPct / 100);
+    const effectiveVat = Number(r?.vatRateSnapshot ?? vatPercentage ?? 0);
+    const withVat       = withMarkup * (1 + effectiveVat / 100);
+    return nprPerUsd && nprPerUsd > 0 ? Math.ceil(withVat / nprPerUsd) : 0;
+  };
+
   // Build the full pax→price table from all rows that have a pax value
   const paxRates: GuidePaxRate[] = rates
-    .filter(r => r.pax != null && r.pax > 0 && (r.totalUsd ?? 0) > 0)
-    .map(r => ({ pax: Number(r.pax), totalUsd: Number(r.totalUsd) }))
+    .filter(r => r.pax != null && r.pax > 0 && r.paymentPerDay > 0)
+    .map(r => ({ pax: Number(r.pax), totalUsd: resolveGuideSellingUsd(r) }))
+    .filter(r => r.totalUsd > 0)
     .sort((a, b) => a.pax - b.pax);
 
-  // pricePerGuide: used as fallback when no paxRates exist — take the first rate's totalUsd
+  // pricePerGuide: used as fallback when no paxRates exist — take the first rate's selling price
   const fallbackRate = rates[0];
-  const pricePerGuide = fallbackRate?.totalUsd ?? fallbackRate?.baseRateWithMarkup ?? fallbackRate?.paymentPerDay ?? 0;
+  const pricePerGuide = fallbackRate ? resolveGuideSellingUsd(fallbackRate) : 0;
 
   // ── Agent-specific pricing ──────────────────────────────────────────────
   // Mirrors the Service Detail → Agent tab's AgentGuideSection EXACTLY:

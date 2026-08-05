@@ -29,11 +29,12 @@ function emptyRow(): SimpleGuideRow {
 // ── Pricing table ─────────────────────────────────────────────────────────────
 
 function PricingTable({
-  rows, markupPercentage, usdRate,
+  rows, markupPercentage, usdRate, vatPercentage,
 }: {
   rows:             SimpleGuideRow[];
   markupPercentage: number;
   usdRate:          number | null;
+  vatPercentage:    number;
 }) {
   const valid = rows.filter(r => r.roleId && r.paymentPerDay > 0);
   if (!valid.length) return null;
@@ -49,7 +50,7 @@ function PricingTable({
         )}
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[500px]">
+        <table className="w-full text-sm min-w-[600px]">
           <thead>
             <tr className="border-b border-stone-100 bg-white">
               <th className="text-left   px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
@@ -57,16 +58,18 @@ function PricingTable({
               <th className="text-left   px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
               <th className="text-right  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
               <th className="text-right  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">With markup</th>
+              <th className="text-right  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-sky-600 uppercase">VAT ({vatPercentage}%)</th>
               <th className="text-right  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Total USD</th>
             </tr>
           </thead>
           <tbody>
             {valid.map((row, idx) => {
-              const { baseRateWithMarkup, totalUsd } = calcGuideRate({
+              const { baseRateWithMarkup, vatAmount, totalUsd } = calcGuideRate({
                 paymentPerDay:    row.paymentPerDay,
                 numberOfDays:     1,
                 markupPercentage,
                 usdRate:          usdRate ?? 0,
+                vatPercentage,
               });
               const vs = getGuideRowValidityStatus(row.validUntil);
               return (
@@ -106,6 +109,9 @@ function PricingTable({
                     )}>
                       NPR {Math.round(baseRateWithMarkup).toLocaleString()}
                     </span>
+                  </td>
+                  <td className="px-4 py-3 text-right text-xs text-sky-600 tabular-nums font-mono">
+                    + NPR {Math.round(vatAmount).toLocaleString()}
                   </td>
                   <td className="px-4 py-3 text-right">
                     {usdRate ? (
@@ -328,12 +334,14 @@ export const EMPTY_SIMPLE_GUIDE_STAFF: SimpleS4GuideStaff = { rows: [] };
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function GuideStaffStep({
-  data, onChange, markupPercentage, usdRate,
+  data, onChange, markupPercentage, usdRate, vatPercentage = 0,
 }: {
   data:             SimpleS4GuideStaff;
   onChange:         (next: SimpleS4GuideStaff) => void;
   markupPercentage: number;
   usdRate:          number | null;
+  /** VAT % from Settings → Financial Policy. Defaults to 0 if not supplied. */
+  vatPercentage?:   number;
 }) {
   const [guideRoles, setGuideRoles] = useState<SelectOption[]>([]);
 
@@ -404,6 +412,16 @@ export function GuideStaffStep({
         </div>
       )}
 
+      {/* VAT info */}
+      {vatPercentage > 0 && (
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-sky-50 border border-sky-200 rounded-lg">
+          <div className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+          <span className="text-xs text-sky-700">
+            <span className="font-semibold">{vatPercentage}% VAT</span> (from Settings → Financial Policy) is added on top of the marked-up rate for the selling price.
+          </span>
+        </div>
+      )}
+
       {/* Rows */}
       {data.rows.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-14 border border-dashed border-stone-200 rounded-xl bg-stone-50/50">
@@ -445,7 +463,7 @@ export function GuideStaffStep({
       )}
 
       {/* Pricing summary */}
-      <PricingTable rows={data.rows} markupPercentage={markupPercentage} usdRate={usdRate} />
+      <PricingTable rows={data.rows} markupPercentage={markupPercentage} usdRate={usdRate} vatPercentage={vatPercentage} />
     </div>
   );
 }

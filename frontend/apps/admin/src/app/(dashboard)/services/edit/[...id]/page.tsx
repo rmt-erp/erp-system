@@ -610,7 +610,7 @@ export default function EditServicePage() {
         }
         await serviceApi.update(serviceId, {
           ...buildGuideStaffServicePayload({
-            catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0,
+            catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0, vatRate: vatRate ?? 13,
           }),
           agentPricing: agentPricingPayload,
         });
@@ -779,6 +779,7 @@ export default function EditServicePage() {
             onChange={setS4Guide}
             markupPercentage={markupPct}
             usdRate={usdRate}
+            vatPercentage={vatRate ?? 13}
           />
         )}
 
