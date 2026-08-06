@@ -39,6 +39,15 @@ export interface LineItem {
   _selIndex?: number;
   // for merged guide rows: all contributing day/sel pairs
   _sources?: Array<{ _dayIndex: number; _selIndex: number }>;
+  // Optional identity key used by consolidateItems() to decide what counts as
+  // "the same item" for merging/×N purposes. When omitted, the display label
+  // itself is used (existing behavior for hotels/transport/permits/etc).
+  // Airlines set this to a group-aware key (partner group + vendor/service id
+  // + sector) so that two DIFFERENT airline services that merely happen to
+  // share a display name — e.g. "Group A → Item 1" and "Group B → Item 1" —
+  // are never collapsed into one row, while the SAME service added twice
+  // still merges correctly.
+  _mergeKey?: string;
 }
 
 export interface PricingData {
@@ -52,18 +61,25 @@ export interface PricingData {
   paxList: number[];
 }
 
+// Merges items considered "the same" (by item._mergeKey when present, else
+// by the display label — unchanged default behavior for every section that
+// doesn't set _mergeKey) into a single row with summed costs and a "× N"
+// suffix. Keeping the map keyed by _mergeKey (rather than label) lets a
+// section distinguish two items that share a display name but are not
+// actually the same underlying selection — see airlines below.
 function consolidateItems(items: LineItem[]): LineItem[] {
-  const map = new Map<string, { costs: number[]; count: number; _dayIndex?: number; _selIndex?: number }>();
+  const map = new Map<string, { label: string; costs: number[]; count: number; _dayIndex?: number; _selIndex?: number }>();
   for (const item of items) {
-    const existing = map.get(item.label);
+    const key = item._mergeKey ?? item.label;
+    const existing = map.get(key);
     if (existing) {
       existing.count += 1;
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
     } else {
-      map.set(item.label, { costs: [...item.costs], count: 1, _dayIndex: item._dayIndex, _selIndex: item._selIndex });
+      map.set(key, { label: item.label, costs: [...item.costs], count: 1, _dayIndex: item._dayIndex, _selIndex: item._selIndex });
     }
   }
-  return Array.from(map.entries()).map(([label, { costs, count, _dayIndex, _selIndex }]) => ({
+  return Array.from(map.values()).map(({ label, costs, count, _dayIndex, _selIndex }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
     _dayIndex,
@@ -162,6 +178,12 @@ export function buildPricing(
       airlines.push({
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
         costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
+        // Identity for merging: same partner group + same service (vendorId
+        // is the Service's own id) + same sector. Two airline services from
+        // DIFFERENT partner groups that happen to share a display name will
+        // therefore get different keys and stay as separate rows, while
+        // re-adding the exact same service still merges into one "× N" row.
+        _mergeKey: `${a.partnerGroupId ?? "no-group"}::${a.vendorId}::${a.sectorId ?? "no-sector"}`,
       });
     }
 

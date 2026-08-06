@@ -623,6 +623,31 @@ export const itineraryApi = {
     window.URL.revokeObjectURL(blobUrl);
   },
 
+  /**
+   * GET :id/email-preview — seeds the SendEmailModal with default
+   * recipients (resolved server-side from `selectedAgentIds`), the default
+   * "itinerary" template's subject/body (merge fields already applied),
+   * and the full list of templates the office can switch between.
+   */
+  getEmailPreview: (id: string) =>
+    apiClient
+      .get<import('@/app/types/email').ItineraryEmailPreview>(`/itineraries/${id}/email-preview`)
+      .then(r => r.data),
+
+  /**
+   * "Send Email" button on the Plan page — sends whatever the office
+   * finalized in the SendEmailModal (To/CC/Reply-To/Subject/Body). The
+   * itinerary's Short Detail PDF is always attached server-side. Uses the
+   * same generous timeout as the PDF endpoints since this renders a PDF
+   * (via Puppeteer) before sending.
+   */
+  sendPlanEmail: (id: string, payload: import('@/app/types/email').SendItineraryEmailInput) =>
+    apiClient
+      .post<{ sentTo: string[] }>(`/itineraries/${id}/send-email`, payload, {
+        timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+      })
+      .then(r => r.data),
+
   listImages: (id: string) =>
     apiClient.get<ItineraryPdfImage[]>(`/itineraries/${id}/images`).then(r => r.data),
 

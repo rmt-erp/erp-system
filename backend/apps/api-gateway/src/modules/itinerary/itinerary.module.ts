@@ -11,6 +11,7 @@ import { Activity, Agent } from '../inventory/entities/inventory.entity';
 import { ItineraryAiService } from './services/itinerary-ai.service';
 import { AiSettingsModule } from '../ai-settings/ai-settings.module';
 import { FinancialPolicy } from '@app/settings';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
   // Vendor/Service/Activity are read-only lookups here — the PDF builder
@@ -37,7 +38,7 @@ import { FinancialPolicy } from '@app/settings';
   // LAND PACKAGE" PDF section are VAT-inclusive just like the Pricing page
   // and the booking Cost Breakdown — same table the Airline pricing on this
   // PDF already reads from.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy]), AiSettingsModule],
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy]), AiSettingsModule, MailModule],
   controllers: [ItineraryController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],
