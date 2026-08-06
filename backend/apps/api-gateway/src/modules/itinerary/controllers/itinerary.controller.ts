@@ -8,10 +8,12 @@ import { diskStorage } from 'multer';
 import { extname, join } from 'path';
 import * as fs from 'fs';
 import type { Response, Request as ExpressRequest } from 'express';
+import { CurrentUser } from '@app/auth';
 import { ItineraryService } from '../services/itinerary.service';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { AiRephraseDto } from '../dto/ai-rephrase.dto';
+import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 
 // ── Upload storage for itinerary PDF images ──────────────────────────────────
 const UPLOAD_ROOT = join(process.cwd(), 'uploads');
@@ -238,6 +240,35 @@ export class ItineraryController {
       'Content-Length': buffer.length,
     });
     res.end(buffer);
+  }
+
+  /**
+   * GET :id/email-preview — seeds the "Send Email" compose modal on the
+   * Plan page: default recipients (resolved from selectedAgentIds),
+   * default subject/body (from the default "itinerary" template), and the
+   * full list of templates the office can switch between in the modal.
+   */
+  @Get(':id/email-preview')
+  getSendEmailPreview(@Param('id', ParseUUIDPipe) id: string) {
+    return this.itineraryService.getSendEmailPreview(id);
+  }
+
+  /**
+   * "Send Email" button on the Plan page — opens SendEmailModal for the
+   * office to review/edit To/CC/Reply-To/Subject/Body (seeded from
+   * :id/email-preview above) before sending. The itinerary's Short Detail
+   * PDF is always attached server-side. See ItineraryService#sendPlanEmail.
+   */
+  @Post(':id/send-email')
+  sendEmail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SendItineraryEmailDto,
+    @CurrentUser() user: { id?: string; firstName?: string; lastName?: string } | null,
+  ) {
+    const sentBy = user
+      ? { id: user.id ?? null, name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null }
+      : undefined;
+    return this.itineraryService.sendPlanEmail(id, dto, sentBy);
   }
 
   // ── Images for the itinerary PDF (cover image or per-day images) ────────────

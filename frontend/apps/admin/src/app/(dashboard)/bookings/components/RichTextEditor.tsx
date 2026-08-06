@@ -61,6 +61,18 @@ interface RichTextEditorProps {
   /** Uploads a pasted/dropped image and resolves to its public URL. */
   onUploadImage?: (file: File) => Promise<string>;
   placeholder?: string;
+  /**
+   * Editable area min-height in px. Defaults to 640 (the full-page "Edit
+   * PDF" document editor). Smaller compose surfaces — e.g. the itinerary
+   * Send Email modal's message body — pass something shorter like 220.
+   */
+  minHeight?: number;
+  /**
+   * Trimmed toolbar for compact compose surfaces (bold/italic, alignment,
+   * lists, link, image, table — no headings/page-break/media-embed, which
+   * don't make sense in an email body). Defaults to the full toolbar.
+   */
+  compact?: boolean;
 }
 
 /** Minimal CKEditor upload adapter that proxies to the booking's image endpoint. */
@@ -84,7 +96,7 @@ class BookingImageUploadAdapter {
   }
 }
 
-export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: RichTextEditorProps) {
+export function RichTextEditor({ value, onChange, onUploadImage, placeholder, minHeight = 640, compact = false }: RichTextEditorProps) {
   // CKEditor's `data` prop only seeds the editor's INITIAL content — once
   // mounted, it's an uncontrolled component, and changing `value` again
   // (e.g. after "Regenerate from Itinerary") is silently ignored by
@@ -108,7 +120,7 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
   }, [value]);
 
   return (
-    <div className="rte-shell">
+    <div className="rte-shell" style={{ ['--rte-min-height' as any]: `${minHeight}px` }}>
       <CKEditor
         editor={ClassicEditor}
         data={value}
@@ -142,7 +154,15 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
             PageBreak,
           ],
           placeholder: placeholder ?? 'Start writing the itinerary document…',
-          toolbar: [
+          toolbar: compact
+            ? [
+                'bold', 'italic', '|',
+                'bulletedList', 'numberedList', '|',
+                'link', 'insertTable', 'blockQuote', '|',
+                'insertImage', '|',
+                'undo', 'redo',
+              ]
+            : [
             'heading', '|',
             'bold', 'italic', '|',
             'bulletedList', 'numberedList', '|',
@@ -211,7 +231,7 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder }: 
 
       <style jsx global>{`
         .rte-shell .ck-editor__editable {
-          min-height: 640px;
+          min-height: var(--rte-min-height, 640px);
           font-family: Calibri, 'Carlito', Arial, Helvetica, sans-serif;
           font-size: 11.5pt;
           line-height: 1.5;

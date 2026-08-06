@@ -2,13 +2,20 @@ import {
   Injectable, NotFoundException, BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Itinerary } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
+import { Agent } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 import { ItineraryPdfService, BodyDetailLevel } from './itinerary-pdf.service';
 import { ItineraryAiService, AiTone, DEFAULT_AI_TONE } from './itinerary-ai.service';
+import { MailService } from '../../mail/services/mail.service';
+import { EmailTemplateService } from '../../mail/services/email-template.service';
+import { EmailLogService } from '../../mail/services/email-log.service';
+import { EmailLogStatus } from '../../mail/entities/email-log.entity';
+import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 
 @Injectable()
 export class ItineraryService {
@@ -17,8 +24,13 @@ export class ItineraryService {
     private readonly repo: Repository<Itinerary>,
     @InjectRepository(ItineraryPdfImage)
     private readonly pdfImageRepo: Repository<ItineraryPdfImage>,
+    @InjectRepository(Agent)
+    private readonly agentRepo: Repository<Agent>,
     private readonly pdfService: ItineraryPdfService,
     private readonly aiService: ItineraryAiService,
+    private readonly mailService: MailService,
+    private readonly emailTemplateService: EmailTemplateService,
+    private readonly emailLogService: EmailLogService,
   ) {}
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
@@ -389,5 +401,201 @@ export class ItineraryService {
       (await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []));
 
     return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
+  }
+
+  /**
+   * Renders the "Short Detail" (bare-facts quotation) variant of the PDF —
+   * same generator the "Regenerate from Itinerary → Short Detail" button on
+   * the Edit PDF page uses (see BodyDetailLevel), always built fresh from
+   * the live itinerary. This intentionally does NOT fall back to whatever
+   * full/short body the office last saved in `itinerary.pdfBodyHtml` — the
+   * Plan page's "Send Email" action always attaches the short quotation
+   * format, regardless of what's currently open in the editor. Nothing is
+   * written back to the database; the itinerary entity is only mutated
+   * in-memory for this one render, same convention as getPdfBuffer's
+   * `overrides` above.
+   */
+  private async getShortDetailPdfBuffer(itineraryId: string): Promise<Buffer> {
+    const itinerary = await this.findOne(itineraryId);
+    const images = await this.getImages(itineraryId);
+    const coverImage = images.find((i) => i.dayNumber === null);
+
+    itinerary.pdfBodyHtml = await this.pdfService.buildDefaultBodyHtml(
+      itinerary,
+      itinerary.days ?? [],
+      'short',
+    );
+
+    return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
+  }
+
+  /**
+   * Resolves the agent(s) selected on the Overview tab (`selectedAgentIds`)
+   * down to a deduped list of email addresses. Shared by the preview
+   * endpoint (to seed the compose modal's "To" field) and used as a
+   * fallback if the modal is ever opened with nothing typed yet.
+   */
+  private async resolveDefaultToEmails(itinerary: Itinerary): Promise<string[]> {
+    const selectedAgentIds = itinerary.selectedAgentIds ?? [];
+    if (!selectedAgentIds.length) return [];
+
+    const agents = await this.agentRepo.find({ where: { id: In(selectedAgentIds) } });
+    const seen = new Set<string>();
+    const toEmails: string[] = [];
+    for (const agent of agents) {
+      const email = agent.emailId?.trim();
+      if (!email) continue;
+      const key = email.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      toEmails.push(email);
+    }
+    return toEmails;
+  }
+
+  /** Very small {{placeholder}} substitution for template subjects/bodies. */
+  private applyTemplateMergeFields(text: string, itinerary: Itinerary): string {
+    const fields: Record<string, string> = {
+      itineraryTitle: itinerary.title,
+      destination: itinerary.destination ?? '',
+      groupSize: String(itinerary.groupSize ?? ''),
+      totalDays: String(itinerary.totalDays ?? ''),
+    };
+    return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key) => fields[key] ?? match);
+  }
+
+  /**
+   * GET :id/email-preview — seeds the "Send Email" compose modal on the
+   * Plan page with a sensible starting point: the default "itinerary"
+   * category template (subject/body with merge fields applied), the
+   * agent(s) already selected on Overview as the default "To" list, and
+   * every available template so the office can switch between them
+   * client-side without another round trip.
+   */
+  async getSendEmailPreview(itineraryId: string): Promise<{
+    to: string[];
+    subject: string;
+    bodyHtml: string;
+    replyTo: string | null;
+    attachmentFilename: string;
+    templateId: string | null;
+    templates: Awaited<ReturnType<EmailTemplateService['findAll']>>;
+  }> {
+    const itinerary = await this.findOne(itineraryId);
+    const [toEmails, templates, defaultTemplate] = await Promise.all([
+      this.resolveDefaultToEmails(itinerary),
+      this.emailTemplateService.findAll('itinerary'),
+      this.emailTemplateService.findDefault('itinerary'),
+    ]);
+
+    const subject = defaultTemplate
+      ? this.applyTemplateMergeFields(defaultTemplate.subject, itinerary)
+      : `${itinerary.title} — Itinerary`;
+    const bodyHtml = defaultTemplate
+      ? this.applyTemplateMergeFields(defaultTemplate.bodyHtml, itinerary)
+      : `<p>Please find attached the itinerary for ${itinerary.destination ?? itinerary.title}.</p>`;
+
+    return {
+      to: toEmails,
+      subject,
+      bodyHtml,
+      replyTo: null,
+      attachmentFilename: `${itinerary.title}-itinerary.pdf`,
+      templateId: defaultTemplate?.id ?? null,
+      templates,
+    };
+  }
+
+  /**
+   * "Send Email" on the Plan page — sends whatever the office finalized in
+   * the compose modal (To/CC/Reply-To/Subject/Body) and always attaches
+   * the itinerary's Short Detail PDF. Every attempt — success or failure —
+   * is written to EmailLog so the Sent Emails page has a complete record,
+   * even when the SMTP send itself throws.
+   */
+  async sendPlanEmail(
+    itineraryId: string,
+    dto: SendItineraryEmailDto,
+    sentBy?: { id: string | null; name: string | null },
+  ): Promise<{ sentTo: string[] }> {
+    const itinerary = await this.findOne(itineraryId);
+
+    const toEmails = (dto.to ?? []).map((e) => e.trim()).filter(Boolean);
+    if (!toEmails.length) {
+      throw new BadRequestException('Add at least one recipient before sending.');
+    }
+
+    const ccEmails = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
+    const subject = dto.subject?.trim() || `${itinerary.title} — Itinerary`;
+    const bodyHtml = dto.bodyHtml ?? `<p>Please find attached the itinerary for ${itinerary.destination ?? itinerary.title}.</p>`;
+    const attachmentFilename = `${itinerary.title}-itinerary.pdf`;
+
+    let templateName: string | null = null;
+    let designKey: string = DEFAULT_EMAIL_DESIGN_KEY;
+    if (dto.templateId) {
+      try {
+        const template = await this.emailTemplateService.findOne(dto.templateId);
+        templateName = template.name;
+        designKey = template.design ?? DEFAULT_EMAIL_DESIGN_KEY;
+      } catch {
+        templateName = null;
+      }
+    }
+
+    // Wrap the office's edited content in the template's visual shell
+    // (header banner, accent color, footer) — this is what actually gets
+    // sent and what's stored on the log, since it's what the message
+    // literally said. The compose modal only ever edits the inner content;
+    // the office never sees or edits this wrapper HTML directly.
+    const designedHtml = renderDesignedEmailHtml({
+      design: designKey,
+      subjectLine: subject,
+      bodyHtml,
+    });
+
+    const logBase = {
+      sourceType: 'itinerary',
+      itineraryId: itinerary.id,
+      sourceTitle: itinerary.title,
+      templateId: dto.templateId ?? null,
+      templateName,
+      design: designKey,
+      to: toEmails,
+      cc: ccEmails,
+      replyTo: dto.replyTo ?? null,
+      subject,
+      bodyHtml: designedHtml,
+      attachmentFilename,
+      sentByUserId: sentBy?.id ?? null,
+      sentByName: sentBy?.name ?? null,
+    };
+
+    try {
+      const pdfBuffer = await this.getShortDetailPdfBuffer(itineraryId);
+
+      await this.mailService.send({
+        to: toEmails,
+        cc: ccEmails.length ? ccEmails : undefined,
+        subject,
+        html: designedHtml,
+        attachments: [
+          {
+            filename: attachmentFilename,
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          },
+        ],
+      });
+
+      await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });
+      return { sentTo: toEmails };
+    } catch (err: any) {
+      await this.emailLogService.record({
+        ...logBase,
+        status: EmailLogStatus.FAILED,
+        errorMessage: err?.message ?? 'Failed to send email',
+      });
+      throw err;
+    }
   }
 }

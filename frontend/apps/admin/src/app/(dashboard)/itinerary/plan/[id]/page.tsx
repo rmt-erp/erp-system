@@ -8,11 +8,13 @@ import {
   Users, BarChart2, Edit3, X, Check, Plus,
   Search, Calendar, FileEdit,
   MapPin, ArrowRight, UserCog,
+  Mail, Send, AlertTriangle,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
 import { DayAccordion } from "./components/DayAccordion";
 import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
+import { SendEmailModal } from "../../components/SendEmailModal";
 import { getHotelCapacityTiers } from "./components/types";
 import { sanitizeTourLeaderRooms } from "../../components/types";
 import {
@@ -74,6 +76,46 @@ function SaveBtn({ saving, isDirty, lastSaved, saveError, onSave }: {
         : lastSaved
         ? <><CheckCircle size={14} /> All Saved</>
         : <><Save size={14} /> Save</>}
+    </button>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SendEmailButton — opens SendEmailModal (compose screen) rather than
+// sending immediately. Recipients default to whichever agent(s) are
+// selected on the Overview tab, but the modal lets the office add/edit
+// recipients directly, so this button no longer needs an agent to already
+// be selected to be usable.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function SendEmailButton({ sending, onOpen, compact }: {
+  sending: boolean; onOpen: () => void; compact?: boolean;
+}) {
+  const title = "Compose and send the Short Detail PDF by email";
+
+  if (compact) {
+    return (
+      <button
+        onClick={onOpen}
+        disabled={sending}
+        title={title}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B" }}
+      >
+        {sending ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Send size={14} />}
+        Send Email
+      </button>
+    );
+  }
+
+  return (
+    <button
+      onClick={onOpen}
+      disabled={sending}
+      title={title}
+      style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B", marginBottom: 1, textAlign: "left" }}
+    >
+      {sending ? <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} /> : <Mail size={15} />}
+      Send Email
     </button>
   );
 }
@@ -295,6 +337,8 @@ export default function PlanItineraryPage() {
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [sidebarEditing, setSidebarEditing] = useState(false);
   const [tourLeaderModalOpen, setTourLeaderModalOpen] = useState(false);
+  const [sendEmailNotice, setSendEmailNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [sendEmailModalOpen, setSendEmailModalOpen] = useState(false);
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -363,6 +407,19 @@ export default function PlanItineraryPage() {
       setSaving(false);
     }
   }, [itinerary]);
+
+  // Auto-dismiss the send-email notice after a few seconds so it doesn't
+  // linger indefinitely, without needing a full toast system on this page.
+  useEffect(() => {
+    if (!sendEmailNotice) return;
+    const t = setTimeout(() => setSendEmailNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [sendEmailNotice]);
+
+  const handleEmailSent = useCallback((sentTo: string[]) => {
+    setSendEmailModalOpen(false);
+    setSendEmailNotice({ type: "success", text: `Itinerary emailed to ${sentTo.join(", ")}` });
+  }, []);
 
   const mutate = useCallback((updater: (prev: Itinerary) => Itinerary) => {
     setItinerary(prev => {
@@ -465,6 +522,42 @@ export default function PlanItineraryPage() {
     <div style={{ display: "flex", height: "100vh", overflow: "hidden", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", background: "#F8FAFC", color: "#0F172A" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
 
+      {sendEmailNotice && (
+        <div
+          role="status"
+          style={{
+            position: "fixed", top: 16, right: 16, zIndex: 200,
+            display: "flex", alignItems: "flex-start", gap: 8,
+            maxWidth: 360, padding: "10px 12px", borderRadius: 10,
+            background: sendEmailNotice.type === "success" ? "#F0FDF4" : "#FEF2F2",
+            border: `1px solid ${sendEmailNotice.type === "success" ? "#86EFAC" : "#FECACA"}`,
+            boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+          }}
+        >
+          {sendEmailNotice.type === "success"
+            ? <CheckCircle size={15} color="#16A34A" style={{ flexShrink: 0, marginTop: 1 }} />
+            : <AlertTriangle size={15} color="#DC2626" style={{ flexShrink: 0, marginTop: 1 }} />}
+          <span style={{ fontSize: 12, fontWeight: 500, color: sendEmailNotice.type === "success" ? "#166534" : "#991B1B", lineHeight: 1.4 }}>
+            {sendEmailNotice.text}
+          </span>
+          <button
+            onClick={() => setSendEmailNotice(null)}
+            style={{ background: "none", border: "none", cursor: "pointer", color: sendEmailNotice.type === "success" ? "#16A34A" : "#DC2626", padding: 0, marginLeft: 2, flexShrink: 0 }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {sendEmailModalOpen && itinerary && (
+        <SendEmailModal
+          itineraryId={itinerary.id}
+          itineraryTitle={itinerary.title}
+          onClose={() => setSendEmailModalOpen(false)}
+          onSent={handleEmailSent}
+        />
+      )}
+
       {/* ─── LEFT SIDEBAR ─── */}
       <aside style={{ width: 240, flexShrink: 0, background: "#fff", borderRight: "1px solid #F1F5F9", display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
         <div style={{ padding: "16px 16px 12px", borderBottom: "1px solid #F8FAFC" }}>
@@ -565,6 +658,10 @@ export default function PlanItineraryPage() {
               <Icon size={15} /> {label}
             </button>
           ))}
+          <SendEmailButton
+            sending={false}
+            onOpen={() => setSendEmailModalOpen(true)}
+          />
         </div>
 
         {/* Day nav */}
@@ -623,12 +720,20 @@ export default function PlanItineraryPage() {
             <ChevronRight size={13} />
             <span style={{ fontWeight: 700, color: "#0F172A", textTransform: "capitalize" }}>{section}</span>
           </nav>
-          <div style={{ display: "flex", background: "#F8FAFC", borderRadius: 10, padding: 3, gap: 2 }}>
-            {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-              <button key={sid} onClick={() => goToSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
-                <Icon size={14} /> {label}
-              </button>
-            ))}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", background: "#F8FAFC", borderRadius: 10, padding: 3, gap: 2 }}>
+              {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
+                <button key={sid} onClick={() => goToSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
+                  <Icon size={14} /> {label}
+                </button>
+              ))}
+            </div>
+            <div style={{ width: 1, height: 20, background: "#F1F5F9" }} />
+            <SendEmailButton
+              sending={false}
+              onOpen={() => setSendEmailModalOpen(true)}
+              compact
+            />
           </div>
         </header>
 
