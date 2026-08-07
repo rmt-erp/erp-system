@@ -10,7 +10,7 @@ import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dt
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
 import { ItineraryPdfService, BodyDetailLevel } from './itinerary-pdf.service';
-import { ItineraryAiService, AiTone, DEFAULT_AI_TONE } from './itinerary-ai.service';
+import { ItineraryAiService, AiTone, AiRephraseMode, DEFAULT_AI_TONE } from './itinerary-ai.service';
 import { MailService } from '../../mail/services/mail.service';
 import { EmailTemplateService } from '../../mail/services/email-template.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
@@ -294,9 +294,10 @@ export class ItineraryService {
     bodyHtml: string,
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
+    mode: AiRephraseMode = 'rephrase',
   ): Promise<{ bodyHtml: string }> {
     await this.findOne(id); // 404s if missing
-    const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone);
+    const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone, mode);
     return { bodyHtml: rephrased };
   }
 
@@ -307,9 +308,10 @@ export class ItineraryService {
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
     onChunk?: (delta: string) => void,
+    mode: AiRephraseMode = 'rephrase',
   ): Promise<{ bodyHtml: string }> {
     await this.findOne(id); // 404s if missing
-    const rephrased = await this.aiService.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, onChunk);
+    const rephrased = await this.aiService.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, onChunk, mode);
     return { bodyHtml: rephrased };
   }
 

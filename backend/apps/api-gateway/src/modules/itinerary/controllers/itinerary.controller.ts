@@ -128,7 +128,13 @@ export class ItineraryController {
    */
   @Post(':id/pdf-document/ai-rephrase')
   aiRephrase(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AiRephraseDto) {
-    return this.itineraryService.aiRephraseBody(id, dto.bodyHtml, dto.detailLevel ?? 'full', dto.tone ?? 'professional');
+    return this.itineraryService.aiRephraseBody(
+      id,
+      dto.bodyHtml,
+      dto.detailLevel ?? 'full',
+      dto.tone ?? 'professional',
+      dto.mode ?? 'rephrase',
+    );
   }
 
   /**
@@ -180,6 +186,7 @@ export class ItineraryController {
         dto.detailLevel ?? 'full',
         dto.tone ?? 'professional',
         (delta) => send('chunk', { delta }),
+        dto.mode ?? 'rephrase',
       );
       send('done', { bodyHtml });
     } catch (err: any) {
