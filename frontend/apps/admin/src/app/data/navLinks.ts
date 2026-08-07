@@ -74,6 +74,11 @@ export const navLinks: NavLink[] = [
         name: "Sent Emails",
         href: "/itinerary/sent-email",
       },
+      {
+        id: "itinerary-email-templates",
+        name: "Email Templates",
+        href: "/itinerary/email-templates",
+      },
     ],
   },
 
