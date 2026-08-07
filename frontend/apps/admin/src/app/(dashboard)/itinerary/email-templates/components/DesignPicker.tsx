@@ -6,11 +6,26 @@
 // content itself (subject/body) is authored separately in the rich text
 // editor. Same list used for the little swatch dot in SendEmailModal.
 export const EMAIL_DESIGNS = [
-  { key: "classic", label: "Classic Navy", swatch: "#0F172A", accent: "#2563EB" },
-  { key: "ocean", label: "Ocean Teal", swatch: "#0E7490", accent: "#0891B2" },
-  { key: "sunset", label: "Sunset Coral", swatch: "#EA580C", accent: "#F97316" },
-  { key: "forest", label: "Forest Green", swatch: "#15803D", accent: "#16A34A" },
-  { key: "slate", label: "Minimal Slate", swatch: "#64748B", accent: "#475569" },
+  {
+    key: "classic", label: "Classic Navy", swatch: "#0F172A", accent: "#2563EB",
+    pageBg: "#EEF2F7", headerFrom: "#0F172A", headerTo: "#1E293B", headerText: "#FFFFFF",
+  },
+  {
+    key: "ocean", label: "Ocean Teal", swatch: "#0E7490", accent: "#0891B2",
+    pageBg: "#ECFEFF", headerFrom: "#0E7490", headerTo: "#155E75", headerText: "#FFFFFF",
+  },
+  {
+    key: "sunset", label: "Sunset Coral", swatch: "#EA580C", accent: "#F97316",
+    pageBg: "#FFF7ED", headerFrom: "#EA580C", headerTo: "#C2410C", headerText: "#FFFFFF",
+  },
+  {
+    key: "forest", label: "Forest Green", swatch: "#15803D", accent: "#16A34A",
+    pageBg: "#F0FDF4", headerFrom: "#15803D", headerTo: "#166534", headerText: "#FFFFFF",
+  },
+  {
+    key: "slate", label: "Minimal Slate", swatch: "#64748B", accent: "#475569",
+    pageBg: "#F8FAFC", headerFrom: "#F8FAFC", headerTo: "#F1F5F9", headerText: "#0F172A",
+  },
 ] as const;
 
 export function getDesignMeta(key?: string | null) {
