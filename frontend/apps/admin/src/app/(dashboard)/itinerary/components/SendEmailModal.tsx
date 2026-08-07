@@ -9,7 +9,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { X, Send, Loader2, FileText, ChevronDown, Check, AlertCircle, Sparkles } from "lucide-react";
+import {
+  X, Send, Loader2, FileText, Check, AlertCircle, Sparkles,
+  ChevronDown, Mail, Paperclip,
+} from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -17,6 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from "@/lib/api/itineraryApi";
 import type { EmailTemplate, ItineraryEmailPreview } from "@/app/types/email";
 
@@ -45,6 +49,121 @@ const DESIGN_SWATCHES: Record<string, { color: string; label: string }> = {
   forest: { color: "#15803D", label: "Forest Green" },
   slate: { color: "#64748B", label: "Minimal Slate" },
 };
+
+// ── Tone groups — purely a presentation grouping for the tone popover below,
+// so 17 options read as a handful of scannable clusters instead of one long
+// list. Any AI_TONE_OPTIONS value not named here still renders, under
+// "Other" (see buildToneGroups) — adding a tone in itineraryApi.ts never
+// breaks this UI, it just goes ungrouped until this map is updated. ────────
+const TONE_GROUP_ORDER: { label: string; values: AiTone[] }[] = [
+  { label: "Professional", values: ["formal", "semi-formal", "professional", "confident", "respectful"] as AiTone[] },
+  { label: "Warm", values: ["friendly", "polite", "empathetic", "customer-service", "humble", "enthusiastic", "encouraging"] as AiTone[] },
+  { label: "Direct & tactful", values: ["neutral", "diplomatic", "persuasive"] as AiTone[] },
+  { label: "Indirect", values: ["passive", "passive-aggressive"] as AiTone[] },
+];
+
+function buildToneGroups() {
+  const byValue = new Map(AI_TONE_OPTIONS.map((o) => [o.value, o]));
+  const used = new Set<string>();
+  const groups = TONE_GROUP_ORDER.map((g) => ({
+    label: g.label,
+    options: g.values.map((v) => byValue.get(v)).filter((o): o is (typeof AI_TONE_OPTIONS)[number] => {
+      if (!o) return false;
+      used.add(o.value);
+      return true;
+    }),
+  })).filter((g) => g.options.length > 0);
+  const rest = AI_TONE_OPTIONS.filter((o) => !used.has(o.value));
+  if (rest.length) groups.push({ label: "Other", options: rest });
+  return groups;
+}
+const TONE_GROUPS = buildToneGroups();
+
+// ── Tone popover — replaces a cramped 128px native <select> stuffed with 17
+// long label+description pairs. A pill trigger opens a grouped grid; the
+// description for whichever tone is focused/hovered surfaces in one fixed
+// line at the bottom rather than repeating under every option. ────────────
+function ToneSelector({
+  value, onChange, disabled,
+}: {
+  value: AiTone;
+  onChange: (tone: AiTone) => void;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [previewTone, setPreviewTone] = useState<AiTone | null>(null);
+  const selected = AI_TONE_OPTIONS.find((o) => o.value === value);
+  const shown = AI_TONE_OPTIONS.find((o) => o.value === (previewTone ?? value));
+
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setPreviewTone(null); }}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          title="Tone the AI writes the template content in"
+          className="h-8 shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-gradient-to-b from-violet-50 to-violet-100/60 pl-2.5 pr-2 text-xs font-semibold text-violet-700 shadow-sm transition hover:border-violet-300 hover:from-violet-100 hover:to-violet-100 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <Sparkles className="w-3 h-3 shrink-0" />
+          <span className="max-w-[92px] truncate">{selected?.label ?? "Tone"}</span>
+          <ChevronDown className="w-3 h-3 shrink-0 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      {/* z-[300]: same reasoning as SelectContent above — this modal is a
+          fixed-position overlay at zIndex 200, and Radix's Popover portals
+          to document.body with only the default z-50, rendering *behind*
+          it (mounted but invisible/unclickable). This is why the tone
+          picker looked "stuck" — it was opening, just underneath the modal. */}
+      <PopoverContent className="z-[300] w-[360px] p-0" align="end">
+        <div className="flex items-center gap-1.5 px-3.5 pt-3 pb-2.5 border-b border-slate-100">
+          <Sparkles className="w-3.5 h-3.5 text-violet-500" />
+          <span className="text-[12.5px] font-bold text-slate-800">AI writing tone</span>
+          <span className="ml-auto text-[10px] font-medium text-slate-400">{AI_TONE_OPTIONS.length} styles</span>
+        </div>
+
+        <div className="max-h-[300px] overflow-y-auto px-3.5 py-3 flex flex-col gap-3">
+          {TONE_GROUPS.map((group) => (
+            <div key={group.label}>
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                {group.label}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {group.options.map((option) => {
+                  const isActive = option.value === value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onMouseEnter={() => setPreviewTone(option.value)}
+                      onMouseLeave={() => setPreviewTone(null)}
+                      onFocus={() => setPreviewTone(option.value)}
+                      onBlur={() => setPreviewTone(null)}
+                      onClick={() => { onChange(option.value); setOpen(false); }}
+                      className={
+                        isActive
+                          ? "px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-[#4F46E5] text-white shadow-sm transition"
+                          : "px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-slate-50 text-slate-600 border border-slate-200 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+                      }
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="px-3.5 py-2.5 border-t border-slate-100 bg-slate-50/70 rounded-b-xl">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[11px] font-bold text-slate-700">{shown?.label}</span>
+            <span className="text-[11px] text-slate-500">{shown?.description}</span>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 // ── Chip input for To / Reply-To — type an address, hit Enter/comma/Tab or
 // blur to add it as a chip. Invalid addresses are rejected inline rather
@@ -79,14 +198,14 @@ function EmailChipsInput({
   };
 
   return (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 12, padding: "10px 0", borderBottom: "1px solid #F1F5F9" }}>
-      <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", width: 78, flexShrink: 0, paddingTop: 6 }}>{label}</label>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 14, padding: "11px 0", borderBottom: "1px solid #F1F5F9" }}>
+      <label style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.3, textTransform: "uppercase", color: "#94A3B8", width: 76, flexShrink: 0, paddingTop: 6 }}>{label}</label>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           {values.map((v) => (
             <span
               key={v}
-              style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 8px", borderRadius: 20, background: "#EEF2FF", color: "#4338CA", fontSize: 12, fontWeight: 500 }}
+              style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "3px 9px", borderRadius: 20, background: "#EEF2FF", color: "#4338CA", fontSize: 12, fontWeight: 600, border: "1px solid #E0E7FF" }}
             >
               {v}
               <button
@@ -146,7 +265,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
   const [showCc, setShowCc] = useState(false);
 
   // Tone ChatGPT writes the AI-generated template copy in — picked from the
-  // dropdown next to Template, and re-applied to whichever template is
+  // popover next to Template, and re-applied to whichever template is
   // currently selected any time it changes (see handleToneChange below).
   const [aiTone, setAiTone] = useState<AiTone>(DEFAULT_AI_TONE);
   // True while ChatGPT is generating fresh copy for the selected template.
@@ -206,7 +325,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
     setAiGenerating(true);
 
     try {
-      const generated = await itineraryApi.aiRephraseBody(itineraryId, fallbackBody, 'full', tone);
+      const generated = await itineraryApi.aiRephraseBody(itineraryId, fallbackBody, 'full', tone, 'compose');
       if (requestId === lastAppliedTemplateRequest.current) setBodyHtml(generated);
     } catch (e: any) {
       if (requestId === lastAppliedTemplateRequest.current) {
@@ -263,24 +382,32 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
 
   return (
     <div
-      style={{ position: "fixed", inset: 0, zIndex: 200, background: "rgba(15,23,42,0.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+      style={{ position: "fixed", inset: 0, zIndex: 200, background: "rgba(15,23,42,0.55)", backdropFilter: "blur(2px)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div style={{ width: "100%", maxWidth: 720, maxHeight: "90vh", background: "#fff", borderRadius: 16, boxShadow: "0 20px 60px rgba(0,0,0,0.25)", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+      <div style={{ width: "100%", maxWidth: 740, maxHeight: "90vh", background: "#fff", borderRadius: 18, boxShadow: "0 24px 70px rgba(2,6,23,0.35)", display: "flex", flexDirection: "column", overflow: "hidden", border: "1px solid rgba(255,255,255,0.08)" }}>
         {/* Header */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", background: "#0F172A", color: "#fff" }}>
-          <span style={{ fontSize: 14, fontWeight: 700 }}>New Email</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 22px", background: "linear-gradient(135deg, #0F172A 0%, #1E293B 100%)", color: "#fff" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <div style={{ width: 30, height: 30, borderRadius: 9, background: "rgba(255,255,255,0.1)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+              <Mail size={15} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.2 }}>Send itinerary email</div>
+              <div style={{ fontSize: 11, fontWeight: 500, color: "rgba(255,255,255,0.55)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{itineraryTitle}</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
             <button
               onClick={handleSend}
               disabled={!canSend}
-              style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 14px", borderRadius: 8, border: "none", background: canSend ? "#4F46E5" : "rgba(255,255,255,0.15)", color: canSend ? "#fff" : "rgba(255,255,255,0.4)", fontSize: 12, fontWeight: 700, cursor: canSend ? "pointer" : "not-allowed" }}
+              style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 15px", borderRadius: 9, border: "none", background: canSend ? "#4F46E5" : "rgba(255,255,255,0.12)", color: canSend ? "#fff" : "rgba(255,255,255,0.4)", fontSize: 12.5, fontWeight: 700, cursor: canSend ? "pointer" : "not-allowed", boxShadow: canSend ? "0 4px 14px rgba(79,70,229,0.45)" : "none", transition: "background 0.15s" }}
             >
               {sending ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <Send size={13} />}
-              Send Email
+              Send email
             </button>
-            <button onClick={onClose} style={{ background: "none", border: "none", color: "rgba(255,255,255,0.7)", cursor: "pointer", display: "flex" }}>
-              <X size={18} />
+            <button onClick={onClose} style={{ width: 28, height: 28, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 8, background: "rgba(255,255,255,0.08)", border: "none", color: "rgba(255,255,255,0.75)", cursor: "pointer" }}>
+              <X size={16} />
             </button>
           </div>
         </div>
@@ -297,12 +424,12 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
           </div>
         ) : (
           <div style={{ overflowY: "auto", flex: 1 }}>
-            <div style={{ padding: "0 20px" }}>
+            <div style={{ padding: "4px 22px 0" }}>
               {/* Template */}
-              <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderBottom: "1px solid #F1F5F9" }}>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", width: 78, flexShrink: 0 }}>Template</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 0", borderBottom: "1px solid #F1F5F9" }}>
+                <label style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.3, textTransform: "uppercase", color: "#94A3B8", width: 76, flexShrink: 0 }}>Template</label>
                 <Select value={templateId ?? undefined} onValueChange={applyTemplate}>
-                  <SelectTrigger className="h-8 flex-1 text-xs">
+                  <SelectTrigger className="h-8 flex-1 text-xs rounded-lg border-slate-200 shadow-none">
                     <SelectValue placeholder="Choose a template…" />
                   </SelectTrigger>
                   {/* z-[300]: this modal itself is a fixed-position overlay at
@@ -331,29 +458,11 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
                     ChatGPT (see "Generate with AI" on the itinerary PDF
                     editor) in this tone every time a template or tone is
                     picked, rather than pasting in static template text. */}
-                <Select value={aiTone} onValueChange={(value) => handleToneChange(value as AiTone)}>
-                  <SelectTrigger
-                    className="h-8 w-[128px] text-xs border-violet-200 bg-violet-50/60 text-violet-700"
-                    title="Tone ChatGPT writes the template content in"
-                  >
-                    <Sparkles className="w-3 h-3 shrink-0" />
-                    <SelectValue placeholder="Tone" />
-                  </SelectTrigger>
-                  <SelectContent className="z-[300] max-h-72">
-                    {AI_TONE_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value} className="text-xs">
-                        <div style={{ display: "flex", flexDirection: "column" }}>
-                          <span style={{ fontWeight: 600 }}>{option.label}</span>
-                          <span style={{ fontSize: 10, color: "#94A3B8" }}>{option.description}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <ToneSelector value={aiTone} onChange={handleToneChange} />
               </div>
 
               {selectedTemplate && (
-                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 0 10px 90px", fontSize: 11, color: "#94A3B8" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "7px 0 11px 86px", fontSize: 11, color: "#94A3B8" }}>
                   <span
                     aria-hidden
                     style={{ width: 8, height: 8, borderRadius: "50%", background: DESIGN_SWATCHES[selectedTemplate.design]?.color ?? "#94A3B8", flexShrink: 0 }}
@@ -369,7 +478,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
               {showCc ? (
                 <EmailChipsInput label="CC" values={cc} onChange={setCc} placeholder="Add CC…" />
               ) : (
-                <div style={{ padding: "6px 0", borderBottom: "1px solid #F1F5F9" }}>
+                <div style={{ padding: "7px 0", borderBottom: "1px solid #F1F5F9" }}>
                   <button onClick={() => setShowCc(true)} style={{ marginLeft: 90, background: "none", border: "none", color: "#4F46E5", fontSize: 12, fontWeight: 600, cursor: "pointer", padding: 0 }}>
                     + Add CC
                   </button>
@@ -377,16 +486,16 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
               )}
 
               {/* Reply To */}
-              <EmailChipsInput label="Reply To" values={replyTo} onChange={setReplyTo} placeholder="Optional — defaults to sender" singleValue />
+              <EmailChipsInput label="Reply to" values={replyTo} onChange={setReplyTo} placeholder="Optional — defaults to sender" singleValue />
 
               {/* Subject */}
-              <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderBottom: "1px solid #F1F5F9" }}>
-                <label style={{ fontSize: 12, fontWeight: 700, color: "#64748B", width: 78, flexShrink: 0 }}>Subject</label>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 0", borderBottom: "1px solid #F1F5F9" }}>
+                <label style={{ fontSize: 11, fontWeight: 700, letterSpacing: 0.3, textTransform: "uppercase", color: "#94A3B8", width: 76, flexShrink: 0 }}>Subject</label>
                 <input
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Email subject"
-                  style={{ flex: 1, border: "none", outline: "none", fontSize: 13, fontWeight: 600, color: "#0F172A" }}
+                  style={{ flex: 1, border: "none", outline: "none", fontSize: 13.5, fontWeight: 600, color: "#0F172A", background: "none" }}
                 />
               </div>
             </div>
@@ -395,36 +504,38 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
                selected template's content, or if that call failed (the
                template's default wording stays in the editor either way). */}
             {aiGenerating && (
-              <div style={{ margin: "14px 20px 0", display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderRadius: 10, background: "#F5F3FF", border: "1px solid #DDD6FE", color: "#5B21B6", fontSize: 12, fontWeight: 600 }}>
+              <div style={{ margin: "14px 22px 0", display: "flex", alignItems: "center", gap: 8, padding: "9px 13px", borderRadius: 10, background: "#F5F3FF", border: "1px solid #DDD6FE", color: "#5B21B6", fontSize: 12, fontWeight: 600 }}>
                 <Sparkles size={13} />
                 Generating fresh content in {AI_TONE_OPTIONS.find((o) => o.value === aiTone)?.label ?? aiTone} tone…
                 <Loader2 size={13} style={{ marginLeft: "auto", animation: "spin 1s linear infinite" }} />
               </div>
             )}
             {aiError && !aiGenerating && (
-              <div style={{ margin: "14px 20px 0", display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderRadius: 10, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", fontSize: 12, fontWeight: 500 }}>
+              <div style={{ margin: "14px 22px 0", display: "flex", alignItems: "center", gap: 8, padding: "9px 13px", borderRadius: 10, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", fontSize: 12, fontWeight: 500 }}>
                 <AlertCircle size={13} />
                 {aiError}
               </div>
             )}
 
             {/* Body */}
-            <div style={{ padding: "14px 20px 0" }}>
+            <div style={{ padding: "16px 22px 0" }}>
               <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={220} compact />
             </div>
 
             {/* Attachment (always the itinerary's Short Detail PDF) */}
-            <div style={{ margin: "14px 20px 20px", display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 10, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>
-              <div style={{ width: 18, height: 18, borderRadius: 5, background: "#22C55E", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <Check size={12} color="#fff" />
+            <div style={{ margin: "16px 22px 22px", display: "flex", alignItems: "center", gap: 10, padding: "11px 13px", borderRadius: 11, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>
+              <div style={{ width: 22, height: 22, borderRadius: 6, background: "#22C55E", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                <Paperclip size={12} color="#fff" />
               </div>
               <FileText size={14} color="#16A34A" />
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#166534" }}>Attach {attachmentFilename}</span>
-              <span style={{ fontSize: 11, color: "#4ADE80", marginLeft: "auto" }}>Always attached</span>
+              <span style={{ fontSize: 12, fontWeight: 600, color: "#166534" }}>{attachmentFilename}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, marginLeft: "auto", fontSize: 10.5, fontWeight: 700, color: "#15803D", background: "#DCFCE7", padding: "3px 8px", borderRadius: 20 }}>
+                <Check size={10} /> Always attached
+              </span>
             </div>
 
             {sendError && (
-              <div style={{ margin: "0 20px 16px", display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 10, background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 500 }}>
+              <div style={{ margin: "0 22px 18px", display: "flex", alignItems: "center", gap: 8, padding: "10px 13px", borderRadius: 10, background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 500 }}>
                 <AlertCircle size={14} />
                 {sendError}
               </div>

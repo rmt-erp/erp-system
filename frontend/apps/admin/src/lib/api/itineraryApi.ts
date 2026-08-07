@@ -474,11 +474,24 @@ export const itineraryApi = {
    */
   AI_REPHRASE_TIMEOUT_MS: 90_000,
 
-  aiRephraseBody: (id: string, bodyHtml: string, detailLevel: 'full' | 'short' = 'full', tone: AiTone = DEFAULT_AI_TONE) =>
+  /**
+   * `mode: 'rephrase'` (default) keeps roughly the original length — right
+   * for the PDF editor, where sections can carry pricing/facts blocks.
+   * `mode: 'compose'` asks the backend to expand short input into a
+   * complete, ready-to-send email in the given tone — used by the Send
+   * Email modal, whose starting point is a 2-3 sentence template stub.
+   */
+  aiRephraseBody: (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    mode: 'rephrase' | 'compose' = 'rephrase',
+  ) =>
     apiClient
       .post<{ bodyHtml: string }>(
         `/itineraries/${id}/pdf-document/ai-rephrase`,
-        { bodyHtml, detailLevel, tone },
+        { bodyHtml, detailLevel, tone, mode },
         { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
       )
       .then(r => r.data.bodyHtml),

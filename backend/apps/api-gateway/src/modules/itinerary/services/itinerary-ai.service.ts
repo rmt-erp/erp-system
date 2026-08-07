@@ -104,6 +104,17 @@ export const AI_TONE_VALUES = Object.keys(AI_TONE_PRESETS) as AiTone[];
 export const DEFAULT_AI_TONE: AiTone = 'professional';
 
 /**
+ * "rephrase" (default) preserves each section's original length/wording
+ * density — used by the itinerary PDF editor's "Generate with AI", where
+ * sections can contain pricing/facts blocks that shouldn't balloon.
+ * "compose" is for the Send Email modal's tone picker: the input is a short
+ * template stub ("Hi, please find attached...") and the office wants a
+ * complete, natural, ready-to-send email in the chosen tone — not a
+ * same-length rephrase of three sentences.
+ */
+export type AiRephraseMode = 'rephrase' | 'compose';
+
+/**
  * "Generate with AI" for the itinerary "Edit PDF" body — sends everything
  * EXCEPT the ITINERARY and ACCOMMODATION sections to ChatGPT for a rephrase,
  * then stitches the response back into place.
@@ -128,8 +139,9 @@ export class ItineraryAiService {
     bodyHtml: string,
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
+    mode: AiRephraseMode = 'rephrase',
   ): Promise<string> {
-    return this.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone);
+    return this.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, undefined, mode);
   }
 
   /**
@@ -148,6 +160,7 @@ export class ItineraryAiService {
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
     onChunk?: (delta: string) => void,
+    mode: AiRephraseMode = 'rephrase',
   ): Promise<string> {
     const credentials = await this.aiSettings.getCredentials();
     if (!credentials) {
@@ -172,7 +185,7 @@ export class ItineraryAiService {
       .map((idx) => `${this.startMarker(idx)}\n${segments[idx].html}\n${this.endMarker(idx)}`)
       .join('\n\n');
 
-    const aiResponse = await this.callChatGpt(credentials, markedInput, detailLevel, tone, onChunk);
+    const aiResponse = await this.callChatGpt(credentials, markedInput, detailLevel, tone, onChunk, mode);
     const rephrasedByIndex = this.extractSections(aiResponse, rephraseIndices);
 
     for (const idx of rephraseIndices) {
@@ -302,9 +315,16 @@ export class ItineraryAiService {
     detailLevel: BodyDetailLevel,
     tone: AiTone,
     onChunk?: (delta: string) => void,
+    mode: AiRephraseMode = 'rephrase',
   ): Promise<string> {
     const detailInstruction =
-      detailLevel === 'short'
+      mode === 'compose'
+        ? 'Do not just preserve the original wording length. Expand each section into a complete, natural, ' +
+          'ready-to-send email written fully in the requested tone: include a fitting greeting and sign-off if the ' +
+          'section reads like the start of a message, add natural transitions, and write full sentences rather than ' +
+          'a bare rephrase. Keep every fact, name, number, date, and price exactly as given — only add natural ' +
+          'language around them, never invent new facts or details.'
+        : detailLevel === 'short'
         ? 'Condense each section down to its most essential wording while keeping every fact — shorter than the original.'
         : 'Keep each section at roughly its original length and level of detail — rephrase the wording, not the amount of information.';
 
