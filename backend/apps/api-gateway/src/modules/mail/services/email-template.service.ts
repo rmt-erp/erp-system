@@ -1,8 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { EmailTemplate } from '../entities/email-template.entity';
 import { CreateEmailTemplateDto, UpdateEmailTemplateDto } from '../dto/email-template.dto';
+
+/**
+ * Templates saved as "general" are labelled "General (shows everywhere)" in
+ * the template form (see CATEGORY_OPTIONS in TemplateFormDialog.tsx) — they
+ * are meant to appear alongside a specific category's templates in every
+ * compose modal, not only when nothing is passed at all.
+ */
+const CATCH_ALL_CATEGORY = 'general';
 
 @Injectable()
 export class EmailTemplateService {
@@ -11,9 +19,20 @@ export class EmailTemplateService {
     private readonly repo: Repository<EmailTemplate>,
   ) {}
 
+  /**
+   * With no category, returns every template (used by the template
+   * management page). With a category, returns templates in that category
+   * *plus* "general" ones, since "general" is documented as showing
+   * everywhere — an exact-match filter here was hiding newly created
+   * general/other-category templates from category-specific compose
+   * modals like the itinerary Send Email dropdown.
+   */
   findAll(category?: string): Promise<EmailTemplate[]> {
+    const where = category
+      ? { category: category === CATCH_ALL_CATEGORY ? category : In([category, CATCH_ALL_CATEGORY]) }
+      : {};
     return this.repo.find({
-      where: category ? { category } : {},
+      where,
       order: { isDefault: 'DESC', name: 'ASC' },
     });
   }
@@ -28,7 +47,14 @@ export class EmailTemplateService {
   async findDefault(category: string): Promise<EmailTemplate | null> {
     const byCategory = await this.repo.findOne({ where: { category, isDefault: true } });
     if (byCategory) return byCategory;
-    return this.repo.findOne({ where: { category }, order: { createdAt: 'ASC' } });
+    if (category !== CATCH_ALL_CATEGORY) {
+      const generalDefault = await this.repo.findOne({ where: { category: CATCH_ALL_CATEGORY, isDefault: true } });
+      if (generalDefault) return generalDefault;
+    }
+    return this.repo.findOne({
+      where: category === CATCH_ALL_CATEGORY ? { category } : { category: In([category, CATCH_ALL_CATEGORY]) },
+      order: { createdAt: 'ASC' },
+    });
   }
 
   async create(dto: CreateEmailTemplateDto): Promise<EmailTemplate> {
