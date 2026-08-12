@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { itineraryApi, CreateItineraryPayload, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 import { buildOptimalTourLeaderRooms, sanitizeTourLeaderRooms } from "./components/types";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -804,6 +806,17 @@ export default function ItineraryCreatePage() {
   const gitFit = deriveGitFit(values.groupSize);
 
   return (
+    <Can
+      permission={isEdit ? "itinerary.edit" : "itinerary.create"}
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-[#f7f8fc]">
+          <AccessDeniedFallback
+            mode="inline"
+            action={isEdit ? "edit this itinerary" : "create a new itinerary"}
+          />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-[#f7f8fc]">
       {/* Header */}
       <div className="bg-white border-b border-slate-200">
@@ -997,5 +1010,6 @@ export default function ItineraryCreatePage() {
         </p>
       </div>
     </div>
+    </Can>
   );
 }

@@ -7,6 +7,8 @@ import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
 import { DeleteBookingDialog } from './components/DeleteBookingDailog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
   MapPin, Calendar, Users, FileText, Send,
@@ -58,6 +60,14 @@ export default function BookingsPage() {
     : data?.data;
 
   return (
+    <Can
+      permission="bookings.view"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-slate-50">
+          <AccessDeniedFallback mode="inline" action="view bookings" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-slate-50">
       {/* Header */}
       <div className="bg-white border-b border-slate-200 px-6 py-5">
@@ -68,12 +78,14 @@ export default function BookingsPage() {
               <p className="text-xs text-slate-400 mt-0.5">{data.meta.total} total bookings</p>
             )}
           </div>
-          <Link href="/bookings/new">
-            <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
-              <Plus className="w-4 h-4" />
-              New Booking
-            </Button>
-          </Link>
+          <Can permission="bookings.create">
+            <Link href="/bookings/new">
+              <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
+                <Plus className="w-4 h-4" />
+                New Booking
+              </Button>
+            </Link>
+          </Can>
         </div>
       </div>
 
@@ -251,5 +263,6 @@ export default function BookingsPage() {
         )}
       </div>
     </div>
+    </Can>
   );
 }

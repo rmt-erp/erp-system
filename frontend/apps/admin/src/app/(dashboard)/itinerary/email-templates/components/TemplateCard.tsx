@@ -32,9 +32,12 @@ interface TemplateCardProps {
   template: EmailTemplate;
   onEdit: () => void;
   onDelete: () => void;
+  /** Whether the current user can edit/delete templates — hides the kebab
+   * menu entirely when false rather than showing actions that would 403. */
+  canManage?: boolean;
 }
 
-export function TemplateCard({ template, onEdit, onDelete }: TemplateCardProps) {
+export function TemplateCard({ template, onEdit, onDelete, canManage = true }: TemplateCardProps) {
   const design = getDesignMeta(template.design);
   const preview = stripHtml(template.bodyHtml);
   const dot = CATEGORY_DOT[template.category] ?? CATEGORY_DOT.general;
@@ -115,7 +118,9 @@ export function TemplateCard({ template, onEdit, onDelete }: TemplateCardProps) 
 
           {/* Kebab menu — keeps the card visually calm until the office
               actually wants to act on it, rather than two icon buttons
-              always sitting in the corner. */}
+              always sitting in the corner. Hidden entirely for users who
+              can't edit/delete templates — there's nothing for them to do. */}
+          {canManage && (
           <div className="relative shrink-0">
             <button
               type="button"
@@ -145,6 +150,7 @@ export function TemplateCard({ template, onEdit, onDelete }: TemplateCardProps) 
               </div>
             )}
           </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between pt-2 mt-auto border-t border-border/60">

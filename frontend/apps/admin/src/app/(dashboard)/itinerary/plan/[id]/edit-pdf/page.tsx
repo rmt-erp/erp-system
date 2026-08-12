@@ -6,6 +6,8 @@ import Link from 'next/link';
 import { itineraryApi } from '@/lib/api/itineraryApi';
 import { ItineraryPdfEditor } from '../components/ItineraryPdfEditor';
 import { ArrowLeft, FileEdit, Loader2 } from 'lucide-react';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 /**
  * Full-page "Edit PDF" experience for an itinerary — its own route (not an
@@ -22,6 +24,14 @@ export default function ItineraryEditPdfPage() {
   });
 
   return (
+    <Can
+      permission="itinerary.edit"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-8">
+          <AccessDeniedFallback mode="inline" action="edit this itinerary's PDF" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-slate-50">
       {/* Top bar */}
       <div className="sticky top-0 z-30 bg-white border-b border-slate-200 px-6 py-3">
@@ -46,5 +56,6 @@ export default function ItineraryEditPdfPage() {
         <ItineraryPdfEditor itineraryId={id} />
       </div>
     </div>
+    </Can>
   );
 }

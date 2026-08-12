@@ -196,4 +196,22 @@ figcaption {
    completely alone on the page it's on. */
 
 hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
+
+/* Auto per-day photo — system-managed, fixed left/center/right rotation by
+   day number (see dayImagePosition()/buildDayImageFigure() in
+   backend/itinerary/services/itinerary-pdf.service.ts, which this mirrors
+   exactly so the live preview and the real PDF always match). The office
+   can change which photo shows via ItineraryPdfEditor.tsx's "Change Day
+   Photo" controls but never this layout — it isn't a CKEditor Image widget
+   at all (deliberately not `class="image"` — see that function's doc
+   comment), just plain `<figure class="day-photo-row ...">` that
+   findOverflowingImageSrcs()/withForcedPageBreaks() in PagedPdfPreview.tsx
+   already handle generically like any other figure. */
+.day-photo-row { margin: 0 0 12px; }
+.day-photo-row--left,
+.day-photo-row--right { max-width: 45%; clear: both; }
+.day-photo-row--left { float: left; margin: 0 16px 10px 0; }
+.day-photo-row--right { float: right; margin: 0 0 10px 16px; }
+.day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
+.day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
 a { color: inherit; }

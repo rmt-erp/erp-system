@@ -2,12 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Itinerary, ItineraryDay } from '../entities/itinerary.entity';
+import type { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
 import { FinancialPolicy } from '@app/settings';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 /** Which body variant buildDefaultBodyHtml() assembles — see the dropdown next to "Regenerate from Itinerary" in ItineraryPdfEditor.tsx. */
 export type BodyDetailLevel = 'full' | 'short';
@@ -126,6 +127,73 @@ function withDefaultWeatherImage(html: string): string {
   if (!html) return `<figure class="image"><img src="${FRONTEND_WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
   if (html.includes(FRONTEND_WEATHER_IMAGE_SRC)) return html;
   return `${html}<figure class="image"><img src="${FRONTEND_WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+}
+
+// ── Auto per-day photo ────────────────────────────────────────────────────────
+// Every day block gets exactly ONE system-managed image — the office can no
+// longer drop arbitrary images into the body via the CKEditor toolbar (see
+// RichTextEditor.tsx's `disableImageInsert` prop, wired on from
+// ItineraryPdfEditor.tsx). Position is derived purely from the day number
+// and cycles every 3 days:
+//   day 1, 4, 7...  -> LEFT   (image floats left, text wraps to its right)
+//   day 2, 5, 8...  -> CENTER (its own row, no text wrap)
+//   day 3, 6, 9...  -> RIGHT  (image floats right, text wraps to its left)
+// Nothing about the position is stored anywhere — it's recomputed from
+// day.dayNumber every time the body is (re)generated — so there is no
+// "position" field for the office to change. They can only change WHICH
+// photo shows for a given day (see ItineraryPdfEditor.tsx's day-photo
+// upload controls, which call itineraryApi.uploadImage(..., day.dayNumber)).
+const DAY_IMAGE_POSITIONS = ['left', 'center', 'right'] as const;
+type DayImagePosition = (typeof DAY_IMAGE_POSITIONS)[number];
+
+function dayImagePosition(dayNumber: number): DayImagePosition {
+  const n = Number.isFinite(dayNumber) && dayNumber > 0 ? dayNumber : 1;
+  return DAY_IMAGE_POSITIONS[(n - 1) % DAY_IMAGE_POSITIONS.length];
+}
+
+// Shown until the office uploads a real photo for that day. A plain inline
+// SVG data URI — unlike the weather graphic this needs no on-disk asset
+// lookup at all, so a brand-new itinerary never ships a broken-image icon.
+const DAY_IMAGE_PLACEHOLDER =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">' +
+      '<rect width="640" height="420" fill="#e2e8f0"/>' +
+      '<g fill="#94a3b8" font-family="Arial, sans-serif" font-size="26" text-anchor="middle">' +
+      '<text x="320" y="220">Day photo</text>' +
+      '</g></svg>',
+  );
+
+/**
+ * Builds the fixed-position `<figure>` for one day's auto photo.
+ * Deliberately NOT `class="image"` — that's the exact class CKEditor's
+ * Image plugin matches to turn a `<figure>` into an editable/resizable/
+ * movable/deletable Image widget (see ckeditor5-image's image data-schema
+ * converter), which is precisely what this must NOT become. Using a
+ * different class name keeps CKEditor from ever recognizing it as an Image
+ * widget; GeneralHtmlSupport (loaded only when `disableImageInsert` is set
+ * — see RichTextEditor.tsx) instead passes it through as inert,
+ * non-editable raw HTML, `contenteditable="false"` and all, so the office
+ * can never drag, resize, realign, retype into, or delete it out of its
+ * slot from inside the editor — the ONLY way to change it is the dedicated
+ * "Change Day Photo" control outside the rich-text canvas.
+ */
+function buildDayImageFigure(dayNumber: number, imageUrl: string): string {
+  const position = dayImagePosition(dayNumber);
+  return `<figure class="day-photo-row day-photo-row--${position}" data-day-photo="${dayNumber}" contenteditable="false"><img class="day-photo-img" src="${escapeHtml(imageUrl)}" alt="Day ${dayNumber} photo"></figure>`;
+}
+
+/** dayNumber -> imageUrl, for the single (per addImage's replace-on-upload
+ *  behavior — see ItineraryService#addImage) photo attached to that day.
+ *  Ignores `dayNumber: null` (the cover) and the legacy `dayNumber: 0`
+ *  sentinel (old free-floating inline content images — see
+ *  ItineraryPdfImage's doc comment) — neither is a real day. */
+function dayImageMap(images: Pick<ItineraryPdfImage, 'dayNumber' | 'imageUrl'>[]): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const img of images) {
+    if (img.dayNumber != null && img.dayNumber > 0) map.set(img.dayNumber, img.imageUrl);
+  }
+  return map;
 }
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
@@ -472,12 +540,14 @@ export class ItineraryPdfService {
     itinerary: Itinerary,
     days: ItineraryDay[],
     detailLevel: BodyDetailLevel = 'full',
+    images: Pick<ItineraryPdfImage, 'dayNumber' | 'imageUrl'>[] = [],
   ): Promise<string> {
     const agentNames = await this.resolveAgentNames(itinerary);
     const vatRate = await this.resolveVatRate();
+    const imagesByDay = dayImageMap(images);
 
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate);
+      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, imagesByDay);
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
@@ -577,7 +647,13 @@ export class ItineraryPdfService {
           if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
 
-        return `<h3>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</h3>${lines.join('')}`;
+        // Auto per-day photo — see buildDayImageFigure's doc comment. Placed
+        // right after the heading so the figure's float (left/right days)
+        // has the rest of the day's paragraphs available to wrap around;
+        // a center-day figure just sits on its own line above them.
+        const dayImageHtml = buildDayImageFigure(day.dayNumber, imagesByDay.get(day.dayNumber) ?? DAY_IMAGE_PLACEHOLDER);
+
+        return `<h3>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</h3>${dayImageHtml}${lines.join('')}`;
       })
       .join('');
 
@@ -893,6 +969,20 @@ export class ItineraryPdfService {
       figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
       hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
       a { color: inherit; }
+      /* Auto per-day photo — see buildDayImageFigure()/dayImagePosition()
+         above. Fixed left/center/right rotation by day number; the office
+         can change which photo shows but never this layout. Mirrors the
+         equivalent rules in public/pdf-assets/pdf-body-print.css so the
+         live preview and the real PDF always match, and reuses the same
+         "figure { break-inside: avoid }" rule above so it's never split
+         across a page boundary. */
+      .day-photo-row { margin: 0 0 12px; }
+      .day-photo-row--left,
+      .day-photo-row--right { max-width: 45%; clear: both; }
+      .day-photo-row--left { float: left; margin: 0 16px 10px 0; }
+      .day-photo-row--right { float: right; margin: 0 0 10px 16px; }
+      .day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
+      .day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
     `;
   }
 
@@ -955,7 +1045,13 @@ export class ItineraryPdfService {
    * convention as "List what's included…" in the full version — rather
    * than guessed at.
    */
-  private buildShortDetailBodyHtml(itinerary: Itinerary, days: ItineraryDay[], agentNames: string[], vatRate: number): string {
+  private buildShortDetailBodyHtml(
+    itinerary: Itinerary,
+    days: ItineraryDay[],
+    agentNames: string[],
+    vatRate: number,
+    imagesByDay: Map<number, string> = new Map(),
+  ): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const nightsTable = deriveNightsTable(sortedDays);
 
@@ -986,9 +1082,11 @@ export class ItineraryPdfService {
           ? activities.map((a: any) => escapeHtml(a.title)).join(', ')
           : 'None';
         const accommodation = day.hotelSelections?.[0]?.vendorName;
+        const dayImageHtml = buildDayImageFigure(day.dayNumber, imagesByDay.get(day.dayNumber) ?? DAY_IMAGE_PLACEHOLDER);
 
         return `
           <p><strong>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</strong></p>
+          ${dayImageHtml}
           <p><strong>Activity of the day: </strong>${activityLine}</p>
           <p><strong>Accommodation: </strong>${accommodation ? escapeHtml(accommodation) : 'None'}</p>
           <p><strong>Meals Included: </strong>[Add meals]</p>
@@ -1203,7 +1301,7 @@ export class ItineraryPdfService {
     });
     try {
       const coverPage = await browser.newPage();
-      await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });
+      await setPdfPageContent(coverPage, coverHtml);
       await waitForImagesToLoad(coverPage);
       const coverBuffer = await coverPage.pdf({
         format: 'A4',
@@ -1212,7 +1310,7 @@ export class ItineraryPdfService {
       });
 
       const bodyPage = await browser.newPage();
-      await bodyPage.setContent(bodyHtml, { waitUntil: 'networkidle0' });
+      await setPdfPageContent(bodyPage, bodyHtml);
       await waitForImagesToLoad(bodyPage);
       const bodyBuffer = await bodyPage.pdf({
         format: 'A4',

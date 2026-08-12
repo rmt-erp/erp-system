@@ -17,6 +17,9 @@ import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
 import { SendEmailModal } from "../../components/SendEmailModal";
 import { getHotelCapacityTiers } from "./components/types";
 import { sanitizeTourLeaderRooms } from "../../components/types";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { usePermission } from "@/hooks/use-permission";
 import {
   fetchInventoryRoomTypes,
   fetchInventoryVehicleTypes,
@@ -519,6 +522,14 @@ export default function PlanItineraryPage() {
   const days = itinerary.days ?? [];
 
   return (
+    <Can
+      permission="itinerary.edit"
+      fallback={
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <AccessDeniedFallback mode="inline" action="edit this itinerary plan" />
+        </div>
+      }
+    >
     <div style={{ display: "flex", height: "100vh", overflow: "hidden", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", background: "#F8FAFC", color: "#0F172A" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
 
@@ -1027,5 +1038,6 @@ export default function PlanItineraryPage() {
         </div>
       </div>
     </div>
+    </Can>
   );
 }

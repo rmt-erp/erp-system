@@ -27,7 +27,7 @@ export function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
       title="Agents"
       description="Define travel agents with their billing details, credit facilities, and assigned sales persons."
       action={
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.lookups.agents.manage"]}>
           <Button
             size="sm"
             onClick={onAdd}
@@ -109,7 +109,7 @@ export function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
 
                 {/* Actions */}
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <Can permissions={["settings.manage"]}>
+                  <Can permissions={["inventory.lookups.agents.manage"]}>
                     <button
                       onClick={() => onEdit(agent)}
                       className="flex items-center gap-1 px-2.5 h-7 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"

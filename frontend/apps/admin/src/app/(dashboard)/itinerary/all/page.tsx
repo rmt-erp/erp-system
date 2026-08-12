@@ -12,6 +12,7 @@ import {
 import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
+import { Can } from "@/components/can";
 import {
   costPerPax, buildHotelPricing,
   GitFitType, SelectionPricing,
@@ -984,18 +985,20 @@ function TripCard({
         </div>
 
         {/* Delete button */}
-        <button
-          onClick={onDelete}
-          disabled={deleting}
-          className="absolute top-3 left-3 z-10 w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
-          title="Delete trip"
-        >
-          {deleting ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Trash2 className="h-3.5 w-3.5" />
-          )}
-        </button>
+        <Can permission="itinerary.delete">
+          <button
+            onClick={onDelete}
+            disabled={deleting}
+            className="absolute top-3 left-3 z-10 w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
+            title="Delete trip"
+          >
+            {deleting ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </Can>
       </div>
 
       {/* Body */}
@@ -1160,13 +1163,15 @@ export default function AllItinerariesPage() {
                 )}
               </div>
 
-              <button
-                onClick={() => router.push("/itinerary")}
-                className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
-              >
-                <Plus className="h-4 w-4" />
-                New trip
-              </button>
+              <Can permission="itinerary.create">
+                <button
+                  onClick={() => router.push("/itinerary")}
+                  className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  New trip
+                </button>
+              </Can>
             </div>
           </div>
 
@@ -1218,13 +1223,15 @@ export default function AllItinerariesPage() {
             <p className="text-[13px] text-slate-400 max-w-xs mb-6 leading-relaxed">
               Create your first trip and start planning your next adventure.
             </p>
-            <button
-              onClick={() => router.push("/itinerary")}
-              className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              Plan your first trip
-            </button>
+            <Can permission="itinerary.create">
+              <button
+                onClick={() => router.push("/itinerary")}
+                className="inline-flex items-center gap-2 h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Plan your first trip
+              </button>
+            </Can>
           </div>
         ) : filtered.length === 0 ? (
           /* No results */
@@ -1236,7 +1243,9 @@ export default function AllItinerariesPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {/* New trip card */}
-            <NewTripCard onClick={() => router.push("/itinerary")} />
+            <Can permission="itinerary.create">
+              <NewTripCard onClick={() => router.push("/itinerary")} />
+            </Can>
 
             {filtered.map((it) => (
               <TripCard

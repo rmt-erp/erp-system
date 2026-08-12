@@ -7,6 +7,8 @@ import {
   ArrowLeft, Search, MapPin, Users, CalendarDays, ChevronRight, ClipboardList,
 } from "lucide-react";
 import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /bookings/new — itinerary picker
@@ -48,6 +50,14 @@ export default function SelectItineraryForBookingPage() {
   }, [search]);
 
   return (
+    <Can
+      permission="bookings.create"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-slate-50">
+          <AccessDeniedFallback mode="inline" action="create a booking" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-slate-50">
       {/* Header */}
       <div className="bg-white border-b border-slate-200 px-6 py-5">
@@ -137,5 +147,6 @@ export default function SelectItineraryForBookingPage() {
         </div>
       </div>
     </div>
+    </Can>
   );
 }

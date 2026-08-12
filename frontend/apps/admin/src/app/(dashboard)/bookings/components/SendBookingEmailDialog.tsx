@@ -11,6 +11,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { Can } from '@/components/can';
 
 export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
@@ -40,6 +41,7 @@ export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   });
 
   return (
+    <Can permission="bookings.edit">
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button>Send to Customer</Button>
@@ -70,5 +72,6 @@ export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    </Can>
   );
 }

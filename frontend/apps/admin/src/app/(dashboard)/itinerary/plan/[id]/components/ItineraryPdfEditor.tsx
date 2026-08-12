@@ -11,8 +11,9 @@ import {
   type CoverImageTransform,
 } from './ItineraryCoverPreview';
 import { PagedPdfPreview } from '@/app/(dashboard)/bookings/components/PagedPdfPreview';
-import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack } from 'lucide-react';
+import { Download, Loader2, RotateCcw, Save, Sparkles, ChevronDown, FileText, FileStack, ImagePlus } from 'lucide-react';
 import type { AxiosError } from 'axios';
+import type { ItineraryDay, ItineraryPdfImage } from '@/lib/api/itineraryApi';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,12 +36,6 @@ const RichTextEditor = dynamic(
 
 const WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 
-// Sentinel dayNumber for images inserted inline in the CKEditor body content
-// (not the cover, not tied to any specific day). Real days are numbered
-// starting at 1 (see planHelpers.ts), and the cover uses `null`, so `0` can
-// never collide with either.
-const CONTENT_IMAGE_DAY_NUMBER = 0;
-
 /**
  * By default, every itinerary PDF body should end with the weather graphic.
  * Appends it (wrapped the way CKEditor's own Image feature would, so it's
@@ -54,6 +49,102 @@ function withDefaultWeatherImage(html: string): string {
   }
   if (html.includes(WEATHER_IMAGE_SRC)) return html;
   return `${html}<figure class="image"><img src="${WEATHER_IMAGE_SRC}" alt="Weather"></figure>`;
+}
+
+// ── Auto per-day photo ───────────────────────────────────────────────────────
+// The rich-text editor's own "insert image" feature is turned off for this
+// page (see `disableImageInsert` on the <RichTextEditor> below) — instead
+// the server auto-places exactly one fixed-position photo per day when the
+// body is generated (see buildDayImageFigure in itinerary-pdf.service.ts),
+// cycling left/center/right by day number, never editable in place. The
+// office can only change WHICH photo fills that slot, via the "Day Photos"
+// strip rendered under the action bar below.
+//
+// Mirrors the backend's own dayImagePosition() purely for display purposes
+// (the little L/C/R badge on each day tile) — the office never sets or sees
+// this as an editable field, it's just read off day.dayNumber the same way
+// the server derives it.
+const DAY_PHOTO_POSITIONS = ['left', 'center', 'right'] as const;
+function dayPhotoPosition(dayNumber: number): (typeof DAY_PHOTO_POSITIONS)[number] {
+  const n = Number.isFinite(dayNumber) && dayNumber > 0 ? dayNumber : 1;
+  return DAY_PHOTO_POSITIONS[(n - 1) % DAY_PHOTO_POSITIONS.length];
+}
+
+/** Minimal attribute-value escaping — mirrors the backend's escapeHtml(),
+ *  used only for the `src` we splice into the figure below (our own
+ *  upload API's URLs never contain these characters in practice, but this
+ *  keeps the string surgery honest instead of assuming that). */
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/**
+ * Builds the exact same fixed-position `<figure>` markup as the backend's
+ * buildDayImageFigure() (itinerary-pdf.service.ts) — same class names,
+ * `contenteditable="false"`, and `data-day-photo` marker, so a figure
+ * inserted here from the browser is indistinguishable from one the server
+ * generated, and RichTextEditor's GeneralHtmlSupport allow-list (which only
+ * recognizes this exact shape) accepts it without stripping it.
+ */
+function buildDayImageFigureHtml(dayNumber: number, imageUrl: string): string {
+  const position = dayPhotoPosition(dayNumber);
+  return `<figure class="day-photo-row day-photo-row--${position}" data-day-photo="${dayNumber}" contenteditable="false"><img class="day-photo-img" src="${escapeAttr(imageUrl)}" alt="Day ${dayNumber} photo"></figure>`;
+}
+
+/**
+ * Finds where a missing day-photo figure should be inserted: right after
+ * the block-level element that reads as that day's heading (`<h3>DAY 01:
+ * ...</h3>` in Full Detail, `<p><strong>DAY 01: ...</strong></p>` in Short
+ * Detail — see buildDefaultBodyHtml / buildShortDetailBodyHtml). Matched on
+ * the "DAY <n>" marker text itself with a word boundary (so day 1 doesn't
+ * match inside "DAY 10"), not on tag name or exact formatting, since this
+ * heading is exactly the part AI rephrasing / manual edits are least likely
+ * to touch — it's the structural day marker the office relies on to know
+ * which section is which. Returns the index right after that heading's
+ * closing tag, or -1 if no such heading can be found at all (e.g. the day
+ * was removed from the visible text entirely).
+ */
+function findDayHeadingInsertIndex(html: string, dayNumber: number): number {
+  const headingRe = new RegExp(`<(h[1-6]|p)\\b[^>]*>(?:(?!<\\/\\1>)[\\s\\S])*?\\bDAY\\s*0*${dayNumber}\\b(?:(?!<\\/\\1>)[\\s\\S])*?<\\/\\1>`, 'i');
+  const match = html.match(headingRe);
+  if (!match || match.index === undefined) return -1;
+  return match.index + match[0].length;
+}
+
+/**
+ * Places (or swaps) the day-photo figure for one specific day directly
+ * inside the current (possibly AI-generated and/or hand-edited) bodyHtml
+ * string — WITHOUT touching anything else in the document. Deliberately
+ * string surgery, not a full "Regenerate from Itinerary" call: regenerating
+ * would blow away every other edit the office has made to the surrounding
+ * text, which changing (or first adding) one day's photo must never do.
+ *
+ * Three cases, in order:
+ *   1. A `data-day-photo="N"` figure already exists → swap its `src` only.
+ *   2. No figure exists yet, but that day's heading can be found → insert a
+ *      brand-new figure right after it. This is the common case for content
+ *      that predates this feature, or that came back from "Generate with
+ *      AI" (which only ever touches prose, never re-adds these figures).
+ *   3. Neither exists (the day's heading text itself is gone) → returns
+ *      `null` so the caller can tell "placed" apart from "genuinely
+ *      couldn't find where this day lives in the document" and say so,
+ *      instead of silently doing nothing.
+ */
+function applyDayPhotoToHtml(html: string, dayNumber: number, newUrl: string): string | null {
+  const figureRe = new RegExp(
+    `(<figure[^>]*data-day-photo=["']${dayNumber}["'][^>]*>)([\\s\\S]*?)(<\\/figure>)`,
+    'i',
+  );
+  const match = html.match(figureRe);
+  if (match) {
+    const inner = match[2].replace(/(<img[^>]*\bsrc=)(["'])([^"']*)\2/i, (_m, pre, quote) => `${pre}${quote}${newUrl}${quote}`);
+    return html.slice(0, match.index!) + match[1] + inner + match[3] + html.slice(match.index! + match[0].length);
+  }
+
+  const insertAt = findDayHeadingInsertIndex(html, dayNumber);
+  if (insertAt === -1) return null;
+  const figure = buildDayImageFigureHtml(dayNumber, newUrl);
+  return html.slice(0, insertAt) + figure + html.slice(insertAt);
 }
 
 // ── Content-anchored scroll sync between the CKEditor panel and the live
@@ -266,30 +357,56 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     onError: () => toast({ title: 'Remove failed', variant: 'destructive' }),
   });
 
-  const bodyImageUpload = async (file: File) => {
-    // IMPORTANT: must NOT use dayNumber = null here — null is reserved for
-    // the single cover/header image (see `coverImage` above, and
-    // ItineraryPdfImage's doc comment: "null = cover/header image"). This
-    // upload is for an image dropped in the middle of the CKEditor body
-    // content, which isn't the cover and isn't tied to any specific day
-    // either, so it needs its own sentinel that can never collide with a
-    // real day (days are numbered starting at 1 — see planHelpers.ts). Using
-    // null here was the bug: every inline content image was being stored as
-    // *the* cover image, so adding a photo mid-document silently replaced
-    // the cover photo instead of appearing where it was inserted.
-    const { image } = await itineraryApi.uploadImage(itineraryId, file, CONTENT_IMAGE_DAY_NUMBER);
-    invalidate();
-    // Use the row the server confirms it just created — NOT
-    // `images[images.length - 1]`. That list is sorted `dayNumber ASC,
-    // sortOrder ASC`, and the cover image (`dayNumber: null`) sorts AFTER
-    // every content/day image under Postgres's default NULLS LAST, so
-    // "last in the array" resolved to the cover photo (or, on an itinerary
-    // that already had a later-day photo, to that day's photo) instead of
-    // the image just uploaded here — the CKEditor adapter then inserted
-    // that wrong URL in place of the one the office had just added.
-    return image.imageUrl;
-  };
-
+  // ── Day photos ──────────────────────────────────────────────────────────
+  // One image per day, in a fixed left/center/right slot the office can
+  // never move (see dayPhotoPosition() above and buildDayImageFigure() on
+  // the backend) — this mutation is the ONLY way to change what's shown for
+  // a given day, since the CKEditor toolbar's own image-insert feature is
+  // switched off on this page (`disableImageInsert` on <RichTextEditor>
+  // below). itineraryApi.uploadImage(..., day.dayNumber) already REPLACES
+  // any existing photo for that day server-side (see ItineraryService#
+  // addImage) — there is only ever at most one row per real day.
+  const dayPhotoMutation = useMutation({
+    mutationFn: ({ file, dayNumber }: { file: File; dayNumber: number }) =>
+      itineraryApi.uploadImage(itineraryId, file, dayNumber),
+    onSuccess: ({ image }) => {
+      invalidate();
+      // Patch the currently-open document in place — see
+      // applyDayPhotoToHtml's doc comment for why this is string surgery
+      // rather than a full regenerate: regenerating would discard any
+      // AI-generated or hand-edited prose currently in the editor, which a
+      // photo swap must never do. applyDayPhotoToHtml both swaps an
+      // existing figure AND inserts a brand-new one next to that day's
+      // heading when the document never had one (content written/edited
+      // before this feature existed, or content that came back from
+      // "Generate with AI" — that flow only ever rewrites prose, it never
+      // re-adds these figures itself).
+      let placed = true;
+      setBodyHtml((prev) => {
+        const next = applyDayPhotoToHtml(prev, image.dayNumber as number, image.imageUrl);
+        if (next === null) {
+          placed = false;
+          return prev;
+        }
+        return next;
+      });
+      if (placed) {
+        setDirty(true);
+        toast({ title: 'Day photo updated' });
+      } else {
+        // Genuinely couldn't find where Day N lives in the current text
+        // (its heading itself is gone) — the photo is still saved
+        // server-side and will show correctly next time the body is
+        // regenerated; nothing was silently dropped.
+        toast({
+          title: 'Day photo saved, but not placed',
+          description: `Couldn\u2019t find a "Day ${image.dayNumber}" heading in the current document to place it next to.`,
+          variant: 'destructive',
+        });
+      }
+    },
+    onError: () => toast({ title: 'Upload failed', variant: 'destructive' }),
+  });
 
   const saveMutation = useMutation({
     mutationFn: () =>
@@ -639,6 +756,18 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
         </div>
       )}
 
+      {/* Day Photos — the only place to change a day's auto-placed photo now
+         that the CKEditor toolbar's own image-insert is switched off (see
+         `disableImageInsert` below). One tile per day; position (L/C/R) is
+         shown as a read-only badge, never editable — it's derived purely
+         from the day number, same as the server. */}
+      <DayPhotosStrip
+        days={data.itinerary.days ?? []}
+        images={data.images}
+        onChangePhoto={(dayNumber, file) => dayPhotoMutation.mutate({ file, dayNumber })}
+        pendingDayNumber={dayPhotoMutation.isPending ? dayPhotoMutation.variables?.dayNumber ?? null : null}
+      />
+
       {/* Body — editor and preview as two equal-height, scroll-synced columns.
          NOTE: each panel gets an explicit height directly (h-[70vh] on
          mobile, h-[calc(100vh-220px)] from lg up) rather than relying on
@@ -657,7 +786,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
             <RichTextEditor
               value={bodyHtml}
               onChange={(html) => { setBodyHtml(html); setDirty(true); }}
-              onUploadImage={bodyImageUpload}
+              disableImageInsert
             />
           </div>
         </div>
@@ -697,6 +826,121 @@ function EditorSkeleton() {
   return (
     <div className="h-[500px] flex items-center justify-center text-slate-300">
       <Loader2 className="w-5 h-5 animate-spin" />
+    </div>
+  );
+}
+
+const DAY_PHOTO_POSITION_LABEL: Record<(typeof DAY_PHOTO_POSITIONS)[number], string> = {
+  left: 'L',
+  center: 'C',
+  right: 'R',
+};
+
+/**
+ * One tile per itinerary day, each a "Change photo" control for that day's
+ * fixed-position auto photo (see the doc comment on dayPhotoMutation above
+ * for why this — and NOT the CKEditor toolbar — is the only way to change
+ * one). The L/C/R badge is read-only: it shows where the photo will render,
+ * it's never a control the office can change.
+ */
+function DayPhotosStrip({
+  days,
+  images,
+  onChangePhoto,
+  pendingDayNumber,
+}: {
+  days: ItineraryDay[];
+  images: ItineraryPdfImage[];
+  onChangePhoto: (dayNumber: number, file: File) => void;
+  pendingDayNumber: number | null;
+}) {
+  const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+  if (!sortedDays.length) return null;
+
+  const imageByDay = new Map(
+    images.filter((i) => i.dayNumber != null && i.dayNumber > 0).map((i) => [i.dayNumber as number, i]),
+  );
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-3">
+      <div className="flex items-center justify-between px-1 pb-2">
+        <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Day Photos</span>
+        <span className="text-[11px] text-slate-400">One auto-placed photo per day — position is fixed, only the photo can be changed</span>
+      </div>
+      <div className="flex gap-3 overflow-x-auto pb-1">
+        {sortedDays.map((day) => (
+          <DayPhotoTile
+            key={day.dayNumber}
+            day={day}
+            image={imageByDay.get(day.dayNumber) ?? null}
+            isPending={pendingDayNumber === day.dayNumber}
+            onChangePhoto={(file) => onChangePhoto(day.dayNumber, file)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function DayPhotoTile({
+  day,
+  image,
+  isPending,
+  onChangePhoto,
+}: {
+  day: ItineraryDay;
+  image: ItineraryPdfImage | null;
+  isPending: boolean;
+  onChangePhoto: (file: File) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const position = dayPhotoPosition(day.dayNumber);
+
+  return (
+    <div className="shrink-0 w-32 rounded-xl border border-slate-200 overflow-hidden bg-slate-50">
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        disabled={isPending}
+        className="relative block w-full h-20 group disabled:opacity-60"
+        title={`Change the photo for Day ${day.dayNumber}`}
+      >
+        {image ? (
+          // eslint-disable-next-line @next/next/no-img-element -- thumbnail of an office-uploaded file, not a Next-optimizable static asset
+          <img src={image.imageUrl} alt={`Day ${day.dayNumber} photo`} className="w-full h-full object-cover" />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-slate-300">
+            <ImagePlus className="w-5 h-5" />
+          </div>
+        )}
+        <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/40 transition-colors flex items-center justify-center">
+          {isPending ? (
+            <Loader2 className="w-4 h-4 text-white animate-spin" />
+          ) : (
+            <span className="opacity-0 group-hover:opacity-100 text-[10px] font-semibold text-white transition-opacity">Change</span>
+          )}
+        </div>
+        <span
+          className="absolute top-1 left-1 w-4 h-4 rounded-full bg-white/90 text-slate-500 text-[9px] font-bold flex items-center justify-center"
+          title={`Fixed position: ${position}`}
+        >
+          {DAY_PHOTO_POSITION_LABEL[position]}
+        </span>
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onChangePhoto(file);
+          e.target.value = '';
+        }}
+      />
+      <div className="px-2 py-1.5 text-[10px] font-medium text-slate-600 truncate">
+        Day {day.dayNumber}{day.title ? ` — ${day.title}` : ''}
+      </div>
     </div>
   );
 }

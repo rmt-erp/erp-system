@@ -9,6 +9,8 @@ import { EmailLogStatCards } from "./components/EmailLogStatCards";
 import { EmailLogFiltersBar } from "./components/EmailLogFiltersBar";
 import { EmailLogTable } from "./components/EmailLogTable";
 import type { EmailLogFilters } from "@/app/types/email";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
 export default function SentEmailsPage() {
   const qc = useQueryClient();
@@ -23,6 +25,14 @@ export default function SentEmailsPage() {
   };
 
   return (
+    <Can
+      permission="itinerary.view"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8">
+          <AccessDeniedFallback mode="inline" action="view sent itinerary emails" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-background/50">
       <div className="sticky top-0 z-10 border-b border-border/60 bg-background/80 backdrop-blur-md">
         <div className="flex items-center justify-between max-w-6xl px-6 py-4 mx-auto">
@@ -62,5 +72,6 @@ export default function SentEmailsPage() {
         />
       </main>
     </div>
+    </Can>
   );
 }
