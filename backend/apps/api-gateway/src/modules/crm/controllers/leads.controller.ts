@@ -24,35 +24,35 @@ export class LeadsController {
 
     @Post()
     @ApiOperation({ summary: 'Create a new lead' })
-    @RequirePermission('sales.leads.create')
+    @RequirePermission('crm.leads.create')
     create(@Body() createLeadDto: CreateLeadDto, @CurrentUser('id') userId: string) {
         return this.leadsService.create(createLeadDto, userId);
     }
 
     @Get()
     @ApiOperation({ summary: 'Get all leads with filters' })
-    @RequirePermission('sales.leads.view')
+    @RequirePermission('crm.leads.view')
     findAll(@Query() filterDto: LeadFilterDto) {
         return this.leadsService.findAll(filterDto);
     }
 
     @Get('stats')
     @ApiOperation({ summary: 'Get lead statistics' })
-    @RequirePermission('sales.leads.view')
+    @RequirePermission('crm.leads.view')
     getStats() {
         return this.leadsService.getLeadStats();
     }
 
     @Get(':id')
     @ApiOperation({ summary: 'Get a lead by ID' })
-    @RequirePermission('sales.leads.view')
+    @RequirePermission('crm.leads.view')
     findOne(@Param('id', ParseUUIDPipe) id: string) {
         return this.leadsService.findOne(id);
     }
 
     @Patch(':id')
     @ApiOperation({ summary: 'Update a lead' })
-    @RequirePermission('sales.leads.edit', 'sales.leads.edit_own')
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
     update(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() updateLeadDto: UpdateLeadDto,
@@ -62,7 +62,7 @@ export class LeadsController {
 
     @Patch(':id/status')
     @ApiOperation({ summary: 'Update lead status' })
-    @RequirePermission('sales.leads.edit', 'sales.leads.edit_own')
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
     updateStatus(
         @Param('id', ParseUUIDPipe) id: string,
         @Body('status') status: string,
@@ -73,7 +73,7 @@ export class LeadsController {
 
     @Patch(':id/assign')
     @ApiOperation({ summary: 'Assign lead to a user' })
-    @RequirePermission('sales.leads.edit', 'sales.leads.edit_own')
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
     assignLead(
         @Param('id', ParseUUIDPipe) id: string,
         @Body('assignedTo') assignedTo: string,
@@ -83,6 +83,7 @@ export class LeadsController {
 
     @Post(':id/convert')
     @ApiOperation({ summary: 'Convert lead to customer' })
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
     convertToCustomer(
         @Param('id', ParseUUIDPipe) id: string,
         @Body('customerId') customerId: string,
@@ -92,7 +93,7 @@ export class LeadsController {
 
     @Delete(':id')
     @ApiOperation({ summary: 'Delete a lead' })
-    @RequirePermission('sales.leads.delete')
+    @RequirePermission('crm.leads.delete')
     remove(@Param('id', ParseUUIDPipe) id: string) {
         return this.leadsService.remove(id);
     }

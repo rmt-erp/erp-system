@@ -20,7 +20,7 @@ import { useDragOrder, TabPage } from './UIPrimitives';
 // ── Main Tab ──────────────────────────────────────────────────────────────────
 
 export function GuideRolesTab() {
-  const canManage  = usePermission('settings.manage');
+  const canManage  = usePermission('inventory.lookups.guideRoles.manage');
   const guideRoles = useGuideRoles();
   const createGR   = useCreateGuideRole();
   const deleteGR   = useDeleteGuideRole();
@@ -131,7 +131,7 @@ export function GuideRolesTab() {
           onKeyDown={e => e.key === 'Enter' && handleAdd()}
           className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white w-36"
         />
-        <Can permissions={['settings.manage']}>
+        <Can permissions={['inventory.lookups.guideRoles.manage']}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -386,7 +386,7 @@ function GuideRoleRow({
       </div>
 
       {/* Delete */}
-      <Can permissions={['settings.manage']}>
+      <Can permissions={['inventory.lookups.guideRoles.manage']}>
         <button
           onClick={() => onDelete(item.id)}
           className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100 shrink-0"

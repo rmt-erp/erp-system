@@ -1,5 +1,5 @@
 import {
-  Injectable, NotFoundException, BadRequestException,
+  Injectable, NotFoundException, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -14,8 +14,19 @@ import { ItineraryAiService, AiTone, AiRephraseMode, DEFAULT_AI_TONE } from './i
 import { MailService } from '../../mail/services/mail.service';
 import { EmailTemplateService } from '../../mail/services/email-template.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
+import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
+
+// ── Ownership scoping ─────────────────────────────────────────────────────────
+// Minimal shape of the authenticated user, as attached to the request by
+// JwtStrategy (see @app/auth). Passed down from the controller into every
+// service method that reads or writes a specific itinerary so access can be
+// scoped to "my own records only" (super_admin sees everything).
+export interface RequestUser {
+  id: string;
+  roles?: string[];
+}
 
 @Injectable()
 export class ItineraryService {
@@ -31,11 +42,29 @@ export class ItineraryService {
     private readonly mailService: MailService,
     private readonly emailTemplateService: EmailTemplateService,
     private readonly emailLogService: EmailLogService,
+    private readonly gmailCredentialService: UserGmailCredentialService,
   ) {}
+
+  // ── Ownership helpers ─────────────────────────────────────────────────────────
+  // super_admin can see/manage every record; everyone else only their own
+  // (matches PermissionsGuard's existing "super_admin bypasses everything"
+  // convention — see libs/auth/src/guards/permissions.guard.ts).
+
+  private canBypassOwnership(currentUser?: RequestUser | null): boolean {
+    if (!currentUser) return true; // internal/system calls with no user context
+    return (currentUser.roles ?? []).includes('super_admin');
+  }
+
+  private assertOwner(itinerary: Itinerary, currentUser?: RequestUser | null): void {
+    if (this.canBypassOwnership(currentUser)) return;
+    if (itinerary.createdBy !== currentUser!.id) {
+      throw new ForbiddenException('You do not have access to this itinerary');
+    }
+  }
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
 
-  async create(dto: CreateItineraryDto): Promise<Itinerary> {
+  async create(dto: CreateItineraryDto, currentUser?: RequestUser): Promise<Itinerary> {
     const generatedDays = dto.days ?? Array.from({ length: dto.numberOfDays }, (_, i) => ({
       dayNumber: i + 1,
       title: null,
@@ -61,14 +90,24 @@ export class ItineraryService {
       noteLists:         dto.noteLists         ?? [],
       untitledSections:  dto.untitledSections  ?? [],
       agentOverride:     dto.agentOverride     ?? null,
+      // Always trust the authenticated user's id for ownership, never the
+      // client-supplied dto.createdBy — that field is easy to spoof and is
+      // what "only see itineraries you created" depends on.
+      createdBy:         currentUser?.id ?? dto.createdBy ?? null,
     });
 
     return this.repo.save(itinerary);
   }
 
-  async findAll(query: ItineraryQueryDto = {}): Promise<Itinerary[]> {
+  async findAll(query: ItineraryQueryDto = {}, currentUser?: RequestUser): Promise<Itinerary[]> {
     let qb = this.repo.createQueryBuilder('it')
       .where('it.deleted_at IS NULL');
+
+    // Scope to "my own" unless the caller is a super_admin (or this is an
+    // internal call made with no user context at all).
+    if (!this.canBypassOwnership(currentUser)) {
+      qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
+    }
 
     if (query.fiscalYearId) {
       qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
@@ -97,9 +136,13 @@ export class ItineraryService {
     return results.map((it) => this.normalizeTourLeaderFields(it));
   }
 
-  async findOne(id: string): Promise<Itinerary> {
+  async findOne(id: string, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.repo.findOne({ where: { id } });
     if (!itinerary) throw new NotFoundException(`Itinerary ${id} not found`);
+    // Every other method in this service (update, plan, PDF, images, email,
+    // AI rephrase…) routes through findOne first, so enforcing ownership
+    // here is what protects all of them in one place.
+    this.assertOwner(itinerary, currentUser);
     return this.normalizeTourLeaderFields(itinerary);
   }
 
@@ -117,8 +160,8 @@ export class ItineraryService {
     return itinerary;
   }
 
-  async update(id: string, dto: UpdateItineraryDto): Promise<Itinerary> {
-    const itinerary = await this.findOne(id);
+  async update(id: string, dto: UpdateItineraryDto, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
 
     if (dto.numberOfDays !== undefined && dto.numberOfDays !== itinerary.numberOfDays) {
       const existingDays = itinerary.days ?? [];
@@ -153,8 +196,8 @@ export class ItineraryService {
     return this.normalizeTourLeaderFields(saved);
   }
 
-  async savePlan(id: string, days: any[], agentOverride?: any): Promise<Itinerary> {
-    const itinerary = await this.findOne(id);
+  async savePlan(id: string, days: any[], agentOverride?: any, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
     itinerary.days = days;
     if (agentOverride !== undefined) {
       itinerary.agentOverride = agentOverride;
@@ -162,19 +205,23 @@ export class ItineraryService {
     return this.repo.save(itinerary);
   }
 
-  async remove(id: string): Promise<void> {
-    const itinerary = await this.findOne(id);
+  async remove(id: string, currentUser?: RequestUser): Promise<void> {
+    const itinerary = await this.findOne(id, currentUser);
     await this.repo.softRemove(itinerary);
   }
 
   // ── Stats ─────────────────────────────────────────────────────────────────────
 
-  async stats(fiscalYearId?: string): Promise<{ status: string; count: number }[]> {
+  async stats(fiscalYearId?: string, currentUser?: RequestUser): Promise<{ status: string; count: number }[]> {
     let qb = this.repo
       .createQueryBuilder('it')
       .select('it.status', 'status')
       .addSelect('COUNT(*)', 'count')
       .where('it.deleted_at IS NULL');
+
+    if (!this.canBypassOwnership(currentUser)) {
+      qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
+    }
 
     if (fiscalYearId) {
       qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: fiscalYearId });
@@ -194,9 +241,12 @@ export class ItineraryService {
   async importFromFiscalYear(
     sourceFiscalYearId: string,
     targetFiscalYearId: string,
+    currentUser?: RequestUser,
   ): Promise<{ imported: number }> {
     const sources = await this.repo.find({
-      where: { fiscalYearId: sourceFiscalYearId },
+      where: this.canBypassOwnership(currentUser)
+        ? { fiscalYearId: sourceFiscalYearId }
+        : { fiscalYearId: sourceFiscalYearId, createdBy: currentUser!.id },
       withDeleted: false,
     });
 
@@ -244,13 +294,13 @@ export class ItineraryService {
     });
   }
 
-  async getWysiwygDocument(itineraryId: string) {
-    const itinerary = await this.findOne(itineraryId);
+  async getWysiwygDocument(itineraryId: string, currentUser?: RequestUser) {
+    const itinerary = await this.findOne(itineraryId, currentUser);
     const images = await this.getImages(itineraryId);
 
     let bodyHtml = itinerary.pdfBodyHtml;
     if (!bodyHtml) {
-      bodyHtml = await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []);
+      bodyHtml = await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], 'full', images);
     }
 
     return {
@@ -262,8 +312,8 @@ export class ItineraryService {
     };
   }
 
-  async updatePdfContent(id: string, dto: UpdateItineraryPdfDto): Promise<Itinerary> {
-    const itinerary = await this.findOne(id);
+  async updatePdfContent(id: string, dto: UpdateItineraryPdfDto, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
 
     if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
@@ -274,9 +324,10 @@ export class ItineraryService {
   }
 
   /** Regenerates the body content from the live itinerary, discarding manual edits. */
-  async regenerateDefaultBody(id: string, detailLevel: BodyDetailLevel = 'full'): Promise<{ bodyHtml: string }> {
-    const itinerary = await this.findOne(id);
-    return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], detailLevel) };
+  async regenerateDefaultBody(id: string, detailLevel: BodyDetailLevel = 'full', currentUser?: RequestUser): Promise<{ bodyHtml: string }> {
+    const itinerary = await this.findOne(id, currentUser);
+    const images = await this.getImages(id);
+    return { bodyHtml: await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], detailLevel, images) };
   }
 
   /**
@@ -295,8 +346,9 @@ export class ItineraryService {
     detailLevel: BodyDetailLevel = 'full',
     tone: AiTone = DEFAULT_AI_TONE,
     mode: AiRephraseMode = 'rephrase',
+    currentUser?: RequestUser,
   ): Promise<{ bodyHtml: string }> {
-    await this.findOne(id); // 404s if missing
+    await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
     const rephrased = await this.aiService.rephraseBodyHtml(bodyHtml, detailLevel, tone, mode);
     return { bodyHtml: rephrased };
   }
@@ -309,8 +361,9 @@ export class ItineraryService {
     tone: AiTone = DEFAULT_AI_TONE,
     onChunk?: (delta: string) => void,
     mode: AiRephraseMode = 'rephrase',
+    currentUser?: RequestUser,
   ): Promise<{ bodyHtml: string }> {
-    await this.findOne(id); // 404s if missing
+    await this.findOne(id, currentUser); // 404s if missing, 403s if not owner
     const rephrased = await this.aiService.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, onChunk, mode);
     return { bodyHtml: rephrased };
   }
@@ -340,8 +393,26 @@ export class ItineraryService {
     imageUrl: string,
     dayNumber: number | null,
     caption?: string,
+    currentUser?: RequestUser,
   ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
-    await this.findOne(itineraryId); // 404s if missing
+    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
+
+    // Real per-day photos (dayNumber > 0 — see ItineraryPdfImage's doc
+    // comment; null is the cover, 0 is the legacy free-floating content
+    // image) are a system-managed SLOT, not a gallery: the "Edit PDF" page
+    // auto-places exactly one fixed-position image per day (see
+    // buildDayImageFigure in itinerary-pdf.service.ts) and the office can
+    // only ever swap which photo fills that slot, never add a second one
+    // alongside it or move it. So uploading a new photo for a day that
+    // already has one REPLACES it here, instead of piling up extra rows
+    // that buildDefaultBodyHtml's dayImageMap (last-one-wins on a Map) would
+    // silently ignore anyway — this keeps the images table itself an
+    // accurate 1:1 reflection of "what's actually shown for this day".
+    if (dayNumber != null && dayNumber > 0) {
+      const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber } });
+      if (previous.length) await this.pdfImageRepo.remove(previous);
+    }
+
     const count = await this.pdfImageRepo.count({ where: { itineraryId } });
     const image = await this.pdfImageRepo.save(
       this.pdfImageRepo.create({
@@ -355,15 +426,16 @@ export class ItineraryService {
     return { image, images: await this.getImages(itineraryId) };
   }
 
-  async removeImage(itineraryId: string, imageId: string): Promise<ItineraryPdfImage[]> {
+  async removeImage(itineraryId: string, imageId: string, currentUser?: RequestUser): Promise<ItineraryPdfImage[]> {
+    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
     const image = await this.pdfImageRepo.findOne({ where: { id: imageId, itineraryId } });
     if (!image) throw new NotFoundException('Image not found on this itinerary');
     await this.pdfImageRepo.remove(image);
     return this.getImages(itineraryId);
   }
 
-  async listImages(itineraryId: string) {
-    await this.findOne(itineraryId);
+  async listImages(itineraryId: string, currentUser?: RequestUser) {
+    await this.findOne(itineraryId, currentUser);
     return this.getImages(itineraryId);
   }
 
@@ -380,8 +452,9 @@ export class ItineraryService {
   async getPdfBuffer(
     itineraryId: string,
     overrides?: { coverTitle?: string; coverSubtitle?: string; pdfBodyHtml?: string },
+    currentUser?: RequestUser,
   ): Promise<Buffer> {
-    const itinerary = await this.findOne(itineraryId);
+    const itinerary = await this.findOne(itineraryId, currentUser);
     const images = await this.getImages(itineraryId);
     const coverImage = images.find((i) => i.dayNumber === null);
 
@@ -400,7 +473,7 @@ export class ItineraryService {
     itinerary.pdfBodyHtml =
       overrides?.pdfBodyHtml ??
       itinerary.pdfBodyHtml ??
-      (await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? []));
+      (await this.pdfService.buildDefaultBodyHtml(itinerary, itinerary.days ?? [], 'full', images));
 
     return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
   }
@@ -417,8 +490,8 @@ export class ItineraryService {
    * in-memory for this one render, same convention as getPdfBuffer's
    * `overrides` above.
    */
-  private async getShortDetailPdfBuffer(itineraryId: string): Promise<Buffer> {
-    const itinerary = await this.findOne(itineraryId);
+  private async getShortDetailPdfBuffer(itineraryId: string, currentUser?: RequestUser): Promise<Buffer> {
+    const itinerary = await this.findOne(itineraryId, currentUser);
     const images = await this.getImages(itineraryId);
     const coverImage = images.find((i) => i.dayNumber === null);
 
@@ -426,6 +499,7 @@ export class ItineraryService {
       itinerary,
       itinerary.days ?? [],
       'short',
+      images,
     );
 
     return this.pdfService.renderWysiwygPdfBuffer(itinerary, coverImage?.imageUrl ?? null);
@@ -474,7 +548,7 @@ export class ItineraryService {
    * every available template so the office can switch between them
    * client-side without another round trip.
    */
-  async getSendEmailPreview(itineraryId: string): Promise<{
+  async getSendEmailPreview(itineraryId: string, currentUser?: RequestUser): Promise<{
     to: string[];
     subject: string;
     bodyHtml: string;
@@ -483,7 +557,7 @@ export class ItineraryService {
     templateId: string | null;
     templates: Awaited<ReturnType<EmailTemplateService['findAll']>>;
   }> {
-    const itinerary = await this.findOne(itineraryId);
+    const itinerary = await this.findOne(itineraryId, currentUser);
     const [toEmails, templates, defaultTemplate] = await Promise.all([
       this.resolveDefaultToEmails(itinerary),
       this.emailTemplateService.findAll('itinerary'),
@@ -519,8 +593,9 @@ export class ItineraryService {
     itineraryId: string,
     dto: SendItineraryEmailDto,
     sentBy?: { id: string | null; name: string | null },
+    currentUser?: RequestUser,
   ): Promise<{ sentTo: string[] }> {
-    const itinerary = await this.findOne(itineraryId);
+    const itinerary = await this.findOne(itineraryId, currentUser);
 
     const toEmails = (dto.to ?? []).map((e) => e.trim()).filter(Boolean);
     if (!toEmails.length) {
@@ -572,8 +647,20 @@ export class ItineraryService {
       sentByName: sentBy?.name ?? null,
     };
 
+    // Send AS the office user who clicked "Send Email", not a shared system
+    // mailbox — see UserGmailCredential's doc comment. sentBy.id is only
+    // undefined for an unauthenticated/system call (no user to send as), in
+    // which case senderOverride stays undefined and MailService falls back
+    // to the shared SMTP_* config exactly as before this feature existed.
+    const senderCredential = sentBy?.id ? await this.gmailCredentialService.getCredentialForSend(sentBy.id) : null;
+    if (sentBy?.id && !senderCredential) {
+      throw new BadRequestException(
+        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
+      );
+    }
+
     try {
-      const pdfBuffer = await this.getShortDetailPdfBuffer(itineraryId);
+      const pdfBuffer = await this.getShortDetailPdfBuffer(itineraryId, currentUser);
 
       await this.mailService.send({
         to: toEmails,
@@ -587,6 +674,9 @@ export class ItineraryService {
             contentType: 'application/pdf',
           },
         ],
+        senderOverride: senderCredential
+          ? { ...senderCredential, displayName: sentBy?.name ?? undefined }
+          : undefined,
       });
 
       await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });

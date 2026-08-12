@@ -110,7 +110,7 @@ function InlineEditRow({
     <div className="flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-100 group hover:bg-slate-50/60 transition-colors">
       <span className="flex-1 text-sm text-slate-700 truncate">{item.sectorName}</span>
       <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.lookups.airportSectors.manage"]}>
           <button
             onClick={() => setEditing(true)}
             className="flex items-center gap-1 px-2.5 h-7 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
@@ -134,7 +134,7 @@ function InlineEditRow({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function AirportSectorTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.airportSectors.manage");
   const { data: items = [], isLoading } = useAirportSectors();
   const create    = useCreateAirportSector();
   const update    = useUpdateAirportSector();
@@ -187,7 +187,7 @@ export function AirportSectorTab() {
             onKeyDown={e => e.key === "Enter" && handleAdd()}
             className="flex-1 min-w-32 h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white"
           />
-          <Can permissions={["settings.manage"]}>
+          <Can permissions={["inventory.lookups.airportSectors.manage"]}>
             <Button
               size="sm"
               onClick={handleAdd}

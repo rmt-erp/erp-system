@@ -8,6 +8,9 @@ import { inventoryApi } from "@/lib/api/vendorApi";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { PricingSheet, LineItem } from "../../components/PricingSheet";
 import { TourLeaderHotelLine, TourLeaderItemLine } from "../../components/ResolvePricing";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { usePermission } from "@/hooks/use-permission";
 
 export default function PricingPage() {
   const { id } = useParams<{ id: string }>();
@@ -19,6 +22,7 @@ export default function PricingPage() {
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const canEdit = usePermission("itinerary.edit");
 
   useEffect(() => {
     async function load() {
@@ -212,6 +216,14 @@ export default function PricingPage() {
   const groupSize = itinerary.groupSize ?? 1;
 
   return (
+    <Can
+      permission="itinerary.view"
+      fallback={
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <AccessDeniedFallback mode="inline" action="view this pricing sheet" />
+        </div>
+      }
+    >
     <>
       <style>{`
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
@@ -251,12 +263,14 @@ export default function PricingPage() {
                 Saving…
               </div>
             )}
-            <button
-              onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
-              style={{ background: "#92D050", border: "1px solid #5BA03A", color: "#1A3300", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
-            >
-              <ClipboardCheck size={14} /> Proceed to Booking
-            </button>
+            <Can permission="bookings.create">
+              <button
+                onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
+                style={{ background: "#92D050", border: "1px solid #5BA03A", color: "#1A3300", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+              >
+                <ClipboardCheck size={14} /> Proceed to Booking
+              </button>
+            </Can>
             <button
               onClick={() => window.print()}
               style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.3)", color: "#fff", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
@@ -267,15 +281,19 @@ export default function PricingPage() {
         </div>
 
         {/* ── SHEET (exact pricing sheet — shared component) ─────────────── */}
+        {/* readOnly disables the zero/remove affordances for anyone without
+            itinerary.edit — they can still view and print the sheet. */}
         <PricingSheet
           itinerary={itinerary}
           nprPerUsd={nprPerUsd}
           agentNames={agentNames}
+          readOnly={!canEdit}
           onDeleteGuideCell={handleDeleteGuideCell}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
         />
       </div>
     </>
+    </Can>
   );
 }

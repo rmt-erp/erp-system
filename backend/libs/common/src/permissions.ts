@@ -88,9 +88,9 @@ export const PERMISSIONS = {
     LEADS: {
       VIEW: "crm.leads.view",
       CREATE: "crm.leads.create",
-      UPDATE: "crm.leads.update",
+      UPDATE: "crm.leads.edit",
       DELETE: "crm.leads.delete",
-      UPDATE_OWN: "crm.leads.update_own",
+      UPDATE_OWN: "crm.leads.edit_own",
     },
     CUSTOMERS: {
       VIEW: "crm.customers.view",
@@ -99,30 +99,56 @@ export const PERMISSIONS = {
     QUOTATIONS: {
       VIEW: "crm.quotations.view",
       CREATE: "crm.quotations.create",
-      UPDATE: "crm.quotations.update",
-      SEND: "crm.quotations.send",
-      UPDATE_OWN: "crm.quotations.update_own",
+      UPDATE: "crm.quotations.edit",
+      UPDATE_OWN: "crm.quotations.edit_own",
+      APPROVE: "crm.quotations.approve",
+    },
+    COMMUNICATIONS: {
+      VIEW: "crm.communications.view",
+      LOG: "crm.communications.log",
     },
   },
 
   PACKAGES: {
     VIEW: "packages.view",
     CREATE: "packages.create",
-    UPDATE: "packages.update",
+    UPDATE: "packages.edit",
     DELETE: "packages.delete",
+    PUBLISH: "packages.publish",
+    PRICING: "packages.pricing",
   },
 
   SERIES_TEMPLATES: {
     MANAGE: "seriesTemplates.manage",
   },
 
+  // 🔹 Itinerary — trip documents that bookings, PDFs and quotation emails
+  // are generated from. Records are additionally scoped to their creator
+  // at the data layer (see ItineraryService); these gate the capability.
+  ITINERARY: {
+    VIEW: "itinerary.view",
+    CREATE: "itinerary.create",
+    UPDATE: "itinerary.edit",
+    DELETE: "itinerary.delete",
+    IMPORT: "itinerary.import",
+  },
+
+  // 🔹 Services — airline/product service pricing sheet
+  SERVICES: {
+    VIEW: "services.view",
+    CREATE: "services.create",
+    UPDATE: "services.edit",
+    DELETE: "services.delete",
+    RECALCULATE: "services.recalculate",
+  },
+
   // 🔹 M3 — BOOKINGS
   BOOKINGS: {
     VIEW: "bookings.view",
     CREATE: "bookings.create",
-    UPDATE: "bookings.update",
+    UPDATE: "bookings.edit",
     CANCEL: "bookings.cancel",
-    UPDATE_OWN: "bookings.update_own",
+    DELETE: "bookings.delete",
   },
 
   PASSENGERS: {

@@ -17,6 +17,9 @@ import { useEmailTemplates, useEmailTemplateMutations } from "@/hooks/use-email-
 import { TemplateCard } from "./components/TemplateCard";
 import { TemplateFormDialog } from "./components/TemplateFormDialog";
 import type { CreateEmailTemplateInput, EmailTemplate } from "@/app/types/email";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { usePermission } from "@/hooks/use-permission";
 
 const CATEGORY_FILTERS = [
   { value: "all", label: "All categories" },
@@ -28,6 +31,11 @@ const CATEGORY_FILTERS = [
 export default function EmailTemplatesPage() {
   const { data: templates, isLoading } = useEmailTemplates();
   const { createMutation, updateMutation, deleteMutation } = useEmailTemplateMutations();
+  // Templates are shared infrastructure for both the Itinerary and Booking
+  // "Send Email" composers, so either module's edit permission is enough to
+  // manage them here — mirrors how the backend doesn't scope this endpoint
+  // to one module either.
+  const canManage = usePermission("itinerary.edit") || usePermission("bookings.edit");
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
@@ -96,10 +104,12 @@ export default function EmailTemplatesPage() {
             </div>
           </div>
 
-          <Button size="sm" onClick={openCreate} className="gap-2 px-4 text-xs h-9">
-            <Plus className="w-3.5 h-3.5" />
-            New template
-          </Button>
+          {canManage && (
+            <Button size="sm" onClick={openCreate} className="gap-2 px-4 text-xs h-9">
+              <Plus className="w-3.5 h-3.5" />
+              New template
+            </Button>
+          )}
         </div>
       </div>
 
@@ -145,7 +155,7 @@ export default function EmailTemplatesPage() {
             <p className="mt-1 text-xs text-muted-foreground">
               {templates?.length ? "Try a different search or category." : "Create your first template to reuse in the Send Email composer."}
             </p>
-            {!templates?.length && (
+            {!templates?.length && canManage && (
               <Button size="sm" onClick={openCreate} className="gap-2 mt-4 text-xs h-9">
                 <Plus className="w-3.5 h-3.5" />
                 New template
@@ -155,7 +165,7 @@ export default function EmailTemplatesPage() {
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((t) => (
-              <TemplateCard key={t.id} template={t} onEdit={() => openEdit(t)} onDelete={() => setDeleting(t)} />
+              <TemplateCard key={t.id} template={t} onEdit={() => openEdit(t)} onDelete={() => setDeleting(t)} canManage={canManage} />
             ))}
           </div>
         )}

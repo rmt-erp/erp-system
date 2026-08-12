@@ -31,7 +31,11 @@ interface PersonFormDrawerProps {
 export const PersonFormDrawer = React.memo(function PersonFormDrawer({
   open, onClose, type, initial,
 }: PersonFormDrawerProps) {
-  const canManage = usePermission("settings.manage");
+  const managePermission =
+    type === "road-captain"
+      ? "inventory.lookups.roadCaptains.manage"
+      : "inventory.lookups.vehicleConsultants.manage";
+  const canManage = usePermission(managePermission);
   const createRC = useCreateRoadCaptain();
   const updateRC = useUpdateRoadCaptain();
   const createVC = useCreateSalesPerson();
@@ -243,6 +247,7 @@ export const PersonFormDrawer = React.memo(function PersonFormDrawer({
         pending={pending}
         disabled={!form.name.trim()}
         submitLabel={initial ? "Save Changes" : `Create ${label}`}
+        managePermission={managePermission}
       />
     </DrawerShell>
   );
@@ -263,7 +268,7 @@ export function RoadCaptainsTab({ onAdd, onEdit }: RoadCaptainsTabProps) {
       title="Road Captains"
       description="Define road captains who can be assigned to transport vendors."
       action={
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.lookups.roadCaptains.manage"]}>
           <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0">
             Add Road Captain
           </Button>
@@ -287,6 +292,7 @@ export function RoadCaptainsTab({ onAdd, onEdit }: RoadCaptainsTabProps) {
           onEdit={onEdit}
           onDelete={(id) => remove.mutateAsync(id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))}
           accentCls="bg-slate-100"
+          managePermission="inventory.lookups.roadCaptains.manage"
         />
       )}
     </TabPage>
@@ -308,7 +314,7 @@ export function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabPr
       title="Travel Consultants"
       description="Define travel consultants available for transport operations and agent assignment."
       action={
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.lookups.vehicleConsultants.manage"]}>
           <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0">
             Add Consultant
           </Button>
@@ -331,6 +337,7 @@ export function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabPr
           onEdit={onEdit}
           onDelete={(id) => remove.mutateAsync(id).then(() => toast.success("Deleted")).catch(() => toast.error("Failed"))}
           accentCls="bg-slate-100"
+          managePermission="inventory.lookups.vehicleConsultants.manage"
         />
       )}
     </TabPage>
@@ -343,11 +350,13 @@ function PersonList({
   onEdit,
   onDelete,
   accentCls,
+  managePermission = "settings.manage",
 }: {
   people: Array<{ id: string; name: string; email?: string; phone?: string; imageUrl?: string; resourceUrls?: string[] }>;
   onEdit: (p: any) => void;
   onDelete: (id: string) => void;
   accentCls?: string;
+  managePermission?: string;
 }) {
   return (
     <div className="rounded-xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
@@ -379,7 +388,7 @@ function PersonList({
             </div>
           </div>
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-            <Can permissions={["settings.manage"]}>
+            <Can permissions={[managePermission]}>
               <button
                 onClick={() => onEdit(person)}
                 className="flex items-center gap-1 px-2.5 h-7 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"

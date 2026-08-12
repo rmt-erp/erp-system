@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Booking } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
-import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
+import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
 // ── Brand assets for the repeating header/footer bands ──────────────────────
 // Extracted once from the "Stories from our Himalayas" Word template:
@@ -639,7 +639,7 @@ export class BookingPdfService {
     });
     try {
       const coverPage = await browser.newPage();
-      await coverPage.setContent(coverHtml, { waitUntil: 'networkidle0' });
+      await setPdfPageContent(coverPage, coverHtml);
       await waitForImagesToLoad(coverPage);
       const coverBuffer = await coverPage.pdf({
         format: 'A4',
@@ -648,7 +648,7 @@ export class BookingPdfService {
       });
 
       const bodyPage = await browser.newPage();
-      await bodyPage.setContent(bodyHtml, { waitUntil: 'networkidle0' });
+      await setPdfPageContent(bodyPage, bodyHtml);
       await waitForImagesToLoad(bodyPage);
       const bodyBuffer = await bodyPage.pdf({
         format: 'A4',
@@ -702,7 +702,7 @@ export class BookingPdfService {
     });
     try {
       const page = await browser.newPage();
-      await page.setContent(html, { waitUntil: 'networkidle0' });
+      await setPdfPageContent(page, html);
       await waitForImagesToLoad(page);
       const buffer = await page.pdf({
         format: 'A4',

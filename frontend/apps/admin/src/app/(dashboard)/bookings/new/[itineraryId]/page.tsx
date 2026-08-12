@@ -15,6 +15,8 @@ import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/c
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Booking ref number preview
@@ -253,6 +255,14 @@ export default function NewBookingFromItineraryPage() {
   );
 
   return (
+    <Can
+      permission="bookings.create"
+      fallback={
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <AccessDeniedFallback mode="inline" action="create a booking" />
+        </div>
+      }
+    >
     <div style={{ minHeight: "100vh", background: "#F8FAFC", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", overflowX: "hidden" }}>
       <style>{`
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
@@ -457,5 +467,6 @@ export default function NewBookingFromItineraryPage() {
 
       <div style={{ height: 24 }} />
     </div>
+    </Can>
   );
 }

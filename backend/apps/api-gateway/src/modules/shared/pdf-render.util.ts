@@ -208,6 +208,52 @@ export function rewriteHtmlImgSrcsForRender(html: string): string {
  * `.pdf()`. A generous but bounded timeout keeps one broken/slow image src
  * from hanging the whole render forever.
  */
+/**
+ * `page.setContent(html, { waitUntil: 'networkidle0' })` only resolves once
+ * the page has gone a full 500ms with zero in-flight network requests. Every
+ * image WE control (header/footer/cover/weather graphic, and any content
+ * image uploaded through our own `/static/...` endpoint) is already inlined
+ * to a `data:` URI before this is ever called — see
+ * resolveImageSrcForRender / rewriteHtmlImgSrcsForRender above — so none of
+ * those can hold this open.
+ *
+ * The one thing that CAN still be an in-flight request when this is called
+ * is a genuinely external image the office pasted straight into the CKEditor
+ * body (a URL from some other website, not run through our upload flow —
+ * see resolveImageSrcForRender's doc comment, branch 4). If that host is
+ * slow, offline, or a dead link, the request may never resolve *or error*,
+ * and Puppeteer just sits there until its own default 30s navigation
+ * timeout fires — which surfaces as a bare, unhelpful `TimeoutError:
+ * Navigation timeout of 30000 ms exceeded` and fails the entire PDF
+ * download (see ItineraryController#downloadLivePdf /
+ * BookingsController's equivalent), even though every image WE control
+ * loaded instantly.
+ *
+ * Fix: still attempt networkidle0 first — a live-but-slow external image
+ * deserves a real chance to load — but bound that attempt well under
+ * Puppeteer's own 30s ceiling so a dead one fails fast and predictably
+ * instead of hanging the whole request. If it times out, fall back to
+ * `domcontentloaded` (no network dependency at all — cannot hang) so the
+ * render always makes forward progress; `waitForImagesToLoad` below still
+ * gives any slow-but-alive image its own bounded (8s) last chance before the
+ * page is snapshotted, so this only actually loses an image that was never
+ * going to load anyway.
+ */
+export async function setPdfPageContent(page: any, html: string, networkIdleTimeoutMs = 12000): Promise<void> {
+  try {
+    await page.setContent(html, { waitUntil: 'networkidle0', timeout: networkIdleTimeoutMs });
+  } catch (err: any) {
+    if (err?.name !== 'TimeoutError') throw err;
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[pdf-render] setContent networkidle0 timed out after ${networkIdleTimeoutMs}ms — this document ` +
+        `likely references a slow/unreachable external image. Falling back to a network-independent ` +
+        `render so the download still completes; that image may come through blank.`,
+    );
+    await page.setContent(html, { waitUntil: 'domcontentloaded' });
+  }
+}
+
 export async function waitForImagesToLoad(page: any): Promise<void> {
   await page.evaluate(() => {
     const imgs = Array.from(document.images);

@@ -9,6 +9,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { Can } from '@/components/can';
 
 interface DeleteBookingDialogProps {
   bookingId: string;
@@ -47,6 +48,7 @@ export function DeleteBookingDialog({ bookingId, bookingNumber, variant = 'icon'
   });
 
   return (
+    <Can permission="bookings.delete">
     <Dialog open={open} onOpenChange={setOpen}>
       {variant === 'icon' ? (
         <Button
@@ -89,5 +91,6 @@ export function DeleteBookingDialog({ bookingId, bookingNumber, variant = 'icon'
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    </Can>
   );
 }

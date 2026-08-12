@@ -19,6 +19,8 @@ import {
   CheckCircle2, Clock, Ban, Plane, Pencil,
   Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail,
 } from 'lucide-react';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
   draft:          { label: 'Draft',          icon: <FileText className="w-3 h-3" />,     className: 'bg-slate-100 text-slate-600' },
@@ -96,6 +98,14 @@ export default function BookingDetailPage() {
     : 0;
 
   return (
+    <Can
+      permission="bookings.view"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-slate-50">
+          <AccessDeniedFallback mode="inline" action="view this booking" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-slate-50">
       {/* Top bar */}
       <div className="sticky top-0 z-20 bg-white border-b border-slate-200 px-6 py-3.5">
@@ -286,6 +296,7 @@ export default function BookingDetailPage() {
         )}
       </div>
     </div>
+    </Can>
   );
 }
 

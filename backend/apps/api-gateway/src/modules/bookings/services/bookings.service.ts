@@ -1,17 +1,18 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
-import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
+import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
-import { ItineraryService } from '../../itinerary/services/itinerary.service';
+import { ItineraryService, RequestUser } from '../../itinerary/services/itinerary.service';
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { MailService } from '../../mail/services/mail.service';
+import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 
 @Injectable()
 export class BookingsService {
@@ -23,13 +24,37 @@ export class BookingsService {
     private readonly itineraryService: ItineraryService,
     private readonly pdfService: BookingPdfService,
     private readonly mailService: MailService,
+    private readonly gmailCredentialService: UserGmailCredentialService,
   ) {}
+
+  // ── Ownership helpers ─────────────────────────────────────────────────────────
+  // Same convention as ItineraryService: super_admin sees/manages every
+  // booking, everyone else only their own (matches created_by, set on
+  // createFromItinerary and never trusted from client input).
+
+  private canBypassOwnership(currentUser?: RequestUser | null): boolean {
+    if (!currentUser) return true; // internal/system calls with no user context
+    return (currentUser.roles ?? []).includes('super_admin');
+  }
+
+  private assertOwner(booking: Booking, currentUser?: RequestUser | null): void {
+    if (this.canBypassOwnership(currentUser)) return;
+    if (booking.createdBy !== currentUser!.id) {
+      throw new ForbiddenException('You do not have access to this booking');
+    }
+  }
 
   // ── Listing / lookup ──────────────────────────────────────────────────────
 
-  async findAll(filterDto: BookingFilterDto) {
+  async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
     const { status, customerId, fromDate, toDate, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
+
+    // Scope to "my own" unless the caller is a super_admin (or this is an
+    // internal call made with no user context at all).
+    if (!this.canBypassOwnership(currentUser)) {
+      qb.andWhere('booking.createdBy = :ownerId', { ownerId: currentUser!.id });
+    }
 
     if (status) qb.andWhere('booking.status = :status', { status });
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
@@ -44,9 +69,13 @@ export class BookingsService {
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
-  async findOne(id: string): Promise<Booking> {
+  async findOne(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.bookingRepository.findOne({ where: { id } });
     if (!booking) throw new NotFoundException(`Booking with ID ${id} not found`);
+    // Every other method in this service (update, PDF, images, email…)
+    // routes through findOne first, so enforcing ownership here is what
+    // protects all of them in one place — same pattern as ItineraryService.
+    this.assertOwner(booking, currentUser);
     return booking;
   }
 
@@ -59,8 +88,8 @@ export class BookingsService {
 
   // ── Delete ───────────────────────────────────────────────────────────────
 
-  async remove(id: string): Promise<{ success: true }> {
-    const booking = await this.findOne(id);
+  async remove(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
+    const booking = await this.findOne(id, currentUser);
 
     // Clean up dependent PDF image rows first so nothing is left orphaned.
     const images = await this.imageRepository.find({ where: { bookingId: id } });
@@ -72,8 +101,8 @@ export class BookingsService {
 
   // ── Step 1: preview costing for an itinerary before creating a booking ────
 
-  async previewCosting(itineraryId: string, groupSize?: number) {
-    const itinerary = await this.itineraryService.findOne(itineraryId);
+  async previewCosting(itineraryId: string, groupSize?: number, currentUser?: RequestUser) {
+    const itinerary = await this.itineraryService.findOne(itineraryId, currentUser);
     const size = groupSize ?? itinerary.groupSize ?? 1;
     return {
       itinerary: {
@@ -133,8 +162,12 @@ export class BookingsService {
 
   // ── Step 2: create the booking from the selected itinerary ────────────────
 
-  async createFromItinerary(dto: CreateBookingFromItineraryDto, createdBy?: string): Promise<Booking> {
-    const itinerary = await this.itineraryService.findOne(dto.itineraryId);
+  async createFromItinerary(
+    dto: CreateBookingFromItineraryDto,
+    createdBy?: string,
+    currentUser?: RequestUser,
+  ): Promise<Booking> {
+    const itinerary = await this.itineraryService.findOne(dto.itineraryId, currentUser);
     if (!itinerary) throw new NotFoundException(`Itinerary ${dto.itineraryId} not found`);
 
     const groupSize = (dto.adultsCount ?? 2) + (dto.childrenCount ?? 0);
@@ -152,7 +185,7 @@ export class BookingsService {
           lines: dto.costing.lines,
           totalsByCurrency:
             dto.costing.totalsByCurrency ??
-            dto.costing.lines.reduce<Record<string, number>>((acc, l) => {
+            dto.costing.lines.reduce<Record<string, number>>((acc: Record<string, number>, l: BookingCostingLineDto) => {
               acc[l.currency] = (acc[l.currency] ?? 0) + Number(l.total || 0);
               return acc;
             }, {}),
@@ -185,7 +218,7 @@ export class BookingsService {
         childrenCount: dto.childrenCount ?? 0,
         infantsCount: dto.infantsCount ?? 0,
         paxSize,
-        paxDetails: (dto.paxDetails ?? []).map((p, i) => ({
+        paxDetails: (dto.paxDetails ?? []).map((p: BookingPaxDetailDto, i: number) => ({
           id: p.id ?? `pax-${i + 1}`,
           label: p.label ?? String(i + 1),
           paxName: p.paxName,
@@ -237,19 +270,19 @@ export class BookingsService {
     }
 
     // Render an initial PDF preview immediately so the office can review it.
-    return this.regeneratePdfHtml(saved!.id);
+    return this.regeneratePdfHtml(saved!.id, currentUser);
   }
 
-  async update(id: string, dto: UpdateBookingDto): Promise<Booking> {
-    const booking = await this.findOne(id);
+  async update(id: string, dto: UpdateBookingDto, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(id, currentUser);
     Object.assign(booking, dto);
     return this.bookingRepository.save(booking);
   }
 
   // ── Step 3: office edits the itinerary PDF (text + images) before sending ─
 
-  async updatePdfContent(id: string, dto: UpdateBookingPdfDto): Promise<Booking> {
-    const booking = await this.findOne(id);
+  async updatePdfContent(id: string, dto: UpdateBookingPdfDto, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(id, currentUser);
 
     if (dto.pdfIntro !== undefined) booking.pdfIntro = dto.pdfIntro;
     if (dto.pdfOutro !== undefined) booking.pdfOutro = dto.pdfOutro;
@@ -262,15 +295,15 @@ export class BookingsService {
     if (dto.pdfBodyHtml !== undefined) booking.pdfBodyHtml = dto.pdfBodyHtml;
 
     await this.bookingRepository.save(booking);
-    return this.regeneratePdfHtml(id);
+    return this.regeneratePdfHtml(id, currentUser);
   }
 
   // ── WYSIWYG "Edit PDF" page (CKEditor) ──────────────────────────────────────
 
   /** Days used to seed/back the editor: booking snapshot first, live itinerary as fallback. */
-  private async getDaysForPdf(booking: Booking): Promise<any[]> {
+  private async getDaysForPdf(booking: Booking, currentUser?: RequestUser): Promise<any[]> {
     if (booking.itinerarySnapshot?.length) return booking.itinerarySnapshot;
-    const itinerary = await this.itineraryService.findOne(booking.itineraryId);
+    const itinerary = await this.itineraryService.findOne(booking.itineraryId, currentUser);
     return (itinerary as any)?.days ?? [];
   }
 
@@ -280,13 +313,13 @@ export class BookingsService {
    * default body assembled from the live itinerary so the editor never opens
    * empty.
    */
-  async getWysiwygDocument(bookingId: string) {
-    const booking = await this.findOne(bookingId);
+  async getWysiwygDocument(bookingId: string, currentUser?: RequestUser) {
+    const booking = await this.findOne(bookingId, currentUser);
     const images = await this.getImages(bookingId);
 
     let bodyHtml = booking.pdfBodyHtml;
     if (!bodyHtml) {
-      const days = await this.getDaysForPdf(booking);
+      const days = await this.getDaysForPdf(booking, currentUser);
       bodyHtml = this.pdfService.buildDefaultBodyHtml(booking, days);
     }
 
@@ -300,9 +333,9 @@ export class BookingsService {
   }
 
   /** Regenerates the body content from the live itinerary, discarding manual edits. */
-  async regenerateDefaultBody(bookingId: string): Promise<{ bodyHtml: string }> {
-    const booking = await this.findOne(bookingId);
-    const days = await this.getDaysForPdf(booking);
+  async regenerateDefaultBody(bookingId: string, currentUser?: RequestUser): Promise<{ bodyHtml: string }> {
+    const booking = await this.findOne(bookingId, currentUser);
+    const days = await this.getDaysForPdf(booking, currentUser);
     return { bodyHtml: this.pdfService.buildDefaultBodyHtml(booking, days) };
   }
 
@@ -311,8 +344,9 @@ export class BookingsService {
     imageUrl: string,
     dayNumber: number | null,
     caption?: string,
+    currentUser?: RequestUser,
   ): Promise<Booking> {
-    await this.findOne(bookingId); // 404s if missing
+    await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
     const count = await this.imageRepository.count({ where: { bookingId } });
     await this.imageRepository.save(
       this.imageRepository.create({
@@ -323,42 +357,43 @@ export class BookingsService {
         sortOrder: count,
       }),
     );
-    return this.regeneratePdfHtml(bookingId);
+    return this.regeneratePdfHtml(bookingId, currentUser);
   }
 
-  async removeImage(bookingId: string, imageId: string): Promise<Booking> {
+  async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<Booking> {
+    await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
     const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
     if (!image) throw new NotFoundException('Image not found on this booking');
     await this.imageRepository.remove(image);
-    return this.regeneratePdfHtml(bookingId);
+    return this.regeneratePdfHtml(bookingId, currentUser);
   }
 
-  async listImages(bookingId: string) {
-    await this.findOne(bookingId);
+  async listImages(bookingId: string, currentUser?: RequestUser) {
+    await this.findOne(bookingId, currentUser);
     return this.getImages(bookingId);
   }
 
   // ── PDF rendering ───────────────────────────────────────────────────────────
 
-  async regeneratePdfHtml(bookingId: string): Promise<Booking> {
-    const booking = await this.findOne(bookingId);
+  async regeneratePdfHtml(bookingId: string, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(bookingId, currentUser);
     const images = await this.getImages(bookingId);
     booking.pdfHtml = this.pdfService.buildHtml(booking, images);
     booking.pdfGeneratedAt = new Date();
     return this.bookingRepository.save(booking);
   }
 
-  async getPdfPreviewHtml(bookingId: string): Promise<string> {
-    const booking = await this.findOne(bookingId);
+  async getPdfPreviewHtml(bookingId: string, currentUser?: RequestUser): Promise<string> {
+    const booking = await this.findOne(bookingId, currentUser);
     if (!booking.pdfHtml) {
-      const regenerated = await this.regeneratePdfHtml(bookingId);
+      const regenerated = await this.regeneratePdfHtml(bookingId, currentUser);
       return regenerated.pdfHtml!;
     }
     return booking.pdfHtml;
   }
 
-  async getPdfBuffer(bookingId: string): Promise<Buffer> {
-    const booking = await this.findOne(bookingId);
+  async getPdfBuffer(bookingId: string, currentUser?: RequestUser): Promise<Buffer> {
+    const booking = await this.findOne(bookingId, currentUser);
 
     // Bookings authored in the new "Edit PDF" WYSIWYG page carry pdfBodyHtml —
     // render those through the cover+repeating-header/footer pipeline so the
@@ -369,22 +404,37 @@ export class BookingsService {
       return this.pdfService.renderWysiwygPdfBuffer(booking, coverImage?.imageUrl ?? null);
     }
 
-    const html = await this.getPdfPreviewHtml(bookingId);
+    const html = await this.getPdfPreviewHtml(bookingId, currentUser);
     return this.pdfService.renderPdfBuffer(html);
   }
 
   // ── Step 4: send the finished itinerary PDF to the customer by email ──────
 
-  async sendEmail(bookingId: string, dto: SendBookingEmailDto): Promise<Booking> {
-    const booking = await this.findOne(bookingId);
+  async sendEmail(bookingId: string, dto: SendBookingEmailDto, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(bookingId, currentUser);
     if (!dto.toEmails?.length) {
       throw new BadRequestException('At least one recipient email is required');
+    }
+
+    // Send AS the office user who clicked "Send Email" — see
+    // ItineraryService#sendPlanEmail's identical treatment and
+    // UserGmailCredential's doc comment for why. Checked up front, before
+    // the (comparatively expensive) PDF render below, so a user who hasn't
+    // connected Gmail yet gets a fast, clear error instead of waiting on a
+    // render that was always going to fail at the send step anyway.
+    const senderCredential = currentUser?.id
+      ? await this.gmailCredentialService.getCredentialForSend(currentUser.id)
+      : null;
+    if (currentUser?.id && !senderCredential) {
+      throw new BadRequestException(
+        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
+      );
     }
 
     // The PDF the office actually edits lives on the linked itinerary
     // (WYSIWYG pdfBodyHtml), not on the booking's legacy fields — render
     // from there so what's sent matches what's shown in the "Edit PDF" tab.
-    const pdfBuffer = await this.itineraryService.getPdfBuffer(booking.itineraryId);
+    const pdfBuffer = await this.itineraryService.getPdfBuffer(booking.itineraryId, undefined, currentUser);
     const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
     const bodyHtml = `
       <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
@@ -402,6 +452,7 @@ export class BookingsService {
           contentType: 'application/pdf',
         },
       ],
+      senderOverride: senderCredential ?? undefined,
     });
 
     booking.pdfSentAt = new Date();

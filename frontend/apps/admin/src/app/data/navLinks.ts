@@ -58,26 +58,31 @@ export const navLinks: NavLink[] = [
     id: "itinerary",
     name: "Itinerary",
     href: "/itinerary/all",
+    requiredPermission: "itinerary.view",
     subLinks: [
       {
         id: "itinerary-all",
         name: "All Itineraries",
         href: "/itinerary/all",
+        requiredPermission: "itinerary.view",
       },
       {
         id: "itinerary-new",
         name: "Plan Itinerary",
         href: "/itinerary",
+        requiredPermission: "itinerary.create",
       },
       {
         id: "itinerary-sent-email",
         name: "Sent Emails",
         href: "/itinerary/sent-email",
+        requiredPermission: "itinerary.view",
       },
       {
         id: "itinerary-email-templates",
         name: "Email Templates",
         href: "/itinerary/email-templates",
+        requiredPermission: "itinerary.edit",
       },
     ],
   },

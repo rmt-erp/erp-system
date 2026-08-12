@@ -2,13 +2,17 @@
 # Travel ERP - Roles and Permissions Configuration
 # ===========================================
 # Modules:
-#   crm        (M2) - Leads, Quotes, Packages, Customer Database
+#   crm        (M2) - Leads, Quotes, Packages, Customer Database, Communications
+#   itinerary       - Trip itineraries (source doc for bookings, PDFs, quotes)
+#   services        - Airline/product service pricing sheet
 #   bookings   (M3) - Bookings, Itineraries, Vendors
 #   finance    (M4) - Budgets, Invoices, Payments, TDS, Reconciliation
 #   guides     (M1) - Guide Profiles, Roster, Assignments, Availability
 #   operations (M5) - Vouchers, Operations
 #   reports    (M6) - Dashboards, Reports
 #   inventory       - Hotels, Vehicles, Activities
+#   vendors         - Vendor onboarding, purchase orders, rate cards
+#   packages        - Package templates & pricing
 #   documents       - Document generation & templates
 #   settings        - System settings, Users, Roles
 #
@@ -84,7 +88,7 @@ permissions:
     module: crm
     action: quotations.approve
 
-  # Packages
+  # ── Packages ─────────────────────────────────────────────────────────────────
   - name: packages.view
     displayName: View Packages
     module: packages
@@ -109,6 +113,64 @@ permissions:
     displayName: Manage Pricing
     module: packages
     action: pricing
+
+  # ── CRM Communications (call/email logs against leads & customers) ────────────
+  - name: crm.communications.view
+    displayName: View Communication Logs
+    module: crm
+    action: communications.view
+  - name: crm.communications.log
+    displayName: Log Calls & Emails
+    module: crm
+    action: communications.log
+
+  # ── Itinerary ────────────────────────────────────────────────────────────────
+  # Trip itineraries built for a customer/agent — the source document that
+  # bookings, PDFs and quotation emails are generated from. Records are
+  # scoped to their creator at the data layer (see ItineraryService); these
+  # permissions gate the capability, not the specific record.
+  - name: itinerary.view
+    displayName: View Itineraries
+    module: itinerary
+    action: view
+  - name: itinerary.create
+    displayName: Create Itineraries
+    module: itinerary
+    action: create
+  - name: itinerary.edit
+    displayName: Edit Itineraries
+    module: itinerary
+    action: edit
+  - name: itinerary.delete
+    displayName: Delete Itineraries
+    module: itinerary
+    action: delete
+  - name: itinerary.import
+    displayName: Import Itineraries Across Fiscal Years
+    module: itinerary
+    action: import
+
+  # ── Services (airline/product service pricing sheet) ──────────────────────────
+  - name: services.view
+    displayName: View Services
+    module: services
+    action: view
+  - name: services.create
+    displayName: Create Services
+    module: services
+    action: create
+  - name: services.edit
+    displayName: Edit Services
+    module: services
+    action: edit
+  - name: services.delete
+    displayName: Delete Services
+    module: services
+    action: delete
+  - name: services.recalculate
+    displayName: Recalculate Service Pricing
+    module: services
+    action: recalculate
 
   # ── Bookings (M3) ────────────────────────────────────────────────────────────
   - name: bookings.view
@@ -365,14 +427,96 @@ permissions:
     action: templates
 
   # ── Settings & Admin ──────────────────────────────────────────────────────────
+  # settings.view / settings.manage remain as a *blanket* override (super_admin,
+  # or anyone you explicitly want to see the whole Settings section). Every
+  # individual Settings page below also has its own granular view/manage pair
+  # so a role can be scoped to just one page instead of all of Settings.
   - name: settings.view
-    displayName: View Settings
+    displayName: View Settings (all pages)
     module: settings
     action: view
   - name: settings.manage
-    displayName: Manage Settings
+    displayName: Manage Settings (all pages)
     module: settings
     action: manage
+
+  - name: fiscalYear.view
+    displayName: View Fiscal Year
+    module: settings
+    action: fiscalYear.view
+  - name: fiscalYear.manage
+    displayName: Manage Fiscal Year & Periods
+    module: settings
+    action: fiscalYear.manage
+
+  - name: currency.view
+    displayName: View Currencies & Rates
+    module: settings
+    action: currency.view
+  - name: currency.manage
+    displayName: Manage Currencies & Rates
+    module: settings
+    action: currency.manage
+
+  - name: financialPolicy.view
+    displayName: View Financial Policy
+    module: settings
+    action: financialPolicy.view
+  - name: financialPolicy.manage
+    displayName: Manage Financial Policy (TDS, VAT, numbering)
+    module: settings
+    action: financialPolicy.manage
+
+  - name: brands.view
+    displayName: View Brands
+    module: settings
+    action: brands.view
+  - name: brands.manage
+    displayName: Manage Brands
+    module: settings
+    action: brands.manage
+
+  - name: expenseHeads.view
+    displayName: View Expense Heads
+    module: settings
+    action: expenseHeads.view
+  - name: expenseHeads.manage
+    displayName: Manage Expense Heads
+    module: settings
+    action: expenseHeads.manage
+
+  - name: destinations.view
+    displayName: View Destinations & Codes
+    module: settings
+    action: destinations.view
+  - name: destinations.manage
+    displayName: Manage Destinations & Codes
+    module: settings
+    action: destinations.manage
+
+  - name: seasons.view
+    displayName: View Seasons
+    module: settings
+    action: seasons.view
+  - name: seasons.manage
+    displayName: Manage Seasons
+    module: settings
+    action: seasons.manage
+
+  - name: notifications.view
+    displayName: View Notifications & Approval Flows
+    module: settings
+    action: notifications.view
+  - name: notifications.manage
+    displayName: Manage Notifications & Approval Flows
+    module: settings
+    action: notifications.manage
+
+  - name: audit_log.view
+    displayName: View Audit Log
+    module: settings
+    action: audit_log.view
+
   - name: users.view
     displayName: View Users
     module: users
@@ -389,6 +533,137 @@ permissions:
     displayName: Manage Roles
     module: roles
     action: manage
+
+  # ── Inventory Setup (Settings → Inventory Setup tabs) ─────────────────────────
+  # Grouped under module "inventory" (alongside Hotels/Vehicles/Activities) so
+  # they show up in the "Inventory" section of the roles matrix, not "Settings".
+  # inventory.activities.view/manage already exists above and is reused as-is
+  # for the Inventory Setup "Activities" tab.
+  - name: inventory.lookups.vendorCategories.view
+    displayName: View Vendor Categories
+    module: inventory
+    action: lookups.vendorCategories.view
+  - name: inventory.lookups.vendorCategories.manage
+    displayName: Manage Vendor Categories
+    module: inventory
+    action: lookups.vendorCategories.manage
+
+  - name: inventory.lookups.roomTypes.view
+    displayName: View Room Types
+    module: inventory
+    action: lookups.roomTypes.view
+  - name: inventory.lookups.roomTypes.manage
+    displayName: Manage Room Types
+    module: inventory
+    action: lookups.roomTypes.manage
+
+  - name: inventory.lookups.vehicleTypes.view
+    displayName: View Vehicle Types
+    module: inventory
+    action: lookups.vehicleTypes.view
+  - name: inventory.lookups.vehicleTypes.manage
+    displayName: Manage Vehicle Types
+    module: inventory
+    action: lookups.vehicleTypes.manage
+
+  - name: inventory.lookups.mealPlans.view
+    displayName: View Meal Plan Codes
+    module: inventory
+    action: lookups.mealPlans.view
+  - name: inventory.lookups.mealPlans.manage
+    displayName: Manage Meal Plan Codes
+    module: inventory
+    action: lookups.mealPlans.manage
+
+  - name: inventory.lookups.units.view
+    displayName: View Units
+    module: inventory
+    action: lookups.units.view
+  - name: inventory.lookups.units.manage
+    displayName: Manage Units
+    module: inventory
+    action: lookups.units.manage
+
+  - name: inventory.lookups.productTypes.view
+    displayName: View Product Types
+    module: inventory
+    action: lookups.productTypes.view
+  - name: inventory.lookups.productTypes.manage
+    displayName: Manage Product Types
+    module: inventory
+    action: lookups.productTypes.manage
+
+  - name: inventory.lookups.passengerTypes.view
+    displayName: View Passenger Types
+    module: inventory
+    action: lookups.passengerTypes.view
+  - name: inventory.lookups.passengerTypes.manage
+    displayName: Manage Passenger Types
+    module: inventory
+    action: lookups.passengerTypes.manage
+
+  - name: inventory.lookups.packageBases.view
+    displayName: View Package Basis
+    module: inventory
+    action: lookups.packageBases.view
+  - name: inventory.lookups.packageBases.manage
+    displayName: Manage Package Basis
+    module: inventory
+    action: lookups.packageBases.manage
+
+  - name: inventory.lookups.guideRoles.view
+    displayName: View Guide Roles
+    module: inventory
+    action: lookups.guideRoles.view
+  - name: inventory.lookups.guideRoles.manage
+    displayName: Manage Guide Roles
+    module: inventory
+    action: lookups.guideRoles.manage
+
+  - name: inventory.lookups.guideStaff.view
+    displayName: View Guide / Staff
+    module: inventory
+    action: lookups.guideStaff.view
+  - name: inventory.lookups.guideStaff.manage
+    displayName: Manage Guide / Staff
+    module: inventory
+    action: lookups.guideStaff.manage
+
+  - name: inventory.lookups.vehicleConsultants.view
+    displayName: View Travel Consultants
+    module: inventory
+    action: lookups.vehicleConsultants.view
+  - name: inventory.lookups.vehicleConsultants.manage
+    displayName: Manage Travel Consultants
+    module: inventory
+    action: lookups.vehicleConsultants.manage
+
+  - name: inventory.lookups.agents.view
+    displayName: View Agents
+    module: inventory
+    action: lookups.agents.view
+  - name: inventory.lookups.agents.manage
+    displayName: Manage Agents
+    module: inventory
+    action: lookups.agents.manage
+
+  - name: inventory.lookups.roadCaptains.view
+    displayName: View Road Captains
+    module: inventory
+    action: lookups.roadCaptains.view
+  - name: inventory.lookups.roadCaptains.manage
+    displayName: Manage Road Captains
+    module: inventory
+    action: lookups.roadCaptains.manage
+
+  - name: inventory.lookups.airportSectors.view
+    displayName: View Airport Sectors
+    module: inventory
+    action: lookups.airportSectors.view
+  - name: inventory.lookups.airportSectors.manage
+    displayName: Manage Airport Sectors
+    module: inventory
+    action: lookups.airportSectors.manage
 
 # ===========================================
 # Role Definitions — 2.4 Access Matrix
@@ -436,11 +711,25 @@ roles:
       - crm.quotations.create
       - crm.quotations.edit
       - crm.quotations.approve
+      - crm.communications.view
+      - crm.communications.log
       - packages.view
       - packages.create
       - packages.edit
       - packages.publish
       - packages.pricing
+      # Itinerary (full) — the trip documents bookings are built from
+      - itinerary.view
+      - itinerary.create
+      - itinerary.edit
+      - itinerary.delete
+      - itinerary.import
+      # Services (full) — airline/product pricing sheet
+      - services.view
+      - services.create
+      - services.edit
+      - services.delete
+      - services.recalculate
       # M3 - Bookings (full)
       - bookings.view
       - bookings.create
@@ -498,7 +787,11 @@ roles:
       - crm.leads.view
       - crm.customers.view
       - crm.quotations.view
+      - crm.communications.view
       - packages.view
+      # Itinerary & Services (read) — costing basis for finance review
+      - itinerary.view
+      - services.view
       # M3 - Bookings (full)
       - bookings.view
       - bookings.create
@@ -558,12 +851,17 @@ roles:
       - crm.quotations.edit
       - crm.quotations.delete
       - crm.quotations.approve
+      - crm.communications.view
+      - crm.communications.log
       - packages.view
       - packages.create
       - packages.edit
       - packages.delete
       - packages.publish
       - packages.pricing
+      # Itinerary & Services (read) — needed to quote against live itineraries
+      - itinerary.view
+      - services.view
       # M3 - Bookings (read)
       - bookings.view
       - bookings.vendors.view
@@ -589,7 +887,10 @@ roles:
       - crm.quotations.view
       - crm.quotations.create
       - crm.quotations.edit_own
+      - crm.communications.view
+      - crm.communications.log
       - packages.view
+      - itinerary.view
       - bookings.view
       - documents.view
 
@@ -682,12 +983,24 @@ roles:
       - crm.quotations.edit
       - crm.quotations.delete
       - crm.quotations.approve
+      - crm.communications.view
+      - crm.communications.log
       - packages.view
       - packages.create
       - packages.edit
       - packages.delete
       - packages.publish
       - packages.pricing
+      - itinerary.view
+      - itinerary.create
+      - itinerary.edit
+      - itinerary.delete
+      - itinerary.import
+      - services.view
+      - services.create
+      - services.edit
+      - services.delete
+      - services.recalculate
       - bookings.view
       - bookings.create
       - bookings.edit
@@ -729,6 +1042,7 @@ roles:
     isSystem: false
     permissions:
       - packages.view
+      - itinerary.view
       - bookings.view
       - bookings.create
       - documents.view

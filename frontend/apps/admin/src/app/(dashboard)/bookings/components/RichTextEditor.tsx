@@ -1,6 +1,10 @@
 'use client';
 
-// CKEditor 5 wrapper used by the "Edit PDF" WYSIWYG page.
+// CKEditor 5 wrapper used by the "Edit PDF" WYSIWYG page, the itinerary
+// "Send Email" compose modal, and the email template editor — all three
+// import this one component, so the grammar checker + AI autocomplete
+// added below (see "AI ASSIST" section) light up in all three places at
+// once instead of needing to be wired up three separate times.
 //
 // Requires these packages in the frontend (the old fragmented
 // `@ckeditor/ckeditor5-build-classic` + `@ckeditor/ckeditor5-page-break`
@@ -21,7 +25,7 @@
 // `window`/`document` at editor-creation time) — the page that uses it
 // imports it via `next/dynamic` with `{ ssr: false }`.
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CKEditor } from '@ckeditor/ckeditor5-react';
 import {
   ClassicEditor,
@@ -49,9 +53,13 @@ import {
   FileRepository,
   MediaEmbed,
   PageBreak,
+  GeneralHtmlSupport,
 } from 'ckeditor5';
 
 import 'ckeditor5/ckeditor5.css';
+
+import { AlertTriangle, CheckCircle2, Loader2, Sparkles, Wand2, X } from 'lucide-react';
+import { aiAssistApi, type GrammarIssue } from '@/lib/api/aiAssistApi';
 
 interface RichTextEditorProps {
   /** Current HTML content. */
@@ -73,6 +81,27 @@ interface RichTextEditorProps {
    * don't make sense in an email body). Defaults to the full toolbar.
    */
   compact?: boolean;
+  /**
+   * Grammar checker (red underline on mistakes + click-to-fix suggestions)
+   * and inline "Tab to accept" AI autocomplete, both powered by the same
+   * ChatGPT key configured under Settings → AI Integration as "Generate
+   * with AI". Defaults to true — pass `false` to hide the assist bar and
+   * disable both features for a given editor instance.
+   */
+  enableAiAssist?: boolean;
+  /**
+   * Disables inserting/uploading/repositioning images from the CKEditor
+   * toolbar entirely — no "Insert image" button, no upload-adapter wiring,
+   * no image alignment/resize toolbar. Used by the itinerary "Edit PDF"
+   * page (ItineraryPdfEditor.tsx), which auto-places exactly one
+   * fixed-position photo per day (see buildDayImageFigure in
+   * itinerary-pdf.service.ts) and lets the office change WHICH photo shows
+   * only through a dedicated control outside this editor — never by
+   * dragging/resizing/re-inserting inside it. Defaults to false so the
+   * other two consumers of this shared component (SendEmailModal,
+   * TemplateFormDialog) keep their existing free-form image support.
+   */
+  disableImageInsert?: boolean;
 }
 
 /** Minimal CKEditor upload adapter that proxies to the booking's image endpoint. */
@@ -96,7 +125,259 @@ class BookingImageUploadAdapter {
   }
 }
 
-export function RichTextEditor({ value, onChange, onUploadImage, placeholder, minHeight = 640, compact = false }: RichTextEditorProps) {
+// ─────────────────────────────────────────────────────────────────────────
+// AI ASSIST — grammar checker + inline autocomplete
+//
+// Both features work purely against the CKEditor *model* (never the raw
+// HTML), so they place highlights/insert text at exact positions instead of
+// doing brittle string surgery on bodyHtml:
+//
+//  - extractPlainTextIndex() walks the whole document once, building a flat
+//    plain-text string PLUS, for every character in it, the exact model
+//    Position range that produced it. Block-level elements (paragraphs,
+//    list items, table cells, headings, images...) get a '\n' separator
+//    inserted between them so sentences from different blocks never run
+//    together — detected generically via `schema.isInline()` rather than a
+//    hardcoded element-name list, so it keeps working if plugins are added.
+//
+//  - Grammar issues come back from the backend as {original, suggestion,
+//    type, explanation} — `original` is asked-for as an exact substring of
+//    what was sent, so placeGrammarMarkers() just searches the plain-text
+//    index for it and converts the match's [start, end) character range
+//    into a real model Range using the position table above.
+//
+//  - That Range becomes a CKEditor "marker" (grammarError:<n>), converted
+//    to a `<span class="grammar-error-mark">` purely in the *editing* view
+//    (registered once in onReady, editingDowncast only — never dataDowncast)
+//    — so the red-underline highlight is 100% cosmetic and never leaks into
+//    bodyHtml/onChange's output. Markers are also *live*: CKEditor keeps
+//    their range correct automatically as the office keeps typing elsewhere
+//    in the document, no manual re-indexing needed until the next re-check.
+//
+//  - Autocomplete works the same way, minus markers: on a typing pause with
+//    the caret collapsed, the plain text up to the caret is sent as
+//    context; the short suggestion that comes back is shown as a floating
+//    chip next to the caret (positioned via the browser's native
+//    Selection/Range APIs, since CKEditor's editable is a real
+//    contentEditable element) and inserted at the caret on Tab.
+//
+//  - The native DOM listeners (click/keyup/keydown/blur) are attached once,
+//    inside CKEditor's `onReady` callback, which only ever fires once per
+//    mount. To avoid those listeners forever seeing the *initial* render's
+//    props/state (a classic stale-closure bug), anything they need that can
+//    change later is read through a ref (`*Ref.current`) that a plain
+//    render-time effect keeps pointed at the latest value/function — the
+//    ref object itself never changes, so even a listener created on mount
+//    always reads current data through it.
+// ─────────────────────────────────────────────────────────────────────────
+
+const GRAMMAR_MARKER_GROUP = 'grammarError';
+const AUTOCOMPLETE_DEBOUNCE_MS = 800;
+const MIN_CHARS_FOR_GRAMMAR_CHECK = 8;
+const MIN_CHARS_FOR_AUTOCOMPLETE = 6;
+
+/** Walks up from `el` looking for the nearest ancestor that actually
+ *  scrolls (used by withScrollLock below to also cover a scrollable
+ *  wrapper around the editor + a side-by-side preview, not just the
+ *  window). */
+function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const scrollsY = /(auto|scroll|overlay)/.test(style.overflowY);
+    if (scrollsY && node.scrollHeight > node.clientHeight) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/** Runs `mutate` (a synchronous CKEditor model.change) and restores
+ *  whatever the page/nearest scrollable container's scroll position was
+ *  right before it, across a couple of animation frames.
+ *
+ *  Why this exists: CKEditor's own "keep the selection visible" logic
+ *  (plus, on some layouts, the browser's native focus-follow-selection
+ *  behavior) can nudge the whole page down a little after a
+ *  programmatic insert like "Tab to accept autocomplete" or "Apply
+ *  suggestion" — even though the caret was already fully on-screen
+ *  before the insert. The nudge happens on the *next* render/layout
+ *  pass, not synchronously with the edit, so a single restore right
+ *  after `mutate()` isn't enough — it has to happen after that pass,
+ *  hence the double requestAnimationFrame. */
+function withScrollLock(anchorEl: HTMLElement | null, mutate: () => void) {
+  const windowX = window.scrollX;
+  const windowY = window.scrollY;
+  const scrollable = findScrollableAncestor(anchorEl);
+  const containerTop = scrollable?.scrollTop;
+
+  mutate();
+
+  const restore = () => {
+    window.scrollTo(windowX, windowY);
+    if (scrollable && containerTop != null) scrollable.scrollTop = containerTop;
+  };
+  requestAnimationFrame(() => {
+    restore();
+    requestAnimationFrame(restore);
+  });
+}
+
+interface CharSpan {
+  start: any; // CKEditor model Position
+  end: any; // CKEditor model Position
+}
+
+
+/** Walks the whole model document once, returning its plain text plus a
+ *  per-character map back to model positions (see doc comment above). */
+function extractPlainTextIndex(editor: any): { text: string; spans: (CharSpan | null)[] } {
+  const model = editor.model;
+  const root = model.document.getRoot();
+  const range = model.createRangeIn(root);
+
+  let text = '';
+  const spans: (CharSpan | null)[] = [];
+
+  for (const value of range.getWalker({ ignoreElementEnd: true })) {
+    if (value.type === 'elementStart') {
+      const isInline = model.schema.isInline(value.item);
+      if (!isInline && text.length && !text.endsWith('\n')) {
+        text += '\n';
+        spans.push(null);
+      }
+    } else if (value.type === 'text') {
+      const data: string = value.item.data;
+      const startPos = value.previousPosition;
+      for (let i = 0; i < data.length; i++) {
+        spans.push({ start: startPos.getShiftedBy(i), end: startPos.getShiftedBy(i + 1) });
+      }
+      text += data;
+    }
+  }
+
+  return { text, spans };
+}
+
+/** Plain text of the document from its very start up to the current caret —
+ *  used as the autocomplete prompt's context. Returns null if the selection
+ *  isn't a plain collapsed caret (e.g. a range is selected). */
+function extractTextBeforeCaret(editor: any): string | null {
+  const model = editor.model;
+  const selection = model.document.selection;
+  if (!selection.isCollapsed) return null;
+  const caret = selection.getFirstPosition();
+  if (!caret) return null;
+  const root = model.document.getRoot();
+  const range = model.createRange(model.createPositionAt(root, 0), caret);
+
+  let text = '';
+  for (const value of range.getWalker({ ignoreElementEnd: true })) {
+    if (value.type === 'elementStart') {
+      const isInline = model.schema.isInline(value.item);
+      if (!isInline && text.length && !text.endsWith('\n')) text += '\n';
+    } else if (value.type === 'text') {
+      text += value.item.data;
+    }
+  }
+  return text;
+}
+
+function clearGrammarMarkers(editor: any) {
+  const names: string[] = [];
+  for (const marker of editor.model.markers) {
+    if (marker.name.startsWith(`${GRAMMAR_MARKER_GROUP}:`)) names.push(marker.name);
+  }
+  if (!names.length) return;
+  editor.model.change((writer: any) => {
+    names.forEach((n) => writer.removeMarker(n));
+  });
+}
+
+interface PlacedIssue {
+  id: string;
+  markerName: string;
+  issue: GrammarIssue;
+}
+
+/** Finds each issue's `original` text in the document and turns it into a
+ *  highlighted marker. Issues whose text can't be safely located (already
+ *  edited away, or spans a block boundary) are silently skipped rather than
+ *  guessed at. Returns only the issues that were actually placed. */
+function placeGrammarMarkers(editor: any, issues: GrammarIssue[]): PlacedIssue[] {
+  const { text, spans } = extractPlainTextIndex(editor);
+  const claimed = new Array(text.length).fill(false);
+  const placed: PlacedIssue[] = [];
+
+  editor.model.change((writer: any) => {
+    issues.forEach((issue, idx) => {
+      const needle = issue.original;
+      if (!needle || !needle.trim()) return;
+
+      let searchFrom = 0;
+      let foundStart = -1;
+      while (true) {
+        const at = text.indexOf(needle, searchFrom);
+        if (at === -1) break;
+        const slice = spans.slice(at, at + needle.length);
+        const overlapsClaimed = claimed.slice(at, at + needle.length).some(Boolean);
+        const crossesBlockBoundary = slice.some((s) => s === null);
+        if (!overlapsClaimed && !crossesBlockBoundary) {
+          foundStart = at;
+          break;
+        }
+        searchFrom = at + 1;
+      }
+      if (foundStart === -1) return;
+
+      for (let i = foundStart; i < foundStart + needle.length; i++) claimed[i] = true;
+      const startSpan = spans[foundStart] as CharSpan;
+      const endSpan = spans[foundStart + needle.length - 1] as CharSpan;
+      const range = editor.model.createRange(startSpan.start, endSpan.end);
+      const id = String(idx);
+      const markerName = `${GRAMMAR_MARKER_GROUP}:${id}`;
+      writer.addMarker(markerName, { range, usingOperation: false, affectsData: false });
+      placed.push({ id, markerName, issue });
+    });
+  });
+
+  return placed;
+}
+
+/** True if the accepted autocomplete text needs a leading space inserted —
+ *  i.e. `context` doesn't already end with whitespace and `suggestion`
+ *  doesn't already start with punctuation/whitespace of its own. */
+function needsLeadingSpace(context: string, suggestion: string): boolean {
+  if (!context.length) return false;
+  if (/\s$/.test(context)) return false;
+  if (/^[,.!?;:)'"’”\s]/.test(suggestion)) return false;
+  return true;
+}
+
+interface GrammarPopoverState {
+  placedId: string;
+  x: number;
+  y: number;
+}
+
+interface AutocompleteState {
+  suggestion: string;
+  x: number;
+  y: number;
+  /** The context text the suggestion was generated for — used to detect a
+   *  stale suggestion if the caret moved before the reply arrived. */
+  contextAtRequest: string;
+}
+
+export function RichTextEditor({
+  value,
+  onChange,
+  onUploadImage,
+  placeholder,
+  minHeight = 640,
+  compact = false,
+  enableAiAssist = true,
+  disableImageInsert = false,
+}: RichTextEditorProps) {
   // CKEditor's `data` prop only seeds the editor's INITIAL content — once
   // mounted, it's an uncontrolled component, and changing `value` again
   // (e.g. after "Regenerate from Itinerary") is silently ignored by
@@ -110,6 +391,32 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder, mi
   // because something external replaced it" (apply via setData).
   const lastEmittedValueRef = useRef(value);
 
+  // ── AI assist state ───────────────────────────────────────────────────
+  const [checking, setChecking] = useState(false);
+  const [issueCount, setIssueCount] = useState(0);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [showIssuesList, setShowIssuesList] = useState(false);
+  const [popover, setPopover] = useState<GrammarPopoverState | null>(null);
+  const [autocomplete, setAutocomplete] = useState<AutocompleteState | null>(null);
+  const [assistEnabled, setAssistEnabled] = useState(enableAiAssist);
+  const [lastChecked, setLastChecked] = useState<number | null>(null);
+
+  const placedIssuesRef = useRef<Map<string, PlacedIssue>>(new Map());
+  const grammarAbortRef = useRef<AbortController | null>(null);
+  const autocompleteDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autocompleteAbortRef = useRef<AbortController | null>(null);
+  // Suppresses the parent `onChange` for edits CKEditor reports purely as a
+  // side effect of adding/removing our cosmetic grammar markers (belt and
+  // braces alongside affectsData: false above — see the marker doc comment).
+  const suppressDirtyRef = useRef(false);
+
+  // Refs that always mirror the latest state/props — read by the native DOM
+  // listeners registered once inside onReady (see the big doc comment
+  // above) so they never act on stale data from the render they were
+  // created in.
+  const autocompleteRef = useRef<AutocompleteState | null>(null);
+  useEffect(() => { autocompleteRef.current = autocomplete; }, [autocomplete]);
+
   useEffect(() => {
     const editor = editorInstanceRef.current;
     if (!editor) return;
@@ -117,44 +424,420 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder, mi
     if (value === editor.getData()) return; // already in sync
     editor.setData(value ?? '');
     lastEmittedValueRef.current = value;
+    // Content was replaced wholesale (template switch, AI rewrite,
+    // "Regenerate from Itinerary"...) — any grammar highlights/ghost
+    // suggestion now point at stale positions.
+    clearGrammarMarkers(editor);
+    placedIssuesRef.current = new Map();
+    setIssueCount(0);
+    setPopover(null);
+    setAutocomplete(null);
+    // The old highlights are gone but the new content hasn't been checked
+    // yet — without this, the assist bar just sits there silently "clean"
+    // until the office types another character.
+    if (assistEnabled) runGrammarCheck(editor);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
+  // Grammar checking is deliberately NOT wired to keystrokes — it only
+  // ever runs from an explicit trigger: the "Check grammar" button, on
+  // mount if there's existing content, when the office toggles AI assist
+  // back on, or after a wholesale content replace (template switch,
+  // "Regenerate from Itinerary"). It used to also re-check on every edit
+  // (debounced), but that made typing feel laggy for little benefit and
+  // was the main source of near-simultaneous grammar-check requests being
+  // superseded/aborted mid-flight — hence "checking" always runs
+  // immediately now, no debounce parameter needed.
+  const runGrammarCheck = (editor: any) => {
+    if (!assistEnabled) return;
+
+    const fire = async () => {
+      const { text } = extractPlainTextIndex(editor);
+      if (text.trim().length < MIN_CHARS_FOR_GRAMMAR_CHECK) {
+        clearGrammarMarkers(editor);
+        placedIssuesRef.current = new Map();
+        setIssueCount(0);
+        return;
+      }
+      grammarAbortRef.current?.abort();
+      const controller = new AbortController();
+      grammarAbortRef.current = controller;
+      setChecking(true);
+      setCheckError(null);
+      try {
+        const issues = await aiAssistApi.checkGrammar(text, controller.signal);
+        if (controller.signal.aborted) return;
+        suppressDirtyRef.current = true;
+        clearGrammarMarkers(editor);
+        const placed = placeGrammarMarkers(editor, issues);
+        suppressDirtyRef.current = false;
+        placedIssuesRef.current = new Map(placed.map((p) => [p.id, p]));
+        setIssueCount(placed.length);
+        setLastChecked(Date.now());
+      } catch (err: any) {
+        if (controller.signal.aborted) return;
+        setCheckError(err?.response?.data?.message ?? err?.message ?? 'Grammar check failed');
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    };
+
+    fire();
+  };
+
+  const applyIssue = (editor: any, placedId: string) => {
+    const placed = placedIssuesRef.current.get(placedId);
+    if (!placed) return;
+    const marker = editor.model.markers.get(placed.markerName);
+    if (!marker) return;
+    suppressDirtyRef.current = true;
+    withScrollLock(editor.ui.getEditableElement() ?? null, () => {
+      editor.model.change((writer: any) => {
+        const range = marker.getRange();
+        writer.remove(range);
+        writer.insertText(placed.issue.suggestion, range.start);
+        writer.removeMarker(placed.markerName);
+      });
+    });
+    suppressDirtyRef.current = false;
+    // The replacement text change above is a real edit — surface it to the
+    // parent like any other keystroke would be.
+    const html = editor.getData();
+    onChange(html);
+    lastEmittedValueRef.current = html;
+    placedIssuesRef.current.delete(placedId);
+    setIssueCount((n) => Math.max(0, n - 1));
+    setPopover(null);
+  };
+
+  const dismissIssue = (editor: any, placedId: string) => {
+    const placed = placedIssuesRef.current.get(placedId);
+    if (!placed) return;
+    suppressDirtyRef.current = true;
+    editor.model.change((writer: any) => {
+      if (editor.model.markers.get(placed.markerName)) writer.removeMarker(placed.markerName);
+    });
+    suppressDirtyRef.current = false;
+    placedIssuesRef.current.delete(placedId);
+    setIssueCount((n) => Math.max(0, n - 1));
+    setPopover(null);
+  };
+
+  const applyAllIssues = (editor: any) => {
+    const all = Array.from(placedIssuesRef.current.values());
+    // Apply from the end of the document backwards so replacing one issue's
+    // text can't shift another not-yet-applied issue out from under it
+    // (markers are live and self-adjust, but this keeps it simple/robust).
+    //
+    // NOTE: Position#compareWith() returns the STRING 'before' | 'same' |
+    // 'after' | 'different' — not a number — so it can't be handed straight
+    // to Array#sort's comparator (every comparison coerces to NaN, which
+    // sort treats as "equal", so nothing actually got reordered and issues
+    // were being applied in plain document order instead of end-to-start).
+    all
+      .map((p) => ({ p, pos: editor.model.markers.get(p.markerName)?.getStart() }))
+      .filter((x): x is { p: PlacedIssue; pos: any } => !!x.pos)
+      .sort((a, b) => {
+        const cmp = a.pos.compareWith(b.pos);
+        if (cmp === 'after') return -1; // a is later in the doc — process it first
+        if (cmp === 'before') return 1;
+        return 0;
+      })
+      .forEach(({ p }) => applyIssue(editor, p.id));
+    setShowIssuesList(false);
+  };
+
+  // ── Autocomplete ──────────────────────────────────────────────────────
+  const getCaretClientRect = (editableEl: HTMLElement): DOMRect | null => {
+    try {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return null;
+      const domRange = sel.getRangeAt(0).cloneRange();
+      if (!editableEl.isConnected || !editableEl.contains(domRange.startContainer)) return null;
+      domRange.collapse(true);
+      const rects = domRange.getClientRects();
+      const rect = rects[0] ?? domRange.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0 && rect.top === 0 && rect.left === 0)) return null;
+      return rect;
+    } catch {
+      // The selection/range can point at a node the editor has already
+      // torn down by the time this runs (e.g. a debounced call landing
+      // right after content was replaced) — treat that as "no caret to
+      // anchor to" rather than letting a DOM API throw crash the editor.
+      return null;
+    }
+  };
+
+  const scheduleAutocomplete = (editor: any, editableEl: HTMLElement) => {
+    if (!assistEnabled) return;
+    if (autocompleteDebounceRef.current) clearTimeout(autocompleteDebounceRef.current);
+    setAutocomplete(null);
+
+    autocompleteDebounceRef.current = setTimeout(async () => {
+      const context = extractTextBeforeCaret(editor);
+      if (!context || context.trim().length < MIN_CHARS_FOR_AUTOCOMPLETE) return;
+      if (!/\s$/.test(context) && !/[.,!?;:]\s*$/.test(context)) {
+        // Mid-word — wait until the office finishes the word (next pause)
+        // rather than suggesting a completion for a half-typed token.
+        return;
+      }
+      const rect = getCaretClientRect(editableEl);
+      if (!rect) return;
+
+      autocompleteAbortRef.current?.abort();
+      const controller = new AbortController();
+      autocompleteAbortRef.current = controller;
+      try {
+        const suggestion = await aiAssistApi.autocomplete(context, controller.signal);
+        if (controller.signal.aborted || !suggestion.trim()) return;
+        // Bail if the caret moved on while we were waiting for a reply.
+        const stillCurrent = extractTextBeforeCaret(editor);
+        if (stillCurrent !== context) return;
+        setAutocomplete({ suggestion: suggestion.trim(), x: rect.left, y: rect.bottom, contextAtRequest: context });
+      } catch {
+        // Silent — autocomplete is a non-critical convenience feature.
+      }
+    }, AUTOCOMPLETE_DEBOUNCE_MS);
+  };
+
+  const acceptAutocomplete = (editor: any) => {
+    const ghost = autocompleteRef.current;
+    if (!ghost) return;
+    const current = extractTextBeforeCaret(editor);
+    if (current !== ghost.contextAtRequest) {
+      setAutocomplete(null);
+      return;
+    }
+    const insertText = (needsLeadingSpace(current ?? '', ghost.suggestion) ? ' ' : '') + ghost.suggestion;
+    // Without this, accepting a suggestion visibly nudges the page down a
+    // little — CKEditor's own "keep the selection in view" logic (and,
+    // depending on the surrounding layout, the browser's native
+    // focus-follows-selection scrolling) fires on the render pass right
+    // after this insert, even though the caret was already fully visible.
+    // Locking scroll here keeps the editor (and whatever preview sits
+    // next to it) exactly where the office was typing.
+    withScrollLock(editor.ui.getEditableElement() ?? null, () => {
+      editor.model.change((writer: any) => {
+        const pos = editor.model.document.selection.getFirstPosition();
+        writer.insertText(insertText, pos);
+        writer.setSelection(pos.getShiftedBy(insertText.length));
+      });
+    });
+    const html = editor.getData();
+    onChange(html);
+    lastEmittedValueRef.current = html;
+    setAutocomplete(null);
+  };
+
+  // Refs mirroring the latest versions of the two functions above, plus
+  // `assistEnabled` — read by the native listeners set up once in onReady.
+  const scheduleAutocompleteRef = useRef(scheduleAutocomplete);
+  useEffect(() => { scheduleAutocompleteRef.current = scheduleAutocomplete; });
+  const acceptAutocompleteRef = useRef(acceptAutocomplete);
+  useEffect(() => { acceptAutocompleteRef.current = acceptAutocomplete; });
+
+  // Cleanup pending timers/requests on unmount.
+  useEffect(() => {
+    return () => {
+      if (autocompleteDebounceRef.current) clearTimeout(autocompleteDebounceRef.current);
+      grammarAbortRef.current?.abort();
+      autocompleteAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Re-run (or clear) grammar highlighting when the office toggles AI assist off/on.
+  useEffect(() => {
+    const editor = editorInstanceRef.current;
+    if (!editor) return;
+    if (!assistEnabled) {
+      if (autocompleteDebounceRef.current) clearTimeout(autocompleteDebounceRef.current);
+      grammarAbortRef.current?.abort();
+      autocompleteAbortRef.current?.abort();
+      clearGrammarMarkers(editor);
+      placedIssuesRef.current = new Map();
+      setIssueCount(0);
+      setChecking(false);
+      setPopover(null);
+      setAutocomplete(null);
+    } else {
+      runGrammarCheck(editor);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assistEnabled]);
+
+  const activePopoverIssue = useMemo(() => {
+    if (!popover) return null;
+    return placedIssuesRef.current.get(popover.placedId)?.issue ?? null;
+  }, [popover, issueCount]);
+
   return (
-    <div className="rte-shell" style={{ ['--rte-min-height' as any]: `${minHeight}px` }}>
+    <div className="rte-shell" style={{ ['--rte-min-height' as any]: `${minHeight}px`, position: 'relative' }}>
+      {enableAiAssist && (
+        <div className="rte-assist-bar">
+          <div className="rte-assist-bar-left">
+            <Sparkles size={12} className="rte-assist-icon" />
+            <span className="rte-assist-label">Grammar &amp; AI Assist</span>
+          </div>
+          <div className="rte-assist-bar-right">
+            {checkError && (
+              <span className="rte-assist-error" title={checkError}>
+                <AlertTriangle size={11} /> Check failed
+              </span>
+            )}
+            {!checking && issueCount === 0 && lastChecked && assistEnabled && (
+              <span className="rte-assist-clean">
+                <CheckCircle2 size={12} /> No issues found
+              </span>
+            )}
+            {issueCount > 0 && (
+              <button
+                type="button"
+                className="rte-assist-badge"
+                onClick={() => setShowIssuesList((v) => !v)}
+                title="Show grammar issues"
+              >
+                <AlertTriangle size={11} />
+                {issueCount} issue{issueCount === 1 ? '' : 's'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="rte-assist-check-btn"
+              disabled={checking || !assistEnabled}
+              onClick={() => editorInstanceRef.current && runGrammarCheck(editorInstanceRef.current)}
+            >
+              {checking ? <Loader2 size={11} className="rte-spin" /> : <Sparkles size={11} />}
+              Check grammar
+            </button>
+            <button
+              type="button"
+              className="rte-assist-toggle"
+              onClick={() => setAssistEnabled((v) => !v)}
+              title={assistEnabled ? 'Turn off grammar check & autocomplete' : 'Turn on grammar check & autocomplete'}
+            >
+              {assistEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          {showIssuesList && issueCount > 0 && (
+            <div className="rte-issues-panel">
+              <div className="rte-issues-panel-header">
+                <span>{issueCount} issue{issueCount === 1 ? '' : 's'} found</span>
+                <button
+                  type="button"
+                  className="rte-fix-all-btn"
+                  onClick={() => editorInstanceRef.current && applyAllIssues(editorInstanceRef.current)}
+                >
+                  <Wand2 size={11} /> Fix all
+                </button>
+              </div>
+              <div className="rte-issues-panel-list">
+                {Array.from(placedIssuesRef.current.values()).map((p) => (
+                  <div key={p.id} className="rte-issue-row">
+                    <div className="rte-issue-row-text">
+                      <span className={`rte-issue-type rte-issue-type-${p.issue.type}`}>{p.issue.type}</span>
+                      <span className="rte-issue-original">“{p.issue.original}”</span>
+                      <span className="rte-issue-arrow">→</span>
+                      <span className="rte-issue-suggestion">“{p.issue.suggestion}”</span>
+                    </div>
+                    <div className="rte-issue-row-actions">
+                      <button type="button" onClick={() => editorInstanceRef.current && applyIssue(editorInstanceRef.current, p.id)}>
+                        Apply
+                      </button>
+                      <button type="button" onClick={() => editorInstanceRef.current && dismissIssue(editorInstanceRef.current, p.id)}>
+                        Ignore
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <CKEditor
         editor={ClassicEditor}
         data={value}
         config={{
           // Free/open-source (GPL) usage — no paid license key required.
           licenseKey: 'GPL',
-          plugins: [
-            Essentials,
-            Paragraph,
-            Heading,
-            Bold,
-            Italic,
-            List,
-            Link,
-            Table,
-            TableToolbar,
-            BlockQuote,
-            Image,
-            ImageToolbar,
-            ImageStyle,
-            ImageResize,
-            ImageUpload,
-            ImageInsert,
-            ImageInsertViaUrl,
-            ImageCaption,
-            ImageTextAlternative,
-            LinkImage,
-            AutoImage,
-            FileRepository,
-            MediaEmbed,
-            PageBreak,
-          ],
+          plugins: disableImageInsert
+            ? [
+                Essentials,
+                Paragraph,
+                Heading,
+                Bold,
+                Italic,
+                List,
+                Link,
+                Table,
+                TableToolbar,
+                BlockQuote,
+                // Image (data-schema recognition only) + caption/alt-text so
+                // already-existing `<figure class="image">` content (e.g.
+                // the auto-appended weather graphic) still loads/renders —
+                // but NOT ImageUpload/ImageInsert/ImageInsertViaUrl/
+                // FileRepository/ImageStyle/ImageResize, which is what
+                // actually lets the office insert a NEW image or
+                // drag/resize/realign an existing one. GeneralHtmlSupport
+                // lets the system-managed `<figure class="day-photo-row …">`
+                // auto-inserted per day (see buildDayImageFigure in
+                // itinerary-pdf.service.ts) load as inert, non-editable raw
+                // HTML instead of being stripped as unrecognized content —
+                // it's deliberately a different class than "image" so
+                // CKEditor's own Image plugin never claims it as a widget.
+                Image,
+                ImageCaption,
+                ImageTextAlternative,
+                LinkImage,
+                AutoImage,
+                GeneralHtmlSupport,
+                MediaEmbed,
+                PageBreak,
+              ]
+            : [
+                Essentials,
+                Paragraph,
+                Heading,
+                Bold,
+                Italic,
+                List,
+                Link,
+                Table,
+                TableToolbar,
+                BlockQuote,
+                Image,
+                ImageToolbar,
+                ImageStyle,
+                ImageResize,
+                ImageUpload,
+                ImageInsert,
+                ImageInsertViaUrl,
+                ImageCaption,
+                ImageTextAlternative,
+                LinkImage,
+                AutoImage,
+                FileRepository,
+                MediaEmbed,
+                PageBreak,
+              ],
           placeholder: placeholder ?? 'Start writing the itinerary document…',
-          toolbar: compact
+          toolbar: disableImageInsert
+            ? [
+                'heading', '|',
+                'bold', 'italic', '|',
+                'bulletedList', 'numberedList', '|',
+                'link', 'insertTable', 'blockQuote', '|',
+                // No 'insertImage' here — see the plugins list above. Photos
+                // are placed automatically (one per day, fixed position) and
+                // swapped via the dedicated "Change Day Photo" control
+                // outside this editor, never from this toolbar.
+                'mediaEmbed', '|',
+                'pageBreak', '|',
+                'undo', 'redo',
+              ]
+            : compact
             ? [
                 'bold', 'italic', '|',
                 'bulletedList', 'numberedList', '|',
@@ -179,6 +862,33 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder, mi
           table: {
             contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'],
           },
+          // When image insertion is disabled there's no `image.toolbar`/
+          // `image.styles`/`insert` config at all — those all belong to the
+          // ImageStyle/ImageResize/insertImage-dropdown plugins, which
+          // aren't loaded above, so configuring them here would be dead
+          // config for a floating toolbar that can never appear (no
+          // ImageToolbar plugin either).
+          ...(disableImageInsert
+            ? {
+                htmlSupport: {
+                  // Least-privilege allow-list: only the exact day-photo
+                  // figure/img shape buildDayImageFigure() emits, so this
+                  // can't become a back door for inserting arbitrary HTML.
+                  allow: [
+                    {
+                      name: 'figure',
+                      classes: ['day-photo-row', /^day-photo-row--(left|center|right)$/],
+                      attributes: { 'data-day-photo': true, contenteditable: 'false' },
+                    },
+                    {
+                      name: 'img',
+                      classes: ['day-photo-img'],
+                      attributes: { src: true, alt: true },
+                    },
+                  ],
+                },
+              }
+            : {
           image: {
             // WordPress-style alignment set: left/right float the image and
             // wrap body text around it, center/side are block-level, "block"
@@ -215,19 +925,173 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder, mi
               'resizeImage',
             ],
           },
+            }),
         }}
         onReady={(editor) => {
           editorInstanceRef.current = editor;
-          if (!onUploadImage) return;
-          (editor.plugins.get('FileRepository') as any).createUploadAdapter = (loader: any) =>
-            new BookingImageUploadAdapter(loader, onUploadImage);
+          if (onUploadImage && !disableImageInsert) {
+            (editor.plugins.get('FileRepository') as any).createUploadAdapter = (loader: any) =>
+              new BookingImageUploadAdapter(loader, onUploadImage);
+          }
+
+          // Register the (cosmetic-only) grammar-highlight converter once.
+          // editingDowncast ONLY — never registered for dataDowncast, so
+          // these highlights can never leak into editor.getData()/bodyHtml.
+          (editor as any).conversion.for('editingDowncast').markerToHighlight({
+            model: GRAMMAR_MARKER_GROUP,
+            view: ({ markerName }: { markerName: string }) => {
+              const id = markerName.split(':')[1];
+              return {
+                classes: ['grammar-error-mark'],
+                attributes: { 'data-grammar-issue-id': id },
+                priority: 1,
+              };
+            },
+          });
+
+          const editableEl = editor.ui.getEditableElement();
+          if (!editableEl) {
+            // Shouldn't happen in onReady for ClassicEditor, but the type
+            // is HTMLElement | undefined — bail rather than crash on the
+            // addEventListener calls below if it ever does.
+            console.error('[RichTextEditor] CKEditor ready without an editable element — AI assist disabled for this instance.');
+            return;
+          }
+
+          // Click on a highlighted mistake → open the suggestion popover.
+          const onClick = (e: MouseEvent) => {
+            const target = (e.target as HTMLElement).closest('.grammar-error-mark') as HTMLElement | null;
+            if (!target) {
+              setPopover(null);
+              return;
+            }
+            const id = target.getAttribute('data-grammar-issue-id');
+            if (!id) return;
+            if (!target.isConnected) return; // stale node from a marker refresh mid-click
+            let rect: DOMRect;
+            try {
+              rect = target.getBoundingClientRect();
+            } catch {
+              return;
+            }
+            setPopover({ placedId: id, x: rect.left, y: rect.bottom });
+          };
+          editableEl.addEventListener('click', onClick);
+
+          // Autocomplete: schedule on every keyup (debounced), accept on Tab.
+          // See the ref-forwarding note in the big doc comment above — this
+          // listener is attached once, so it must go through *Ref.current
+          // for anything that can change after mount.
+          const onKeyup = (e: KeyboardEvent) => {
+            if (e.key === 'Tab' || e.key === 'Escape') return; // handled in keydown below
+            scheduleAutocompleteRef.current(editor, editableEl);
+          };
+          const onKeydown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && autocompleteRef.current) {
+              setAutocomplete(null);
+              return;
+            }
+            if (e.key === 'Tab' && autocompleteRef.current) {
+              e.preventDefault();
+              acceptAutocompleteRef.current(editor);
+              return;
+            }
+            // Any other keystroke invalidates whatever ghost is showing —
+            // it was computed for a different caret context.
+            if (autocompleteRef.current) setAutocomplete(null);
+          };
+          editableEl.addEventListener('keyup', onKeyup);
+          editableEl.addEventListener('keydown', onKeydown, true);
+
+          const onBlur = () => setAutocomplete(null);
+          editableEl.addEventListener('blur', onBlur, true);
+
+          // These native listeners live on `editableEl`, which only exists
+          // once CKEditor is ready — so cleanup has to be registered here
+          // too, rather than in the component's unmount effect. Previously
+          // this cleanup function was defined but never actually invoked
+          // anywhere, which leaked all four listeners (plus everything they
+          // close over — the editor instance, editableEl, component refs)
+          // on every unmount of the PDF editor / Send Email modal /
+          // template editor. Wiring it to CKEditor's own 'destroy' event —
+          // which the `<CKEditor>` React wrapper fires and awaits when the
+          // component unmounts — makes sure it actually runs.
+          const cleanupGrammarAssist = () => {
+            editableEl.removeEventListener('click', onClick);
+            editableEl.removeEventListener('keyup', onKeyup);
+            editableEl.removeEventListener('keydown', onKeydown, true);
+            editableEl.removeEventListener('blur', onBlur, true);
+            if (editorInstanceRef.current === editor) editorInstanceRef.current = null;
+          };
+          editor.on('destroy', cleanupGrammarAssist);
+
+          // Run an initial check on mount if there's already content
+          // (e.g. opening the editor on an existing document/template).
+          if (assistEnabled) runGrammarCheck(editor);
         }}
         onChange={(_event, editor) => {
           const html = editor.getData();
           lastEmittedValueRef.current = html;
-          onChange(html);
+          if (!suppressDirtyRef.current) {
+            onChange(html);
+            const editableEl = editor.ui.getEditableElement();
+            if (editableEl) scheduleAutocomplete(editor, editableEl);
+            // Grammar checking is intentionally NOT run here anymore — it
+            // used to re-check on every edit (debounced), which made
+            // typing feel laggy for a background feature the office
+            // didn't ask for on every keystroke. It still runs on mount,
+            // after a template swap, when AI assist is toggled back on,
+            // and via the explicit "Check grammar" button.
+          }
         }}
       />
+
+      {/* Grammar suggestion popover — anchored to the clicked highlighted span. */}
+      {popover && activePopoverIssue && (
+        <div
+          className="rte-grammar-popover"
+          style={{ top: popover.y + 6, left: popover.x }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="rte-grammar-popover-header">
+            <span className={`rte-issue-type rte-issue-type-${activePopoverIssue.type}`}>{activePopoverIssue.type}</span>
+            <button type="button" className="rte-popover-close" onClick={() => setPopover(null)}>
+              <X size={12} />
+            </button>
+          </div>
+          <div className="rte-grammar-popover-body">
+            <div className="rte-grammar-popover-original">{activePopoverIssue.original}</div>
+            <div className="rte-grammar-popover-suggestion">{activePopoverIssue.suggestion}</div>
+            {activePopoverIssue.explanation && (
+              <div className="rte-grammar-popover-explanation">{activePopoverIssue.explanation}</div>
+            )}
+          </div>
+          <div className="rte-grammar-popover-actions">
+            <button
+              type="button"
+              className="rte-popover-apply"
+              onClick={() => editorInstanceRef.current && applyIssue(editorInstanceRef.current, popover.placedId)}
+            >
+              <CheckCircle2 size={12} /> Apply suggestion
+            </button>
+            <button
+              type="button"
+              className="rte-popover-ignore"
+              onClick={() => editorInstanceRef.current && dismissIssue(editorInstanceRef.current, popover.placedId)}
+            >
+              Ignore
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Autocomplete ghost chip — "Tab to accept" near the caret. */}
+      {autocomplete && (
+        <div className="rte-autocomplete-chip" style={{ top: autocomplete.y + 4, left: autocomplete.x }}>
+          <span className="rte-autocomplete-text">{autocomplete.suggestion}</span>
+          <span className="rte-autocomplete-hint">Tab</span>
+        </div>
+      )}
 
       <style jsx global>{`
         .rte-shell .ck-editor__editable {
@@ -282,6 +1146,330 @@ export function RichTextEditor({ value, onChange, onUploadImage, placeholder, mi
           color: #94a3b8;
           text-transform: uppercase;
           letter-spacing: 0.05em;
+        }
+
+        /* ── Grammar highlight — cosmetic only, editingDowncast only ───── */
+        .rte-shell .ck-editor__editable .grammar-error-mark {
+          text-decoration: underline wavy #dc2626;
+          text-decoration-skip-ink: none;
+          text-underline-offset: 3px;
+          cursor: pointer;
+          border-radius: 2px;
+          transition: background-color 0.12s ease;
+        }
+        .rte-shell .ck-editor__editable .grammar-error-mark:hover {
+          background-color: rgba(220, 38, 38, 0.08);
+        }
+
+        /* ── Assist bar ──────────────────────────────────────────────── */
+        .rte-shell {
+          display: flex;
+          flex-direction: column;
+        }
+        .rte-assist-bar {
+          position: relative;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 6px 10px;
+          background: #fafafa;
+          border-bottom: 1px solid #eef0f2;
+          flex-wrap: wrap;
+        }
+        .rte-assist-bar-left {
+          display: flex;
+          align-items: center;
+          gap: 5px;
+        }
+        .rte-assist-icon {
+          color: #7c3aed;
+        }
+        .rte-assist-label {
+          font-size: 11px;
+          font-weight: 700;
+          color: #64748b;
+          text-transform: uppercase;
+          letter-spacing: 0.03em;
+        }
+        .rte-assist-bar-right {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .rte-assist-clean {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          font-size: 11px;
+          font-weight: 600;
+          color: #16a34a;
+        }
+        .rte-assist-error {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          font-size: 11px;
+          font-weight: 600;
+          color: #b45309;
+        }
+        .rte-assist-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #b91c1c;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .rte-assist-check-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 9px;
+          border-radius: 7px;
+          border: 1px solid #ddd6fe;
+          background: #f5f3ff;
+          color: #5b21b6;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .rte-assist-check-btn:disabled {
+          opacity: 0.55;
+          cursor: not-allowed;
+        }
+        .rte-assist-toggle {
+          padding: 4px 8px;
+          border-radius: 7px;
+          border: 1px solid #e2e8f0;
+          background: #fff;
+          color: #64748b;
+          font-size: 10.5px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .rte-spin {
+          animation: rte-spin 1s linear infinite;
+        }
+        @keyframes rte-spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+
+        /* ── Issues panel ────────────────────────────────────────────── */
+        .rte-issues-panel {
+          position: absolute;
+          top: 100%;
+          right: 8px;
+          z-index: 40;
+          width: 360px;
+          max-width: calc(100vw - 32px);
+          background: #fff;
+          border: 1px solid #e2e8f0;
+          border-radius: 10px;
+          box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+          overflow: hidden;
+        }
+        .rte-issues-panel-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 8px 12px;
+          border-bottom: 1px solid #f1f5f9;
+          font-size: 11.5px;
+          font-weight: 700;
+          color: #334155;
+        }
+        .rte-fix-all-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 8px;
+          border-radius: 6px;
+          border: none;
+          background: #4f46e5;
+          color: #fff;
+          font-size: 10.5px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .rte-issues-panel-list {
+          max-height: 260px;
+          overflow-y: auto;
+        }
+        .rte-issue-row {
+          padding: 8px 12px;
+          border-bottom: 1px solid #f8fafc;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+        .rte-issue-row-text {
+          font-size: 11px;
+          color: #334155;
+          line-height: 1.5;
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+          align-items: center;
+        }
+        .rte-issue-original {
+          color: #b91c1c;
+          text-decoration: line-through;
+        }
+        .rte-issue-arrow {
+          color: #94a3b8;
+        }
+        .rte-issue-suggestion {
+          color: #15803d;
+          font-weight: 600;
+        }
+        .rte-issue-row-actions {
+          display: flex;
+          gap: 6px;
+        }
+        .rte-issue-row-actions button {
+          font-size: 10.5px;
+          font-weight: 700;
+          padding: 3px 8px;
+          border-radius: 6px;
+          cursor: pointer;
+        }
+        .rte-issue-row-actions button:first-child {
+          border: 1px solid #bbf7d0;
+          background: #f0fdf4;
+          color: #15803d;
+        }
+        .rte-issue-row-actions button:last-child {
+          border: 1px solid #e2e8f0;
+          background: #fff;
+          color: #64748b;
+        }
+        .rte-issue-type {
+          font-size: 9.5px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+          padding: 1px 6px;
+          border-radius: 999px;
+          flex-shrink: 0;
+        }
+        .rte-issue-type-grammar { background: #fef2f2; color: #b91c1c; }
+        .rte-issue-type-spelling { background: #fff7ed; color: #c2410c; }
+        .rte-issue-type-punctuation { background: #eff6ff; color: #1d4ed8; }
+        .rte-issue-type-style { background: #f5f3ff; color: #6d28d9; }
+
+        /* ── Click-to-fix popover ────────────────────────────────────── */
+        .rte-grammar-popover {
+          position: fixed;
+          z-index: 300;
+          width: 280px;
+          background: #fff;
+          border: 1px solid #e2e8f0;
+          border-radius: 10px;
+          box-shadow: 0 16px 40px rgba(15, 23, 42, 0.2);
+          overflow: hidden;
+        }
+        .rte-grammar-popover-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 7px 10px;
+          border-bottom: 1px solid #f1f5f9;
+        }
+        .rte-popover-close {
+          border: none;
+          background: none;
+          color: #94a3b8;
+          cursor: pointer;
+          display: flex;
+        }
+        .rte-grammar-popover-body {
+          padding: 9px 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .rte-grammar-popover-original {
+          font-size: 11.5px;
+          color: #b91c1c;
+          text-decoration: line-through;
+        }
+        .rte-grammar-popover-suggestion {
+          font-size: 12.5px;
+          color: #15803d;
+          font-weight: 700;
+        }
+        .rte-grammar-popover-explanation {
+          font-size: 10.5px;
+          color: #94a3b8;
+          margin-top: 2px;
+        }
+        .rte-grammar-popover-actions {
+          display: flex;
+          gap: 6px;
+          padding: 8px 12px 10px;
+        }
+        .rte-popover-apply {
+          flex: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          padding: 6px 8px;
+          border-radius: 7px;
+          border: none;
+          background: #16a34a;
+          color: #fff;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .rte-popover-ignore {
+          padding: 6px 10px;
+          border-radius: 7px;
+          border: 1px solid #e2e8f0;
+          background: #fff;
+          color: #64748b;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+
+        /* ── Autocomplete ghost chip ─────────────────────────────────── */
+        .rte-autocomplete-chip {
+          position: fixed;
+          z-index: 300;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          max-width: 380px;
+          padding: 4px 8px;
+          border-radius: 7px;
+          background: #0f172a;
+          color: #e2e8f0;
+          font-size: 11.5px;
+          box-shadow: 0 8px 20px rgba(15, 23, 42, 0.3);
+          pointer-events: none;
+        }
+        .rte-autocomplete-text {
+          opacity: 0.85;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .rte-autocomplete-hint {
+          flex-shrink: 0;
+          padding: 1px 5px;
+          border-radius: 4px;
+          background: rgba(255, 255, 255, 0.12);
+          font-size: 9.5px;
+          font-weight: 700;
         }
       `}</style>
     </div>

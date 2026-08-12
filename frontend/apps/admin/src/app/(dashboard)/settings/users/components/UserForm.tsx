@@ -9,13 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertCircle } from "lucide-react";
 import type { UserRowData } from "./UserTableRow";
 import { Can } from "@/components/can";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/v1";
-
-function getToken() {
-  return document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
-}
+import { apiClient } from "@/lib/api/client";
 
 interface UserFormProps {
   user: UserRowData | null;
@@ -48,11 +42,14 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
     );
 
   useEffect(() => {
-    fetch(`${API_URL}/roles`, {
-      headers: { Authorization: `Bearer ${getToken()}` },
-    })
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setRoles)
+    // NOTE: apiClient's response interceptor already unwraps the backend's
+    // { success, statusCode, data, timestamp } envelope, so `data` here is
+    // the plain roles array. (A raw `fetch()` call would need to unwrap
+    // `.data` manually — that mismatch was why this dropdown never
+    // populated and role assignment silently failed.)
+    apiClient
+      .get("/roles")
+      .then(({ data }) => setRoles(Array.isArray(data) ? data : []))
       .catch(console.error);
   }, []);
 
@@ -61,8 +58,6 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
     setSaving(true);
     setError("");
     try {
-      const url = user ? `${API_URL}/users/${user.id}` : `${API_URL}/users`;
-      const method = user ? "PATCH" : "POST";
       const payload = user
         ? {
             firstName: form.firstName,
@@ -70,21 +65,21 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
             phone: form.phone,
             roleIds: form.roleIds,
           }
-        : { ...form };
+        : {
+            email: form.email,
+            firstName: form.firstName,
+            lastName: form.lastName,
+            phone: form.phone,
+            password: form.password,
+            roleIds: form.roleIds,
+          };
 
-      const res = await fetch(url, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${getToken()}`,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.message || "Failed to save user");
+      if (user) {
+        await apiClient.patch(`/users/${user.id}`, payload);
+      } else {
+        await apiClient.post(`/users`, payload);
       }
+
       onSave();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save user");
@@ -94,7 +89,7 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
   };
 
   return (
-    <Can permissions={["settings.manage", "users.create"]}>
+    <Can permissions={["settings.manage", "users.manage"]}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
           <div className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
