@@ -1,0 +1,217 @@
+/* Paged.js print stylesheet for the itinerary PDF body pages.
+   Mirrors backend/bookings/services/booking-pdf.service.ts (header/footer
+   templates + body typography) so the browser preview matches the real PDF. */
+
+@page {
+  size: A4;
+  margin: 110px 60px 90px 60px;
+}
+
+@page {
+  @top-left {
+    content: "";
+    /* height grew from 40px to 74px, logo anchored to the BOTTOM of that
+       taller box (not top, not an offset). The previous version tried a
+       `background-position` offset inside a still-40px-tall box — that
+       only shifts the image, it doesn't add room, so most of the logo
+       ended up below the box's own bottom edge and got clipped off
+       (visible as "only half the logo showing"). Growing the box's actual
+       height and bottom-anchoring the logo leaves genuine, unclipped
+       whitespace above it — width stays the limiting dimension for
+       background-size: contain, so the logo itself renders at the same
+       size as before, just with a real 34px gap on top of it now. */
+    background: url("/pdf-assets/header-logo-left.png") no-repeat left bottom;
+    background-size: contain;
+    width: 160px;
+    height: 74px;
+  }
+  @top-right {
+    content: "";
+    background: url("/pdf-assets/header-logo-right.png") no-repeat right bottom;
+    background-size: contain;
+    width: 130px;
+    height: 74px;
+  }
+  @bottom-center {
+    content: "";
+    background: url("/pdf-assets/footer-strip.jpg") no-repeat center;
+    background-size: cover;
+    width: 100%;
+    height: 50px;
+  }
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  color: #000;
+  font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
+  font-size: 11.5pt;
+  line-height: 1.5;
+}
+
+h2 {
+  font-size: 13pt;
+  font-weight: 700;
+  text-decoration: underline;
+  margin: 22px 0 10px;
+}
+
+h3 {
+  font-size: 12pt;
+  font-weight: 700;
+  margin: 18px 0 6px;
+}
+
+h4 {
+  font-size: 11.5pt;
+  font-weight: 700;
+  margin: 16px 0 6px;
+}
+
+p { margin: 0 0 10px; }
+
+mark { background: #FFFF00; padding: 0 2px; }
+
+ul, ol { margin: 0 0 14px; padding-left: 20px; }
+li { margin-bottom: 6px; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0 20px;
+  font-size: 11pt;
+}
+table th, table td {
+  border: 1px solid #000;
+  padding: 6px 10px;
+  text-align: left;
+}
+table th { font-weight: 700; }
+
+figure { margin: 10px 0; }
+figure img, img { max-width: 100%; height: auto; }
+
+/* Support for CKEditor's image alignment styles in the rendered preview —
+   without these, an image aligned left/right/centered/as a "side" image in
+   the editor would silently render as a plain full-width block here instead,
+   since these are CKEditor's own semantic classes (see
+   ckeditor5-image/theme/imagestyle.css) and have to be styled again for any
+   surface outside the editor itself. Mirrors the equivalent rules in
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so the
+   live preview and the real PDF always match — including keeping these
+   floated, so text genuinely wraps around a left/right/side image here the
+   same way it does in the CKEditor canvas and in the downloaded PDF. See
+   the `.force-page-break-before` rule and PagedPdfPreview.tsx's
+   findOverflowingFloatImageSrcs()/withForcedPageBreaks() for how a known
+   Paged.js bug with floats near a page boundary (pagedjs/pagedjs#153) is
+   handled WITHOUT giving up real text wrap for every aligned image. */
+figure.image-style-side,
+figure.image-style-align-left,
+figure.image-style-align-center,
+figure.image-style-align-right { max-width: 50%; }
+figure.image-style-side { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
+figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-center { margin-left: auto; margin-right: auto; }
+/* Paged.js skips floated elements entirely when it measures whether a
+   page's content overflows (pagedjs/pagedjs#153 — "paged.js thinks that
+   floating elements never overflow"), so a floated figure that doesn't
+   actually fit in the space left on its page never flows to the next page
+   the normal way; it's just clipped in place, which reads as the image
+   having vanished. PagedPdfPreview.tsx detects exactly that after each
+   layout pass and adds this class to the specific figure(s) it happened
+   to, then lays out again — a fresh page always has its full height free,
+   so a figure forced onto one is guaranteed to fit. The figure keeps its
+   float (still wraps whatever text follows), it just starts that wrap at
+   the top of a new page instead of wherever it would've landed mid-page.
+   Every image that already fits where it is keeps rendering exactly as
+   placed — this only ever touches the ones the bug would otherwise eat. */
+.force-page-break-before { break-before: page; page-break-before: always; }
+.force-unfloat {
+  float: none !important;
+  max-width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+  clear: both !important;
+}
+figure.image_resized { max-width: 100%; }
+/* height:auto keeps the image scaling proportionally with whatever width
+   it ends up at, instead of stretching/squishing to a mismatched height —
+   see the matching comment in itinerary-pdf.service.ts's bodyStyles(). */
+figure.image_resized img { width: 100%; height: auto; }
+/* CASCADE FIX: an image that's both floated/aligned AND manually resized
+   carries both classes at once ("image-style-align-left image_resized").
+   These compound two-class selectors have higher specificity than either
+   rule alone, so the alignment's 50% cap always wins instead of silently
+   being canceled out by image_resized's 100% — see the matching comment in
+   itinerary-pdf.service.ts's bodyStyles() for the full explanation. */
+figure.image-style-side.image_resized,
+figure.image-style-align-left.image_resized,
+figure.image-style-align-center.image_resized,
+figure.image-style-align-right.image_resized { max-width: 50%; }
+
+/* Keep figures/tables atomic across a page break here too, so this
+   stylesheet stays identical to backend/itinerary-pdf.service.ts's
+   bodyStyles() — see that file's matching comment for the full "images end
+   up at the bottom of the downloaded PDF" root-cause explanation (a
+   Chromium page.pdf() bug Paged.js itself doesn't have, but keeping the
+   rule here too means neither renderer can silently drift from the other
+   again). */
+figure,
+figure.image-style-side,
+figure.image-style-align-left,
+figure.image-style-align-right,
+figure.image-style-align-center,
+figure.image_resized,
+table { break-inside: avoid; page-break-inside: avoid; }
+
+/* Same fix, extended to any bare <img> that isn't wrapped in a <figure> —
+   e.g. a row of partner/accreditation logos pasted or inserted without
+   CKEditor's figure wrapper — plus its immediate parent <p>, since that's
+   commonly what CKEditor actually wraps a bare image in. Mirrors the
+   identical rule in backend/itinerary-pdf.service.ts's bodyStyles(). */
+img { break-inside: avoid; page-break-inside: avoid; }
+p:has(> img), p:has(> a > img) { break-inside: avoid; page-break-inside: avoid; }
+
+figcaption {
+  font-size: 9pt;
+  color: #444;
+  text-align: center;
+  margin-top: 4px;
+}
+
+/* NOTE: there used to be an `img[alt="Weather"] { break-before: page; }`
+   rule here that unconditionally sent the weather graphic to a fresh page
+   even when it would have fit fine in the space left on the current page.
+   That's gone now — see the `.force-page-break-before` rule above and
+   findOverflowingImageSrcs()/withForcedPageBreaks() in PagedPdfPreview.tsx.
+   Those now detect ANY image (weather included, floated or not) that Paged.js
+   actually failed to fit on its page — covering both pagedjs/pagedjs#153
+   (floated elements are never considered overflowing) and pagedjs/pagedjs#271
+   (a childless overflowing element, which an <img> always is, gets silently
+   discarded instead of flowed onto a new page) — and only THEN force that
+   specific image onto a fresh page and re-lay-out. An image that already
+   fits where it naturally landed, weather graphic or otherwise, is left
+   completely alone on the page it's on. */
+
+hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
+
+/* Auto per-day photo — system-managed, fixed left/center/right rotation by
+   day number (see dayImagePosition()/buildDayImageFigure() in
+   backend/itinerary/services/itinerary-pdf.service.ts, which this mirrors
+   exactly so the live preview and the real PDF always match). The office
+   can change which photo shows via ItineraryPdfEditor.tsx's "Change Day
+   Photo" controls but never this layout — it isn't a CKEditor Image widget
+   at all (deliberately not `class="image"` — see that function's doc
+   comment), just plain `<figure class="day-photo-row ...">` that
+   findOverflowingImageSrcs()/withForcedPageBreaks() in PagedPdfPreview.tsx
+   already handle generically like any other figure. */
+.day-photo-row { margin: 0 0 12px; }
+.day-photo-row--left,
+.day-photo-row--right { max-width: 45%; clear: both; }
+.day-photo-row--left { float: left; margin: 0 16px 10px 0; }
+.day-photo-row--right { float: right; margin: 0 0 10px 16px; }
+.day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
+.day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
+a { color: inherit; }

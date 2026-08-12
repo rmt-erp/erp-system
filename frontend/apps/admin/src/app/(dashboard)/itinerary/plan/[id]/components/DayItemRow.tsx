@@ -15,6 +15,7 @@ import { PackageSelectionEditor } from "./PackageSelectionEditor";
 import { VehicleAssignmentEditor, GuideAssignmentEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
+import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EditableDayTitle
@@ -183,6 +184,190 @@ export function EditableDayTitle({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// MealsExtrasEditor
+// Shows vendor meal/extra services; auto-detects included meals from room name.
+// Auto-included meals are shown as badges (no price added).
+// User can multi-select additional meals/extras whose prices add to hotel cost.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MEAL_PLAN_CODES: Array<{ keywords: string[]; code: string; label: string }> = [
+  { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB", label: "Bed & Breakfast" },
+  { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB", label: "Half Board" },
+  { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB", label: "Full Board" },
+  { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI", label: "All Inclusive" },
+  { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD", label: "Breakfast & Dinner" },
+  { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI", label: "Lunch Included" },
+  { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI", label: "Dinner Included" },
+  { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO", label: "Room Only" },
+];
+
+function detectAutoMealCodes(roomTypeName: string): string[] {
+  const upper = roomTypeName.toUpperCase();
+  const found: string[] = [];
+  for (const plan of MEAL_PLAN_CODES) {
+    const matched = plan.keywords.some((kw) => {
+      if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+      const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i");
+      return re.test(upper);
+    });
+    if (matched && !found.includes(plan.code)) found.push(plan.code);
+  }
+  return found;
+}
+
+function mealNameMatchesCode(mealName: string, codes: string[]): boolean {
+  if (!codes.length) return false;
+  const upper = mealName.trim().toUpperCase();
+  for (const code of codes) {
+    const plan = MEAL_PLAN_CODES.find((p) => p.code === code);
+    if (!plan) continue;
+    if (plan.keywords.some((kw) => kw === upper || mealName.trim() === plan.label)) return true;
+  }
+  return false;
+}
+
+function MealsExtrasEditor({
+  vendorMealExtras,
+  selectedIds,
+  assignedRoomTypes,
+  hasAgentPricing,
+  gitFitType,
+  groupSize,
+  vendorCurrency,
+  nprPerUsd,
+  onUpdate,
+}: {
+  vendorMealExtras: any[];
+  selectedIds: string[];
+  assignedRoomTypes: Array<{ roomTypeName: string }>;
+  hasAgentPricing: boolean;
+  gitFitType: "GIT" | "FIT";
+  groupSize: number;
+  vendorCurrency?: string;
+  nprPerUsd?: number | null;
+  onUpdate: (ids: string[]) => void;
+}) {
+  // Detect meal plan codes from all assigned room names
+  const autoCodes = Array.from(
+    new Set(assignedRoomTypes.flatMap((r) => detectAutoMealCodes(r.roomTypeName)))
+  );
+
+  const toggleId = (id: string) => {
+    if (selectedIds.includes(id)) {
+      onUpdate(selectedIds.filter((x) => x !== id));
+    } else {
+      onUpdate([...selectedIds, id]);
+    }
+  };
+
+  const getPrice = (meal: any): number => {
+    // Rates on mealExtraServices are stored in the vendor's own currency
+    // (NPR or USD) — convert to USD before displaying/summing, same as
+    // the vendor detail page's Meals & Services tab does.
+    // FIT applies at pax <= 6, GIT applies at pax > 6 — derive this
+    // directly from the actual group size rather than the incoming
+    // gitFitType, which can carry a stored per-itinerary override that
+    // doesn't always agree with the real pax count.
+    const useGitRate = groupSize > 6;
+    const raw =
+      hasAgentPricing && meal.nettRate > 0 ? meal.nettRate :
+      useGitRate && meal.gitRate > 0 ? meal.gitRate :
+      !useGitRate && meal.fitRate > 0 ? meal.fitRate :
+      meal.nettRate ?? 0;
+    return toUSD(raw, vendorCurrency, nprPerUsd);
+  };
+
+  const selectedTotal = vendorMealExtras
+    .filter((m) => selectedIds.includes(m.id ?? m.name))
+    .reduce((sum, m) => {
+      const isAuto = mealNameMatchesCode(m.name, autoCodes);
+      return isAuto ? sum : sum + getPrice(m);
+    }, 0);
+
+  if (vendorMealExtras.length === 0) {
+    return (
+      <div style={{ marginTop: 8, padding: "10px 12px", background: "#F8FAFC", borderRadius: 10, border: "1px solid #E2E8F0" }}>
+        <div style={{ fontSize: 11, color: "#94A3B8" }}>No meals or extras configured for this hotel.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ marginTop: 8, padding: "10px 12px", background: "#F8FAFC", borderRadius: 10, border: "1px solid #E2E8F0" }}>
+      <div style={{ fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 10 }}>
+        Meals & Extras
+        {autoCodes.length > 0 && (
+          <span style={{ marginLeft: 6, fontSize: 9, fontWeight: 600, color: "#059669", background: "#ECFDF5", borderRadius: 5, padding: "1px 6px", border: "1px solid #A7F3D0" }}>
+            {autoCodes.join(", ")} auto-included
+          </span>
+        )}
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        {vendorMealExtras.map((meal: any) => {
+          const id = meal.id ?? meal.name;
+          const isAuto = mealNameMatchesCode(meal.name, autoCodes);
+          const isSelected = isAuto || selectedIds.includes(id);
+          const price = getPrice(meal);
+          const priceLabel = price > 0 ? `$${price.toFixed(2)}` : "—";
+          const unit = meal.unit ?? "per person";
+
+          return (
+            <div
+              key={id}
+              onClick={() => !isAuto && toggleId(id)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: isAuto
+                  ? "1.5px solid #A7F3D0"
+                  : isSelected
+                  ? "1.5px solid #059669"
+                  : "1px solid #E2E8F0",
+                background: isAuto ? "#ECFDF5" : isSelected ? "#ECFDF5" : "#fff",
+                cursor: isAuto ? "default" : "pointer",
+                opacity: 1,
+              }}
+            >
+              <div style={{
+                width: 14, height: 14, borderRadius: 3, flexShrink: 0,
+                border: isSelected ? "none" : "2px solid #CBD5E1",
+                background: isSelected ? (isAuto ? "#A7F3D0" : "#059669") : "none",
+                display: "flex", alignItems: "center", justifyContent: "center",
+              }}>
+                {isSelected && <Check size={9} color={isAuto ? "#059669" : "#fff"} />}
+              </div>
+              <span style={{ flex: 1, fontSize: 12, fontWeight: isSelected ? 600 : 500, color: isSelected ? "#065F46" : "#334155" }}>
+                {meal.emoji ? `${meal.emoji} ` : ""}{meal.name}
+              </span>
+              {isAuto ? (
+                <span style={{ fontSize: 10, fontWeight: 700, color: "#059669", background: "#D1FAE5", borderRadius: 5, padding: "1px 6px" }}>
+                  Included
+                </span>
+              ) : (
+                <span style={{ fontSize: 11, fontWeight: 600, color: isSelected ? "#059669" : "#64748B" }}>
+                  {priceLabel}
+                  <span style={{ fontSize: 10, fontWeight: 400, color: "#94A3B8", marginLeft: 2 }}>/{unit}</span>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {selectedIds.length > 0 && selectedTotal > 0 && (
+        <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid #D1FAE5", fontSize: 11, color: "#059669", fontWeight: 700 }}>
+          + ${selectedTotal.toFixed(2)} / person added to hotel cost
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // DayItemRow
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -196,6 +381,11 @@ interface DayItemRowProps {
   onDragStart: (itemId: string) => void;
   onDragEnter: (itemId: string) => void;
   onDragEnd: () => void;
+  /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
+  selectedAgentNames?: string[] | null;
+  /** Tour leaders travel with the group — used by the transport item's
+   * vehicle picker so its auto-fit checklist matches the costing sheet. */
+  tourLeaderCount?: number;
 }
 
 export function DayItemRow({
@@ -208,6 +398,8 @@ export function DayItemRow({
   onDragStart,
   onDragEnter,
   onDragEnd,
+  selectedAgentNames,
+  tourLeaderCount = 0,
 }: DayItemRowProps) {
   const [expanded, setExpanded] = useState(false);
   const meta = TYPE_META[item.type];
@@ -227,8 +419,13 @@ export function DayItemRow({
   const hasPackageEditor = item.type === "hotel" && (
     sel.packages && sel.packages.length > 0
   );
+
+  // Meals & Extras: available when vendor has mealExtraServices (must be before hasSubEditor)
+  const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
+  const hasMealsEditor = item.type === "hotel" && vendorMealExtras.length > 0;
+
   const hasSubEditor =
-    hasRoomEditor || hasPackageEditor ||
+    hasRoomEditor || hasPackageEditor || hasMealsEditor ||
     item.type === "transport" ||
     item.type === "guide";
 
@@ -236,9 +433,9 @@ export function DayItemRow({
   const hasBothRoomsAndPackages = hasRoomEditor && hasPackageEditor;
   // Default tab: "packages" if no usable rooms but has packages; otherwise "rooms"
   const defaultHotelTab = !hasRoomEditor && hasPackageEditor ? "packages" : "rooms";
-  const [hotelTab, setHotelTab] = useState<"rooms" | "packages">(defaultHotelTab);
+  const [hotelTab, setHotelTab] = useState<"rooms" | "packages" | "meals">(defaultHotelTab);
 
-  // Lazy-fetch packages when a hotel is expanded but has no packages loaded yet.
+  // Lazy-fetch packages & meal/extras when a hotel is expanded but has no data loaded yet.
   // This handles hotels that were added before package support, or hotels where
   // the list API didn't return the packages array.
   const packageFetchedRef = useRef(false);
@@ -247,22 +444,27 @@ export function DayItemRow({
       !expanded ||
       item.type !== "hotel" ||
       packageFetchedRef.current ||
-      (sel.packages && sel.packages.length > 0) // already have packages
+      ((sel.packages && sel.packages.length > 0) && sel._vendorMealExtras != null)
     ) return;
 
     packageFetchedRef.current = true;
     apiClient.get<any>(`/vendors/${sel.vendorId}`).then((res) => {
       const v = res.data;
       const fetchedPackages = extractVendorPackages(v);
+      const fetchedMeals = (v.mealExtraServices ?? []).filter((m: any) => m.name?.trim());
+      const updates: Record<string, any> = {};
       if (fetchedPackages.length > 0) {
-        onUpdateSelection({
-          ...sel,
-          packages: fetchedPackages,
-          // keep existing _assignedPackages if any
-          _assignedPackages: sel._assignedPackages ?? [],
-        });
+        updates.packages = fetchedPackages;
+        updates._assignedPackages = sel._assignedPackages ?? [];
       }
-    }).catch(() => { /* silent — no packages available */ });
+      if (sel._vendorMealExtras == null) {
+        updates._vendorMealExtras = fetchedMeals;
+        updates._selectedMealExtraIds = sel._selectedMealExtraIds ?? [];
+      }
+      if (Object.keys(updates).length > 0) {
+        onUpdateSelection({ ...sel, ...updates });
+      }
+    }).catch(() => { /* silent — no data available */ });
   }, [expanded, item.type, sel.vendorId]);
 
   return (
@@ -390,35 +592,88 @@ export function DayItemRow({
       {/* Sub-editors */}
       {expanded && hasSubEditor && (
         <div style={{ padding: "0 14px 12px" }}>
-          {/* Hotel: tab switcher when both rooms + packages exist */}
-          {item.type === "hotel" && (hasRoomEditor || hasPackageEditor) && (
+          {/* Hotel: tab switcher */}
+          {item.type === "hotel" && (hasRoomEditor || hasPackageEditor || hasMealsEditor) && (
             <>
-              {hasBothRoomsAndPackages && (
-                <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
-                  {(["rooms", "packages"] as const).map((tab) => (
+              {/* Show tabs when there are multiple sections to switch between */}
+              {(hasRoomEditor || hasPackageEditor || hasMealsEditor) && (
+                <div style={{ display: "flex", gap: 4, marginBottom: 8, flexWrap: "wrap" }}>
+                  {(hasRoomEditor || hasPackageEditor) && (
+                    <>
+                      {hasRoomEditor && (
+                        <button
+                          onClick={() => setHotelTab("rooms")}
+                          style={{
+                            fontSize: 11,
+                            fontWeight: hotelTab === "rooms" ? 700 : 500,
+                            padding: "4px 12px",
+                            borderRadius: 7,
+                            border: hotelTab === "rooms" ? "1.5px solid #4F46E5" : "1px solid #E2E8F0",
+                            background: hotelTab === "rooms" ? "#EEF2FF" : "#fff",
+                            color: hotelTab === "rooms" ? "#4F46E5" : "#64748B",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Rooms
+                        </button>
+                      )}
+                      {hasPackageEditor && (
+                        <button
+                          onClick={() => setHotelTab("packages")}
+                          style={{
+                            fontSize: 11,
+                            fontWeight: hotelTab === "packages" ? 700 : 500,
+                            padding: "4px 12px",
+                            borderRadius: 7,
+                            border: hotelTab === "packages" ? "1.5px solid #4F46E5" : "1px solid #E2E8F0",
+                            background: hotelTab === "packages" ? "#EEF2FF" : "#fff",
+                            color: hotelTab === "packages" ? "#4F46E5" : "#64748B",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Packages
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {hasMealsEditor && (
                     <button
-                      key={tab}
-                      onClick={() => setHotelTab(tab)}
+                      onClick={() => setHotelTab("meals")}
                       style={{
                         fontSize: 11,
-                        fontWeight: hotelTab === tab ? 700 : 500,
+                        fontWeight: hotelTab === "meals" ? 700 : 500,
                         padding: "4px 12px",
                         borderRadius: 7,
-                        border: hotelTab === tab ? "1.5px solid #4F46E5" : "1px solid #E2E8F0",
-                        background: hotelTab === tab ? "#EEF2FF" : "#fff",
-                        color: hotelTab === tab ? "#4F46E5" : "#64748B",
+                        border: hotelTab === "meals" ? "1.5px solid #059669" : "1px solid #E2E8F0",
+                        background: hotelTab === "meals" ? "#ECFDF5" : "#fff",
+                        color: hotelTab === "meals" ? "#059669" : "#64748B",
                         cursor: "pointer",
-                        textTransform: "capitalize",
                       }}
                     >
-                      {tab}
+                      Meals & Extras
+                      {(sel._selectedMealExtraIds ?? []).length > 0 && (
+                        <span style={{
+                          marginLeft: 5, fontSize: 10, fontWeight: 700,
+                          background: "#059669", color: "#fff",
+                          borderRadius: 10, padding: "1px 5px",
+                        }}>
+                          +{(sel._selectedMealExtraIds ?? []).length}
+                        </span>
+                      )}
                     </button>
-                  ))}
+                  )}
                 </div>
               )}
 
-              {/* Rooms tab */}
-              {(hotelTab === "rooms" || !hasBothRoomsAndPackages) && hasRoomEditor && (
+              {/* Rooms tab — this single block handles BOTH the "has tabs"
+                  case and the "rooms only, no tab switcher" case. There used
+                  to be a second, near-identical block gated on
+                  `!hasPackageEditor && !hasMealsEditor && hasRoomEditor`, but
+                  that condition is also true whenever hotelTab === "rooms"
+                  (the default tab when there are no packages/meals), so both
+                  blocks rendered at the same time — the duplicate
+                  room-inventory table bug. Keeping only one block fixes it. */}
+              {hotelTab === "rooms" && hasRoomEditor && (
                 <RoomAssignmentEditor
                   hotelInventory={
                     sel.hotelInventory && sel.hotelInventory.length > 0
@@ -428,23 +683,34 @@ export function DayItemRow({
                       : []
                   }
                   selectedInventoryName={sel.selectedInventoryName ?? null}
+                  selectedSeasonName={(sel as any)._selectedSeasonName ?? null}
                   assignedRoomTypes={sel._assignedRoomTypes ?? sel._assignedRooms ?? []}
+                  hasAutoAssigned={(sel as any)._roomsAutoAssigned ?? false}
                   groupSize={groupSize}
-                  onUpdate={(newInventoryName, newAssignedRoomTypes) =>
-                    onUpdateSelection({
+                  onUpdate={(newInventoryName, newAssignedRoomTypes, newSeasonName, autoAssigned) => {
+                    const merged = {
                       ...sel,
                       selectedInventoryName: newInventoryName,
                       _assignedRoomTypes: newAssignedRoomTypes,
                       _assignedRooms: newAssignedRoomTypes,
-                      // Clear package selection when switching to rooms
+                      _selectedSeasonName: newSeasonName,
+                      _roomsAutoAssigned: autoAssigned ?? false,
                       _usePackagePricing: false,
-                    })
-                  }
+                    };
+                    // Rebuild the hotel's price snapshot from the NEW
+                    // inventory/season/room-type selection — without this,
+                    // the costing page keeps using whatever room-type
+                    // pricing was captured at add-time (or a previous
+                    // season), even after the user overrides the room type
+                    // or switches season/inventory.
+                    merged._pricing = buildHotelPricing(merged, merged._nprPerUsd);
+                    onUpdateSelection(merged);
+                  }}
                 />
               )}
 
               {/* Packages tab */}
-              {(hotelTab === "packages" || (!hasBothRoomsAndPackages && !hasRoomEditor)) && hasPackageEditor && (
+              {(hotelTab === "packages" || (!hasBothRoomsAndPackages && !hasRoomEditor && !hasMealsEditor)) && hasPackageEditor && (
                 <PackageSelectionEditor
                   packages={sel.packages as VendorPackage[]}
                   assignedPackages={(sel._assignedPackages as AssignedPackage[]) ?? []}
@@ -454,8 +720,34 @@ export function DayItemRow({
                     onUpdateSelection({
                       ...sel,
                       _assignedPackages: assigned,
-                      // Flag that package pricing should be used
                       _usePackagePricing: assigned.length > 0,
+                    })
+                  }
+                  vendorAgentPricing={(sel.agentPricing as Array<{ agent: string; currency: string; markup: number }>) ?? null}
+                  selectedAgentNames={selectedAgentNames}
+                />
+              )}
+
+              {/* Meals & Extras tab */}
+              {hotelTab === "meals" && hasMealsEditor && (
+                <MealsExtrasEditor
+                  vendorMealExtras={vendorMealExtras}
+                  selectedIds={(sel._selectedMealExtraIds as string[]) ?? []}
+                  assignedRoomTypes={(sel._assignedRoomTypes ?? sel._assignedRooms ?? []) as Array<{ roomTypeName: string }>}
+                  hasAgentPricing={!!(
+                    selectedAgentNames?.length &&
+                    (sel.agentPricing as Array<{ agent: string }> | null | undefined)?.some(
+                      (ap) => selectedAgentNames!.some((name) => name.toLowerCase() === ap.agent.toLowerCase())
+                    )
+                  )}
+                  gitFitType={gitFitType}
+                  groupSize={groupSize}
+                  vendorCurrency={sel.vendorCurrency}
+                  nprPerUsd={sel._nprPerUsd}
+                  onUpdate={(ids) =>
+                    onUpdateSelection({
+                      ...sel,
+                      _selectedMealExtraIds: ids,
                     })
                   }
                 />
@@ -466,14 +758,17 @@ export function DayItemRow({
             <VehicleAssignmentEditor
               allRates={sel.allVehicleRates ?? []}
               selectedVehicleTypeId={sel.vehicleTypeId ?? null}
+              selectedVehicleTypeIds={sel._selectedVehicleTypeIds ?? null}
               vehicleQty={sel._vehicleQty ?? 1}
               groupSize={groupSize}
-              onUpdate={(vtId, vtName, qty) =>
+              tourLeaderCount={tourLeaderCount}
+              onUpdate={(vtId, vtName, qty, selectedIds) =>
                 onUpdateSelection({
                   ...sel,
                   vehicleTypeId: vtId,
                   vehicleTypeName: vtName,
                   _vehicleQty: qty,
+                  _selectedVehicleTypeIds: selectedIds,
                 })
               }
             />

@@ -26,6 +26,7 @@ import { HealthController } from './health.controller';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ServicesModule } from './modules/services/service.module';
 import { ItineraryModule } from './modules/itinerary/itinerary.module';
+import { AiSettingsModule } from './modules/ai-settings/ai-settings.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { ItineraryModule } from './modules/itinerary/itinerary.module';
     DocumentsModule,
     SettingsModule,
     ItineraryModule,
+    AiSettingsModule,
   ],
   controllers: [HealthController],
   providers: [

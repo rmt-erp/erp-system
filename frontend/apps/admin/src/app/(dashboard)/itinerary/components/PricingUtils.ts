@@ -9,6 +9,7 @@ import type {
   ActivityPricingRow,
   ActivitySupplierPricingRow,
 } from "./types";
+import { resolveTransportAgentNettUsd, resolvePermitAgentNettUsd, toUSD } from "./ResolvePricing";
 
 export function normalizeTransportPricingType(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -35,12 +36,12 @@ export function normalizeTransportPricingType(raw?: string | null): string | und
 
 export function resolveAgentMarkup(
   agentPricing: Array<{ agent: string; currency: string; markup: number }> | null | undefined,
-  selectedAgentIds: string[],
+  // Agent NAMES (not IDs) — agentPricing[].agent stores the name string, same as ResolvePricing.ts
+  selectedAgentNames: string[],
 ): number | null {
-  if (!agentPricing?.length || !selectedAgentIds.length) return null;
-  // Prefer exact ID match
+  if (!agentPricing?.length || !selectedAgentNames.length) return null;
   for (const ap of agentPricing) {
-    if (selectedAgentIds.includes(ap.agent)) return ap.markup;
+    if (selectedAgentNames.includes(ap.agent)) return ap.markup;
   }
   return null;
 }
@@ -89,7 +90,13 @@ export function computePricingBreakdown(
   groupSize: number,
   hasGitFit: boolean,
   hasAgent: boolean,
-  selectedAgentIds?: string[] | null,
+  // Agent NAMES (not IDs) — must be resolved from IDs by the caller before passing here.
+  // agentPricing[].agent on each service stores the name string, so we match by name.
+  selectedAgentNames?: string[] | null,
+  // NPR→USD rate, needed to derive the transport agent "nett" the same way
+  // the Service Detail → Agent tab does (see resolveTransportAgentNettUsd).
+  // Falls back to 134 if not supplied.
+  nprPerUsd?: number | null,
 ): PricingBreakdown {
   const hotels: HotelPricingRow[]     = [];
   const transports: TransportPricingRow[] = [];
@@ -103,8 +110,8 @@ export function computePricingBreakdown(
     // ── Hotels ────────────────────────────────────────────────────────────────
     for (const hotel of day.hotelSelections ?? []) {
       const agentPricing = (hotel as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      // Use matched agent markup when selectedAgentIds are provided; fall back to first entry
-      const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentIds ?? [])
+      // Use matched agent markup when selectedAgentNames are provided; fall back to first entry
+      const agentMarkupPct = resolveAgentMarkup(agentPricing, selectedAgentNames ?? [])
         ?? (hasAgent ? (agentPricing?.[0]?.markup ?? null) : null);
 
       // Pick the room to price:
@@ -149,18 +156,82 @@ export function computePricingBreakdown(
       // Whether we have a matched agent with specific pricing for this hotel
       const hasAgentMatch = agentMarkupPct != null;
 
-      // Meal cost from saved selections
+      // Meal cost from saved selections (legacy mealLines path)
       // When agent pricing is active, always use nettRate as the base (agent pricing
       // is independent of GIT/FIT tiers — it's a direct nett-based negotiated rate).
       const selMealIdxs: number[] = (hotel as any)._selectedMealIdxs ?? [];
       const mealLines: any[]      = (hotel as any).mealLines ?? [];
-      const mealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
+      const legacyMealTotal = mealLines.reduce((sum: number, m: any, mi: number) => {
         if (!m.mandatory && !selMealIdxs.includes(mi)) return sum;
         if (hasAgentMatch) return sum + m.nettRate;
         if (hasGitFit && groupSize > 6 && m.gitRate > 0) return sum + m.gitRate;
         if (hasGitFit && m.fitRate > 0) return sum + m.fitRate;
         return sum + m.nettRate;
       }, 0);
+
+      // New: Meals & Extras tab selections from _vendorMealExtras / _selectedMealExtraIds.
+      // Auto-included meals (matched by room name code e.g. BB, HB) are already in the
+      // room price and must NOT be double-counted — only the newly selected extras add cost.
+      const vendorMealExtras: any[] = (hotel as any)._vendorMealExtras ?? [];
+      const selectedMealExtraIds: string[] = (hotel as any)._selectedMealExtraIds ?? [];
+      const assignedRoomTypes: Array<{ roomTypeName: string }> =
+        (hotel as any)._assignedRoomTypes ?? (hotel as any)._assignedRooms ?? [];
+
+      // Detect auto-included meal codes from room names (BB, HB, FB, etc.)
+      const MEAL_PLAN_CODES_LOCAL = [
+        { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
+        { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
+        { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
+        { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
+        { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
+        { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
+        { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
+        { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
+      ];
+      const autoCodes = Array.from(new Set(
+        assignedRoomTypes.flatMap((r) => {
+          const upper = r.roomTypeName.toUpperCase();
+          return MEAL_PLAN_CODES_LOCAL
+            .filter((plan) => plan.keywords.some((kw) => {
+              if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+              const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i");
+              return re.test(upper);
+            }))
+            .map((plan) => plan.code);
+        })
+      ));
+
+      function isAutoIncluded(mealName: string): boolean {
+        const upper = mealName.trim().toUpperCase();
+        for (const code of autoCodes) {
+          const plan = MEAL_PLAN_CODES_LOCAL.find((p) => p.code === code);
+          if (!plan) continue;
+          if (plan.keywords.some((kw) => kw === upper)) return true;
+        }
+        return false;
+      }
+
+      // mealExtraServices rates are stored in the vendor's own currency
+      // (NPR or USD) — convert to USD, same as the vendor detail page does.
+      const vendorCurrency: string = (hotel as any).vendorCurrency ?? (hotel as any).currency ?? "NPR";
+      const extraMealTotal = vendorMealExtras
+        .filter((m: any) => {
+          const id = m.id ?? m.name;
+          if (!selectedMealExtraIds.includes(id)) return false;
+          // Skip auto-included meals — their cost is baked into the room rate
+          if (isAutoIncluded(m.name)) return false;
+          return true;
+        })
+        .reduce((sum: number, m: any) => {
+          const raw =
+            hasAgentMatch ? (m.nettRate ?? 0) :
+            hasGitFit && groupSize > 6 && m.gitRate > 0 ? m.gitRate :
+            hasGitFit && m.fitRate > 0 ? m.fitRate :
+            (m.nettRate ?? 0);
+          return sum + toUSD(raw, vendorCurrency, nprPerUsd);
+        }, 0);
+
+      const mealTotal = legacyMealTotal + extraMealTotal;
 
       // Package cost from saved selections
       // Same rule: agent pricing uses nett basis.
@@ -253,20 +324,30 @@ export function computePricingBreakdown(
       // Resolve agent-specific markup for this transport vendor
       const transportAgentPricing = (transport as any).agentPricing as
         Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const transportAgentMarkup = resolveAgentMarkup(transportAgentPricing, selectedAgentIds ?? []);
+      const transportAgentMarkup = resolveAgentMarkup(transportAgentPricing, selectedAgentNames ?? []);
 
-      // Pick the selected vehicle rate to check for explicit agentTotalUsd
+      // Pick the selected vehicle rate for base pricing
       const allRates: any[] = (transport as any).allVehicleRates ?? [];
       const selectedRate = allRates.find((r: any) => r.vehicleTypeId === (transport as any).vehicleTypeId)
         ?? allRates[0];
 
-      // Effective total price: agent override > agent markup on base > base price
-      let effectiveTotalPrice = transport.totalPrice;
+      // Base price: prefer vehicle rate's actual price (transport.totalPrice is saved as 0)
+      const baseTotalPrice = selectedRate?.reservationTotalUsd ?? selectedRate?.totalUsd ?? transport.totalPrice ?? 0;
+
+      // Effective total price: agent override on rate > agent nett-based markup > base price.
+      // The agent markup is applied to the "nett" (baseRate × vehicleMarkup × km), the same
+      // value the Service Detail → Agent tab uses — NOT to baseTotalPrice, which already has
+      // the group/partner margin baked in. Applying markup to baseTotalPrice would double-count
+      // that margin and produce a figure that doesn't match the Agent tab.
+      let effectiveTotalPrice = baseTotalPrice;
       if (transportAgentMarkup != null) {
         if (selectedRate?.agentTotalUsd != null) {
           effectiveTotalPrice = Number(selectedRate.agentTotalUsd);
         } else {
-          effectiveTotalPrice = transport.totalPrice * (1 + transportAgentMarkup / 100);
+          const nett = resolveTransportAgentNettUsd(selectedRate, nprPerUsd ?? 134);
+          effectiveTotalPrice = nett > 0
+            ? Math.ceil(nett * (1 + transportAgentMarkup / 100))
+            : baseTotalPrice * (1 + transportAgentMarkup / 100);
         }
       }
 
@@ -301,7 +382,7 @@ export function computePricingBreakdown(
       // When agent-specific pricing is available, agentPrice IS the selling price —
       // use it directly instead of the standard sellingPrice.
       const agentPricingArr = (airline as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const airlineAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const airlineAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveSellingPrice =
         airlineAgentMarkup != null && airline.agentPrice != null
           ? airline.agentPrice
@@ -323,7 +404,7 @@ export function computePricingBreakdown(
       // Agent-specific guide pricing: if the guide selection carries an agentPrice,
       // use that as the totalPrice when an agent is matched.
       const agentPricingArr = (guide as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const guideAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const guideAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveTotalPrice =
         guideAgentMarkup != null && (guide as any).agentPrice != null
           ? (guide as any).agentPrice
@@ -342,13 +423,20 @@ export function computePricingBreakdown(
 
     // ── Permits ────────────────────────────────────────────────────────────────
     for (const permit of day.permitSelections ?? []) {
-      // Agent-specific permit pricing: agentPrice overrides totalUsd when matched.
+      // Agent-specific permit pricing: nett = base price converted to USD FIRST
+      // (honoring the rate's isUsd flag), THEN agent markup applied — matching
+      // the Service Detail → Agent tab's formula exactly (see
+      // resolvePermitAgentNettUsd). Do not apply markup before conversion —
+      // that rounds differently and drifts from what the Agent tab shows.
       const agentPricingArr = (permit as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const permitAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
-      const effectiveTotalUsd =
-        permitAgentMarkup != null && (permit as any).agentPrice != null
-          ? (permit as any).agentPrice
-          : permit.totalUsd;
+      const permitAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
+      const permitRate = ((permit as any).permitRates ?? [])[0];
+
+      let effectiveTotalUsd = permit.totalUsd;
+      if (permitAgentMarkup != null && permitRate) {
+        const nett = resolvePermitAgentNettUsd(Number(permitRate.basePrice ?? 0), !!permitRate.isUsd, nprPerUsd);
+        if (nett > 0) effectiveTotalUsd = Math.ceil(nett * (1 + permitAgentMarkup / 100));
+      }
 
       permits.push({
         dayNumber: day.dayNumber,
@@ -364,7 +452,7 @@ export function computePricingBreakdown(
     for (const activity of day.activitySelections ?? []) {
       // Agent-specific activity pricing: use agentPrice as sellingPrice when matched.
       const agentPricingArr = (activity as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const activityAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const activityAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveSellingPrice =
         activityAgentMarkup != null && activity.agentPrice != null
           ? activity.agentPrice
@@ -382,7 +470,7 @@ export function computePricingBreakdown(
     // ── Activity Suppliers ─────────────────────────────────────────────────────
     for (const sup of day.activitySupplierSelections ?? []) {
       const agentPricingArr = (sup as any).agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const supAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentIds ?? []);
+      const supAgentMarkup = resolveAgentMarkup(agentPricingArr, selectedAgentNames ?? []);
       const effectiveTotalUsd =
         supAgentMarkup != null && (sup as any).agentPrice != null
           ? (sup as any).agentPrice

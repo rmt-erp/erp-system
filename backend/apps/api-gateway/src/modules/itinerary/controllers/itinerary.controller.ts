@@ -1,65 +1,354 @@
 import {
   Controller, Get, Post, Patch, Delete, Body, Param, Query,
-  HttpCode, HttpStatus, ParseUUIDPipe,
+  HttpCode, HttpStatus, ParseUUIDPipe, Res, Req,
+  UseInterceptors, UploadedFile, BadRequestException,
 } from '@nestjs/common';
-import { ItineraryService } from '../services/itinerary.service';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'path';
+import * as fs from 'fs';
+import type { Response, Request as ExpressRequest } from 'express';
+import { CurrentUser, RequirePermission } from '@app/auth';
+import { ItineraryService, RequestUser } from '../services/itinerary.service';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
+import { AiRephraseDto } from '../dto/ai-rephrase.dto';
+import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
+
+// ── Upload storage for itinerary PDF images ──────────────────────────────────
+const UPLOAD_ROOT = join(process.cwd(), 'uploads');
+const ITINERARY_IMAGE_DIR = join(UPLOAD_ROOT, 'itinerary-pdf-images');
+if (!fs.existsSync(ITINERARY_IMAGE_DIR)) fs.mkdirSync(ITINERARY_IMAGE_DIR, { recursive: true });
+
+const storage = diskStorage({
+  destination: (_req, _file, cb) => cb(null, ITINERARY_IMAGE_DIR),
+  filename: (_req, file, cb) => {
+    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
+    cb(null, `${unique}${extname(file.originalname).toLowerCase()}`);
+  },
+});
+
+const imageFilter = (_req: any, file: Express.Multer.File, cb: any) => {
+  if (!file.mimetype.startsWith('image/')) {
+    return cb(new BadRequestException('Only image files are allowed'), false);
+  }
+  cb(null, true);
+};
 
 @Controller('itineraries')
 export class ItineraryController {
   constructor(private readonly itineraryService: ItineraryService) {}
 
+  private baseUrl(req: ExpressRequest): string {
+    return process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}`;
+  }
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
-  create(@Body() dto: CreateItineraryDto) {
-    return this.itineraryService.create(dto);
+  @RequirePermission('itinerary.create')
+  create(@Body() dto: CreateItineraryDto, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.create(dto, user ?? undefined);
   }
 
   @Get()
-  findAll(@Query() query: ItineraryQueryDto) {
-    return this.itineraryService.findAll(query);
+  @RequirePermission('itinerary.view')
+  findAll(@Query() query: ItineraryQueryDto, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.findAll(query, user ?? undefined);
   }
 
   @Get('stats')
-  stats(@Query('fiscalYearId') fiscalYearId?: string) {
-    return this.itineraryService.stats(fiscalYearId);
+  @RequirePermission('itinerary.view')
+  stats(@Query('fiscalYearId') fiscalYearId: string | undefined, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.stats(fiscalYearId, user ?? undefined);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.itineraryService.findOne(id);
+  @RequirePermission('itinerary.view')
+  findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.findOne(id, user ?? undefined);
   }
 
   @Patch(':id')
+  @RequirePermission('itinerary.edit')
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateItineraryDto,
+    @CurrentUser() user: RequestUser | null,
   ) {
-    return this.itineraryService.update(id, dto);
+    return this.itineraryService.update(id, dto, user ?? undefined);
   }
 
   @Patch(':id/plan')
+  @RequirePermission('itinerary.edit')
   savePlan(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: { days: any[]; agentOverride?: any },
+    @CurrentUser() user: RequestUser | null,
   ) {
-    return this.itineraryService.savePlan(id, body.days, body.agentOverride);
+    return this.itineraryService.savePlan(id, body.days, body.agentOverride, user ?? undefined);
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.itineraryService.remove(id);
+  @RequirePermission('itinerary.delete')
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.remove(id, user ?? undefined);
   }
   
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('itinerary.import')
   importFromFiscalYear(
     @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
+    @CurrentUser() user: RequestUser | null,
   ) {
     return this.itineraryService.importFromFiscalYear(
       body.sourceFiscalYearId,
       body.targetFiscalYearId,
+      user ?? undefined,
     );
+  }
+
+  // ── WYSIWYG "Edit PDF" tab (CKEditor) ────────────────────────────────────
+
+  @Get(':id/pdf-document')
+  @RequirePermission('itinerary.view')
+  getWysiwygDocument(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.getWysiwygDocument(id, user ?? undefined);
+  }
+
+  @Patch(':id/pdf-content')
+  @RequirePermission('itinerary.edit')
+  updatePdfContent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateItineraryPdfDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.updatePdfContent(id, dto, user ?? undefined);
+  }
+
+  @Post(':id/pdf-document/regenerate')
+  @RequirePermission('itinerary.edit')
+  regenerateDefaultBody(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('detailLevel') detailLevel: 'full' | 'short' | undefined,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.regenerateDefaultBody(id, detailLevel === 'short' ? 'short' : 'full', user ?? undefined);
+  }
+
+  /**
+   * "Generate with AI" — rephrases the current editor body HTML (everything
+   * except the ITINERARY and ACCOMMODATION sections) via the office's own
+   * ChatGPT API key (Settings → AI Integration), in the tone selected from
+   * the tone dropdown (defaults to "professional"). Returns the rephrased
+   * HTML; doesn't touch the database. See ItineraryAiService for the
+   * split/rephrase/tone logic and ItineraryService#aiRephraseBody for the
+   * wiring.
+   */
+  @Post(':id/pdf-document/ai-rephrase')
+  @RequirePermission('itinerary.edit')
+  aiRephrase(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiRephraseDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.aiRephraseBody(
+      id,
+      dto.bodyHtml,
+      dto.detailLevel ?? 'full',
+      dto.tone ?? 'professional',
+      dto.mode ?? 'rephrase',
+      user ?? undefined,
+    );
+  }
+
+  /**
+   * Streaming twin of the endpoint above, over Server-Sent Events. Kept as
+   * a separate route (rather than a `?stream=1` flag on the same one) since
+   * it needs a completely different response shape — `@Res()` + manual
+   * `res.write()`, bypassing Nest's normal JSON-envelope interceptor
+   * entirely, same pattern as the PDF download endpoints below.
+   *
+   * Event shapes written to the stream (each as `event: <name>\ndata: <json>\n\n`):
+   *   - "chunk": { delta: string }               — one token/fragment of raw model output, as it arrives
+   *   - "done":  { bodyHtml: string }             — the final, fully-reassembled body HTML (same shape the
+   *                                                  non-streaming endpoint above returns) — this is what the
+   *                                                  editor actually applies once the stream finishes
+   *   - "error": { message: string }              — generation failed; stream ends without a "done" event
+   *
+   * The raw per-token "chunk" text is NOT valid partial HTML (a token can
+   * land mid-tag) and must never be fed into the CKEditor document directly
+   * — it's only meant to be shown as a live "AI is writing…" progress
+   * readout so the person isn't staring at a blank spinner for 20-30s.
+   */
+  @Post(':id/pdf-document/ai-rephrase/stream')
+  @RequirePermission('itinerary.edit')
+  async aiRephraseStream(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AiRephraseDto,
+    @Res() res: Response,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    res.set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      // Disables buffering on nginx-style reverse proxies so chunks aren't
+      // held back until the response closes, which would defeat the whole
+      // point of streaming.
+      'X-Accel-Buffering': 'no',
+    });
+    // Flush headers immediately so the browser's fetch reader resolves
+    // right away instead of waiting for the first chunk of body.
+    (res as any).flushHeaders?.();
+
+    const send = (event: string, data: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const { bodyHtml } = await this.itineraryService.aiRephraseBodyStream(
+        id,
+        dto.bodyHtml,
+        dto.detailLevel ?? 'full',
+        dto.tone ?? 'professional',
+        (delta) => send('chunk', { delta }),
+        dto.mode ?? 'rephrase',
+        user ?? undefined,
+      );
+      send('done', { bodyHtml });
+    } catch (err: any) {
+      send('error', { message: err?.message || 'AI generation failed' });
+    } finally {
+      res.end();
+    }
+  }
+
+  @Get(':id/pdf')
+  @RequirePermission('itinerary.view')
+  async downloadPdf(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response, @CurrentUser() user: RequestUser | null) {
+    const itinerary = await this.itineraryService.findOne(id, user ?? undefined);
+    const buffer = await this.itineraryService.getPdfBuffer(id, undefined, user ?? undefined);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  /**
+   * Renders the PDF from content posted straight from the "Edit PDF" page's
+   * live editor state, instead of whatever was last persisted with "Save".
+   *
+   * GET :id/pdf above (unchanged, still used by the booking "Send PDF"
+   * flow — see SendItineraryPdfDialog) always renders `itinerary.pdfBodyHtml`/
+   * `coverTitle`/`coverSubtitle` as stored in the DB. That's exactly right
+   * for "send the document I already saved", but it's the reason "Download
+   * PDF" on the edit page could look different from the live preview right
+   * next to it: the preview renders the office's *in-progress* React state
+   * (body edits, a just-regenerated body, a freshly-typed cover title/
+   * subtitle) the instant it changes, while the old download only ever saw
+   * that state after an explicit "Save" click. Any unsaved edit — including
+   * the auto-appended weather graphic or a freshly inserted content image,
+   * both of which only land in `itinerary.pdfBodyHtml` on Save — simply
+   * wasn't in the downloaded file yet, which is what looked like "images
+   * aren't coming through".
+   *
+   * This endpoint takes the same three fields as PATCH :id/pdf-content but
+   * renders them directly (via ItineraryService#getPdfBuffer's `overrides`
+   * param) without writing anything to the database, so a download always
+   * matches the preview pixel-for-pixel regardless of save state. The
+   * office still has to click "Save" separately to persist their edits —
+   * this only affects what comes out of this one download.
+   */
+  @Post(':id/pdf/live')
+  @RequirePermission('itinerary.view')
+  async downloadLivePdf(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateItineraryPdfDto,
+    @Res() res: Response,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const itinerary = await this.itineraryService.findOne(id, user ?? undefined);
+    const buffer = await this.itineraryService.getPdfBuffer(id, dto, user ?? undefined);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="${itinerary.title}-itinerary.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  /**
+   * GET :id/email-preview — seeds the "Send Email" compose modal on the
+   * Plan page: default recipients (resolved from selectedAgentIds),
+   * default subject/body (from the default "itinerary" template), and the
+   * full list of templates the office can switch between in the modal.
+   */
+  @Get(':id/email-preview')
+  @RequirePermission('itinerary.view')
+  getSendEmailPreview(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.getSendEmailPreview(id, user ?? undefined);
+  }
+
+  /**
+   * "Send Email" button on the Plan page — opens SendEmailModal for the
+   * office to review/edit To/CC/Reply-To/Subject/Body (seeded from
+   * :id/email-preview above) before sending. The itinerary's Short Detail
+   * PDF is always attached server-side. See ItineraryService#sendPlanEmail.
+   */
+  @Post(':id/send-email')
+  @RequirePermission('itinerary.edit')
+  sendEmail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SendItineraryEmailDto,
+    @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null,
+  ) {
+    const sentBy = user
+      ? { id: user.id ?? null, name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null }
+      : undefined;
+    return this.itineraryService.sendPlanEmail(id, dto, sentBy, user ?? undefined);
+  }
+
+  // ── Images for the itinerary PDF (cover image or per-day images) ────────────
+
+  @Get(':id/images')
+  @RequirePermission('itinerary.view')
+  listImages(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.listImages(id, user ?? undefined);
+  }
+
+  @Post(':id/images')
+  @RequirePermission('itinerary.edit')
+  @UseInterceptors(FileInterceptor('file', { storage, fileFilter: imageFilter, limits: { fileSize: 5 * 1024 * 1024 } }))
+  async uploadImage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('dayNumber') dayNumber: string | undefined,
+    @Body('caption') caption: string | undefined,
+    @Req() req: ExpressRequest,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    if (!file) throw new BadRequestException('No file received');
+    const url = `${this.baseUrl(req)}/static/itinerary-pdf-images/${file.filename}`;
+    return this.itineraryService.addImage(
+      id,
+      url,
+      dayNumber !== undefined && dayNumber !== '' ? Number(dayNumber) : null,
+      caption,
+      user ?? undefined,
+    );
+  }
+
+  @Delete(':id/images/:imageId')
+  @RequirePermission('itinerary.edit')
+  removeImage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('imageId', ParseUUIDPipe) imageId: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.removeImage(id, imageId, user ?? undefined);
   }
 }

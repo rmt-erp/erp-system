@@ -13,6 +13,11 @@ export interface GuideStaffRateRecord {
   roleName?:          string | null;
   validFrom?:         string | null;
   validUntil?:        string | null;
+  pax?:               number | null;
+  /** VAT % applied at save time (from Settings → Financial Policy). Absent on rows saved before VAT support existed. */
+  vatRateSnapshot?:   number | null;
+  /** NPR VAT amount applied at save time. Absent on rows saved before VAT support existed. */
+  vatAmount?:         number | null;
 }
 
 export interface PermitRateRecord {
@@ -23,6 +28,8 @@ export interface PermitRateRecord {
   markupPercentage: number;
   totalNpr:         number;
   totalUsd:         number;
+  /** True when basePrice is already USD (from a USD-priced group); false when basePrice is NPR and totalUsd was converted via the service's usdRate. */
+  isUsd?:           boolean;
 }
 
 // ── Service Activity ──────────────────────────────────────────────────────────

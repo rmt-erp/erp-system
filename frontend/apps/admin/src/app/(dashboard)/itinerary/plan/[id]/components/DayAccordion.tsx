@@ -1,12 +1,16 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronDown } from "lucide-react";
-import { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { Plus, ChevronDown, Image as ImageIcon, X, Loader2 } from "lucide-react";
+import { Itinerary, ItineraryDay, ItineraryDayImage } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
+import { uploadItineraryDayImages } from "@/lib/api/inventory";
 import {
   buildSelectionPricing,
   buildHotelPricing,
+  buildTransportPricing,
+  buildActivitySupplierRatePricing,
+  activitySupplierCostPerPax,
 } from "../../../components/ResolvePricing";
 import {
   LocalDayItem,
@@ -15,6 +19,7 @@ import {
   AssignedRoomType,
   ResolvedRoomType,
   InventoryRoomType,
+  ActivitySupplierRateWithPrice,
   DAY_COLORS,
 } from "./types";
 import {
@@ -25,9 +30,20 @@ import {
   calcVehicleQty,
   calcGuideQty,
   extractVendorPackages,
+  extractActivitySupplierRates,
 } from "./planHelpers";
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
-import { TypePickerModal, ItemSearchModal } from "./Modals";
+import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
+
+// Generates a short unique key used to distinguish multiple instances of the
+// SAME vendor/service added to the same day (e.g. two rooms of the same
+// hotel, two rotations of the same guide). Stored on the selection object as
+// `_instanceKey` so rows, drag-order, delete, and update can all target the
+// exact instance instead of accidentally matching every row that shares the
+// same vendorId/serviceId.
+function genInstanceKey(): string {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
 
 interface DayAccordionProps {
   day: ItineraryDay;
@@ -45,6 +61,8 @@ interface DayAccordionProps {
   dragDayRef: React.MutableRefObject<number | null>;
   dayWrapRef: React.MutableRefObject<Record<number, HTMLDivElement | null>>;
   nprPerUsd: number;
+  /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
+  selectedAgentNames?: string[] | null;
 }
 
 export function DayAccordion({
@@ -63,19 +81,66 @@ export function DayAccordion({
   dragDayRef,
   dayWrapRef: externalDayWrapRef,
   nprPerUsd,
+  selectedAgentNames,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [addingType, setAddingType] = useState<AddItemType | null>(null);
+  // Holds a just-picked Activity Supplier vendor that has MORE THAN ONE
+  // configured activity, while the user chooses which one(s) to add via
+  // ActivitySupplierRateModal. Null the rest of the time.
+  const [pendingActivitySupplier, setPendingActivitySupplier] = useState<{
+    vendorId: string;
+    vendorName: string;
+    vendor: any;
+    rates: ActivitySupplierRateWithPrice[];
+  } | null>(null);
   const [isDayDragOver, setIsDayDragOver] = useState(false);
   const internalWrapRef = useRef<HTMLDivElement>(null);
   const dayHandleRef = useRef<HTMLDivElement>(null);
   const skipNextRebuild = useRef(false);
   const groupSize = itinerary.groupSize;
+  // Tour leader(s) always travel with the group — bump the pax considered ONLY
+  // when auto-selecting which vehicle fits everyone at add-time. Does not
+  // affect groupSize itself or any per-person price split (handled separately
+  // in the costing sheet via ResolvePricing's transportCostPerPax).
+  const vehicleSelectionPax = groupSize + (itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0);
 
   const [itemDragState, setItemDragState] = useState<{ draggingId: string | null }>({ draggingId: null });
   const itemDragOrder = useRef<LocalDayItem[]>([]);
+
+  // Day images (free-standing photos, independent of hotel/transport/etc. items)
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const dayImages: ItineraryDayImage[] = (day as any).images ?? [];
+
+  const handleAddImagesClick = () => {
+    imageInputRef.current?.click();
+  };
+
+  const handleImagesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ""; // allow re-selecting the same file(s) later
+    if (files.length === 0) return;
+    setIsUploadingImages(true);
+    try {
+      const { urls } = await uploadItineraryDayImages(files);
+      const newImages: ItineraryDayImage[] = urls.map((url) => ({
+        id: `img-${Date.now()}-${Math.round(Math.random() * 1e9)}`,
+        url,
+      }));
+      onUpdateDay({ ...day, images: [...dayImages, ...newImages] } as any);
+    } catch (err) {
+      console.error("Failed to upload images", err);
+    } finally {
+      setIsUploadingImages(false);
+    }
+  };
+
+  const handleDeleteImage = (imageId: string) => {
+    onUpdateDay({ ...day, images: dayImages.filter((img) => img.id !== imageId) } as any);
+  };
 
   // Build local items from day data
   useEffect(() => {
@@ -101,35 +166,56 @@ export function DayAccordion({
       } else {
         summary = "No rooms/packages assigned";
       }
-      items.push({ id: `h-${h.vendorId}`, type: "hotel", name: h.vendorName, summary, selectionData: h });
+      // _instanceKey (present on every newly-added selection) disambiguates
+      // multiple rows for the same vendor; legacy rows without it fall back
+      // to the old vendorId-based id.
+      const hKey = (h as any)._instanceKey;
+      items.push({ id: hKey ? `h-${hKey}` : `h-${h.vendorId}`, type: "hotel", name: h.vendorName, summary, selectionData: h });
     }
     for (const t of day.transportSelections ?? []) {
       if (!t.vendorId) continue;
       const qty = (t as any)._vehicleQty ?? 1;
       const vName = t.vehicleTypeName ?? "Vehicle";
-      items.push({ id: `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
+      const tKey = (t as any)._instanceKey;
+      items.push({ id: tKey ? `t-${tKey}` : `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
     }
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId) continue;
-      items.push({ id: `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
+      const aKey = (a as any)._instanceKey;
+      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
     }
     for (const g of day.guideSelections ?? []) {
       if (!g.serviceId) continue;
       const qty = (g as any)._guideQty ?? 1;
-      items.push({ id: `g-${g.serviceId}`, type: "guide", name: g.serviceName, summary: `${qty}× ${g.roleName ?? "Guide"}`, selectionData: g });
+      const gKey = (g as any)._instanceKey;
+      items.push({ id: gKey ? `g-${gKey}` : `g-${g.serviceId}`, type: "guide", name: g.serviceName, summary: `${qty}× ${g.roleName ?? "Guide"}`, selectionData: g });
     }
     for (const p of day.permitSelections ?? []) {
       if (!p.serviceId) continue;
-      items.push({ id: `p-${p.serviceId}`, type: "permit", name: p.serviceName, summary: p.permitName ?? "Permit", selectionData: p });
+      const pKey = (p as any)._instanceKey;
+      items.push({ id: pKey ? `p-${pKey}` : `p-${p.serviceId}`, type: "permit", name: p.serviceName, summary: p.permitName ?? "Permit", selectionData: p });
     }
     for (const ac of day.activitySelections ?? []) {
       if (!ac.activityId) continue;
       const desc = (ac as any).description;
-      items.push({ id: `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
+      const acKey = (ac as any)._instanceKey;
+      items.push({ id: acKey ? `ac-${acKey}` : `ac-${ac.activityId}`, type: "activity", name: ac.activityName ?? "Activity", summary: desc ?? "Activity", selectionData: ac });
     }
     for (const sup of day.activitySupplierSelections ?? []) {
       if (!sup.vendorId) continue;
-      items.push({ id: `as-${sup.vendorId}`, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
+      // Entries created via the multi-activity picker carry a _rateKey so
+      // several activities from the SAME vendor can coexist as separate rows;
+      // _instanceKey (present on every newly-added selection, including
+      // repeated adds of the same vendor+rate) takes priority when present.
+      // Legacy entries with neither fall back to the original id shape.
+      const supKey = (sup as any)._instanceKey;
+      const rateKey = (sup as any)._rateKey;
+      const itemId = supKey
+        ? `as-${supKey}`
+        : rateKey != null
+        ? `as-${sup.vendorId}-${rateKey}`
+        : `as-${sup.vendorId}`;
+      items.push({ id: itemId, type: "activitySupplier", name: sup.vendorName, summary: sup.activityName ?? "Activity Supplier", selectionData: sup });
     }
 
     const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
@@ -175,13 +261,18 @@ export function DayAccordion({
     const item = localItems.find((i) => i.id === itemId);
     if (!item) return;
     let updated = { ...day };
-    if (item.type === "hotel")     updated.hotelSelections     = (day.hotelSelections ?? []).filter((h) => h.vendorId !== item.selectionData.vendorId);
-    if (item.type === "transport") updated.transportSelections = (day.transportSelections ?? []).filter((t) => t.vendorId !== item.selectionData.vendorId);
-    if (item.type === "airline")   updated.airlineSelections   = (day.airlineSelections ?? []).filter((a) => a.vendorId !== item.selectionData.vendorId);
-    if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g.serviceId !== item.selectionData.serviceId);
-    if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p.serviceId !== item.selectionData.serviceId);
-    if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a.activityId !== item.selectionData.activityId);
-    if (item.type === "activitySupplier") updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s) => s.vendorId !== item.selectionData.vendorId);
+    // Match on object identity (the exact selection instance), not on
+    // vendorId/serviceId — several rows can now share the same vendor/service,
+    // and deleting one must not remove its siblings.
+    if (item.type === "hotel")     updated.hotelSelections     = (day.hotelSelections ?? []).filter((h) => h !== item.selectionData);
+    if (item.type === "transport") updated.transportSelections = (day.transportSelections ?? []).filter((t) => t !== item.selectionData);
+    if (item.type === "airline")   updated.airlineSelections   = (day.airlineSelections ?? []).filter((a) => a !== item.selectionData);
+    if (item.type === "guide")     updated.guideSelections     = (day.guideSelections ?? []).filter((g) => g !== item.selectionData);
+    if (item.type === "permit")    updated.permitSelections    = (day.permitSelections ?? []).filter((p) => p !== item.selectionData);
+    if (item.type === "activity")  updated.activitySelections  = (day.activitySelections ?? []).filter((a) => a !== item.selectionData);
+    if (item.type === "activitySupplier") {
+      updated.activitySupplierSelections = (day.activitySupplierSelections ?? []).filter((s: any) => s !== item.selectionData);
+    }
     const prevOrder: string[] = (day as any)._itemOrder ?? [];
     (updated as any)._itemOrder = prevOrder.filter((id) => id !== itemId);
     onUpdateDay(updated);
@@ -194,26 +285,20 @@ export function DayAccordion({
       const merged = { ...item.selectionData, ...updated };
       merged._nprPerUsd = nprPerUsd;
       merged._pricing = buildHotelPricing(merged, nprPerUsd);
+      // Match by object identity — multiple hotel rows can share a vendorId,
+      // so update only the exact instance being edited.
       updatedDay.hotelSelections = (day.hotelSelections ?? []).map((h) =>
-        h.vendorId === item.selectionData.vendorId ? merged : h,
+        h === item.selectionData ? merged : h,
       );
     } else if (item.type === "transport") {
       const merged = { ...item.selectionData, ...updated };
-      const _rates: any[] = merged.allVehicleRates ?? [];
-      const _rate =
-        _rates.find((r: any) => r.vehicleTypeId === merged.vehicleTypeId) ??
-        _rates[0];
-      merged._pricing = {
-        type: "transport",
-        pricePerVehicle: _rate?.reservationTotalUsd ?? _rate?.totalUsd ?? 0,
-        vehicleCap: _rate?._inventoryCap ?? null,
-        isReserved: merged.isReserved ?? false,
-        agentPricePerVehicle:
-          _rate?.agentTotalUsd != null ? Number(_rate.agentTotalUsd) : null,
-        allRates: _rates,
-      };
+      merged._nprPerUsd = nprPerUsd;
+      // Use buildTransportPricing (not a manual object) so the agent price is
+      // computed with the same nett-based formula as the Agent tab and stays
+      // in sync with the current exchange rate — see resolveTransportAgentNettUsd.
+      merged._pricing = buildTransportPricing(merged, merged, nprPerUsd);
       updatedDay.transportSelections = (day.transportSelections ?? []).map((t) =>
-        t.vendorId === item.selectionData.vendorId ? merged : t,
+        t === item.selectionData ? merged : t,
       );
     } else if (item.type === "guide") {
       const merged = { ...item.selectionData, ...updated };
@@ -224,7 +309,7 @@ export function DayAccordion({
         };
       }
       updatedDay.guideSelections = (day.guideSelections ?? []).map((g) =>
-        g.serviceId === item.selectionData.serviceId ? merged : g,
+        g === item.selectionData ? merged : g,
       );
     }
 
@@ -270,8 +355,6 @@ export function DayAccordion({
     let updated = { ...day };
 
     if (addingType === "hotel") {
-      // Guard: skip if this hotel is already on this day
-      if ((day.hotelSelections ?? []).some(h => h.vendorId === opt.id)) return;
       try {
         const vRes = await apiClient.get<any>(`/vendors/${opt.id}`);
         const v = vRes.data;
@@ -289,6 +372,7 @@ export function DayAccordion({
           const hotelSel: any = {
             vendorId: opt.id,
             vendorName: opt.label,
+            _instanceKey: genInstanceKey(),
             packages: vendorPackages,
             _assignedPackages: [], // user will select packages from PackageSelectionEditor
             rooms: [],
@@ -310,6 +394,9 @@ export function DayAccordion({
             vendorCurrency: v.currency ?? "NPR",
             partnerGroupId: v.partnerGroupId ?? null,
             partnerGroupName: v.partnerGroupName ?? null,
+            // Meals & Extras from vendor
+            _vendorMealExtras: (v.mealExtraServices ?? []).filter((m: any) => m.name?.trim()),
+            _selectedMealExtraIds: [] as string[],
           };
           hotelSel._nprPerUsd = nprPerUsd;
           hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -324,6 +411,20 @@ export function DayAccordion({
         }
 
         // ── Room rates path (existing logic) ─────────────────────────────
+        // IMPORTANT: `v.roomTypeRates` is an array with ONE ENTRY PER PHYSICAL
+        // ROOM / INVENTORY SLOT (e.g. "Sun 1", "Sun 2", "Moon 1", "Moon 2" —
+        // see Vendor Step 2 "Hotel Inventory"). Each entry's `roomTypeName` is
+        // that SLOT's name, and its own `seasons[]` holds that slot's season
+        // + tier (Single BB / Double BB / Extra Bed BB / …) pricing — i.e.
+        // pricing is per-slot, not shared hotel-wide.
+        //
+        // The old code below used to walk EVERY slot's seasons into one
+        // shared `seasonMap` keyed only by season NAME, and dedup room tiers
+        // by TIER NAME across slots. That silently collapsed e.g. "Sun 1"'s
+        // and "Sun 2"'s "Double BB" rates into a single entry — whichever
+        // slot happened to be processed first "won" for every slot, so
+        // selecting "Sun 2" in the dropdown could still price using "Sun 1"'s
+        // rate. Each slot must keep its OWN seasons/room-types instead.
         const resolvedRoomTypes: ResolvedRoomType[] = (
           v.roomTypeRates ?? []
         ).map((r: any) => ({
@@ -334,91 +435,63 @@ export function DayAccordion({
           git: r.git ?? {},
         }));
 
-        const seasonMap = new Map<
-          string,
-          { dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }
-        >();
-
-        for (const r of v.roomTypeRates ?? []) {
+        // Build one independent seasons[] array per rate entry (per slot) —
+        // no cross-slot merging.
+        function buildSeasonsForRate(r: any): { name: string; dateFrom?: string; dateTo?: string; roomTypes: ResolvedRoomType[] }[] {
           const roomCap = resolveRoomCapacity(r.roomTypeName, inventoryRoomTypes);
           const hasSeasonsData = Array.isArray(r.seasons) && r.seasons.length > 0;
 
           if (hasSeasonsData) {
-            for (const season of r.seasons) {
-              const sName: string = season.name ?? "Default";
-              if (!seasonMap.has(sName)) {
-                seasonMap.set(sName, { dateFrom: season.dateFrom, dateTo: season.dateTo, roomTypes: [] });
-              }
-              const sEntry = seasonMap.get(sName)!;
-              for (const tierName of Object.keys(season.nettPayable ?? {})) {
-                const tierCap = inferCapacityFromTierName(tierName, roomCap);
-                if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
-                  sEntry.roomTypes.push({
-                    roomTypeName: tierName,
-                    capacity: tierCap,
-                    nettPayable: { [tierName]: Number(season.nettPayable?.[tierName] ?? 0) },
-                    fit: { [tierName]: Number(season.fit?.[tierName] ?? 0) },
-                    git: { [tierName]: Number(season.git?.[tierName] ?? 0) },
-                  });
-                }
-              }
-            }
-          } else {
-            const sName = "Default";
-            if (!seasonMap.has(sName)) seasonMap.set(sName, { roomTypes: [] });
-            const sEntry = seasonMap.get(sName)!;
-            for (const tierName of Object.keys(r.nettPayable ?? {})) {
-              const tierCap = inferCapacityFromTierName(tierName, roomCap);
-              if (!sEntry.roomTypes.some((e) => e.roomTypeName === tierName)) {
-                sEntry.roomTypes.push({
-                  roomTypeName: tierName,
-                  capacity: tierCap,
-                  nettPayable: { [tierName]: Number(r.nettPayable?.[tierName] ?? 0) },
-                  fit: { [tierName]: Number(r.fit?.[tierName] ?? 0) },
-                  git: { [tierName]: Number(r.git?.[tierName] ?? 0) },
-                });
-              }
-            }
+            return r.seasons.map((season: any) => {
+              const roomTypes: ResolvedRoomType[] = Object.keys(season.nettPayable ?? {}).map((tierName) => ({
+                roomTypeName: tierName,
+                capacity: inferCapacityFromTierName(tierName, roomCap),
+                nettPayable: { [tierName]: Number(season.nettPayable?.[tierName] ?? 0) },
+                fit: { [tierName]: Number(season.fit?.[tierName] ?? 0) },
+                git: { [tierName]: Number(season.git?.[tierName] ?? 0) },
+              }));
+              return { name: season.name ?? "Default", dateFrom: season.dateFrom, dateTo: season.dateTo, roomTypes };
+            });
           }
+
+          const roomTypes: ResolvedRoomType[] = Object.keys(r.nettPayable ?? {}).map((tierName) => ({
+            roomTypeName: tierName,
+            capacity: inferCapacityFromTierName(tierName, roomCap),
+            nettPayable: { [tierName]: Number(r.nettPayable?.[tierName] ?? 0) },
+            fit: { [tierName]: Number(r.fit?.[tierName] ?? 0) },
+            git: { [tierName]: Number(r.git?.[tierName] ?? 0) },
+          }));
+          return [{ name: "Default", roomTypes }];
         }
 
-        const seasons = Array.from(seasonMap.entries()).map(([name, val]) => ({
-          name,
-          dateFrom: val.dateFrom,
-          dateTo: val.dateTo,
-          roomTypes: val.roomTypes,
-        }));
-
+        const rateEntries: any[] = v.roomTypeRates ?? [];
+        // Fallback bucket used only when a hotelRooms slot has no matching
+        // rate entry at all (kept identical to the old cross-slot fallback
+        // so hotels without per-slot rates still show something).
         const fallbackSeasons =
-          seasons.length > 0
-            ? seasons
-            : resolvedRoomTypes.length > 0
-            ? [
-                {
-                  name: "Default",
-                  roomTypes: resolvedRoomTypes.flatMap((rt) =>
-                    Object.keys(rt.nettPayable).map((tier) => ({
-                      roomTypeName: tier,
-                      capacity: inferCapacityFromTierName(tier, rt.capacity),
-                      nettPayable: { [tier]: Number(rt.nettPayable[tier] ?? 0) },
-                      fit: { [tier]: Number(rt.fit[tier] ?? 0) },
-                      git: { [tier]: Number(rt.git[tier] ?? 0) },
-                    })),
-                  ),
-                },
-              ]
+          rateEntries.length > 0
+            ? rateEntries.flatMap((r) => buildSeasonsForRate(r))
             : [];
 
         const hotelRoomsList: Array<{ name: string; quantity: number }> =
           v.hotelRooms ?? [];
+
         const hotelInventory: HotelInventorySlot[] =
           hotelRoomsList.length > 0
-            ? hotelRoomsList.map((slot) => ({
-                name: slot.name,
-                quantity: slot.quantity,
-                seasons: fallbackSeasons,
-                roomTypes: resolvedRoomTypes,
-              }))
+            ? hotelRoomsList.map((slot) => {
+                const matchingRate = rateEntries.find(
+                  (r: any) => r.roomTypeName?.trim().toLowerCase() === slot.name.trim().toLowerCase(),
+                );
+                const slotSeasons = matchingRate
+                  ? buildSeasonsForRate(matchingRate)
+                  : fallbackSeasons;
+                return {
+                  name: slot.name,
+                  quantity: slot.quantity,
+                  seasons: slotSeasons,
+                  roomTypes: resolvedRoomTypes,
+                };
+              })
             : resolvedRoomTypes.length > 0 || fallbackSeasons.length > 0
             ? [
                 {
@@ -431,6 +504,14 @@ export function DayAccordion({
             : [];
 
         const selectedInventoryName = hotelInventory[0]?.name ?? null;
+        // Track the EXACT season the default room comes from, so the
+        // dropdown (inventory / season / room-type chips) and the pricing
+        // snapshot below all agree on the same season from the very start —
+        // previously `_selectedSeasonName` was left unset at add-time, so it
+        // only existed implicitly (as a same-index fallback) until the user
+        // touched the editor, which could drift out of sync from what was
+        // actually auto-assigned.
+        const firstSeasonName = hotelInventory[0]?.seasons[0]?.name ?? null;
         const firstSeasonRoomTypes =
           hotelInventory[0]?.seasons[0]?.roomTypes ?? resolvedRoomTypes;
         const autoRooms = autoAssignRooms(firstSeasonRoomTypes, groupSize);
@@ -446,11 +527,18 @@ export function DayAccordion({
         const hotelSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: genInstanceKey(),
           rooms: flatRooms,
           hotelInventory,
           selectedInventoryName,
+          _selectedSeasonName: firstSeasonName,
           _assignedRoomTypes: autoRooms,
           _assignedRooms: autoRooms,
+          // Rooms were already auto-assigned above — mark it done so the
+          // RoomAssignmentEditor's own auto-assign effect never re-runs and
+          // silently reintroduces a default room after the user has since
+          // changed or cleared the selection.
+          _roomsAutoAssigned: autoRooms.length > 0,
           // attach packages too (vendor may have both)
           packages: hasPackages ? vendorPackages : [],
           _assignedPackages: [],
@@ -461,6 +549,9 @@ export function DayAccordion({
           vendorCurrency: v.currency ?? "NPR",
           partnerGroupId: v.partnerGroupId ?? null,
           partnerGroupName: v.partnerGroupName ?? null,
+          // Meals & Extras from vendor
+          _vendorMealExtras: (v.mealExtraServices ?? []).filter((m: any) => m.name?.trim()),
+          _selectedMealExtraIds: [] as string[],
         };
         hotelSel._nprPerUsd = nprPerUsd;
         hotelSel._pricing = buildHotelPricing(hotelSel, nprPerUsd);
@@ -471,6 +562,7 @@ export function DayAccordion({
           {
             vendorId: opt.id,
             vendorName: opt.label,
+            _instanceKey: genInstanceKey(),
             rooms: [],
             packages: [],
             _assignedPackages: [],
@@ -488,7 +580,6 @@ export function DayAccordion({
     }
 
     if (addingType === "transport") {
-      if ((day.transportSelections ?? []).some(t => t.vendorId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rates = (res.data.transportVendorRates ?? []).map((rate: any) => {
@@ -503,16 +594,22 @@ export function DayAccordion({
           rates
             .map((r: any) => ({ ...r, maxCapacity: r._inventoryCap }))
             .filter((r: any) => r.maxCapacity),
-          groupSize,
+          vehicleSelectionPax,
         );
         const bestRate = closestInvType
           ? rates.find((r: any) => r._inventoryCap === closestInvType.maxCapacity) ?? rates[0]
           : rates[0];
         const cap = bestRate?._inventoryCap ?? null;
-        const qty = cap ? calcVehicleQty(cap, groupSize) : 1;
+        const qty = cap ? calcVehicleQty(cap, vehicleSelectionPax) : 1;
         const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          // opt.id is the Service's own id (fetched above via /services/${opt.id}) —
+          // store it as serviceId too so itinerary-pdf.service.ts can resolve this
+          // selection's description via transportVendorRates. Previously only
+          // vendorId was set, so the backend's serviceId-based lookup always missed.
+          serviceId: opt.id,
+          _instanceKey: genInstanceKey(),
           vehicleTypeId: bestRate?.vehicleTypeId ?? null,
           vehicleTypeName: bestRate?.vehicleTypeName ?? null,
           totalPrice: 0,
@@ -521,15 +618,17 @@ export function DayAccordion({
           allVehicleRates: rates,
           _vehicleQty: qty,
           _vehicleCap: cap,
+          _nprPerUsd: nprPerUsd,
           agentPricing: res.data?.agentPricing ?? null,
         };
-        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data);
+        transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data, nprPerUsd);
         updated.transportSelections = [...(day.transportSelections ?? []), transportSel];
       } catch {
         updated.transportSelections = [
           ...(day.transportSelections ?? []),
           {
-            vendorId: opt.id, vendorName: opt.label, totalPrice: 0, isReserved: false,
+            vendorId: opt.id, vendorName: opt.label, serviceId: opt.id, totalPrice: 0, isReserved: false,
+            _instanceKey: genInstanceKey(),
             currency: "USD", _vehicleQty: 1,
             _pricing: { type: "transport", pricePerVehicle: 0, vehicleCap: null, isReserved: false, agentPricePerVehicle: null },
           } as any,
@@ -538,7 +637,6 @@ export function DayAccordion({
     }
 
     if (addingType === "airline") {
-      if ((day.airlineSelections ?? []).some(a => a.vendorId === opt.id)) return;
       const selectedAirlineType: "local" | "foreigner" =
         opt.raw?._selectedAirlineType ?? "local";
       try {
@@ -547,6 +645,12 @@ export function DayAccordion({
         const airlineSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          // opt.id is the Service's own id (fetched above via /services/${opt.id}) —
+          // there's no separate Vendor record for an airline, so store it as
+          // serviceId as well so the PDF builder can fall back to the Service's
+          // own notes for a description (same pattern as Guide).
+          serviceId: opt.id,
+          _instanceKey: genInstanceKey(),
           sectorId: sector?.inventorySectorId ?? sector?.id,
           sectorName: sector?.sectorName ?? null,
           sellingPrice: 0,
@@ -563,6 +667,8 @@ export function DayAccordion({
           {
             vendorId: opt.id,
             vendorName: opt.label,
+            serviceId: opt.id,
+            _instanceKey: genInstanceKey(),
             sellingPrice: 0,
             currency: "USD",
             _selectedAirlineType: selectedAirlineType,
@@ -573,7 +679,6 @@ export function DayAccordion({
     }
 
     if (addingType === "guide") {
-      if ((day.guideSelections ?? []).some(g => g.serviceId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rate = res.data.guideStaffRates?.[0];
@@ -594,6 +699,7 @@ export function DayAccordion({
         const guideSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
+          _instanceKey: genInstanceKey(),
           roleId: rate?.roleId ?? null,
           roleName,
           paymentPerDay: 0,
@@ -601,46 +707,56 @@ export function DayAccordion({
           currency: "USD",
           _guideQty: qty,
           _guideRole: matchedRole,
+          guideStaffRates: res.data.guideStaffRates ?? [],
+          agentPricing: res.data?.agentPricing ?? null,
         };
-        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data);
+        guideSel._pricing = buildSelectionPricing("guide", guideSel, res.data, nprPerUsd);
         (guideSel._pricing as any).maxCapacity = matchedRole?.maxCapacity ?? null;
         updated.guideSelections = [...(day.guideSelections ?? []), guideSel];
       } catch {
         updated.guideSelections = [
           ...(day.guideSelections ?? []),
-          { serviceId: opt.id, serviceName: opt.label, paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1, _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null } } as any,
+          { serviceId: opt.id, serviceName: opt.label, _instanceKey: genInstanceKey(), paymentPerDay: 0, totalPrice: 0, currency: "USD", _guideQty: 1, _pricing: { type: "guide", pricePerGuide: 0, maxCapacity: null } } as any,
         ];
       }
     }
 
     if (addingType === "permit") {
-      if ((day.permitSelections ?? []).some(p => p.serviceId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
         const rate = res.data.permitRates?.[0];
         const permitSel: any = {
           serviceId: opt.id,
           serviceName: opt.label,
+          _instanceKey: genInstanceKey(),
           permitName: rate?.name ?? null,
           totalNpr: 0,
           totalUsd: 0,
+          permitRates: res.data.permitRates ?? [],
+          agentPricing: res.data?.agentPricing ?? null,
         };
-        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data);
+        permitSel._pricing = buildSelectionPricing("permit", permitSel, res.data, nprPerUsd);
         updated.permitSelections = [...(day.permitSelections ?? []), permitSel];
       } catch {
         updated.permitSelections = [
           ...(day.permitSelections ?? []),
-          { serviceId: opt.id, serviceName: opt.label, totalNpr: 0, totalUsd: 0, _pricing: { type: "permit", pricePerPerson: 0 } },
+          { serviceId: opt.id, serviceName: opt.label, _instanceKey: genInstanceKey(), totalNpr: 0, totalUsd: 0, _pricing: { type: "permit", pricePerPerson: 0 } },
         ];
       }
     }
 
     if (addingType === "activity") {
-      if ((day.activitySelections ?? []).some(a => a.activityId === opt.id)) return;
       const svc = opt.raw;
+      // opt.id is the Service's own id — the real inventory Activity id (what
+      // itinerary-pdf.service.ts looks descriptions up by) lives nested at
+      // serviceActivities[0].activityId instead. Falling back to opt.id keeps
+      // old behavior if a service was ever configured without one, though the
+      // description just won't resolve in that case.
+      const activityId = svc?.serviceActivities?.[0]?.activityId ?? opt.id;
       const actSel: any = {
-        activityId: opt.id,
+        activityId,
         activityName: opt.label,
+        _instanceKey: genInstanceKey(),
         description: svc?.serviceActivities?.[0]?.description ?? null,
         currency: "USD",
       };
@@ -649,14 +765,36 @@ export function DayAccordion({
     }
 
     if (addingType === "activitySupplier") {
-      if ((day.activitySupplierSelections ?? []).some(s => s.vendorId === opt.id)) return;
       try {
         const res = await apiClient.get<any>(`/vendors/${opt.id}`);
         const v = res.data;
-        const rate = (v.activityVendorRates ?? [])[0];
+        const rates = extractActivitySupplierRates(v);
+
+        // Vendor has multiple activities configured — let the user pick one
+        // or many instead of silently taking the first one. Resolve each
+        // rate's ACTUAL price up front (agent price if the itinerary's agent
+        // matches this vendor's Agent tab pricing, else selling price) so the
+        // picker shows exactly what will be charged. The actual day update
+        // happens in handleActivitySupplierRatesConfirmed once confirmed.
+        if (rates.length > 1) {
+          const ratesWithPrices: ActivitySupplierRateWithPrice[] = rates.map((r) => {
+            const pricing = buildActivitySupplierRatePricing(v, r, nprPerUsd);
+            const resolvedPrice = activitySupplierCostPerPax(pricing, null, selectedAgentNames);
+            return { ...r, resolvedPrice, isAgentPrice: resolvedPrice !== pricing.pricePerPerson };
+          });
+          setPendingActivitySupplier({ vendorId: opt.id, vendorName: opt.label, vendor: v, rates: ratesWithPrices });
+          return;
+        }
+
+        // Single (or zero) activity — keep the original one-step add behavior.
+        // (Duplicates of the same vendor are now allowed — each gets its own
+        // _instanceKey below.)
+        const rate = rates[0];
+        const supInstanceKey = genInstanceKey();
         const supSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
+          _instanceKey: supInstanceKey,
           activityName: rate?.name ?? null,
           totalUsd: 0,
           currency: "USD",
@@ -666,29 +804,79 @@ export function DayAccordion({
         supSel.totalUsd = supSel._pricing.pricePerPerson;
         updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), supSel];
       } catch {
+        const fallbackInstanceKey = genInstanceKey();
         updated.activitySupplierSelections = [
           ...(day.activitySupplierSelections ?? []),
-          { vendorId: opt.id, vendorName: opt.label, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
+          { vendorId: opt.id, vendorName: opt.label, _instanceKey: fallbackInstanceKey, activityName: null, totalUsd: 0, currency: "USD", _pricing: { type: "activitySupplier", pricePerPerson: 0 } },
         ];
       }
     }
 
     // Append the new item's ID to _itemOrder so insertion order is preserved.
     // Without this, items are grouped by type (all hotels, then all transports…).
+    // Read back the just-added selection's _instanceKey (set above) so the
+    // order id matches the id the localItems builder will assign it.
+    const lastAdded: any =
+      addingType === "hotel"     ? updated.hotelSelections?.[updated.hotelSelections.length - 1] :
+      addingType === "transport" ? updated.transportSelections?.[updated.transportSelections.length - 1] :
+      addingType === "airline"   ? updated.airlineSelections?.[updated.airlineSelections.length - 1] :
+      addingType === "guide"     ? updated.guideSelections?.[updated.guideSelections.length - 1] :
+      addingType === "permit"    ? updated.permitSelections?.[updated.permitSelections.length - 1] :
+      addingType === "activity"  ? updated.activitySelections?.[updated.activitySelections.length - 1] :
+      addingType === "activitySupplier" ? updated.activitySupplierSelections?.[updated.activitySupplierSelections.length - 1] :
+      null;
     const newItemId =
-      addingType === "hotel"     ? `h-${opt.id}`  :
-      addingType === "transport" ? `t-${opt.id}`  :
-      addingType === "airline"   ? `a-${opt.id}`  :
-      addingType === "guide"     ? `g-${opt.id}`  :
-      addingType === "permit"    ? `p-${opt.id}`  :
-      addingType === "activity"  ? `ac-${opt.id}` :
-      addingType === "activitySupplier" ? `as-${opt.id}` : null;
+      lastAdded?._instanceKey
+        ? { hotel: "h", transport: "t", airline: "a", guide: "g", permit: "p", activity: "ac", activitySupplier: "as" }[addingType as string] + `-${lastAdded._instanceKey}`
+        : null;
     if (newItemId) {
       const prevOrder: string[] = (day as any)._itemOrder ?? [];
       (updated as any)._itemOrder = [...prevOrder, newItemId];
     }
 
     onUpdateDay(updated);
+  };
+
+  // Called when the user confirms their choice(s) in ActivitySupplierRateModal.
+  // Adds one activitySupplierSelections entry per selected activity, each
+  // priced individually: agent price if the itinerary's agent matches the
+  // vendor's Agent tab pricing, otherwise the plain selling price (same
+  // resolution rule as activitySupplierCostPerPax in ResolvePricing.ts).
+  const handleActivitySupplierRatesConfirmed = (selected: ActivitySupplierRateWithPrice[]) => {
+    if (!pendingActivitySupplier) return;
+    const { vendorId, vendorName, vendor } = pendingActivitySupplier;
+    const existing = day.activitySupplierSelections ?? [];
+    const newSelections: any[] = [];
+    const newItemIds: string[] = [];
+
+    for (const rate of selected) {
+      // Duplicates of the same vendor + activity are allowed — each pick
+      // becomes its own row via a unique _instanceKey.
+      const instanceKey = genInstanceKey();
+      const supSel: any = {
+        vendorId,
+        vendorName,
+        _instanceKey: instanceKey,
+        activityName: rate.name,
+        totalUsd: rate.resolvedPrice,
+        currency: "USD",
+        agentPricing: vendor.agentPricing ?? null,
+        _rateKey: rate.key,
+      };
+      // Keep the full pricing snapshot (agentPrices map, etc.) so costing
+      // stays correct later if the itinerary's selected agent changes.
+      supSel._pricing = buildActivitySupplierRatePricing(vendor, rate, nprPerUsd);
+      newSelections.push(supSel);
+      newItemIds.push(`as-${instanceKey}`);
+    }
+
+    if (newSelections.length > 0) {
+      const updatedDay = { ...day, activitySupplierSelections: [...existing, ...newSelections] } as typeof day;
+      const prevOrder: string[] = (day as any)._itemOrder ?? [];
+      (updatedDay as any)._itemOrder = [...prevOrder, ...newItemIds];
+      onUpdateDay(updatedDay);
+    }
+    setPendingActivitySupplier(null);
   };
 
   return (
@@ -809,6 +997,7 @@ export function DayAccordion({
             />
             <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
               {localItems.length} item{localItems.length !== 1 ? "s" : ""}
+              {dayImages.length > 0 && ` · ${dayImages.length} photo${dayImages.length !== 1 ? "s" : ""}`}
             </div>
           </div>
 
@@ -858,35 +1047,143 @@ export function DayAccordion({
                 onDragStart={handleItemDragStart}
                 onDragEnter={handleItemDragEnter}
                 onDragEnd={handleItemDragEnd}
+                selectedAgentNames={selectedAgentNames}
+                tourLeaderCount={itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0}
               />
             ))}
 
-            <button
-              onClick={() => setShowTypePicker(true)}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "9px 14px",
-                borderRadius: 10,
-                border: "1.5px dashed #E2E8F0",
-                background: "none",
-                cursor: "pointer",
-                color: "#94A3B8",
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = accent;
-                e.currentTarget.style.color = accent;
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "#E2E8F0";
-                e.currentTarget.style.color = "#94A3B8";
-              }}
-            >
-              <Plus size={14} /> Add item
-            </button>
+            {dayImages.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  padding: "4px 2px 2px",
+                }}
+              >
+                {dayImages.map((img) => (
+                  <div
+                    key={img.id}
+                    style={{
+                      position: "relative",
+                      width: 72,
+                      height: 72,
+                      borderRadius: 10,
+                      overflow: "hidden",
+                      border: "1.5px solid #F1F5F9",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <img
+                      src={img.url}
+                      alt={img.caption ?? "Day photo"}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteImage(img.id);
+                      }}
+                      title="Remove image"
+                      style={{
+                        position: "absolute",
+                        top: 3,
+                        right: 3,
+                        width: 18,
+                        height: 18,
+                        borderRadius: "50%",
+                        border: "none",
+                        background: "rgba(15,23,42,0.65)",
+                        color: "#fff",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        padding: 0,
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                onClick={() => setShowTypePicker(true)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "9px 14px",
+                  borderRadius: 10,
+                  border: "1.5px dashed #E2E8F0",
+                  background: "none",
+                  cursor: "pointer",
+                  color: "#94A3B8",
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = accent;
+                  e.currentTarget.style.color = accent;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = "#E2E8F0";
+                  e.currentTarget.style.color = "#94A3B8";
+                }}
+              >
+                <Plus size={14} /> Add item
+              </button>
+
+              <button
+                onClick={handleAddImagesClick}
+                disabled={isUploadingImages}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  padding: "9px 14px",
+                  borderRadius: 10,
+                  border: "1.5px dashed #E2E8F0",
+                  background: "none",
+                  cursor: isUploadingImages ? "default" : "pointer",
+                  color: "#94A3B8",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  opacity: isUploadingImages ? 0.7 : 1,
+                }}
+                onMouseEnter={(e) => {
+                  if (isUploadingImages) return;
+                  e.currentTarget.style.borderColor = accent;
+                  e.currentTarget.style.color = accent;
+                }}
+                onMouseLeave={(e) => {
+                  if (isUploadingImages) return;
+                  e.currentTarget.style.borderColor = "#E2E8F0";
+                  e.currentTarget.style.color = "#94A3B8";
+                }}
+              >
+                {isUploadingImages ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" /> Uploading...
+                  </>
+                ) : (
+                  <>
+                    <ImageIcon size={14} /> Add images
+                  </>
+                )}
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleImagesSelected}
+                style={{ display: "none" }}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -908,6 +1205,14 @@ export function DayAccordion({
           groupSize={groupSize}
           inventoryRoomTypes={inventoryRoomTypes}
           selectedAgentIds={itinerary.selectedAgentIds ?? []}
+        />
+      )}
+      {pendingActivitySupplier && (
+        <ActivitySupplierRateModal
+          vendorName={pendingActivitySupplier.vendorName}
+          rates={pendingActivitySupplier.rates}
+          onConfirm={handleActivitySupplierRatesConfirmed}
+          onClose={() => setPendingActivitySupplier(null)}
         />
       )}
     </>

@@ -16,13 +16,7 @@ import { Download, Plus } from "lucide-react";
 import { UserTable } from "./components/UserTable";
 import { UserForm } from "./components/UserForm";
 import { type UserRowData } from "./components/UserTableRow";
-
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/v1";
-
-function getToken() {
-  return document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
-}
+import { apiClient } from "@/lib/api/client";
 
 export default function UsersPage() {
   const [users, setUsers] = useState<UserRowData[]>([]);
@@ -35,24 +29,18 @@ export default function UsersPage() {
   const [resetTarget, setResetTarget] = useState<UserRowData | null>(null);
   const [isResetting, setIsResetting] = useState(false);
 
+  const [deleteTarget, setDeleteTarget] = useState<UserRowData | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
   // ── Data ───────────────────────────────────────────────────────────────────
+  // apiClient's response interceptor already unwraps the backend's
+  // { success, statusCode, data, timestamp } envelope, so `data` is the
+  // plain users array — no manual unwrapping needed here.
   const fetchUsers = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/users`, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (res.ok) {
-        const body = await res.json();
-        // FIX: the backend wraps every response in { success, statusCode, data, timestamp }
-        // setUsers(await res.json()) was setting users to the envelope object, not the array.
-        // Unwrap: if the response has a `data` array use it, otherwise fall back to the body itself.
-        const rows: UserRowData[] = Array.isArray(body)
-          ? body
-          : Array.isArray(body?.data)
-            ? body.data
-            : [];
-        setUsers(rows);
-      }
+      const { data } = await apiClient.get("/users");
+      setUsers(Array.isArray(data) ? data : []);
     } catch (e) {
       console.error("Failed to fetch users:", e);
     } finally {
@@ -86,15 +74,28 @@ export default function UsersPage() {
     if (!resetTarget) return;
     setIsResetting(true);
     try {
-      await fetch(`${API_URL}/users/${resetTarget.id}/reset-password`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
+      await apiClient.post(`/users/${resetTarget.id}/reset-password`);
     } catch (e) {
       console.error("Reset failed:", e);
     } finally {
       setIsResetting(false);
       setResetTarget(null);
+    }
+  };
+
+  const handleDeleteConfirmed = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setDeleteError("");
+    try {
+      await apiClient.delete(`/users/${deleteTarget.id}`);
+      setDeleteTarget(null);
+      fetchUsers();
+    } catch (e) {
+      // e.g. the backend blocks deleting a super_admin user
+      setDeleteError(e instanceof Error ? e.message : "Failed to delete user");
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -171,6 +172,10 @@ export default function UsersPage() {
           onSearchChange={setSearch}
           onEdit={openEdit}
           onResetPassword={setResetTarget}
+          onDelete={(u) => {
+            setDeleteError("");
+            setDeleteTarget(u);
+          }}
         />
 
         {/* Add / Edit Dialog */}
@@ -198,6 +203,26 @@ export default function UsersPage() {
             confirmLabel={isResetting ? "Sending…" : "Send Reset Link"}
             onConfirm={handleResetConfirmed}
             onCancel={() => setResetTarget(null)}
+          />
+        )}
+
+        {/* Delete user confirm */}
+        {deleteTarget && (
+          <ConfirmDialog
+            open={!!deleteTarget}
+            title="Delete User"
+            description={
+              deleteError ||
+              `Delete ${deleteTarget.firstName} ${deleteTarget.lastName} (${deleteTarget.email})? This cannot be undone.`
+            }
+            variant="danger"
+            confirmLabel={isDeleting ? "Deleting…" : "Delete User"}
+            isLoading={isDeleting}
+            onConfirm={handleDeleteConfirmed}
+            onCancel={() => {
+              setDeleteTarget(null);
+              setDeleteError("");
+            }}
           />
         )}
       </div>

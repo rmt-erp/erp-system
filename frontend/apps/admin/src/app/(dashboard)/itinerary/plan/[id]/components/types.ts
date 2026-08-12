@@ -2,7 +2,7 @@
 // Plan page shared types & constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type SectionKey = "overview" | "itinerary" | "client-preview" | "office-preview";
+export type SectionKey = "overview" | "itinerary" | "edit-pdf";
 export type StatusKey   = "draft" | "confirmed" | "cancelled";
 export type AddItemType = "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier";
 
@@ -92,11 +92,99 @@ export interface AssignedPackage {
   pricingRows: PackagePricingRow[];
 }
 
+// One "child" activity + its pricing living under an Activity Supplier vendor
+// (vendor.activityVendorRates[]). A single vendor can offer several of these —
+// the user picks one or many when adding the vendor to a day.
+export interface ActivitySupplierRate {
+  key: string; // stable id: rate._key if present, else array index as string
+  name: string;
+  description?: string | null;
+  validFrom?: string | null;
+  validTo?: string | null;
+  baseRate: number;    // vendor-currency nett rate (used for agent pricing)
+  sellingRate: number; // vendor-currency selling rate (used when no agent match)
+  markup: number;
+}
+
+// An ActivitySupplierRate with its price ALREADY resolved to what will
+// actually be charged (USD, agent-aware) — used by the activity picker so
+// what the user sees matches exactly what gets added to the day.
+export interface ActivitySupplierRateWithPrice extends ActivitySupplierRate {
+  resolvedPrice: number; // USD — agent price if matched, else selling price
+  isAgentPrice: boolean; // true if resolvedPrice came from an agent match
+}
+
 export interface InventoryRoomType {
   id: string;
   name: string;
   capacity: number | null;
   sortOrder?: number;
+}
+
+// A capacity tier actually available from the hotels booked on this
+// itinerary's days — i.e. the SAME rooms/prices visible in the costing
+// hotel section, not the abstract global "Settings → Room Types" list.
+export interface HotelCapacityTier {
+  capacity: number;
+  /** Exact room/tier name as it appears in that hotel's pricing (e.g. "Double", "Deluxe Twin") */
+  roomTypeName: string;
+  /** true if this capacity comes from a room the group actually has assigned/selected, not just available */
+  isAssigned: boolean;
+  /** hotel/vendor name this tier was sourced from, for display */
+  vendorName?: string;
+}
+
+/**
+ * Scans every hotel selection across every day of the itinerary and returns
+ * one entry per distinct capacity tier, preferring rooms that are actually
+ * ASSIGNED (selected) in the costing hotel section over merely-available
+ * room price lines. This is the source of truth the Tour Leader room picker
+ * should use, so "Capacity 1" / "Capacity 2" map to the exact same room
+ * names & prices already chosen in costing — not a disconnected global list.
+ */
+export function getHotelCapacityTiers(days: any[] | null | undefined): HotelCapacityTier[] {
+  const byCap = new Map<number, HotelCapacityTier>();
+
+  for (const day of days ?? []) {
+    for (const h of day?.hotelSelections ?? []) {
+      if (!h?.vendorId) continue;
+
+      // 1. Prefer the rooms actually assigned/selected for this hotel
+      const assigned: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      for (const r of assigned) {
+        if (!r || typeof r.capacity !== "number" || r.capacity <= 0) continue;
+        const existing = byCap.get(r.capacity);
+        if (!existing || !existing.isAssigned) {
+          byCap.set(r.capacity, {
+            capacity: r.capacity,
+            roomTypeName: r.roomTypeName || `Capacity ${r.capacity}`,
+            isAssigned: true,
+            vendorName: h.vendorName,
+          });
+        }
+      }
+
+      // 2. Fill in any other capacities the hotel offers but the group
+      //    didn't pick (so the tour leader can still cover a tier the
+      //    group itself doesn't need, e.g. a single room for 1 leader).
+      const priced: Record<string, { capacity: number; roomTypeName: string }> =
+        h._pricing?.roomPrices ?? {};
+      for (const line of Object.values(priced)) {
+        if (!line || typeof line.capacity !== "number" || line.capacity <= 0) continue;
+        if (!byCap.has(line.capacity)) {
+          byCap.set(line.capacity, {
+            capacity: line.capacity,
+            roomTypeName: line.roomTypeName || `Capacity ${line.capacity}`,
+            isAssigned: false,
+            vendorName: h.vendorName,
+          });
+        }
+      }
+    }
+  }
+
+  return Array.from(byCap.values()).sort((a, b) => a.capacity - b.capacity);
 }
 
 export interface LocalDayItem {

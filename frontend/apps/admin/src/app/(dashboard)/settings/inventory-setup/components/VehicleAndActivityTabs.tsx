@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import { toast } from "sonner";
-import { Loader2, X, ChevronRight, Car, Activity, GripVertical } from "lucide-react";
+import { Loader2, X, ChevronRight, Car, Activity, GripVertical, Pencil, Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Can } from "@/components/can";
@@ -11,6 +11,7 @@ import { usePermission } from "@/hooks/use-permission";
 import {
   useVehicleTypes,
   useCreateVehicleType,
+  useUpdateVehicleType,
   useDeleteVehicleType,
   useReorderVehicleTypes,
   useActivities,
@@ -23,9 +24,10 @@ import { TabPage, EmptyState } from "./UIPrimitives";
 
 // ── Vehicle Types ─────────────────────────────────────────────────────────────
 export function VehicleTypesTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.vehicleTypes.manage");
   const { data: serverItems = [], isLoading } = useVehicleTypes();
   const create  = useCreateVehicleType();
+  const update  = useUpdateVehicleType();
   const remove  = useDeleteVehicleType();
   const reorder = useReorderVehicleTypes();
 
@@ -34,6 +36,14 @@ export function VehicleTypesTab() {
   const [newMinCap, setNewMinCap] = useState("");
   const [newMaxCap, setNewMaxCap] = useState("");
   const [pending,   setPending]   = useState(false);
+
+  // Inline edit state
+  const [editId,      setEditId]      = useState<string | null>(null);
+  const [editName,    setEditName]    = useState("");
+  const [editMarkup,  setEditMarkup]  = useState("0");
+  const [editMinCap,  setEditMinCap]  = useState("");
+  const [editMaxCap,  setEditMaxCap]  = useState("");
+  const [editPending, setEditPending] = useState(false);
 
   // During a drag we maintain a local ID order in a ref (no re-render needed
   // for the in-flight reorder — we update state only once on drop).
@@ -121,6 +131,37 @@ export function VehicleTypesTab() {
     }
   };
 
+  // ── Edit ───────────────────────────────────────────────────────────────────
+  const startEdit = (item: VehicleType) => {
+    setEditId(item.id);
+    setEditName(item.name);
+    setEditMarkup(String(item.markupPercentage ?? 0));
+    setEditMinCap(item.minCapacity != null ? String(item.minCapacity) : "");
+    setEditMaxCap(item.maxCapacity != null ? String(item.maxCapacity) : "");
+  };
+
+  const cancelEdit = () => setEditId(null);
+
+  const handleUpdate = async (id: string) => {
+    if (!canManage || !editName.trim()) return;
+    setEditPending(true);
+    try {
+      await update.mutateAsync({
+        id,
+        name:             editName.trim(),
+        markupPercentage: parseFloat(editMarkup) || 0,
+        minCapacity:      editMinCap ? parseInt(editMinCap) : undefined,
+        maxCapacity:      editMaxCap ? parseInt(editMaxCap) : undefined,
+      });
+      setEditId(null);
+      toast.success("Vehicle type updated");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to update");
+    } finally {
+      setEditPending(false);
+    }
+  };
+
   return (
     <TabPage
       title="Vehicle Types"
@@ -129,7 +170,7 @@ export function VehicleTypesTab() {
       <div className="rounded-xl border border-slate-200 overflow-hidden">
 
         {/* Column headers */}
-        <div className="grid grid-cols-[28px_1fr_100px_72px_72px_44px] gap-2 items-center px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+        <div className="grid grid-cols-[28px_1fr_100px_72px_72px_68px] gap-2 items-center px-4 py-2.5 bg-slate-50 border-b border-slate-200">
           <span />
           <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Vehicle Name</span>
           <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Multiplier</span>
@@ -139,7 +180,7 @@ export function VehicleTypesTab() {
         </div>
 
         {/* Add row */}
-        <div className="grid grid-cols-[28px_1fr_100px_72px_72px_44px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-100">
+        <div className="grid grid-cols-[28px_1fr_100px_72px_72px_68px] gap-2 items-center px-4 py-3 bg-white border-b border-slate-100">
           <span />
           <Input
             placeholder="e.g. Toyota Hiace"
@@ -166,7 +207,7 @@ export function VehicleTypesTab() {
             onChange={(e) => setNewMaxCap(e.target.value)}
             className="h-9 text-sm border-slate-200 bg-slate-50 rounded-lg"
           />
-          <Can permissions={["settings.manage"]}>
+          <Can permissions={["inventory.lookups.vehicleTypes.manage"]}>
             <Button
               size="sm" onClick={handleAdd}
               disabled={pending || !newName.trim()}
@@ -189,37 +230,98 @@ export function VehicleTypesTab() {
           </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {displayItems.map((item, idx) => (
-              <div
-                key={item.id}
-                draggable={canManage}
-                onDragStart={(e) => onDragStart(e, idx)}
-                onDragOver={(e)  => onDragOver(e, idx)}
-                onDragEnd={onDragEnd}
-                className={cn(
-                  "grid grid-cols-[28px_1fr_100px_72px_72px_44px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50 transition-colors select-none",
-                  canManage && "cursor-grab active:cursor-grabbing",
-                )}
-              >
-                <div className="flex items-center justify-center text-slate-200 group-hover:text-slate-400 transition-colors">
-                  <GripVertical className="w-3.5 h-3.5" />
+            {displayItems.map((item, idx) => {
+              const isEditing = editId === item.id;
+
+              if (isEditing) {
+                return (
+                  <div
+                    key={item.id}
+                    className="grid grid-cols-[28px_1fr_100px_72px_72px_68px] gap-2 items-center px-4 py-3 bg-slate-50"
+                  >
+                    <span />
+                    <Input
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleUpdate(item.id)}
+                      className="h-9 text-sm border-slate-200 bg-white rounded-lg"
+                      autoFocus
+                    />
+                    <Input
+                      type="number" min={0}
+                      value={editMarkup}
+                      onChange={(e) => setEditMarkup(e.target.value)}
+                      className="h-9 text-sm border-slate-200 bg-white rounded-lg"
+                    />
+                    <Input
+                      type="number" min={1}
+                      value={editMinCap}
+                      onChange={(e) => setEditMinCap(e.target.value)}
+                      className="h-9 text-sm border-slate-200 bg-white rounded-lg"
+                    />
+                    <Input
+                      type="number" min={1}
+                      value={editMaxCap}
+                      onChange={(e) => setEditMaxCap(e.target.value)}
+                      className="h-9 text-sm border-slate-200 bg-white rounded-lg"
+                    />
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => handleUpdate(item.id)}
+                        disabled={editPending || !editName.trim()}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition-colors disabled:opacity-50"
+                      >
+                        {editPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        onClick={cancelEdit}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-slate-500 hover:bg-slate-100 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={item.id}
+                  draggable={canManage}
+                  onDragStart={(e) => onDragStart(e, idx)}
+                  onDragOver={(e)  => onDragOver(e, idx)}
+                  onDragEnd={onDragEnd}
+                  className={cn(
+                    "grid grid-cols-[28px_1fr_100px_72px_72px_68px] gap-2 items-center px-4 py-3 bg-white group hover:bg-slate-50 transition-colors select-none",
+                    canManage && "cursor-grab active:cursor-grabbing",
+                  )}
+                >
+                  <div className="flex items-center justify-center text-slate-200 group-hover:text-slate-400 transition-colors">
+                    <GripVertical className="w-3.5 h-3.5" />
+                  </div>
+                  <span className="text-sm text-slate-700 font-medium">{item.name}</span>
+                  <span className="text-sm text-slate-500 tabular-nums">{item.markupPercentage}</span>
+                  <span className="text-sm text-slate-500 tabular-nums">{item.minCapacity ?? "—"}</span>
+                  <span className="text-sm text-slate-500 tabular-nums">{item.maxCapacity ?? "—"}</span>
+                  <div className="flex items-center justify-end gap-1">
+                    <Can permissions={["inventory.lookups.vehicleTypes.manage"]}>
+                      <button
+                        onClick={() => startEdit(item)}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors opacity-0 group-hover:opacity-100"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed"))}
+                        className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors opacity-0 group-hover:opacity-100"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </Can>
+                  </div>
                 </div>
-                <span className="text-sm text-slate-700 font-medium">{item.name}</span>
-                <span className="text-sm text-slate-500 tabular-nums">{item.markupPercentage}</span>
-                <span className="text-sm text-slate-500 tabular-nums">{item.minCapacity ?? "—"}</span>
-                <span className="text-sm text-slate-500 tabular-nums">{item.maxCapacity ?? "—"}</span>
-                <div className="flex items-center justify-end">
-                  <Can permissions={["settings.manage"]}>
-                    <button
-                      onClick={() => remove.mutateAsync(item.id).catch(() => toast.error("Failed"))}
-                      className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-red-400 hover:bg-red-50 transition-colors opacity-0 group-hover:opacity-100"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </Can>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -229,7 +331,7 @@ export function VehicleTypesTab() {
 
 // ── Activities ────────────────────────────────────────────────────────────────
 export function ActivityTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.activities.manage");
   const { data: items = [], isLoading } = useActivities();
   const create = useCreateActivity();
   const remove = useDeleteActivity();
@@ -293,7 +395,7 @@ export function ActivityTab() {
           onChange={(e) => setNewDesc(e.target.value)}
           className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg w-48 shrink-0"
         />
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.activities.manage"]}>
           <Button
             size="sm" onClick={handleAdd}
             disabled={pending || !newName.trim()}
@@ -355,7 +457,7 @@ export function ActivityTab() {
                     )}
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <Can permissions={["settings.manage"]}>
+                    <Can permissions={["inventory.activities.manage"]}>
                       <button
                         onClick={() => {
                           setEditId(item.id);

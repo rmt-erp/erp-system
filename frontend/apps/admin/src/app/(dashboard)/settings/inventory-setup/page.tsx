@@ -2,9 +2,8 @@
 
 import React, { useState, useCallback } from "react";
 import { cn } from "@/lib/utils";
-import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
-import { usePermission } from "@/hooks/use-permission";
+import { usePermission, usePermissions } from "@/hooks/use-permission";
 import { Info } from "lucide-react";
 import {
   useProductTypes, useCreateProductType, useDeleteProductType, useUpdateProductType,
@@ -28,7 +27,7 @@ import { AirportSectorTab } from "./components/AirportSectorTab";
 import { RoomTypesTab } from "./components/RoomTypes";
 import { DraggableSimpleList, TabPage } from "./components/UIPrimitives";
 
-import { TABS, type TabId } from "./types/types";
+import { TABS, TAB_PERMISSIONS, ALL_INVENTORY_SETUP_VIEW_PERMISSIONS, type TabId } from "./types/types";
 import { GuideRolesTab } from "./components/GuideRolesTab";
 
 // ── Tab navigation group labels ───────────────────────────────────────────────
@@ -49,8 +48,26 @@ const TAB_GROUPS = [
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function InventorySetupPage() {
-  const canManage = usePermission("settings.manage");
-  const [activeTab, setActiveTab] = useState<TabId>("vendor-categories");
+  // Blanket settings admin still works (super_admin, or anyone explicitly
+  // granted settings.manage), but each tab below also checks its own
+  // granular permission so a role can be scoped to a single tab.
+  const canManageAll = usePermission("settings.manage");
+  const canViewAll = usePermission("settings.view");
+  const tabViewFlags = usePermissions(ALL_INVENTORY_SETUP_VIEW_PERMISSIONS);
+  const canManageUnits = usePermission(TAB_PERMISSIONS.units.manage) || canManageAll;
+  const canManageProductTypes = usePermission(TAB_PERMISSIONS["product-types"].manage) || canManageAll;
+
+  const visibleTabIds = new Set<TabId>(
+    TABS.filter(
+      (t) => canViewAll || canManageAll || tabViewFlags[TAB_PERMISSIONS[t.id].view],
+    ).map((t) => t.id),
+  );
+  const firstVisibleTab = TABS.find((t) => visibleTabIds.has(t.id))?.id ?? "vendor-categories";
+
+  const [activeTab, setActiveTabState] = useState<TabId>(firstVisibleTab);
+  const setActiveTab = (id: TabId) => {
+    if (visibleTabIds.has(id)) setActiveTabState(id);
+  };
 
   // Agent drawer
   const { data: salesPersons = [] } = useSalesPersons();
@@ -108,10 +125,11 @@ export default function InventorySetupPage() {
               items={productTypes.data ?? []}
               isLoading={productTypes.isLoading}
               emptyIcon={LayoutGrid}
-              onCreate={async (n) => { if (!canManage) return; await createProd.mutateAsync(n); toast.success("Added"); }}
-              onDelete={async (id) => { if (!canManage) return; await deleteProd.mutateAsync(id); toast.success("Deleted"); }}
+              onCreate={async (n) => { if (!canManageProductTypes) return; await createProd.mutateAsync(n); toast.success("Added"); }}
+              onDelete={async (id) => { if (!canManageProductTypes) return; await deleteProd.mutateAsync(id); toast.success("Deleted"); }}
               onReorder={makeReorder(updateProd)}
               addPlaceholder="e.g. Accommodation, Activity…"
+              managePermission={TAB_PERMISSIONS["product-types"].manage}
             />
           </TabPage>
         );
@@ -126,10 +144,11 @@ export default function InventorySetupPage() {
               items={units.data ?? []}
               isLoading={units.isLoading}
               emptyIcon={Ruler}
-              onCreate={async (n) => { if (!canManage) return; await createUnit.mutateAsync(n); toast.success("Added"); }}
-              onDelete={async (id) => { if (!canManage) return; await deleteUnit.mutateAsync(id); toast.success("Deleted"); }}
+              onCreate={async (n) => { if (!canManageUnits) return; await createUnit.mutateAsync(n); toast.success("Added"); }}
+              onDelete={async (id) => { if (!canManageUnits) return; await deleteUnit.mutateAsync(id); toast.success("Deleted"); }}
               onReorder={makeReorder(updateUnit)}
               addPlaceholder="e.g. Per Person, Per Night…"
+              managePermission={TAB_PERMISSIONS.units.manage}
             />
           </TabPage>
         );
@@ -150,15 +169,12 @@ export default function InventorySetupPage() {
     }
   };
 
-  return (
-    <Can
-      permissions={["settings.view"]}
-      fallback={
-        <div className="flex min-h-[60vh] items-center justify-center p-8">
-          <AccessDeniedFallback mode="inline" action="view inventory setup" />
-        </div>
-      }
-    >
+  // Page-level gate: allow entry if the user can see at least one tab (either
+  // via the blanket settings.view/settings.manage, or a granular tab permission).
+  const canViewPage = canViewAll || canManageAll || visibleTabIds.size > 0;
+
+  return canViewPage ? (
+    <>
       <div className="min-h-screen">
         <div className="mx-auto py-8">
           <div className="mb-6">
@@ -180,36 +196,42 @@ export default function InventorySetupPage() {
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="border-b border-slate-200">
-              {TAB_GROUPS.map((group, gi) => (
-                <div key={group.label}>
-                  <div className="px-5 pt-3 pb-1">
-                    <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                      {group.label}
-                    </span>
+              {TAB_GROUPS.map((group, gi) => {
+                const groupTabs = TABS.filter(
+                  (t) => (group.ids as readonly string[]).includes(t.id) && visibleTabIds.has(t.id),
+                );
+                if (groupTabs.length === 0) return null;
+                return (
+                  <div key={group.label}>
+                    <div className="px-5 pt-3 pb-1">
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                        {group.label}
+                      </span>
+                    </div>
+                    <div className="flex overflow-x-auto px-3 pb-0" style={{ scrollbarWidth: "none" }}>
+                      {groupTabs.map((tab) => (
+                        <button
+                          key={tab.id}
+                          onClick={() => setActiveTab(tab.id)}
+                          className={cn(
+                            "px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors relative shrink-0 rounded-t-lg",
+                            activeTab === tab.id
+                              ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900 after:rounded-full"
+                              : "text-slate-400 hover:text-slate-600",
+                          )}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                    {gi < TAB_GROUPS.length - 1 && <div className="border-b border-slate-100 mx-5" />}
                   </div>
-                  <div className="flex overflow-x-auto px-3 pb-0" style={{ scrollbarWidth: "none" }}>
-                    {TABS.filter((t) => (group.ids as readonly string[]).includes(t.id)).map((tab) => (
-                      <button
-                        key={tab.id}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={cn(
-                          "px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors relative shrink-0 rounded-t-lg",
-                          activeTab === tab.id
-                            ? "text-slate-900 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-slate-900 after:rounded-full"
-                            : "text-slate-400 hover:text-slate-600",
-                        )}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
-                  {gi < TAB_GROUPS.length - 1 && <div className="border-b border-slate-100 mx-5" />}
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="p-6">
-              {renderTab()}
+              {visibleTabIds.has(activeTab) ? renderTab() : null}
             </div>
           </div>
         </div>
@@ -218,6 +240,10 @@ export default function InventorySetupPage() {
       <AgentFormDrawer open={drawerOpen} onClose={closeDrawer} initial={editAgent} salesPersons={salesPersons} />
       <PersonFormDrawer open={rcDrawerOpen} onClose={closeRcDrawer} type="road-captain" initial={editRC} />
       <PersonFormDrawer open={vcDrawerOpen} onClose={closeVcDrawer} type="vehicle-consultant" initial={editVC} />
-    </Can>
+    </>
+  ) : (
+    <div className="flex min-h-[60vh] items-center justify-center p-8">
+      <AccessDeniedFallback mode="inline" action="view inventory setup" />
+    </div>
   );
 }

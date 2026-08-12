@@ -4,6 +4,7 @@ import React, { useState, useCallback } from "react";
 import { toast } from "sonner";
 import { Loader2, X, GripVertical, Package, Save } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Can } from "@/components/can";
 import { cn } from "@/lib/utils";
@@ -13,13 +14,13 @@ import {
   usePassengerThresholds, useUpsertPassengerThreshold,
   usePackageBases, useCreatePackageBasis, useDeletePackageBasis, useUpdatePackageBasis,
   type MealPlanCode,
-  type NamedItem,
+  type PackageBasis,
 } from "@/lib/api/inventory";
-import { TabPage, DraggableSimpleList, EmptyState, useDragOrder } from "./UIPrimitives";
+import { TabPage, EmptyState, useDragOrder } from "./UIPrimitives";
 
 // ── Meal Plan Codes ──────────────────────────────────────────────────────────
 export function MealPlanTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.mealPlans.manage");
   const { data: items = [], isLoading } = useMealPlans();
   const create = useCreateMealPlan();
   const remove = useDeleteMealPlan();
@@ -83,7 +84,7 @@ export function MealPlanTab() {
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
         />
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={["inventory.lookups.mealPlans.manage"]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -135,7 +136,7 @@ export function MealPlanTab() {
                   {item.code}
                 </span>
                 <span className="text-sm text-slate-700">{item.name}</span>
-                <Can permissions={["settings.manage"]}>
+                <Can permissions={["inventory.lookups.mealPlans.manage"]}>
                   <button
                     onClick={() => remove.mutate(item.id)}
                     className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
@@ -154,7 +155,7 @@ export function MealPlanTab() {
 
 // ── Passenger Types ──────────────────────────────────────────────────────────
 export function PassengerTypesTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.passengerTypes.manage");
   const { data: thresholds = [] } = usePassengerThresholds();
   const upsert = useUpsertPassengerThreshold();
   const [fitMin, setFitMin] = useState(1);
@@ -260,7 +261,7 @@ export function PassengerTypesTab() {
         ))}
       </div>
 
-      <Can permissions={["settings.manage"]}>
+      <Can permissions={["inventory.lookups.passengerTypes.manage"]}>
         <div className="flex justify-end pt-1">
           <Button
             onClick={handleSave}
@@ -278,37 +279,278 @@ export function PassengerTypesTab() {
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
 export function PackageBasesTab() {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.packageBases.manage");
   const { data: bases = [], isLoading } = usePackageBases();
   const create = useCreatePackageBasis();
   const remove = useDeletePackageBasis();
   const update = useUpdatePackageBasis();
+
+  const [name, setName] = useState("");
+  const [paxSize, setPaxSize] = useState("");
+  // "Is Group" toggle + its Min Pax Size field, for the add-row.
+  const [isGroup, setIsGroup] = useState(false);
+  const [minPaxSize, setMinPaxSize] = useState("");
+  const [localItems, setLocalItems] = useState<PackageBasis[] | null>(null);
+  // Per-row in-progress edits for the (optional) pax size field on existing items.
+  const [paxEdits, setPaxEdits] = useState<Record<string, string>>({});
+  // Per-row in-progress edits for the (optional) min pax size field on existing items.
+  const [minPaxEdits, setMinPaxEdits] = useState<Record<string, string>>({});
+
+  const displayItems = localItems ?? (bases as PackageBasis[]);
+
+  const handleAdd = async () => {
+    if (!canManage || !name.trim()) return;
+    try {
+      const trimmedPax = paxSize.trim();
+      const trimmedMinPax = minPaxSize.trim();
+      await create.mutateAsync({
+        name: name.trim(),
+        isGroup,
+        ...(trimmedPax ? { paxSize: Number(trimmedPax) } : {}),
+        ...(isGroup && trimmedMinPax ? { minPaxSize: Number(trimmedMinPax) } : {}),
+      });
+      setName("");
+      setPaxSize("");
+      setIsGroup(false);
+      setMinPaxSize("");
+      setLocalItems(null);
+      toast.success("Added");
+    } catch (e: any) {
+      toast.error(e instanceof Error ? e.message : "Failed to add");
+    }
+  };
+
+  const handleReorder = useCallback(
+    async (reordered: PackageBasis[]) => {
+      setLocalItems(reordered);
+      try {
+        await Promise.all(
+          reordered.map((item, idx) => update.mutateAsync({ id: item.id, sortOrder: idx })),
+        );
+      } catch {
+        setLocalItems(null);
+        toast.error("Failed to save order");
+      }
+    },
+    [update],
+  );
+
+  const { onDragStart, onDrop } = useDragOrder(displayItems, handleReorder);
+
+  const getPaxValue = (item: PackageBasis) =>
+    paxEdits[item.id] ?? (item.paxSize != null ? String(item.paxSize) : "");
+
+  const savePaxSize = async (item: PackageBasis) => {
+    if (!canManage || paxEdits[item.id] === undefined) return;
+    const raw = paxEdits[item.id].trim();
+    const current = item.paxSize != null ? String(item.paxSize) : "";
+    if (raw === current) {
+      setPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+      return;
+    }
+    if (raw !== "" && (!/^\d+$/.test(raw) || Number(raw) < 1)) {
+      toast.error("Pax size must be a positive number");
+      return;
+    }
+    const nextValue = raw === "" ? null : Number(raw);
+    try {
+      await update.mutateAsync({ id: item.id, paxSize: nextValue });
+      toast.success("Pax size updated");
+    } catch {
+      toast.error("Failed to update pax size");
+    } finally {
+      setPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+    }
+  };
+
+  const getMinPaxValue = (item: PackageBasis) =>
+    minPaxEdits[item.id] ?? (item.minPaxSize != null ? String(item.minPaxSize) : "");
+
+  const saveMinPaxSize = async (item: PackageBasis) => {
+    if (!canManage || minPaxEdits[item.id] === undefined) return;
+    const raw = minPaxEdits[item.id].trim();
+    const current = item.minPaxSize != null ? String(item.minPaxSize) : "";
+    if (raw === current) {
+      setMinPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+      return;
+    }
+    if (raw !== "" && (!/^\d+$/.test(raw) || Number(raw) < 1)) {
+      toast.error("Min pax size must be a positive number");
+      return;
+    }
+    const nextValue = raw === "" ? null : Number(raw);
+    try {
+      await update.mutateAsync({ id: item.id, minPaxSize: nextValue });
+      toast.success("Min pax size updated");
+    } catch {
+      toast.error("Failed to update min pax size");
+    } finally {
+      setMinPaxEdits((prev) => { const next = { ...prev }; delete next[item.id]; return next; });
+    }
+  };
+
+  // Flip an existing item's "Is Group" toggle. Turning it OFF also clears
+  // that item's min pax size, since the field is only meaningful for groups.
+  const toggleIsGroup = async (item: PackageBasis) => {
+    if (!canManage) return;
+    const nextIsGroup = !item.isGroup;
+    try {
+      await update.mutateAsync({
+        id: item.id,
+        isGroup: nextIsGroup,
+        ...(nextIsGroup ? {} : { minPaxSize: null }),
+      });
+    } catch {
+      toast.error("Failed to update");
+    }
+  };
 
   return (
     <TabPage
       title="Package Basis"
       description="Define the basis on which packages are priced — e.g. Per Person Twin Sharing, Per Group."
     >
-      <DraggableSimpleList
-        title="Package Bases"
-        items={bases as NamedItem[]}
-        isLoading={isLoading}
-        emptyIcon={Package}
-        onCreate={async (name) => {
-          if (!canManage) return;
-          await create.mutateAsync({ name });
-          toast.success("Added");
-        }}
-        onDelete={async (id) => {
-          if (!canManage) return;
-          await remove.mutateAsync(id);
-          toast.success("Deleted");
-        }}
-        onReorder={async (ids) => {
-          await Promise.all(ids.map((id, idx) => update.mutateAsync({ id, sortOrder: idx })));
-        }}
-        addPlaceholder="e.g. Per Person Twin Sharing…"
-      />
+      {/* Add row */}
+      <div className="flex gap-2 items-center flex-wrap">
+        <Input
+          placeholder="e.g. Per Person Twin Sharing…"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+          className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg min-w-[180px]"
+        />
+        {/* Is Group toggle — when on, reveals the Min Pax Size field to its left. */}
+        <div className="flex items-center gap-2 shrink-0">
+          {isGroup && (
+            <Input
+              type="number"
+              min={1}
+              placeholder="Min pax size"
+              value={minPaxSize}
+              onChange={(e) => setMinPaxSize(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              className="h-9 w-32 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
+            />
+          )}
+          <div className="flex items-center gap-1.5">
+            <Switch checked={isGroup} onCheckedChange={setIsGroup} size="sm" />
+            <span className="text-xs text-slate-500 whitespace-nowrap">Is Group</span>
+          </div>
+        </div>
+        <Input
+          type="number"
+          min={1}
+          placeholder="Pax size (optional)"
+          value={paxSize}
+          onChange={(e) => setPaxSize(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+          className="h-9 w-40 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg shrink-0"
+        />
+        <Can permissions={["inventory.lookups.packageBases.manage"]}>
+          <Button
+            size="sm"
+            onClick={handleAdd}
+            disabled={create.isPending || !name.trim()}
+            className="h-9 px-5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0"
+          >
+            {create.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Add"}
+          </Button>
+        </Can>
+      </div>
+
+      {/* List */}
+      <div className="rounded-xl border border-slate-200 overflow-hidden">
+        {/* Header */}
+        <div className="grid grid-cols-[16px_1fr_120px_190px_32px] gap-3 items-center px-4 py-2 bg-slate-50 border-b border-slate-200">
+          <span />
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Name</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Group</span>
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Pax Size</span>
+          <span />
+        </div>
+        {isLoading ? (
+          <div className="flex justify-center py-10 bg-white">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
+          </div>
+        ) : displayItems.length === 0 ? (
+          <EmptyState icon={Package} message="No package bases defined yet" />
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {displayItems.map((item) => (
+              <div
+                key={item.id}
+                draggable={canManage}
+                onDragStart={() => onDragStart(item.id)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => onDrop(item.id)}
+                className={cn(
+                  "grid grid-cols-[16px_1fr_120px_190px_32px] gap-3 items-center px-4 py-3 bg-white group transition-colors",
+                  canManage && "cursor-grab active:cursor-grabbing hover:bg-slate-50",
+                )}
+              >
+                {canManage ? (
+                  <GripVertical className="w-4 h-4 text-slate-300 group-hover:text-slate-400" />
+                ) : (
+                  <span />
+                )}
+                <span className="text-sm text-slate-700 font-medium">{item.name}</span>
+                {/* Is Group toggle — when on, reveals this row's Min Pax Size field to its left. */}
+                <div className="flex items-center gap-2">
+                  {item.isGroup && (
+                    <Input
+                      type="number"
+                      min={1}
+                      placeholder="Min pax"
+                      value={getMinPaxValue(item)}
+                      onChange={(e) =>
+                        setMinPaxEdits((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                      onBlur={() => saveMinPaxSize(item)}
+                      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                      disabled={!canManage}
+                      className="h-8 w-24 text-sm rounded-lg border-slate-200 bg-slate-50 focus:bg-white"
+                    />
+                  )}
+                  <Switch
+                    checked={!!item.isGroup}
+                    onCheckedChange={() => toggleIsGroup(item)}
+                    disabled={!canManage}
+                    size="sm"
+                  />
+                </div>
+                <Input
+                  type="number"
+                  min={1}
+                  placeholder="Optional"
+                  value={getPaxValue(item)}
+                  onChange={(e) =>
+                    setPaxEdits((prev) => ({ ...prev, [item.id]: e.target.value }))
+                  }
+                  onBlur={() => savePaxSize(item)}
+                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                  disabled={!canManage}
+                  className="h-8 text-sm rounded-lg border-slate-200 bg-slate-50 focus:bg-white"
+                />
+                <Can permissions={["inventory.lookups.packageBases.manage"]}>
+                  <button
+                    onClick={() => remove.mutate(item.id)}
+                    className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </Can>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {displayItems.length > 0 && (
+        <p className="text-[11px] text-slate-400 flex items-center gap-1">
+          <GripVertical className="w-3 h-3" />
+          Drag rows to reorder
+        </p>
+      )}
     </TabPage>
   );
 }

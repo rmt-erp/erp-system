@@ -13,6 +13,7 @@ interface UserTableProps {
   onSearchChange: (v: string) => void;
   onEdit: (user: UserRowData) => void;
   onResetPassword: (user: UserRowData) => void;
+  onDelete: (user: UserRowData) => void;
 }
 
 export function UserTable({
@@ -22,6 +23,7 @@ export function UserTable({
   onSearchChange,
   onEdit,
   onResetPassword,
+  onDelete,
 }: UserTableProps) {
   const filtered = users.filter(
     (u) =>
@@ -98,6 +100,7 @@ export function UserTable({
                   user={user}
                   onEdit={onEdit}
                   onResetPassword={onResetPassword}
+                  onDelete={onDelete}
                 />
               ))
             )}

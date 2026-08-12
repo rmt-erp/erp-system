@@ -5,6 +5,7 @@ import {
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { ServiceService } from '../services/service.service';
 import { CreateServiceDto, UpdateServiceDto, ServiceQueryDto } from '../dto/service.dto';
+import { RequirePermission } from '@app/auth';
 
 @ApiTags('Services')
 @ApiBearerAuth()
@@ -13,23 +14,29 @@ export class ServiceController {
   constructor(private readonly svc: ServiceService) {}
 
   @Get()
+  @RequirePermission('services.view')
   list(@Query() query: ServiceQueryDto) { return this.svc.list(query); }
 
   @Get('stats')
+  @RequirePermission('services.view')
   stats() { return this.svc.stats(); }
 
   @Get(':id')
+  @RequirePermission('services.view')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.findOne(id); }
 
   @Get(':id/history')
+  @RequirePermission('services.view')
   history(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.listHistory(id);
   }
 
   @Post()
+  @RequirePermission('services.create')
   create(@Body() dto: CreateServiceDto) { return this.svc.create(dto); }
 
   @Patch(':id')
+  @RequirePermission('services.edit')
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateServiceDto,
@@ -39,6 +46,7 @@ export class ServiceController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('services.delete')
   remove(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.remove(id); }
 
   /**
@@ -47,6 +55,7 @@ export class ServiceController {
    */
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('services.create')
   importFromFiscalYear(
     @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
   ) {
@@ -54,11 +63,13 @@ export class ServiceController {
   }
 
   @Post('recalculate-airline/all')
+  @RequirePermission('services.recalculate')
   recalculateAllAirline(@Body() body: { vatRate: number; usdRate?: number | null }) {
     return this.svc.recalculateAllAirline(body);
   }
 
   @Post('recalculate-airline/:partnerGroupId')
+  @RequirePermission('services.recalculate')
   recalculateAirline(
     @Param('partnerGroupId') partnerGroupId: string,
     @Body() body: { vatRate: number },
@@ -67,6 +78,7 @@ export class ServiceController {
   }
 
   @Post('recalculate-by-sector/:inventorySectorId')
+  @RequirePermission('services.recalculate')
   recalculateBySector(
     @Param('inventorySectorId') inventorySectorId: string,
     @Body() body: {

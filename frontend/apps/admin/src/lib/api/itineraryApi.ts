@@ -1,6 +1,34 @@
 // lib/api/itineraryApi.ts
 import { apiClient } from './client';
 
+// ── "Generate with AI" tone presets ─────────────────────────────────────────
+// Mirrors AI_TONE_PRESETS in backend/modules/itinerary/services/itinerary-ai.service.ts —
+// keep both in sync if a tone is added/renamed.
+
+export const AI_TONE_OPTIONS = [
+  { value: 'formal', label: 'Formal', description: 'Professional and respectful' },
+  { value: 'semi-formal', label: 'Semi-formal', description: 'Professional but conversational' },
+  { value: 'neutral', label: 'Neutral', description: 'Straightforward and objective' },
+  { value: 'friendly', label: 'Friendly', description: 'Warm and approachable' },
+  { value: 'polite', label: 'Polite', description: 'Courteous and respectful' },
+  { value: 'passive', label: 'Passive', description: 'Indirect and non-confrontational' },
+  { value: 'passive-aggressive', label: 'Passive-aggressive', description: 'Indirectly critical or sarcastic' },
+  { value: 'diplomatic', label: 'Diplomatic', description: 'Tactful and solution-oriented' },
+  { value: 'empathetic', label: 'Empathetic', description: 'Understanding and compassionate' },
+  { value: 'persuasive', label: 'Persuasive', description: 'Designed to convince' },
+  { value: 'confident', label: 'Confident', description: 'Self-assured' },
+  { value: 'humble', label: 'Humble', description: 'Modest and respectful' },
+  { value: 'respectful', label: 'Respectful', description: 'Maintains courtesy throughout' },
+  { value: 'professional', label: 'Professional', description: 'Business-appropriate' },
+  { value: 'customer-service', label: 'Customer-service', description: 'Helpful and reassuring' },
+  { value: 'enthusiastic', label: 'Enthusiastic', description: 'Positive and energetic' },
+  { value: 'encouraging', label: 'Encouraging', description: 'Motivating and supportive' },
+] as const;
+
+export type AiTone = (typeof AI_TONE_OPTIONS)[number]['value'];
+
+export const DEFAULT_AI_TONE: AiTone = 'professional';
+
 // ── Sub-types ─────────────────────────────────────────────────────────────────
 
 export interface ItineraryDayActivity {
@@ -83,6 +111,9 @@ export interface ItineraryHotelSelection {
   hotelInventory?: any[] | null;
   selectedInventoryName?: string | null;
   _selectedSeasonName?: string | null;
+  // Unique per-row id so multiple bookings of the SAME hotel can coexist as
+  // separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryTransportSelection {
@@ -113,11 +144,15 @@ export interface ItineraryTransportSelection {
   _pricing?: any;
   _vehicleQty?: number | null;
   _vehicleCap?: number | null;
+  // Unique per-row id so multiple bookings of the SAME vendor/vehicle can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryAirlineSelection {
   vendorId: string;
   vendorName: string;
+  serviceId?: string | null;
   sectorId?: string | null;
   sectorName?: string | null;
   flightNumber?: string | null;
@@ -130,6 +165,9 @@ export interface ItineraryAirlineSelection {
   // UI-only runtime fields
   _pricing?: any;
   _selectedAirlineType?: "local" | "foreigner";
+  // Unique per-row id so multiple bookings of the SAME airline/sector can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryGuideSelection {
@@ -146,6 +184,9 @@ export interface ItineraryGuideSelection {
   _pricing?: any;
   _guideQty?: number | null;
   _guideRole?: any | null;
+  // Unique per-row id so multiple bookings of the SAME guide service can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryPermitSelection {
@@ -158,6 +199,9 @@ export interface ItineraryPermitSelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Unique per-row id so multiple bookings of the SAME permit service can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryActivitySelection {
@@ -171,6 +215,9 @@ export interface ItineraryActivitySelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Unique per-row id so multiple bookings of the SAME activity can coexist
+  // as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
 }
 
 export interface ItineraryActivitySupplierSelection {
@@ -184,6 +231,20 @@ export interface ItineraryActivitySupplierSelection {
   notes?: string | null;
   // UI-only runtime fields
   _pricing?: any;
+  // Identifies which vendor.activityVendorRates[] entry this selection came
+  // from, so multiple activities from the SAME vendor can coexist as separate
+  // selections on a day. Undefined for legacy single-activity selections.
+  _rateKey?: string;
+  // Unique per-row id so multiple bookings of the SAME vendor+activity can
+  // coexist as separate selections on a day. Undefined for legacy selections.
+  _instanceKey?: string;
+}
+
+// A photo attached directly to a day (not tied to any vendor selection)
+export interface ItineraryDayImage {
+  id: string;
+  url: string;
+  caption?: string | null;
 }
 
 export interface ItineraryDay {
@@ -198,6 +259,8 @@ export interface ItineraryDay {
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
   activitySupplierSelections?: ItineraryActivitySupplierSelection[];
+  // Free-standing images attached to this day
+  images?: ItineraryDayImage[];
   // UI-only runtime fields
   _itemOrder?: string[] | null;
 }
@@ -235,6 +298,16 @@ export interface ItineraryNoteItem { id: string; content: string; }
 export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
 export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
+// Tour Leader room requirement — one row per capacity tier selected for the
+// tour leader(s), e.g. { roomTypeName: "Single", capacity: 1, quantity: 1 }.
+// Mirrors the same shape as hotel _assignedRoomTypes (capacity-driven), but
+// is stored at the itinerary level since it isn't tied to one specific hotel.
+export interface ItineraryTourLeaderRoom {
+  roomTypeName: string;
+  capacity: number;
+  quantity: number;
+}
+
 export interface Itinerary {
   id: string;
   title: string;
@@ -262,6 +335,49 @@ export interface Itinerary {
   createdAt: string;
   updatedAt: string;
   singleSupplement?: number | null;
+  // ── Tour Leader ────────────────────────────────────────────────────────────
+  /** Toggle — whether this itinerary includes a tour leader / leaders */
+  hasTourLeader?: boolean;
+  /** Number of tour leaders accompanying the group */
+  tourLeaderCount?: number | null;
+  /** Room type(s)/capacity(ies) assigned to cover the tour leader(s) */
+  tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
+  // ── Markup ─────────────────────────────────────────────────────────────────
+  /** Toggle — whether a markup % should be applied on top of the Quote to get Selling Price */
+  hasMarkup?: boolean;
+  /** Markup percentage (e.g. 10 = 10%) applied to every Quote column to derive Selling Price */
+  markupPercent?: number | null;
+  // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────
+  coverTitle?: string | null;
+  coverSubtitle?: string | null;
+  pdfBodyHtml?: string | null;
+  pdfGeneratedAt?: string | null;
+}
+
+// ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────────
+
+export interface ItineraryPdfImage {
+  id: string;
+  itineraryId: string;
+  dayNumber: number | null;
+  imageUrl: string;
+  caption: string | null;
+  sortOrder: number;
+  createdAt: string;
+}
+
+export interface UpdateItineraryPdfPayload {
+  coverTitle?: string;
+  coverSubtitle?: string;
+  pdfBodyHtml?: string;
+}
+
+export interface WysiwygItineraryPdfDocument {
+  itinerary: Itinerary;
+  images: ItineraryPdfImage[];
+  bodyHtml: string;
+  coverTitle: string;
+  coverSubtitle: string;
 }
 
 export interface CreateItineraryPayload {
@@ -281,6 +397,13 @@ export interface CreateItineraryPayload {
   notes?: string;
   gitFitType: 'git' | 'fit' | 'nett';
   fiscalYearId?: string;
+  // ── Tour Leader ──────────────────────────────────────────────────────────
+  hasTourLeader?: boolean;
+  tourLeaderCount?: number | null;
+  tourLeaderRooms?: ItineraryTourLeaderRoom[] | null;
+  // ── Markup ──────────────────────────────────────────────────────────────
+  hasMarkup?: boolean;
+  markupPercent?: number | null;
 }
 
 export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;
@@ -325,4 +448,240 @@ export const itineraryApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),
+
+  // ── Editable PDF (WYSIWYG "Edit PDF" tab) ──────────────────────────────────
+
+  getWysiwygDocument: (id: string) =>
+    apiClient.get<WysiwygItineraryPdfDocument>(`/itineraries/${id}/pdf-document`).then(r => r.data),
+
+  updatePdfContent: (id: string, payload: UpdateItineraryPdfPayload) =>
+    apiClient.patch<Itinerary>(`/itineraries/${id}/pdf-content`, payload).then(r => r.data),
+
+  regenerateDefaultBody: (id: string, detailLevel: 'full' | 'short' = 'full') =>
+    apiClient
+      .post<{ bodyHtml: string }>(`/itineraries/${id}/pdf-document/regenerate`, undefined, { params: { detailLevel } })
+      .then(r => r.data.bodyHtml),
+
+  /**
+   * "Generate with AI" — sends the editor's *current* body HTML to the
+   * backend, which rephrases everything except the ITINERARY and
+   * ACCOMMODATION sections via the office's own ChatGPT key (configured
+   * under Settings → AI Integration), in the requested tone (see
+   * AI_TONE_OPTIONS above; defaults to "professional"), and returns the
+   * rephrased HTML. A longer timeout than the apiClient default (30s) is
+   * used since a ChatGPT round-trip routinely takes longer than a normal
+   * API call — same reasoning as PDF_RENDER_TIMEOUT_MS below.
+   */
+  AI_REPHRASE_TIMEOUT_MS: 90_000,
+
+  /**
+   * `mode: 'rephrase'` (default) keeps roughly the original length — right
+   * for the PDF editor, where sections can carry pricing/facts blocks.
+   * `mode: 'compose'` asks the backend to expand short input into a
+   * complete, ready-to-send email in the given tone — used by the Send
+   * Email modal, whose starting point is a 2-3 sentence template stub.
+   */
+  aiRephraseBody: (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    mode: 'rephrase' | 'compose' = 'rephrase',
+  ) =>
+    apiClient
+      .post<{ bodyHtml: string }>(
+        `/itineraries/${id}/pdf-document/ai-rephrase`,
+        { bodyHtml, detailLevel, tone, mode },
+        { timeout: itineraryApi.AI_REPHRASE_TIMEOUT_MS },
+      )
+      .then(r => r.data.bodyHtml),
+
+  /**
+   * Streaming twin of aiRephraseBody, over Server-Sent Events — lets the
+   * caller show live progress (`onChunk`) instead of a silent 20-30s wait
+   * for the whole rephrase to finish. Uses raw `fetch` rather than axios:
+   * axios (in the browser) buffers the whole response and only resolves
+   * once it's complete, which defeats the purpose of streaming — `fetch`'s
+   * `response.body` is a real incremental `ReadableStream`.
+   *
+   * Resolves with the same final `bodyHtml` string `aiRephraseBody` above
+   * returns (apply this to the editor once the promise resolves — the
+   * per-chunk `onChunk` text is raw, possibly-mid-tag model output and
+   * must never be written into the CKEditor document directly).
+   */
+  aiRephraseBodyStream: async (
+    id: string,
+    bodyHtml: string,
+    detailLevel: 'full' | 'short' = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    onChunk?: (delta: string) => void,
+  ): Promise<string> => {
+    const token = typeof document !== 'undefined'
+      ? document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1]
+      : undefined;
+
+    const response = await fetch(`${apiClient.defaults.baseURL}/itineraries/${id}/pdf-document/ai-rephrase/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${decodeURIComponent(token)}` } : {}),
+      },
+      body: JSON.stringify({ bodyHtml, detailLevel, tone }),
+    });
+
+    if (!response.ok || !response.body) {
+      const text = await response.text().catch(() => '');
+      throw new Error(text || `AI generation failed (${response.status})`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE frames are separated by a blank line ("\n\n").
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? ''; // last (possibly incomplete) frame carried over
+
+      for (const frame of frames) {
+        const eventLine = frame.split('\n').find((l) => l.startsWith('event:'));
+        const dataLine = frame.split('\n').find((l) => l.startsWith('data:'));
+        if (!eventLine || !dataLine) continue;
+        const event = eventLine.slice('event:'.length).trim();
+        let payload: any;
+        try {
+          payload = JSON.parse(dataLine.slice('data:'.length).trim());
+        } catch {
+          continue;
+        }
+
+        if (event === 'chunk') {
+          onChunk?.(payload.delta ?? '');
+        } else if (event === 'done') {
+          return payload.bodyHtml ?? '';
+        } else if (event === 'error') {
+          throw new Error(payload.message || 'AI generation failed');
+        }
+      }
+    }
+
+    throw new Error('AI generation stream ended unexpectedly');
+  },
+
+  /**
+   * The /pdf endpoint renders through Puppeteer on the backend (a fresh
+   * headless browser launch + two full-page `networkidle0` renders + a
+   * pdf-lib merge), which routinely takes well past the apiClient default
+   * of 30s — especially on a cold browser launch. Without this override,
+   * axios aborts the request with ECONNABORTED ("timeout of 30000ms
+   * exceeded") well before the backend is done, which is what was making
+   * "Download PDF" look broken even though generation itself was fine.
+   * Scoped to just this request so the rest of the app keeps its fast
+   * 30s default.
+   */
+  PDF_RENDER_TIMEOUT_MS: 120_000,
+
+  /**
+   * Fetches the rendered itinerary PDF as a blob and returns a temporary
+   * object URL suitable for an <iframe src="..."> preview. Same auth
+   * reasoning as downloadPdf below. Callers must revoke the returned URL
+   * (window.URL.revokeObjectURL) once done.
+   */
+  getPdfBlobUrl: async (id: string): Promise<string> => {
+    const response = await apiClient.get(`/itineraries/${id}/pdf`, {
+      responseType: 'blob',
+      timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+    });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    return window.URL.createObjectURL(blob);
+  },
+
+  /**
+   * Downloads the rendered itinerary PDF and saves it in the browser.
+   *
+   * POSTs to /pdf/live with the editor's *current* in-memory content
+   * (`liveContent` — coverTitle/coverSubtitle/pdfBodyHtml straight from
+   * ItineraryPdfEditor's React state), rather than GET-ing /pdf, which only
+   * ever renders whatever was last written to the DB via "Save". Without
+   * this, clicking "Download PDF" without saving first produced a file
+   * missing whatever hadn't been saved yet — new body edits, a just-
+   * regenerated body, a freshly-typed cover title, even the auto-appended
+   * weather graphic — while the live preview right next to it showed all of
+   * it, since the preview renders straight from that same React state. This
+   * is fetched as a blob (not a bare <a href>) so the request goes through
+   * apiClient and carries the auth token — see bookingApi.downloadPdf for
+   * the full reasoning.
+   */
+  downloadPdf: async (
+    id: string,
+    liveContent: { coverTitle: string; coverSubtitle: string; pdfBodyHtml: string },
+    filename?: string,
+  ): Promise<void> => {
+    const response = await apiClient.post(`/itineraries/${id}/pdf/live`, liveContent, {
+      responseType: 'blob',
+      timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+    });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || `${id}-itinerary.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
+
+  /**
+   * GET :id/email-preview — seeds the SendEmailModal with default
+   * recipients (resolved server-side from `selectedAgentIds`), the default
+   * "itinerary" template's subject/body (merge fields already applied),
+   * and the full list of templates the office can switch between.
+   */
+  getEmailPreview: (id: string) =>
+    apiClient
+      .get<import('@/app/types/email').ItineraryEmailPreview>(`/itineraries/${id}/email-preview`)
+      .then(r => r.data),
+
+  /**
+   * "Send Email" button on the Plan page — sends whatever the office
+   * finalized in the SendEmailModal (To/CC/Reply-To/Subject/Body). The
+   * itinerary's Short Detail PDF is always attached server-side. Uses the
+   * same generous timeout as the PDF endpoints since this renders a PDF
+   * (via Puppeteer) before sending.
+   */
+  sendPlanEmail: (id: string, payload: import('@/app/types/email').SendItineraryEmailInput) =>
+    apiClient
+      .post<{ sentTo: string[] }>(`/itineraries/${id}/send-email`, payload, {
+        timeout: itineraryApi.PDF_RENDER_TIMEOUT_MS,
+      })
+      .then(r => r.data),
+
+  listImages: (id: string) =>
+    apiClient.get<ItineraryPdfImage[]>(`/itineraries/${id}/images`).then(r => r.data),
+
+  /**
+   * Returns `{ image, images }` — `image` is the row that was just created
+   * (use this to know exactly what was uploaded), `images` is the full,
+   * freshly-sorted list (use this to refresh UI state). Do NOT try to infer
+   * "the image just uploaded" from `images` by position — that list is
+   * sorted `dayNumber ASC, sortOrder ASC`, not by upload recency, so e.g.
+   * the cover image (`dayNumber: null`) can sort after every content image.
+   */
+  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
+    if (caption) form.append('caption', caption);
+    return apiClient
+      .post<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }>(`/itineraries/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      .then(r => r.data);
+  },
+
+  removeImage: (id: string, imageId: string) =>
+    apiClient.delete<ItineraryPdfImage[]>(`/itineraries/${id}/images/${imageId}`).then(r => r.data),
 };

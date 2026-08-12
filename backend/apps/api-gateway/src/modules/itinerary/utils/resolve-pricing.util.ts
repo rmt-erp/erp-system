@@ -1,0 +1,2025 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Backend mirror of frontend/app/(dashboard)/itinerary/components/ResolvePricing.ts
+//
+// This is the SAME per-pax-tier pricing engine the office sees on the
+// Itinerary → Pricing page (PricingSheet.tsx), copied verbatim so the PDF
+// generator (ItineraryPdfService) can compute the exact same "01 Paying Pax
+// Group / 02 Paying Pax Group / ..." land-package figures for the "QUOTES
+// FOR LAND PACKAGE" section instead of a simpler/incorrect approximation.
+// The file has zero framework dependencies (no React, no browser APIs), so
+// it can be copied as-is — keep the two copies in sync if either changes.
+// See land-package-pricing.util.ts for the piece that actually walks an
+// itinerary's days and calls into this file, mirroring PricingSheet's
+// buildPricing().
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function toUSD(
+  value: number,
+  currency?: string | null,
+  nprPerUsd?: number | null,
+): number {
+  if (!value) return 0;
+  if (currency?.toUpperCase() === "NPR") {
+    const rate = nprPerUsd && nprPerUsd > 0 ? nprPerUsd : 134;
+    return value / rate;
+  }
+  return value;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shared types
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type GitFitType = "git" | "fit" | "nett";
+
+/**
+ * Minimal shape of an Inventory Setup → Package Basis entry needed for
+ * pricing. Sourced from `PackageBasis` (lib/api/inventory.ts) — kept as a
+ * separate, narrower type here so ResolvePricing.ts doesn't need to import
+ * the full inventory API module.
+ */
+export interface PackageBasisLite {
+  name: string;
+  isGroup?: boolean;
+  paxSize?: number | null;
+  minPaxSize?: number | null;
+}
+
+
+export interface RoomPriceLine {
+  roomTypeName: string;
+  capacity:     number;
+  nett:         number; // raw vendor currency (NPR or USD) — same base as AgentTab calcAgentPrice
+  fit:          number; // raw vendor currency
+  git:          number; // raw vendor currency
+}
+
+/** One row from the guide service pricing table: a pax count → USD price mapping */
+export interface GuidePaxRate {
+  pax:      number;   // number of people this rate is for
+  totalUsd: number;   // price in USD for that pax count
+}
+
+/** Stored as `sel._pricing` on every selection object */
+export type SelectionPricing =
+  | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
+  | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[]; nprPerUsd?: number }
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
+  | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[]; agentPaxRates?: Record<string, GuidePaxRate[]>; agentPricePerGuide?: Record<string, number> }
+  | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
+  | { type: "activity";  pricePerPerson: number }
+  | { type: "activitySupplier"; pricePerPerson: number; agentPricePerPerson: number | null; agentPrices?: Record<string, number> };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build pricing snapshot at add-time
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Called in handleItemSelected for every type.
+ *
+ * @param nprPerUsd  Pass `await inventoryApi.getUSDRate()` here.
+ *                   Store it on the itinerary/page state and reuse it —
+ *                   don't fetch per item.
+ */
+export function buildSelectionPricing(
+  type: "hotel" | "transport" | "airline" | "guide" | "permit" | "activity" | "activitySupplier",
+  sel: any,
+  rawApiData: any,
+  nprPerUsd?: number | null,
+  vatPercentage?: number | null,
+): SelectionPricing {
+  switch (type) {
+    case "hotel":     return buildHotelPricing(sel, nprPerUsd);
+    case "transport": return buildTransportPricing(sel, rawApiData, nprPerUsd);
+    case "airline":   return buildAirlinePricing(sel, rawApiData, nprPerUsd);
+    case "guide":     return buildGuidePricing(rawApiData, nprPerUsd, vatPercentage);
+    case "permit":    return buildPermitPricing(rawApiData, nprPerUsd);
+    case "activity":  return buildActivityPricing(rawApiData);
+    case "activitySupplier": return buildActivitySupplierPricing(rawApiData, nprPerUsd);
+  }
+}
+
+// ── Hotel ──────────────────────────────────────────────────────────────────
+
+/**
+ * Extracts roomTypeName → {nett, fit, git} (all USD) from the active season.
+ *
+ * Currency resolution order:
+ *   1. sel.vendorCurrency  — currency the vendor rates are stored in
+ *   2. sel.currency        — fallback on the selection itself
+ *   3. "NPR"               — hard fallback (Nepali hotels almost always NPR)
+ *
+ * Call this both at add-time AND whenever room assignment / season changes.
+ */
+export function buildHotelPricing(
+  sel: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "hotel" }> {
+  const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
+  const rate = nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  const inventory: any[] = sel.hotelInventory ?? [];
+  const activeInv        = inventory.find((s: any) => s.name === sel.selectedInventoryName) ?? inventory[0];
+  const seasons: any[]   = activeInv?.seasons ?? [];
+  const activeSeason     = seasons.find((s: any) => s.name === sel._selectedSeasonName) ?? seasons[0];
+  const roomTypes: any[] = activeSeason?.roomTypes ?? [];
+
+  const roomPrices: Record<string, RoomPriceLine> = {};
+
+  for (const rt of roomTypes) {
+    const key = rt.roomTypeName;
+
+    // Store raw vendor-currency values — identical base to AgentTab's calcAgentPrice(nett, markup).
+    // USD conversion + markup are applied together in hotelCostPerPax so the
+    // agent selling price matches exactly: ceil(nettNPR * (1 + markup%)) / nprPerUsd
+    roomPrices[key] = {
+      roomTypeName: key,
+      capacity:     rt.capacity ?? 2,
+      nett:         extractRecordValue(rt.nettPayable, key),
+      fit:          extractRecordValue(rt.fit,         key),
+      git:          extractRecordValue(rt.git,         key),
+    };
+  }
+
+  // Fallback: no season room types -> try flat rooms array
+  if (Object.keys(roomPrices).length === 0) {
+    for (const r of sel.rooms ?? []) {
+      roomPrices[r.roomTypeName] = {
+        roomTypeName: r.roomTypeName,
+        capacity:     r.capacity ?? 2,
+        nett:         r.nettPayable ?? 0,
+        fit:          r.fitPrice    ?? 0,
+        git:          r.gitPrice    ?? 0,
+      };
+    }
+  }
+
+  return { type: "hotel", roomPrices, nprPerUsd: rate, vendorCurrency };
+}
+
+function extractRecordValue(record: Record<string, any> | undefined | null, key: string): number {
+  if (!record) return 0;
+  if (record[key] != null) return Number(record[key]);
+  const first = Object.values(record)[0];
+  return first != null ? Number(first) : 0;
+}
+
+// ── Transport ──────────────────────────────────────────────────────────────
+
+/** One vehicle type's rate entry as stored in allVehicleRates */
+export interface VehicleRate {
+  vehicleTypeId:   string;
+  vehicleTypeName: string;
+  _inventoryCap:   number | null;
+  totalUsd:        number;
+  reservationTotalUsd?: number | null;
+  agentTotalUsd?:  number | null;
+  // Raw matrix inputs — same fields the Service Detail → Agent tab reads
+  // (see resolveTransportNettUsd in ServiceAgentTab.tsx). Needed here so the
+  // itinerary costing can derive the agent "nett" the same way the Agent tab
+  // does, rather than applying markup on top of totalUsd/reservationTotalUsd
+  // (which already has the group/partner margin baked in).
+  baseRate?:      number | null;
+  vehicleMarkup?: number | null;
+  partnerMargin?: number | null;
+  partnerType?:   string | null;
+  km?:            number | null;
+}
+
+/**
+ * Agent "nett" for a transport vehicle rate — mirrors
+ * ServiceAgentTab.tsx's resolveTransportNettUsd EXACTLY:
+ *   nettNpr = baseRate × vehicleMarkup × km   (no partnerMargin/group markup)
+ *   nett    = ceil(nettNpr / nprPerUsd)
+ *
+ * Do NOT substitute totalUsd/reservationTotalUsd here — those already include
+ * partnerMargin (the matrix formula is
+ * totalNpr = baseRate × vehicleMarkup × km × (1 + partnerMargin / 100)),
+ * so using them as the agent-markup base would double-apply the group markup
+ * and produce a different figure than the Agent tab shows for the same vendor.
+ */
+export function resolveTransportAgentNettUsd(
+  rate: Pick<VehicleRate, "baseRate" | "vehicleMarkup" | "partnerType" | "km"> | null | undefined,
+  nprPerUsd: number | null | undefined,
+): number {
+  const base = Number(rate?.baseRate ?? 0);
+  if (!base || !nprPerUsd || nprPerUsd <= 0) return 0;
+  const vehicleMult = Number(rate?.vehicleMarkup ?? 1) || 1;
+  const km = rate?.partnerType === "RATE_WITH_KM" ? (rate?.km && rate.km > 0 ? Number(rate.km) : 1) : 1;
+  const nettNpr = base * vehicleMult * km;
+  return Math.ceil(nettNpr / nprPerUsd);
+}
+
+/**
+ * Given vehicle rates sorted ascending by capacity, pick the vehicle(s)
+ * needed to cover `vehicleSelectionPax` people:
+ *   - If a single vehicle fits everyone, return just that one (smallest that fits).
+ *   - Otherwise greedily combine vehicles (largest-first) until everyone is covered.
+ *
+ * This is the exact selection rule used for every pax column in the pricing
+ * sheet (see transportCostPerPax below) — extracted here so the Day
+ * Accordion's vehicle checklist (computeAutoFitVehicleTypeIds) can mirror it
+ * precisely instead of drifting out of sync with the costing logic.
+ */
+function pickVehiclesForPax(
+  sortedAsc: VehicleRate[],
+  vehicleSelectionPax: number,
+): VehicleRate[] {
+  if (!sortedAsc.length) return [];
+
+  const fits = sortedAsc.filter((r) => (r._inventoryCap ?? 0) >= vehicleSelectionPax);
+  if (fits.length > 0) return [fits[0]];
+
+  const descSorted = [...sortedAsc].reverse();
+  let remaining = vehicleSelectionPax;
+  const picked: VehicleRate[] = [];
+  while (remaining > 0) {
+    const candidate =
+      descSorted.find((r) => (r._inventoryCap ?? 0) <= remaining) ??
+      descSorted[descSorted.length - 1];
+    picked.push(candidate);
+    remaining -= candidate._inventoryCap ?? 1;
+  }
+  return picked;
+}
+
+/**
+ * Computes every vehicleTypeId that the auto-fit algorithm would select
+ * across the full 1..groupSize pax range (mirroring transportCostPerPax's
+ * per-column logic exactly, tour-leader seats included). Used by the Day
+ * Accordion's transport item editor so the checklist shown to the user
+ * reflects every vehicle type actually used for pricing in the costing
+ * sheet — not just a single "best fit for the whole group" vehicle.
+ */
+export function computeAutoFitVehicleTypeIds(
+  rates: VehicleRate[],
+  groupSize: number,
+  tourLeaderCount: number = 0,
+): string[] {
+  const ratesWithCap = (rates ?? []).filter((r) => r._inventoryCap != null && r._inventoryCap > 0);
+  if (!ratesWithCap.length) return [];
+
+  const sorted = [...ratesWithCap].sort((a, b) => (a._inventoryCap ?? 0) - (b._inventoryCap ?? 0));
+  const used = new Set<string>();
+  const maxPax = Math.max(1, Math.floor(groupSize) || 1);
+
+  for (let pax = 1; pax <= maxPax; pax++) {
+    const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
+    for (const r of pickVehiclesForPax(sorted, vehicleSelectionPax)) {
+      used.add(r.vehicleTypeId);
+    }
+  }
+  return Array.from(used);
+}
+
+export function buildTransportPricing(
+  sel: any,
+  rawService: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "transport" }> {
+  const rates: VehicleRate[] = (sel.allVehicleRates ?? rawService?.transportVendorRates ?? []) as VehicleRate[];
+  const selectedId            = sel.vehicleTypeId ?? null;
+  const isReserved            = sel.isReserved ?? false;
+
+  const rate = (selectedId ? rates.find((r) => r.vehicleTypeId === selectedId) : null) ?? rates[0];
+
+  const pricePerVehicle      = rate?.reservationTotalUsd ?? rate?.totalUsd ?? 0;
+  const vehicleCap           = rate?._inventoryCap ?? sel._vehicleCap ?? null;
+  const agentPricePerVehicle = rate?.agentTotalUsd != null ? Number(rate.agentTotalUsd) : null;
+  const resolvedNprPerUsd    = nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  return { type: "transport", pricePerVehicle, vehicleCap, isReserved, agentPricePerVehicle, allRates: rates, nprPerUsd: resolvedNprPerUsd };
+}
+
+/**
+ * Find the single smallest vehicle that can fit ALL pax, then divide its price by pax.
+ *
+ * Example: pax=10, rates = car(cap 2, $20), minivan(cap 5, $35), van(cap 10, $60)
+ *   pax 1  → car     → $20 / 1  = $20.00
+ *   pax 2  → car     → $20 / 2  = $10.00
+ *   pax 3  → minivan → $35 / 3  = $11.67
+ *   pax 4  → minivan → $35 / 4  = $8.75
+ *   pax 5  → minivan → $35 / 5  = $7.00
+ *   pax 6  → van     → $60 / 6  = $10.00
+ *   pax 7  → van     → $60 / 7  = $8.57
+ *   pax 10 → van     → $60 / 10 = $6.00
+ *
+ * If pax exceeds all vehicle capacities, the largest vehicle is used.
+ */
+function transportCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "transport" }>,
+  sel: any,
+  pax: number,
+  selectedAgentNames?: string[] | null,
+  // Tour leader(s) always travel with the group — when auto-selecting which
+  // vehicle fits everyone, their count is added on top of the displayed pax
+  // column. The price is still divided by the real `pax` only (tour leaders
+  // don't pay a per-person share here — their cost is covered separately in
+  // the Tour Leader Hotel Costing section), and no extra 11th/12th pax
+  // column is ever added to the sheet.
+  tourLeaderCount: number = 0,
+): number {
+  if (pax <= 0) return 0;
+
+  const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
+
+  const allRates: VehicleRate[] = pricing.allRates ?? [];
+
+  // A user-chosen override (checked/unchecked in the Day Accordion's vehicle
+  // picker) restricts which vehicle types the auto-fit algorithm is allowed
+  // to choose from for this transport item. Falls back to the full rate
+  // list when nothing has been manually saved yet, or if the saved ids no
+  // longer match any rate (stale/edited vendor data) — never silently
+  // produces zero candidates.
+  const overrideIds: string[] | null =
+    Array.isArray(sel?._selectedVehicleTypeIds) && sel._selectedVehicleTypeIds.length > 0
+      ? sel._selectedVehicleTypeIds
+      : null;
+  const overriddenRates = overrideIds
+    ? allRates.filter((r) => overrideIds.includes(r.vehicleTypeId))
+    : null;
+  const rates: VehicleRate[] = overriddenRates && overriddenRates.length > 0 ? overriddenRates : allRates;
+
+  const ratesWithCap = rates.filter(r => r._inventoryCap != null && r._inventoryCap > 0);
+
+  // If no multi-rate data available, fall back to original single-vehicle logic
+  if (ratesWithCap.length === 0) {
+    return transportCostSingleVehicle(pricing, sel, pax, selectedAgentNames, vehicleSelectionPax);
+  }
+
+  // Sort by capacity ascending so we always pick the smallest fitting vehicle
+  const sorted = [...ratesWithCap].sort((a, b) => (a._inventoryCap ?? 0) - (b._inventoryCap ?? 0));
+
+  // Resolve agent markup helper
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    sel.agentPricing ?? null;
+  const agentMarkupPct: number | null =
+    selectedAgentNames?.length
+      ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
+      : null;
+
+  const nprPerUsd = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  const effectivePrice = (r: VehicleRate): number => {
+    const base = r.reservationTotalUsd ?? r.totalUsd ?? 0;
+    // If agent override is on the rate itself, use it
+    if (selectedAgentNames?.length && r.agentTotalUsd != null) return Number(r.agentTotalUsd);
+    // Otherwise apply the agent markup using the same nett-based formula as the
+    // Service Detail → Agent tab: nett = baseRate × vehicleMarkup × km (excludes
+    // the group/partner margin baked into totalUsd/reservationTotalUsd), then
+    // selling = ceil(nett × (1 + markup%)). Applying markup directly on `base`
+    // would double-count the group margin and diverge from the Agent tab figure.
+    if (agentMarkupPct != null) {
+      const nett = resolveTransportAgentNettUsd(r, nprPerUsd);
+      return nett > 0 ? Math.ceil(nett * (1 + agentMarkupPct / 100)) : base * (1 + agentMarkupPct / 100);
+    }
+    return base;
+  };
+
+  // Find the smallest vehicle whose capacity >= pax+tourLeaders (fits everyone,
+  // including leaders, in one vehicle); otherwise greedily combine vehicles
+  // (largest-first) until everyone is covered. Uses the same shared rule as
+  // computeAutoFitVehicleTypeIds so the Day Accordion checklist and this
+  // costing calculation never disagree on which vehicle(s) get used.
+  const picked = pickVehiclesForPax(sorted, vehicleSelectionPax);
+  const totalCost = picked.reduce((sum, r) => sum + effectivePrice(r), 0);
+  return totalCost / pax;
+}
+
+/** Original single-vehicle fallback (used when allRates has no capacity data) */
+function transportCostSingleVehicle(
+  pricing: Extract<SelectionPricing, { type: "transport" }>,
+  sel: any,
+  pax: number,
+  selectedAgentNames?: string[] | null,
+  vehicleSelectionPax: number = pax,
+): number {
+  const { pricePerVehicle, vehicleCap, isReserved } = pricing;
+  const qty = sel._vehicleQty ?? 1;
+
+  let effectivePricePerVehicle = pricePerVehicle;
+  if (selectedAgentNames?.length) {
+    if (pricing.agentPricePerVehicle != null) {
+      effectivePricePerVehicle = pricing.agentPricePerVehicle;
+    } else {
+      const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null | undefined =
+        sel.agentPricing ?? null;
+      const matchedMarkup = agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null;
+      if (matchedMarkup != null) {
+        // Match the Service Detail → Agent tab formula exactly: agent selling
+        // price is ceil(nett × (1 + markup%)), where nett = baseRate ×
+        // vehicleMarkup × km and EXCLUDES the group/partner margin that's
+        // already baked into pricePerVehicle (reservationTotalUsd/totalUsd).
+        // Applying markup on pricePerVehicle directly double-applies that
+        // margin and produces a figure that doesn't match the Agent tab.
+        const rates: any[] = sel.allVehicleRates ?? [];
+        const selectedRate = rates.find((r: any) => r.vehicleTypeId === sel.vehicleTypeId) ?? rates[0];
+        const nprPerUsd = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+        const nett = selectedRate ? resolveTransportAgentNettUsd(selectedRate, nprPerUsd) : 0;
+        effectivePricePerVehicle = nett > 0
+          ? Math.ceil(nett * (1 + matchedMarkup / 100))
+          : pricePerVehicle * (1 + matchedMarkup / 100); // fallback if rate data incomplete
+      }
+    }
+  }
+
+  if (!vehicleCap) return (effectivePricePerVehicle * qty) / pax;
+  if (isReserved)  return (effectivePricePerVehicle * qty) / pax;
+
+  // Vehicle quantity needed is based on pax+tourLeaders (everyone needs a seat),
+  // but the cost is still split across the real paying pax only.
+  const needed = Math.ceil(vehicleSelectionPax / vehicleCap);
+  return (effectivePricePerVehicle * needed) / pax;
+}
+
+// ── Airline ────────────────────────────────────────────────────────────────
+
+function buildAirlinePricing(
+  sel: any,
+  rawService: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "airline" }> {
+  // Determine domestic ("local") vs "foreigner" airline type.
+  // Priority: explicit selection-time flag (set when picking from a partner
+  // group in the modal) > service's own airlineV2.airlineType > service's
+  // partner group tag carried on the raw service > default to "local".
+  const airlineType: "local" | "foreigner" =
+    sel?._selectedAirlineType ??
+    sel?.raw?._selectedAirlineType ??
+    rawService?._selectedAirlineType ??
+    rawService?.airlineV2?.airlineType ??
+    rawService?.partnerGroupAirlineType ??
+    "local";
+
+  // Foreigner groups: never fetch/use pricing — show 0 and skip costing.
+  if (airlineType === "foreigner") {
+    return { type: "airline", pricePerPerson: 0, airlineType: "foreigner" };
+  }
+
+  const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
+  const sector         = sectors[0];
+
+  // Prefer explicit USD fields; convert NPR fallback with live rate
+  const pricePerPerson =
+    sector?.economySellingUSD    != null ? Number(sector.economySellingUSD)    :
+    sector?.commissionSellingUSD != null ? Number(sector.commissionSellingUSD) :
+    sector?.economySellingNPR    != null ? toUSD(Number(sector.economySellingNPR), "NPR", nprPerUsd) :
+    0;
+
+  return { type: "airline", pricePerPerson, airlineType: "local" };
+}
+
+/**
+ * Airline cost per pax:
+ *  - Foreigner groups: pricing is never fetched/used → always 0.
+ *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
+ *    the booking, divided evenly across the group size — 2 pax → /2,
+ *    3 pax → /3, and so on.
+ */
+function airlineCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "airline" }>,
+  pax: number,
+): number {
+  if (pricing.airlineType === "foreigner") return 0;
+  if (pax <= 0) return 0;
+  return pricing.pricePerPerson / pax;
+}
+
+// ── Guide ──────────────────────────────────────────────────────────────────
+
+export function buildGuidePricing(
+  rawService: any,
+  nprPerUsd?: number | null,
+  vatPercentage?: number | null,
+): Extract<SelectionPricing, { type: "guide" }> {
+  const rates: any[] = rawService?.guideStaffRates ?? [];
+
+  // Selling price for one guide/staff rate row: paymentPerDay + markup% +
+  // VAT% (in that order — same as calcGuideRate / the Service Detail page),
+  // then converted NPR → USD. Recomputed from the raw inputs every time
+  // rather than trusting a stored totalUsd, so rows saved before VAT
+  // support existed (no vatRateSnapshot) still cost correctly here — they
+  // fall back to the *current* Financial Policy VAT rate. Rows saved after
+  // VAT support existed use their own vatRateSnapshot instead of the live
+  // rate, so a later VAT rate change doesn't retroactively alter what was
+  // actually charged at save time.
+  const resolveGuideSellingUsd = (r: any): number => {
+    const paymentPerDay = Number(r?.paymentPerDay ?? 0);
+    if (paymentPerDay <= 0) return 0;
+    const markupPct   = Number(r?.markupPercentage ?? 0);
+    const withMarkup   = paymentPerDay * (1 + markupPct / 100);
+    const effectiveVat = Number(r?.vatRateSnapshot ?? vatPercentage ?? 0);
+    const withVat       = withMarkup * (1 + effectiveVat / 100);
+    return nprPerUsd && nprPerUsd > 0 ? Math.ceil(withVat / nprPerUsd) : 0;
+  };
+
+  // Build the full pax→price table from all rows that have a pax value
+  const paxRates: GuidePaxRate[] = rates
+    .filter(r => r.pax != null && r.pax > 0 && r.paymentPerDay > 0)
+    .map(r => ({ pax: Number(r.pax), totalUsd: resolveGuideSellingUsd(r) }))
+    .filter(r => r.totalUsd > 0)
+    .sort((a, b) => a.pax - b.pax);
+
+  // pricePerGuide: used as fallback when no paxRates exist — take the first rate's selling price
+  const fallbackRate = rates[0];
+  const pricePerGuide = fallbackRate ? resolveGuideSellingUsd(fallbackRate) : 0;
+
+  // ── Agent-specific pricing ──────────────────────────────────────────────
+  // Mirrors the Service Detail → Agent tab's AgentGuideSection EXACTLY:
+  //   nett    = pure paymentPerDay (excludes this service's own group markup),
+  //             converted to USD and rounded to 2dp
+  //   selling = ceil(nett × (1 + agent markup% ))
+  // Built once per agent configured on this guide service's Agent tab, so
+  // costing can pick the itinerary's selected agent's own pax-rate table and
+  // run it through the exact same guidesNeeded/overflow math used for the
+  // standard (non-agent) price in guideCostPerPax.
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawService?.agentPricing ?? null;
+
+  let agentPaxRates: Record<string, GuidePaxRate[]> | undefined;
+  let agentPricePerGuide: Record<string, number> | undefined;
+
+  if (agentPricingArr?.length && rates.length > 0) {
+    agentPaxRates = {};
+    agentPricePerGuide = {};
+    for (const ap of agentPricingArr) {
+      const markupPct = Number(ap.markup ?? 0);
+
+      const rowsForAgent: GuidePaxRate[] = rates
+        .filter(r => r.pax != null && r.pax > 0)
+        .map(r => {
+          const nett = resolveGuideAgentNettUsd(Number(r.paymentPerDay ?? 0), nprPerUsd);
+          return { pax: Number(r.pax), totalUsd: nett > 0 ? Math.ceil(nett * (1 + markupPct / 100)) : 0 };
+        })
+        .filter(r => r.totalUsd > 0)
+        .sort((a, b) => a.pax - b.pax);
+      if (rowsForAgent.length > 0) agentPaxRates[ap.agent] = rowsForAgent;
+
+      const fallbackNett = resolveGuideAgentNettUsd(Number(fallbackRate?.paymentPerDay ?? 0), nprPerUsd);
+      const fallbackAgentPrice = fallbackNett > 0 ? Math.ceil(fallbackNett * (1 + markupPct / 100)) : 0;
+      if (fallbackAgentPrice > 0) agentPricePerGuide[ap.agent] = fallbackAgentPrice;
+    }
+  }
+
+  return {
+    type: "guide",
+    pricePerGuide,
+    maxCapacity: null,
+    paxRates: paxRates.length > 0 ? paxRates : undefined,
+    agentPaxRates,
+    agentPricePerGuide,
+  };
+}
+
+/**
+ * Agent "nett" for a guide/staff rate row — mirrors ServiceAgentTab.tsx's
+ * toBaseUsd() exactly: paymentPerDay (NPR, excluding this service's own
+ * group markup) converted to USD and rounded to 2dp.
+ */
+function resolveGuideAgentNettUsd(
+  paymentPerDay: number,
+  nprPerUsd: number | null | undefined,
+): number {
+  if (!paymentPerDay || !nprPerUsd || nprPerUsd <= 0) return 0;
+  return Math.round((paymentPerDay / nprPerUsd) * 100) / 100;
+}
+
+// ── Permit ─────────────────────────────────────────────────────────────────
+
+/**
+ * Agent "nett" for a permit rate — mirrors ServiceAgentTab.tsx's toBaseUsd()
+ * EXACTLY: convert basePrice to USD first (rounded to 2dp, honoring the
+ * rate's own isUsd flag), THEN apply the agent markup and ceil.
+ *
+ * The previous implementation applied the agent markup to basePrice BEFORE
+ * converting to USD, and skipped the intermediate 2-decimal rounding step
+ * the Agent tab does. That's mathematically close but not identical to
+ * ceil(round(basePrice / usdRate, 2) * (1 + markup%)) — the two orders of
+ * operation round differently — so the costing page could show a different
+ * agent price than the Service Detail → Agent tab for the same permit.
+ */
+export function resolvePermitAgentNettUsd(
+  basePrice: number,
+  isUsd: boolean,
+  nprPerUsd: number | null | undefined,
+): number {
+  if (isUsd) return Number(basePrice) || 0;
+  if (!basePrice || !nprPerUsd || nprPerUsd <= 0) return 0;
+  return Math.round((basePrice / nprPerUsd) * 100) / 100;
+}
+
+export function buildPermitPricing(
+  rawService: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "permit" }> {
+  const rates: any[] = rawService?.permitRates ?? [];
+  const rate         = rates[0];
+
+  // Prefer totalUsd; convert totalNpr with live rate as fallback
+  const pricePerPerson =
+    rate?.totalUsd != null && Number(rate.totalUsd) > 0
+      ? Number(rate.totalUsd)
+      : toUSD(Number(rate?.totalNpr ?? 0), "NPR", nprPerUsd);
+
+  // Agent-specific pricing: selling = ceil(nett × (1 + agent markup%)), where
+  // nett is the permit's pure base price converted to USD FIRST (see
+  // resolvePermitAgentNettUsd) — matching the Service Detail → Agent tab
+  // exactly, including its isUsd handling and rounding order.
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawService?.agentPricing ?? null;
+
+  let agentPrices: Record<string, number> | undefined;
+  if (agentPricingArr?.length && rate) {
+    const basePrice = Number(rate.basePrice ?? 0);
+    const nett = resolvePermitAgentNettUsd(basePrice, !!rate.isUsd, nprPerUsd);
+    agentPrices = {};
+    for (const ap of agentPricingArr) {
+      agentPrices[ap.agent] = nett > 0 ? Math.ceil(nett * (1 + (ap.markup ?? 0) / 100)) : 0;
+    }
+  }
+
+  return { type: "permit", pricePerPerson, agentPrices };
+}
+
+// ── Activity ───────────────────────────────────────────────────────────────
+
+function buildActivityPricing(
+  rawActivity: any,
+): Extract<SelectionPricing, { type: "activity" }> {
+  return { type: "activity", pricePerPerson: Number(rawActivity?.sellingPrice ?? 0) };
+}
+
+// ── Activity Supplier ─────────────────────────────────────────────────────
+
+/**
+ * Activity Supplier pricing (vendor-based, flat — same NPR price for all pax sizes,
+ * converted to USD using the live nprPerUsd rate):
+ *   - sellingRate (NPR) -> USD, the plain selling price (tier-3 fallback).
+ *   - agentPrices[agent] = baseRate * (1 + that agent's markup%) -> USD, computed
+ *     for EVERY entry in vendor.agentPricing (the vendor's Agent tab) — not just
+ *     the first one — so whichever agent the itinerary actually has selected
+ *     gets its own correctly-matched price (tier-1, resolved in costPerPax).
+ *   - agentPricePerPerson = the first Agent-tab entry's price, used as the
+ *     generic "Agent tab pricing" fallback (tier-2) when the itinerary's
+ *     selected agent doesn't match any entry on this particular supplier.
+ *
+ * Picks the first activityVendorRates[] entry on the vendor.
+ */
+export function buildActivitySupplierPricing(
+  rawVendor: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "activitySupplier" }> {
+  const rates: any[] = rawVendor?.activityVendorRates ?? [];
+  return buildActivitySupplierRatePricing(rawVendor, rates[0], nprPerUsd);
+}
+
+/**
+ * Same resolution as buildActivitySupplierPricing, but for a SPECIFIC
+ * activityVendorRates[] entry rather than always defaulting to rates[0].
+ * Used when the user explicitly selects one or more of a supplier's children
+ * (activities) from the picker, so each selected activity gets its own
+ * correctly-matched agent/selling price.
+ */
+export function buildActivitySupplierRatePricing(
+  rawVendor: any,
+  rate: any,
+  nprPerUsd?: number | null,
+): Extract<SelectionPricing, { type: "activitySupplier" }> {
+  const vendorCurrency: string = (rawVendor?.currency ?? "NPR").toUpperCase();
+
+  const sellingPrice = Number(rate?.sellingRate ?? 0);
+  const pricePerPersonRaw = toUSD(sellingPrice, vendorCurrency, nprPerUsd);
+  const pricePerPerson = Math.ceil(pricePerPersonRaw);
+
+  const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+    rawVendor?.agentPricing ?? null;
+
+  let agentPrices: Record<string, number> | undefined;
+  let agentPricePerPerson: number | null = null;
+
+  if (agentPricingArr?.length && rate) {
+    const baseRate = Number(rate.baseRate ?? 0);
+    agentPrices = {};
+    for (const ap of agentPricingArr) {
+      const agentPrice = baseRate * (1 + (ap.markup ?? 0) / 100);
+      agentPrices[ap.agent] = Math.ceil(toUSD(agentPrice, vendorCurrency, nprPerUsd));
+    }
+    // "Agent tab pricing" default — the first entry configured on the vendor's
+    // Agent tab — used when the itinerary's selected agent isn't one of them.
+    agentPricePerPerson = agentPrices[agentPricingArr[0].agent] ?? null;
+  }
+
+  return { type: "activitySupplier", pricePerPerson, agentPricePerPerson, agentPrices };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Cost calculation (used by pricing page)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function costPerPax(
+  pricing: SelectionPricing,
+  sel: any,
+  pax: number,
+  gitFitType: GitFitType,
+  // Pass AGENT NAMES (not IDs) — vendor agentPricing[].agent stores the name string.
+  selectedAgentNames?: string[] | null,
+  // Number of tour leaders accompanying the group. Used ONLY to bump the
+  // pax count considered when auto-selecting which vehicle fits everyone —
+  // it does NOT change the per-person division, and it has no effect on
+  // hotel/airline/guide/permit/activity pricing.
+  tourLeaderCount?: number | null,
+  // Inventory Setup → Package Basis entries — only consulted for "hotel"
+  // selections priced via assigned packages (see packageCostPerPax). Every
+  // other pricing type ignores this param entirely.
+  packageBases?: PackageBasisLite[] | null,
+): number {
+  if (pax <= 0) return 0;
+
+  switch (pricing.type) {
+    case "hotel":     return hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentNames, packageBases);
+    case "transport": return transportCostPerPax(pricing, sel, pax, selectedAgentNames, tourLeaderCount ?? 0);
+    case "airline":   return airlineCostPerPax(pricing, pax);
+    case "guide":     return guideCostPerPax(pricing, sel, pax, selectedAgentNames);
+    case "permit":    return permitCostPerPax(pricing, selectedAgentNames);
+    case "activity":  return pricing.pricePerPerson;
+    case "activitySupplier": return activitySupplierCostPerPax(pricing, sel, selectedAgentNames);
+  }
+}
+
+/**
+ * Permit: flat price for all pax sizes. Uses the agent-specific USD price
+ * only if the itinerary's selected agent matches one of the permit
+ * service's agentPricing[].agent entries (matched by name); otherwise falls
+ * back to the standard pricePerPerson.
+ */
+function permitCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "permit" }>,
+  selectedAgentNames?: string[] | null,
+): number {
+  if (selectedAgentNames?.length && pricing.agentPrices) {
+    for (const name of selectedAgentNames) {
+      if (pricing.agentPrices[name] != null) return pricing.agentPrices[name];
+    }
+  }
+  return pricing.pricePerPerson;
+}
+
+/**
+ * Activity Supplier: flat price for all pax sizes.
+ *   1. The itinerary has a selected agent AND this supplier has that same
+ *      agent's price configured on its Agent tab (vendor.agentPricing,
+ *      matched by name) → use that agent's specific price.
+ *   2. Otherwise (no selected agent, or the selected agent doesn't match
+ *      any agent configured on this supplier — e.g. itinerary has Agent A
+ *      but the supplier only has Agent B's pricing) → use the plain
+ *      selling price. A supplier's agent-specific pricing must never be
+ *      applied for a different, unmatched agent.
+ */
+export function activitySupplierCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "activitySupplier" }>,
+  sel: any,
+  selectedAgentNames?: string[] | null,
+): number {
+  // Only use agent pricing when the itinerary's selected agent has its own
+  // matching price on this supplier — never fall back to some other agent's price.
+  if (selectedAgentNames?.length && pricing.agentPrices) {
+    for (const name of selectedAgentNames) {
+      if (pricing.agentPrices[name] != null) return pricing.agentPrices[name];
+    }
+  }
+  return pricing.pricePerPerson;
+}
+
+/**
+ * Extra Bed room types should never be auto-selected as a primary room.
+ * Matches: "Extra Bed", "Extra Bed Room", "Ext Bed", etc.
+ */
+function isExtraBed(roomTypeName: string): boolean {
+  return roomTypeName.toLowerCase().includes("extra");
+}
+
+/**
+ * Auto-select a default room assignment from roomPrices when none are stored.
+ * Mirrors the plan-page autoAssignRooms logic:
+ *   - groupSize=1 → prefer capacity-1, else capacity-2, else first
+ *   - otherwise   → prefer capacity-2, else smallest capacity>=2, else first
+ * Extra Bed room types are excluded from auto-selection.
+ */
+function defaultAssignedRooms(
+  roomPrices: Record<string, RoomPriceLine>,
+  pax: number,
+): Array<{ roomTypeName: string; capacity: number; _quantity: number }> {
+  const allLines = Object.values(roomPrices);
+  // Exclude Extra Bed room types — they are supplements, not primary room choices
+  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+  const effectiveLines = lines.length ? lines : allLines; // fall back to all if filtering leaves nothing
+  if (!effectiveLines.length) return [];
+
+  if (pax === 1) {
+    const room =
+      effectiveLines.find(r => r.capacity === 1) ??
+      effectiveLines.find(r => r.capacity === 2) ??
+      effectiveLines[0];
+    return [{ roomTypeName: room.roomTypeName, capacity: room.capacity, _quantity: 1 }];
+  }
+
+  // Prefer capacity-2 (double room)
+  const doubleRoom = effectiveLines.find(r => r.capacity === 2);
+  if (doubleRoom) {
+    const qty = Math.ceil(pax / 2);
+    return [{ roomTypeName: doubleRoom.roomTypeName, capacity: doubleRoom.capacity, _quantity: qty }];
+  }
+
+  // Fallback: smallest capacity >= 2, else largest available
+  const sorted = [...effectiveLines].sort((a, b) => a.capacity - b.capacity);
+  const best = sorted.find(r => r.capacity >= 2) ?? sorted[sorted.length - 1];
+  const qty = Math.ceil(pax / (best.capacity || 1));
+  return [{ roomTypeName: best.roomTypeName, capacity: best.capacity, _quantity: qty }];
+}
+
+/**
+ * Resolve the raw vendor price for a room line, applying agent markup or git/fit tiers.
+ * Returns the price in USD.
+ */
+function resolveRoomUsdPrice(
+  line: RoomPriceLine,
+  isGit: boolean,
+  isFit: boolean,
+  isVendorNPR: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null,
+): number {
+  let vendorPrice: number;
+  if (agentMarkupPct != null) {
+    vendorPrice = Math.ceil(line.nett * (1 + agentMarkupPct / 100));
+  } else {
+    vendorPrice =
+      isGit && line.git > 0 ? line.git :
+      isFit && line.fit > 0 ? line.fit :
+      line.nett;
+  }
+  // Math.ceil matches the vendor detail page which shows Math.ceil(amount * rateToUsd)
+  return isVendorNPR ? Math.ceil(vendorPrice / nprRate) : vendorPrice;
+}
+
+const MEAL_PLAN_CODES_RESOLVE = [
+  { keywords: ["BB", "B&B", "BED AND BREAKFAST", "BREAKFAST INCLUDED"], code: "BB" },
+  { keywords: ["HB", "HALF BOARD", "HALF-BOARD"], code: "HB" },
+  { keywords: ["FB", "FULL BOARD", "FULL-BOARD"], code: "FB" },
+  { keywords: ["AI", "ALL INCLUSIVE", "ALL-INCLUSIVE"], code: "AI" },
+  { keywords: ["BD", "MAP", "MODIFIED AMERICAN PLAN"], code: "BD" },
+  { keywords: ["LI", "LUNCH INCLUDED", "WITH LUNCH"], code: "LI" },
+  { keywords: ["DI", "DINNER INCLUDED", "WITH DINNER"], code: "DI" },
+  { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
+];
+
+/**
+ * Extra meals/extras cost — PER PERSON — for a hotel selection's currently
+ * selected (non-auto-included) meal/extra services. Shared by both the
+ * regular per-pax guest costing (hotelCostPerPax) and the Tour Leader hotel
+ * costing (computeTourLeaderHotelCosting) so both apply the exact same
+ * FIT/GIT/agent-nett rate resolution and auto-included-meal detection.
+ */
+function resolveExtraMealCostPerPerson(
+  sel: any,
+  assignedRooms: Array<{ roomTypeName: string; capacity: number }>,
+  isGit: boolean,
+  isFit: boolean,
+  isVendorNPR: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null,
+): number {
+  const autoCodes = Array.from(new Set(
+    assignedRooms.flatMap((r) => {
+      const upper = r.roomTypeName.toUpperCase();
+      return MEAL_PLAN_CODES_RESOLVE
+        .filter((plan) => plan.keywords.some((kw) => {
+          if (kw.includes(" ") || kw.includes("-") || kw.includes("&")) return upper.includes(kw);
+          const re = new RegExp(`(?<![A-Z])${kw}(?![A-Z])`, "i");
+          return re.test(upper);
+        }))
+        .map((plan) => plan.code);
+    })
+  ));
+  function isAutoIncludedMeal(mealName: string): boolean {
+    const upper = mealName.trim().toUpperCase();
+    for (const code of autoCodes) {
+      const plan = MEAL_PLAN_CODES_RESOLVE.find((p) => p.code === code);
+      if (!plan) continue;
+      if (plan.keywords.some((kw) => kw === upper)) return true;
+    }
+    return false;
+  }
+  const hasAgentMatch = agentMarkupPct != null;
+  const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
+  const selectedMealExtraIds: string[] = sel._selectedMealExtraIds ?? [];
+  return vendorMealExtras
+    .filter((m: any) => {
+      const id = m.id ?? m.name;
+      return selectedMealExtraIds.includes(id) && !isAutoIncludedMeal(m.name);
+    })
+    .reduce((sum: number, m: any) => {
+      // FIT rate applies at pax <= 6, GIT rate applies at pax > 6 — gitFitType
+      // is already resolved from the itinerary's actual group size, so just
+      // follow it directly (same as the room price logic below) instead of
+      // re-checking pax here, which could disagree with the resolved type.
+      const raw =
+        hasAgentMatch ? (m.nettRate ?? 0) :
+        isGit && m.gitRate > 0 ? m.gitRate :
+        isFit && m.fitRate > 0 ? m.fitRate :
+        (m.nettRate ?? 0);
+      // mealExtraServices rates are stored in the vendor's own currency
+      // (NPR or USD) — same conversion the room lines use above.
+      return sum + (isVendorNPR ? raw / nprRate : raw);
+    }, 0);
+}
+
+/**
+ * Hotel pricing rules:
+ *   pax = 1  → single room price       (capacity-1 preferred, cap-2 fallback)
+ *   pax > 1  → double room price / 2   (per-person share of one double room)
+ *
+ * The double room price is constant regardless of group size — 3 pax still pays
+ * the same per-person rate as 2 pax (double room / 2).
+ */
+function hotelCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "hotel" }>,
+  sel: any,
+  pax: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+  packageBases?: PackageBasisLite[] | null,
+): number {
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+
+  const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+  const agentMarkupPct: number | null =
+    selectedAgentNames?.length
+      ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
+      : null;
+
+  const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
+  const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+  // Helper: find the assigned room line for a given capacity from _assignedRoomTypes.
+  // _assignedRoomTypes stores the exact room names chosen (e.g. "Single EP", "Double BB"),
+  // so we look up by name first before falling back to capacity-only search.
+  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
+
+  // ── Meals & Extras extra cost (non-auto-included selections) ─────────────
+  // Computed up front (before the package-pricing branch below) so it's
+  // added to the total regardless of whether the hotel is priced by room
+  // or by package — previously package-priced hotels silently dropped any
+  // selected meals/extras because of an early return.
+  const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+    sel, assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+  );
+
+  // ── Package pricing path ────────────────────────────────────────────────
+  // Use package pricing when:
+  //   a) _usePackagePricing flag is explicitly set, OR
+  //   b) packages are assigned with pricing rows AND there are no room prices
+  //      (covers hotels added before the flag existed, and package-only hotels)
+  const assignedPackages: any[] = sel._assignedPackages ?? [];
+  const hasAssignedPackages = assignedPackages.some(
+    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+  );
+  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+    return packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases) + extraMealCostPerPerson;
+  }
+
+  const allLines = Object.values(pricing.roomPrices);
+  // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
+  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+  const effectiveLines = lines.length ? lines : allLines;
+  if (!effectiveLines.length) return 0;
+
+  function findLineForCap(targetCap: number): RoomPriceLine {
+    // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
+    const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
+    // 2. Fall back to capacity search (extra bed excluded)
+    return (
+      effectiveLines.find(r => r.capacity === targetCap) ??
+      effectiveLines.find(r => r.capacity >= targetCap) ??
+      effectiveLines[0]
+    );
+  }
+
+  // ── Meals/extras-only mode ────────────────────────────────────────────
+  // If the user has deliberately deselected all rooms (assignedRooms is an
+  // empty array — not "never assigned") AND no packages are assigned either,
+  // skip room/package cost entirely and charge only the selected meals/extras.
+  // (Without this check, the code below would silently fall back to a
+  // default room line via findLineForCap and re-add a room price the user
+  // explicitly removed.)
+  if (assignedRooms.length === 0 && !hasAssignedPackages) {
+    return extraMealCostPerPerson;
+  }
+
+  if (pax === 1) {
+    // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
+    const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
+    return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) + extraMealCostPerPerson;
+  }
+
+  const doubleLine = findLineForCap(2);
+  const doubleRoomPrice = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+
+  // Partner Group A hotels: rooms needed scale with group size
+  // (roomsNeeded = ceil(pax / roomCapacity)), and the total room cost
+  // is split across all pax — e.g. 3 pax in capacity-2 rooms needs 2
+  // rooms, so perPerson = (roomPrice * 2) / 3.
+  const partnerGroupName: string | null | undefined = sel.partnerGroupName;
+  if ((partnerGroupName ?? '').trim().toLowerCase() === 'group a') {
+    const cap = Math.max(doubleLine?.capacity ?? 2, 1);
+    const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
+    return (doubleRoomPrice * roomsNeeded) / pax + extraMealCostPerPerson;
+  }
+
+  // pax > 1 (other hotels): always show per-person cost as double room price / 2
+  return doubleRoomPrice / 2 + extraMealCostPerPerson;
+}
+
+/** A pax-group size or range encoded in a pricing-row label, e.g.
+ *  "01 pax" → {min:1,max:1}; "05 - 09 pax" → {min:5,max:9};
+ *  "10 pax and above" → {min:10,max:Infinity}. */
+interface PaxRange {
+  min: number;
+  max: number; // Infinity for open-ended "and above" ranges
+}
+
+/**
+ * Extracts an explicit pax-group size or range from a pricing-row label,
+ * for hotels whose inventory is priced "per person" per group size instead
+ * of by room capacity. Uses loose `includes`-style matching (via regex,
+ * anywhere in the label) rather than a strict fixed format, so it covers
+ * all vendor naming conventions actually in use, e.g.:
+ *   "Per Person - Based on 01 pax group"        → {min:1,  max:1}
+ *   "Per Person - Based on 05 - 08 pax group"    → {min:5,  max:8}
+ *   "Per Person Per Night - Group of 01 - 04..." → {min:1,  max:4}
+ *   "7 -9 pax group"                             → {min:7,  max:9}
+ *   "10 pax and above group"                     → {min:10, max:Infinity}
+ *   "09 pax and above group"                     → {min:9,  max:Infinity}
+ *
+ * Returns null when the label doesn't mention "pax" at all (e.g. "Single
+ * Room Basis", "Per Group Basis", "30 minutes Session") so those rows keep
+ * using the existing single/twin/double matching below — this is purely
+ * additive and never fires for non-pax-based labels.
+ */
+function extractPaxRangeFromLabel(label: string): PaxRange | null {
+  if (!label) return null;
+  const lower = label.toLowerCase();
+  if (!lower.includes("pax")) return null;
+
+  // "10 pax and above", "9 pax & above", "10+ pax" / "10 pax+"
+  const aboveMatch =
+    lower.match(/(\d+)\s*pax\w*\s*(?:and\s+above|&\s*above|\+)/i) ??
+    lower.match(/(\d+)\s*\+\s*pax/i);
+  if (aboveMatch) {
+    const min = parseInt(aboveMatch[1], 10);
+    if (Number.isFinite(min) && min > 0) return { min, max: Infinity };
+  }
+
+  // Dash range: "05 - 09 pax", "1 - 3 pax", "7 -9 pax", "Group of 01 - 04 pax"
+  const rangeMatch = lower.match(/(\d+)\s*-\s*(\d+)\s*pax/i);
+  if (rangeMatch) {
+    const a = parseInt(rangeMatch[1], 10);
+    const b = parseInt(rangeMatch[2], 10);
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+      return { min: Math.min(a, b), max: Math.max(a, b) };
+    }
+  }
+
+  // Single size: "01 pax", "2 pax", "3PAX"
+  const singleMatch = lower.match(/(\d+)\s*pax/i);
+  if (singleMatch) {
+    const n = parseInt(singleMatch[1], 10);
+    if (Number.isFinite(n) && n > 0) return { min: n, max: n };
+  }
+
+  return null;
+}
+
+/**
+ * Picks the row whose pax range best matches `pax`:
+ *   1. A range that contains `pax` (min ≤ pax ≤ max). If several ranges
+ *      contain it (overlapping configs), the narrowest one wins.
+ *   2. Otherwise the range with the smallest distance to `pax` — e.g. pax=6
+ *      with rows for "1-3" and "7-9" picks "7-9" (distance 1) over "1-3"
+ *      (distance 3). An open-ended "and above" range only wins here if
+ *      nothing else is closer.
+ */
+function pickRowForPaxRange<T>(
+  entries: Array<{ range: PaxRange; row: T }>,
+  pax: number,
+): T {
+  let best: { row: T; width: number } | null = null;
+  for (const e of entries) {
+    if (pax >= e.range.min && pax <= e.range.max) {
+      const width = e.range.max === Infinity ? Number.MAX_SAFE_INTEGER : e.range.max - e.range.min;
+      if (!best || width < best.width) best = { row: e.row, width };
+    }
+  }
+  if (best) return best.row;
+
+  let nearest: { row: T; dist: number } | null = null;
+  for (const e of entries) {
+    const dist =
+      pax < e.range.min ? e.range.min - pax :
+      e.range.max === Infinity ? Infinity :
+      pax - e.range.max;
+    if (!nearest || dist < nearest.dist) nearest = { row: e.row, dist };
+  }
+  return (nearest ?? entries[0]).row;
+}
+
+/**
+ * Package-based cost per pax.
+ *
+ * For each assigned package, sum all selected pricing rows:
+ *   - Per-pax-size / per-pax-range rows (label mentions "pax" with an
+ *     explicit group size or range, e.g. "Per Person - Based on 01 pax
+ *     group", "Per Person - 05 - 08 pax group", "10 pax and above group"):
+ *     the row whose range best matches the itinerary's current pax count is
+ *     used — see extractPaxRangeFromLabel / pickRowForPaxRange. This lets
+ *     hotels without room-capacity pricing offer per-person rates keyed to
+ *     group size, with the user selecting whichever rows apply (multi-select,
+ *     already supported by PackageSelectionEditor).
+ *   - "Per Person" basis rows whose matching inventory Package Basis entry
+ *     (matched by exact name, case-insensitive) has `isGroup: true` (NEW):
+ *     the entry's `minPaxSize` / `paxSize` become that row's pax range
+ *     (min/max), exactly like a text-parsed pax range above — so selecting
+ *     several "per person" rows whose inventory entries cover 1–3, 4–6, etc.
+ *     tiers the price by group size, same as typing "01-03 pax" in the
+ *     label, but driven from Inventory Setup → Package Basis instead.
+ *     A "per person" row whose matching entry has `isGroup: false` (or no
+ *     match at all) is untouched by this and keeps falling through to the
+ *     original convention below.
+ *   - Otherwise, falls back to the original convention:
+ *       - Single-basis rows (label contains "single"): use the price as-is (for 1 pax)
+ *       - Twin/double-basis rows (label contains "twin" or "double"): price is already
+ *         per person (no need to divide by 2 — the vendor already entered per-person
+ *         rates for twin sharing)
+ *       - Any other row (e.g. a plain "Per Person Basis" with no group tiering
+ *         configured): used as a flat, straight price regardless of pax —
+ *         unchanged, original behavior.
+ *
+ * Returns total USD per pax across all selected packages.
+ */
+function packageCostPerPax(
+  sel: any,
+  pax: number,
+  isGit: boolean,
+  isFit: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null = null,
+  packageBases?: PackageBasisLite[] | null,
+): number {
+  const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
+  const isVendorNPR = vendorCurrency !== "USD";
+  const hasAgentMatch = agentMarkupPct !== null;
+
+  const assignedPackages: Array<{
+    packageId: string;
+    selectedPricingRowIds: string[];
+    pricingRows: Array<{ id: string; label: string; nett: number; fit: number; git: number }>;
+  }> = sel._assignedPackages ?? [];
+
+  // Inventory Package Basis lookup, keyed by trimmed lower-case name so it
+  // matches regardless of whitespace/case drift between the inventory entry
+  // and the (editable) row label copied from it.
+  const basisByName = new Map<string, PackageBasisLite>();
+  for (const b of packageBases ?? []) {
+    if (b?.name) basisByName.set(b.name.trim().toLowerCase(), b);
+  }
+
+  let totalUsd = 0;
+
+  for (const pkg of assignedPackages) {
+    const selectedRows = pkg.pricingRows.filter(r =>
+      pkg.selectedPricingRowIds.includes(r.id),
+    );
+    if (!selectedRows.length) continue;
+
+    // ── Per-pax-size / per-pax-range basis (NEW) ────────────────────────
+    // Collect a range → row list from whichever selected rows mention
+    // "pax" with a parseable size/range. Only rows the user has actually
+    // selected are considered, same as the single/twin/double path below.
+    const paxRangeRows: Array<{ range: PaxRange; row: typeof selectedRows[0] }> = [];
+    for (const r of selectedRows) {
+      // ① Inventory-driven group range: a "per person" row whose matching
+      // Package Basis entry is configured as a group (isGroup) with both
+      // bounds set. Checked first since it's the most specific match.
+      const lower = r.label.toLowerCase();
+      if (lower.includes("per person")) {
+        const basis = basisByName.get(r.label.trim().toLowerCase());
+        if (basis?.isGroup && basis.minPaxSize != null && basis.paxSize != null) {
+          paxRangeRows.push({
+            range: { min: basis.minPaxSize, max: basis.paxSize },
+            row: r,
+          });
+          continue;
+        }
+      }
+      // ② Existing text-parsed range (e.g. "05 - 09 pax").
+      const range = extractPaxRangeFromLabel(r.label);
+      if (range) paxRangeRows.push({ range, row: r });
+    }
+
+    // Pick the right row for this pax count:
+    //   - If any selected row encodes a pax size/range (text-parsed or
+    //     inventory-driven), use the best range match (contains pax, else
+    //     nearest) — this takes priority since it's a more specific match
+    //     than the generic single/twin/double heuristic below.
+    //   - Otherwise fall back to the original convention unchanged:
+    //       pax=1 → prefer a row whose label includes "single"
+    //       pax≥2 → prefer a row whose label includes "twin" or "double"
+    //     Falls back to the first selected row if no label match.
+    let row: typeof selectedRows[0];
+    if (paxRangeRows.length > 0) {
+      row = pickRowForPaxRange(paxRangeRows, pax);
+    } else if (pax === 1) {
+      row =
+        selectedRows.find(r => r.label.toLowerCase().includes("single")) ??
+        selectedRows[0];
+    } else {
+      row =
+        selectedRows.find(r =>
+          r.label.toLowerCase().includes("twin") ||
+          r.label.toLowerCase().includes("double"),
+        ) ??
+        selectedRows.find(r => !r.label.toLowerCase().includes("single")) ??
+        selectedRows[0];
+    }
+
+    // Agent matched → use nett (agent pricing is nett-based, same as room pricing).
+    // Otherwise use git/fit tier, falling back to nett.
+    const rawPrice = hasAgentMatch
+      ? row.nett
+      : isGit
+      ? (row.git > 0 ? row.git : row.nett)
+      : isFit
+      ? (row.fit > 0 ? row.fit : row.nett)
+      : row.nett;
+
+    // The vendor enters per-person rates for both single/twin/double and
+    // per-pax-size/per-pax-range rows. No division needed — the price is
+    // already per person.
+    totalUsd += isVendorNPR ? rawPrice / nprRate : rawPrice;
+  }
+
+  return totalUsd;
+}
+
+/**
+ * Look up the guide price for a given pax count from the service's pricing table.
+ * Exact match preferred; falls back to the largest row ≤ pax (floor), then the smallest row.
+ */
+function lookupGuidePaxRate(paxRates: GuidePaxRate[], pax: number): number {
+  if (!paxRates.length) return 0;
+  const exact = paxRates.find(r => r.pax === pax);
+  if (exact) return exact.totalUsd;
+  // Largest row whose pax <= target (floor lookup)
+  const below = [...paxRates].reverse().find(r => r.pax <= pax);
+  if (below) return below.totalUsd;
+  // pax is below all entries — use the smallest entry
+  return paxRates[0].totalUsd;
+}
+
+/**
+ * True if this "guide" selection is actually a porter (porters are stored
+ * through the same guide selection mechanism, identified by name).
+ */
+function isPorterSelection(sel: any): boolean {
+  const name = `${sel?.serviceName ?? ""} ${sel?.roleName ?? ""}`.toLowerCase();
+  return name.includes("porter");
+}
+
+/**
+ * Guide pricing:
+ *
+ * The paxRates table stores the price for exactly N pax handled by ONE guide.
+ * The highest entry's pax count is treated as the guide's max capacity.
+ *
+ * Rules:
+ *   - pax has an exact row  → use that row's totalUsd directly (already per-pax)
+ *   - pax has a covering row (smallest row whose pax >= requested) → use that directly
+ *   - pax exceeds all rows (overflow) →
+ *       guidesNeeded = ceil(pax / maxRow.pax)
+ *       rawCost      = guidesNeeded × maxRow.totalUsd   ← total cost for all guides
+ *       perPax       = ceil(rawCost / pax)              ← divide total by pax, round up
+ *
+ * Examples (table: 1pax=$50, 2pax=$100 → maxCap=2):
+ *   pax=1  → exact $50                            → $50.00 / pax
+ *   pax=2  → exact $100                           → $100.00 / pax (already per-pax in table)
+ *   pax=3  → overflow: ceil(3/2)=2 guides, 2×$100=200, ceil(200/3)=$67 per pax
+ *   pax=4  → overflow: ceil(4/2)=2 guides, 2×$100=200, ceil(200/4)=$50 per pax
+ *   pax=5  → overflow: ceil(5/2)=3 guides, 3×$100=300, ceil(300/5)=$60 per pax
+ *
+ * Note: totalUsd in the table is the TOTAL cost for one guide serving N pax,
+ * NOT per-person. The pricing page divides by pax itself to show per-person,
+ * so we return the total-cost-for-this-pax value (not yet divided by pax).
+ *
+ * ── Porter override ──────────────────────────────────────────────────────
+ * If the selection's name (serviceName / roleName) includes "porter", the
+ * overflow case uses a DIFFERENT base than a regular guide:
+ *
+ *   - Within the porter's own pax-rate table (pax <= max row's pax) →
+ *     same exact/covering lookup as a normal guide.
+ *   - When itinerary pax EXCEEDS the porter's max pax (overflow) →
+ *       portersNeeded = ceil(itineraryPax / maxRow.pax)
+ *       totalCost     = portersNeeded × baseRow.totalUsd   ← baseRow = the
+ *                        table's 1-pax (smallest) rate, NOT the max-pax rate
+ *       perPax        = totalCost / itineraryPax
+ *
+ *   Example (table: 1pax=$100, 2pax=$50 → max cap = 2 pax/porter):
+ *     itineraryPax=2 → covering row (2pax) → $50 total for the porter
+ *     itineraryPax=3 → overflow: portersNeeded=ceil(3/2)=2,
+ *                       totalCost = 100 × 2 = 200, perPax = 200/3 ≈ $66.67
+ */
+function guideCostPerPax(
+  pricing: Extract<SelectionPricing, { type: "guide" }>,
+  sel: any,
+  pax: number,
+  selectedAgentNames?: string[] | null,
+): number {
+  if (pax <= 0) return 0;
+
+  // Agent-specific pricing: if the itinerary's selected agent has its own
+  // pax-rate table configured on this guide service's Agent tab, use that
+  // table (and its flat fallback) instead of the standard one — everything
+  // else below (exact/covering lookup, overflow, porter override) runs
+  // exactly the same either way.
+  let paxRates = pricing.paxRates ?? [];
+  let pricePerGuide = pricing.pricePerGuide;
+  if (selectedAgentNames?.length) {
+    for (const name of selectedAgentNames) {
+      const agentRates = pricing.agentPaxRates?.[name];
+      const agentFlat = pricing.agentPricePerGuide?.[name];
+      if ((agentRates && agentRates.length > 0) || agentFlat != null) {
+        if (agentRates && agentRates.length > 0) paxRates = agentRates;
+        if (agentFlat != null) pricePerGuide = agentFlat;
+        break;
+      }
+    }
+  }
+
+  const isPorter = isPorterSelection(sel);
+
+  if (paxRates.length > 0) {
+    const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
+
+    // Exact match → use directly (totalUsd is the total for 1 guide serving this many pax)
+    const exact = sorted.find(r => r.pax === pax);
+    if (exact) return exact.totalUsd;
+
+    // Covering row exists (smallest row whose pax >= requested) → use it directly
+    const covering = sorted.find(r => r.pax >= pax);
+    if (covering) return covering.totalUsd;
+
+    // Overflow: pax exceeds all table entries.
+    const maxRow = sorted[sorted.length - 1];
+
+    if (isPorter) {
+      // Porters: use the 1-pax (smallest) row's price as the per-porter base cost.
+      const baseRow = sorted[0];
+      const portersNeeded = Math.ceil(pax / maxRow.pax);
+      const totalCost = portersNeeded * baseRow.totalUsd;
+      return Math.round((totalCost / pax) * 100) / 100;
+    }
+
+    // Regular guides: spin up enough guides at the max-row rate, divide by pax.
+    const guidesNeeded = Math.ceil(pax / maxRow.pax);
+    const totalCost = guidesNeeded * maxRow.totalUsd;
+    return Math.round((totalCost / pax) * 100) / 100;
+  }
+
+  // Fallback: no pax-rate table — use flat pricePerGuide with quantity logic
+  const guideRole             = sel._guideRole ?? null;
+  const maxCap: number | null = (pricing as any).maxCapacity ?? guideRole?.maxCapacity ?? null;
+  const qty                   = sel._guideQty ?? 1;
+  if (!maxCap) return (pricePerGuide * qty) / pax;
+  const guidesNeeded = Math.ceil(pax / maxCap);
+  return (pricePerGuide * guidesNeeded) / pax;
+}
+// ─────────────────────────────────────────────────────────────────────────────
+// Single supplement calculation
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Package-based single supplement contribution for a hotel priced via
+ * assigned packages instead of room-type lines (`_usePackagePricing` /
+ * package-only hotels). Mirrors the two room-based cases in
+ * `computeSingleSupplement` below, but sourced from each package's selected
+ * pricing rows instead of `pricing.roomPrices`:
+ *
+ * Case 1 — a selected row's label includes "single supplement" (e.g. the
+ *   default "Single Supplement Surcharge" row) → use its price directly,
+ *   exactly like a predefined single-supplement room type.
+ *
+ * Case 2 — no such row selected, but the package has both a selected
+ *   "single" row (Single Room Basis) and a selected "twin"/"double" row
+ *   → contribution = singlePrice − doublePrice. Both prices are already
+ *   per-person (packages are always priced per person), so — unlike room
+ *   pricing, where the double ROOM price must be halved — no /2 is applied
+ *   here; that halving is what distinguishes package pricing from room
+ *   pricing and must NOT be reused for packages.
+ *
+ * A hotel can have more than one assigned package; contributions from all
+ * of its packages are summed.
+ */
+function packageSingleSupplementContribution(
+  sel: any,
+  isGit: boolean,
+  isFit: boolean,
+  nprRate: number,
+  agentMarkupPct: number | null,
+): { predefined: number; single: number; double: number } {
+  const vendorCurrency: string = (sel.vendorCurrency ?? sel.currency ?? "NPR").toUpperCase();
+  const isVendorNPR = vendorCurrency !== "USD";
+  const hasAgentMatch = agentMarkupPct !== null;
+
+  const assignedPackages: Array<{
+    packageId: string;
+    selectedPricingRowIds: string[];
+    pricingRows: Array<{ id: string; label: string; nett: number; fit: number; git: number }>;
+  }> = sel._assignedPackages ?? [];
+
+  const priceOf = (row: { nett: number; fit: number; git: number }): number => {
+    const raw = hasAgentMatch
+      ? row.nett
+      : isGit
+      ? (row.git > 0 ? row.git : row.nett)
+      : isFit
+      ? (row.fit > 0 ? row.fit : row.nett)
+      : row.nett;
+    return isVendorNPR ? raw / nprRate : raw;
+  };
+
+  let predefined = 0;
+  let single = 0;
+  let double = 0;
+
+  for (const pkg of assignedPackages) {
+    const selectedRows = (pkg.pricingRows ?? []).filter(r =>
+      pkg.selectedPricingRowIds?.includes(r.id),
+    );
+    if (!selectedRows.length) continue;
+
+    // ── Case 1: "Single Supplement Surcharge" (or similarly-named) row is
+    // selected on this package → its price IS the supplement, used directly.
+    const supplementRow = selectedRows.find(r =>
+      r.label.toLowerCase().includes("single supplement"),
+    );
+    if (supplementRow) {
+      predefined += priceOf(supplementRow);
+      continue;
+    }
+
+    // ── Case 2: derive from selected single / twin-double basis rows.
+    // Exclude "single supplement" from this match too (already handled
+    // above) so a package with ONLY a supplement row selected doesn't fall
+    // through here and get misread as a "single" basis row.
+    const singleRow = selectedRows.find(r => {
+      const lower = r.label.toLowerCase();
+      return lower.includes("single") && !lower.includes("single supplement");
+    });
+    const doubleRow = selectedRows.find(r =>
+      r.label.toLowerCase().includes("twin") || r.label.toLowerCase().includes("double"),
+    );
+    if (!singleRow || !doubleRow) continue;
+
+    single += priceOf(singleRow);
+    double += priceOf(doubleRow); // per-person already — no /2 (see doc comment above)
+  }
+
+  return { predefined, single, double };
+}
+
+/**
+ * Compute the single supplement for an itinerary.
+ *
+ * Two cases per hotel:
+ *
+ * Case 1 — Hotel has a room type whose name includes "single supplement"
+ *   (e.g. "Single Supplement", "Super Single Supplement", "Deluxe Single Supplement Room")
+ *   → Use that room type's price directly as the hotel's supplement contribution.
+ *
+ * Case 2 — Hotel has no such room type
+ *   → supplement contribution = singleRoomPrice − (doubleRoomPrice / 2)
+ *
+ * Package-priced hotels (`_usePackagePricing`) follow the same two cases but
+ * sourced from their assigned packages' pricing rows — see
+ * `packageSingleSupplementContribution` above.
+ *
+ * Final result:
+ *   SUM(predefined supplement prices)
+ *   + ( SUM(single prices of hotels without supplement) − SUM(double per-pax prices of those hotels) )
+ */
+export function computeSingleSupplement(
+  days: any[],
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): number {
+  let predefinedSupplementTotal = 0;
+  let calculatedSingleTotal = 0;
+  let calculatedDoubleTotal = 0;
+
+  for (const day of days) {
+    for (const h of day.hotelSelections ?? []) {
+      if (!h.vendorId) continue;
+
+      const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+      const isGit = gitFitType === "git";
+      const isFit = gitFitType === "fit";
+      const nprRate = pricing.nprPerUsd ?? nprPerUsd ?? 134;
+
+      const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+      const agentMarkupPct: number | null =
+        selectedAgentNames?.length
+          ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
+          : null;
+
+      // ── Package-priced hotels ──────────────────────────────────────────
+      // Mirrors hotelCostPerPax's own precedence exactly (hasAssignedPackages
+      // && (_usePackagePricing || !hasRoomPrices)) so the supplement pulled
+      // from a package's pricing rows lines up with whichever rate the
+      // Accommodation section itself is actually charging.
+      const assignedPackages: any[] = h._assignedPackages ?? [];
+      const hasAssignedPackages = assignedPackages.some(
+        (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+      );
+      const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+        const { predefined, single, double } = packageSingleSupplementContribution(
+          h, isGit, isFit, nprRate, agentMarkupPct,
+        );
+        predefinedSupplementTotal += predefined;
+        calculatedSingleTotal += single;
+        // Package single/twin/double rows are already per-person (unlike
+        // room prices, which are per-room and need /2) — add directly.
+        calculatedDoubleTotal += double;
+        continue;
+      }
+
+      const allLines = Object.values(pricing.roomPrices);
+      if (!allLines.length) continue;
+
+      const vendorCurrency: string = (pricing as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+      // ── Case 1: hotel has a predefined single supplement room type ──
+      // Use the supplement room price DIRECTLY — it is the supplement amount, not a room to stay in.
+      const supplementLine = allLines.find(r =>
+        r.roomTypeName.toLowerCase().includes("single supplement")
+      );
+
+      if (supplementLine) {
+        predefinedSupplementTotal += resolveRoomUsdPrice(
+          supplementLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+        );
+        continue;
+      }
+
+      // ── Case 2: no predefined supplement — accumulate single and double/2 separately ──
+      // Exclude extra-bed and supplement-named room types from the single/double lookup.
+      const usableLines = allLines.filter(r => {
+        const lower = r.roomTypeName.toLowerCase();
+        return !lower.includes("extra") && !lower.includes("single supplement");
+      });
+      const effectiveLines = usableLines.length ? usableLines : allLines;
+
+      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+      const assignedSingleName = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
+      const assignedDoubleName = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
+
+      // Only contribute if a true capacity-1 room exists — no fallback to cap-2.
+      const singleLine: RoomPriceLine | null =
+        (assignedSingleName && pricing.roomPrices[assignedSingleName]?.capacity === 1
+          ? pricing.roomPrices[assignedSingleName]
+          : null) ??
+        effectiveLines.find(r => r.capacity === 1) ??
+        null;
+
+      if (!singleLine) continue;
+
+      const doubleLine: RoomPriceLine =
+        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
+        effectiveLines.find(r => r.capacity === 2) ??
+        effectiveLines.find(r => r.capacity >= 2) ??
+        effectiveLines[0];
+
+      calculatedSingleTotal += resolveRoomUsdPrice(
+        singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      );
+      calculatedDoubleTotal += resolveRoomUsdPrice(
+        doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      ) / 2;
+    }
+  }
+
+  // predefined: sum of all supplement room type prices (used directly)
+  // calculated: sum of single prices minus sum of double/2 prices, for hotels without a supplement room type
+  return predefinedSupplementTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
+}
+
+/**
+ * ── Tour Leader hotel costing ────────────────────────────────────────────────
+ *
+ * The tour leader(s) stay in the SAME hotel the group is booked into on each
+ * day — Hotel A on Day 1, Hotel B on Day 2, etc. — but their room(s) are
+ * driven by the capacity tier(s) configured on the itinerary
+ * (e.g. 1× Capacity-2 room + 1× Capacity-1 room), NOT by the group's own
+ * room assignment.
+ *
+ * For each day/hotel:
+ *   1. Resolve that hotel's room price for each configured tour-leader
+ *      capacity tier (matching by capacity, same fallback order as the
+ *      group's own room resolution: exact capacity → next size up → first
+ *      available line).
+ *   2. Multiply by the configured quantity for that tier and sum across all
+ *      configured tiers for that hotel/day.
+ *
+ * This is a FLAT operator cost (tour leaders don't pay, the operator does),
+ * but it is still spread across every pax column on the costing sheet — each
+ * column represents a different group-size scenario, so the column's share
+ * is `totalUsd / thatColumn'sPax`. Each column's value can be individually
+ * zeroed out (via `_tourLeaderColumnOverrides`, parallel to `paxList`)
+ * without affecting any other column, mirroring how guide-cost cells work.
+ * Excluding the whole row (`_tourLeaderExcluded`) removes it from every
+ * column at once.
+ */
+export interface TourLeaderHotelLine {
+  dayNumber: number;
+  vendorName: string;
+  totalUsd: number;
+  /** Per-column value (parallel to `paxList`) — `totalUsd / pax` unless overridden for that column. */
+  costs: number[];
+  /** Index into `days` — lets the UI locate the underlying hotel selection. */
+  _dayIndex: number;
+  /** Index into that day's `hotelSelections` — lets the UI locate the underlying hotel selection. */
+  _selIndex: number;
+}
+
+/** Builds the per-column `costs` array for a Tour Leader line: `totalUsd / pax`
+ * for each column, unless that column has a `_tourLeaderColumnOverrides` entry. */
+function buildTourLeaderColumnCosts(
+  target: any,
+  totalUsd: number,
+  paxList: number[],
+): number[] {
+  const overrides: Array<number | null | undefined> = target?._tourLeaderColumnOverrides ?? [];
+  return paxList.map((pax, paxIdx) => {
+    const override = overrides[paxIdx];
+    if (override !== undefined && override !== null) return override;
+    return pax > 0 ? totalUsd / pax : totalUsd;
+  });
+}
+
+function normalizeRoomName(name: string | null | undefined): string {
+  return (name ?? "").trim().toLowerCase();
+}
+
+function findTourLeaderLineForCap(
+  effectiveLines: RoomPriceLine[],
+  assignedRooms: Array<{ roomTypeName: string; capacity: number }>,
+  roomPrices: Record<string, RoomPriceLine>,
+  targetCap: number,
+  targetRoomTypeName?: string | null,
+): RoomPriceLine | null {
+  if (!effectiveLines.length) return null;
+
+  const findByName = (name: string | null | undefined): RoomPriceLine | null => {
+    if (!name) return null;
+    if (roomPrices[name]) return roomPrices[name];
+    const target = normalizeRoomName(name);
+    if (!target) return null;
+    const match = Object.values(roomPrices).find(r => normalizeRoomName(r.roomTypeName) === target);
+    return match ?? null;
+  };
+
+  // 1. Exact (or case/whitespace-insensitive) room-name match — the tour
+  //    leader tier was built directly from a room actually selected in the
+  //    costing hotel section, so reuse that exact rate by name when this
+  //    hotel still offers a room of that name.
+  const byName = findByName(targetRoomTypeName);
+  if (byName) return byName;
+  // 2. Prefer the group's own assigned room name at the matching capacity
+  //    (re-uses the exact rate already resolved for that hotel, when present)
+  const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+  const byAssignedName = findByName(assignedName);
+  if (byAssignedName) return byAssignedName;
+  // 3. Exact capacity match among the hotel's own room lines
+  const exact = effectiveLines.find(r => r.capacity === targetCap);
+  if (exact) return exact;
+  // 4. Next size up
+  const nextUp = effectiveLines.find(r => r.capacity >= targetCap);
+  if (nextUp) return nextUp;
+  // 5. Fall back to the first available line
+  return effectiveLines[0];
+}
+
+export function computeTourLeaderHotelCosting(
+  days: any[],
+  tourLeaderRooms: Array<{ roomTypeName: string; capacity: number; quantity: number }>,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+  paxList: number[] = [],
+  packageBases?: PackageBasisLite[] | null,
+): TourLeaderHotelLine[] {
+  if (!tourLeaderRooms?.length) return [];
+
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const lines: TourLeaderHotelLine[] = [];
+
+  days.forEach((day: any, dayIndex: number) => {
+    (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
+      if (!h.vendorId) return;
+      // "Remove whole row" — this hotel is excluded from tour leader costing entirely.
+      if (h._tourLeaderExcluded) return;
+
+      // Prefer the pricing snapshot that was already resolved and persisted
+      // for this hotel selection (h._pricing, saved by the plan editor at
+      // add/edit time). Re-deriving from hotelInventory/rooms here can come
+      // back empty for itineraries loaded straight from the API, where
+      // hotelInventory may be stripped/empty and the flat `rooms` array can
+      // still carry stale zeroed placeholder prices. Falling back to a fresh
+      // buildHotelPricing() call only when no usable snapshot exists keeps
+      // this resilient either way.
+      const savedPricing = h._pricing && h._pricing.type === "hotel" ? h._pricing : null;
+      const savedHasPrices = !!savedPricing && Object.keys(savedPricing.roomPrices ?? {}).length > 0;
+
+      const recomputed = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+      const recomputedHasPrices = Object.keys(recomputed.roomPrices ?? {}).length > 0;
+
+      const pricing = savedHasPrices ? savedPricing! : recomputed;
+
+      const nprRate = pricing.nprPerUsd ?? recomputed.nprPerUsd ?? nprPerUsd ?? 134;
+
+      const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+      const agentMarkupPct: number | null =
+        selectedAgentNames?.length
+          ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
+          : null;
+
+      // ── Package pricing path ────────────────────────────────────────────
+      // Mirrors hotelCostPerPax's own precedence exactly (hasAssignedPackages
+      // && (_usePackagePricing || !hasRoomPrices)) so a package-priced hotel
+      // like this gives the tour leader the SAME single/twin rate shown in
+      // the main Accommodation section, instead of silently falling back to
+      // — or, since package hotels often have no room-price lines at all,
+      // entirely missing — a room-price-based line.
+      const assignedPackages: any[] = h._assignedPackages ?? [];
+      const hasAssignedPackages = assignedPackages.some(
+        (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+      );
+      const hasRoomPrices = Object.keys(pricing.roomPrices ?? {}).length > 0;
+
+      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+        // Meals & Extras selected on this hotel apply to the tour leader(s)
+        // too, exactly like the accommodation rows — a per-person charge,
+        // multiplied by how many tour leaders are actually staying here.
+        const packageAssignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+          h._assignedRoomTypes ?? h._assignedRooms ?? [];
+        const packageVendorCurrency: string =
+          (pricing as any).vendorCurrency ?? (recomputed as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+        const packageIsVendorNPR = packageVendorCurrency.toUpperCase() !== "USD";
+        const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+          h, packageAssignedRooms, isGit, isFit, packageIsVendorNPR, nprRate, agentMarkupPct,
+        );
+
+        let hotelTotal = 0;
+        for (const tlRoom of tourLeaderRooms) {
+          const requestedCap = Math.max(tlRoom.capacity ?? 1, 1);
+          const tlQuantity = Math.max(tlRoom.quantity || 1, 1);
+          // Package rows only ever distinguish "single" occupancy vs
+          // "twin/double" occupancy (see packageCostPerPax) — a capacity-1
+          // tour leader tier maps to the single row, capacity-2+ maps to the
+          // twin/double row. That per-person rate is then scaled by how many
+          // people this tier actually represents (capacity × quantity),
+          // exactly like a real single room and a real twin room would.
+          const perPersonPax = requestedCap === 1 ? 1 : 2;
+          const perPersonPrice = packageCostPerPax(h, perPersonPax, isGit, isFit, nprRate, agentMarkupPct, packageBases);
+          hotelTotal += (perPersonPrice + extraMealCostPerPerson) * requestedCap * tlQuantity;
+        }
+
+        // Legacy flat "zero whole row" flag — superseded by per-column
+        // `_tourLeaderColumnOverrides`, but still honored if present.
+        if (h._tourLeaderZeroed) hotelTotal = 0;
+
+        if (hotelTotal > 0 || h._tourLeaderZeroed || (h._tourLeaderColumnOverrides?.length ?? 0) > 0) {
+          lines.push({
+            dayNumber: day.dayNumber,
+            vendorName: h.vendorName,
+            totalUsd: hotelTotal,
+            costs: buildTourLeaderColumnCosts(h, hotelTotal, paxList),
+            _dayIndex: dayIndex,
+            _selIndex: selIndex,
+          });
+        }
+        return;
+      }
+
+      // ── Room-price path ──────────────────────────────────────────────────
+      const allLines: RoomPriceLine[] = Object.values(pricing.roomPrices);
+
+      // Last-resort fallback: if the chosen source ended up empty but the
+      // other one has data, use that instead.
+      const finalLines: RoomPriceLine[] = allLines.length ? allLines : Object.values(recomputed.roomPrices);
+      if (!finalLines.length) return;
+
+      const effectiveLines = finalLines.filter(r => !isExtraBed(r.roomTypeName));
+      const usable = effectiveLines.length ? effectiveLines : finalLines;
+
+      const vendorCurrency: string =
+        (pricing as any).vendorCurrency ?? (recomputed as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+        h._assignedRoomTypes ?? h._assignedRooms ?? [];
+
+      const roomPricesLookup: Record<string, RoomPriceLine> =
+        Object.keys(pricing.roomPrices ?? {}).length ? pricing.roomPrices : recomputed.roomPrices;
+
+      // Meals & Extras selected on this hotel apply to the tour leader(s)
+      // too, exactly like the accommodation rows — a per-person charge,
+      // multiplied by how many tour leaders are actually staying here.
+      const extraMealCostPerPerson = resolveExtraMealCostPerPerson(
+        h, assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+      );
+
+      let hotelTotal = 0;
+      for (const tlRoom of tourLeaderRooms) {
+        const requestedCap = tlRoom.capacity ?? 1; // guard against legacy data missing capacity
+        const tlQuantity = Math.max(tlRoom.quantity || 1, 1);
+        const line = findTourLeaderLineForCap(usable, assignedRooms, roomPricesLookup, requestedCap, tlRoom.roomTypeName);
+        if (!line) {
+          // Even if no room-price line is found for this tier, the tour
+          // leaders staying in it still incur the selected meals/extras cost.
+          hotelTotal += extraMealCostPerPerson * Math.max(requestedCap, 1) * tlQuantity;
+          continue;
+        }
+        const rawPriceUsd = resolveRoomUsdPrice(line, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+        // If the resolved room has a higher capacity than requested (fallback scenario),
+        // normalize proportionally so a cap-1 leader in a cap-2 hotel pays half the
+        // double-room price — consistent with the group's own hotelCostPerPax behaviour.
+        const effectiveLineCap = Math.max(line.capacity ?? 1, 1);
+        const priceUsd =
+          effectiveLineCap > requestedCap
+            ? rawPriceUsd * (requestedCap / effectiveLineCap)
+            : rawPriceUsd;
+        hotelTotal += (priceUsd + extraMealCostPerPerson * Math.max(requestedCap, 1)) * tlQuantity;
+      }
+
+      // Legacy flat "zero whole row" flag — superseded by per-column
+      // `_tourLeaderColumnOverrides`, but still honored if present.
+      if (h._tourLeaderZeroed) hotelTotal = 0;
+
+      if (hotelTotal > 0 || h._tourLeaderZeroed || (h._tourLeaderColumnOverrides?.length ?? 0) > 0) {
+        lines.push({
+          dayNumber: day.dayNumber,
+          vendorName: h.vendorName,
+          totalUsd: hotelTotal,
+          costs: buildTourLeaderColumnCosts(h, hotelTotal, paxList),
+          _dayIndex: dayIndex,
+          _selIndex: selIndex,
+        });
+      }
+    });
+  });
+
+  return lines;
+}
+
+/**
+ * ── Tour Leader item costing (Permits, Airline, Activity Suppliers) ─────────
+ *
+ * The tour leader(s) also need a permit, airline seat, and activity-supplier
+ * service alongside the group on the days those items are selected. Unlike
+ * the per-pax columns (where the price is divided across paying pax), the
+ * tour leader cost for these items is the selection's unit price multiplied
+ * by the number of tour leaders — e.g. permit $100 × 3 tour leaders = $300.
+ *
+ * This mirrors computeTourLeaderHotelCosting: a FLAT operator cost, not
+ * divided per pax, rendered as its own breakdown + total.
+ */
+export interface TourLeaderItemLine {
+  dayNumber: number;
+  category: "Permit" | "Airline" | "Activity Supplier";
+  label: string;
+  unitPrice: number;
+  totalUsd: number;
+  /** Per-column value (parallel to `paxList`) — `totalUsd / pax` unless overridden for that column. */
+  costs: number[];
+  /** Index into `days` — lets the UI locate the underlying selection. */
+  _dayIndex: number;
+  /** Index into the day's permitSelections/airlineSelections/activitySupplierSelections. */
+  _selIndex: number;
+  /** Which array `_selIndex` refers to — lets the UI locate the underlying selection. */
+  _selectionType: "permit" | "airline" | "activitySupplier";
+}
+
+export function computeTourLeaderItemsCosting(
+  days: any[],
+  tourLeaderCount: number,
+  selectedAgentNames?: string[] | null,
+  paxList: number[] = [],
+): TourLeaderItemLine[] {
+  if (!tourLeaderCount || tourLeaderCount <= 0) return [];
+
+  const lines: TourLeaderItemLine[] = [];
+
+  days.forEach((day: any, dayIndex: number) => {
+    // Permits — flat price per person, same for every tour leader
+    (day.permitSelections ?? []).forEach((p: any, selIndex: number) => {
+      if (!p.serviceId || !p._pricing) return;
+      if (p._tourLeaderExcluded) return;
+      const pricing = p._pricing as Extract<SelectionPricing, { type: "permit" }>;
+      let unitPrice = permitCostPerPax(pricing, selectedAgentNames);
+      if (p._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !p._tourLeaderZeroed && (p._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      const totalUsd = unitPrice * tourLeaderCount;
+      lines.push({
+        dayNumber: day.dayNumber,
+        category: "Permit",
+        label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
+        unitPrice,
+        totalUsd,
+        costs: buildTourLeaderColumnCosts(p, totalUsd, paxList),
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "permit",
+      });
+    });
+
+    // Airline — only "local" (domestic) sectors carry a real price;
+    // foreigner sectors are never priced/used (mirrors airlineCostPerPax).
+    (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
+      if (!a.vendorId || !a._pricing) return;
+      if (a._tourLeaderExcluded) return;
+      const pricing = a._pricing as Extract<SelectionPricing, { type: "airline" }>;
+      if (pricing.airlineType === "foreigner") return;
+      let unitPrice = pricing.pricePerPerson ?? 0;
+      if (a._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !a._tourLeaderZeroed && (a._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      const totalUsd = unitPrice * tourLeaderCount;
+      lines.push({
+        dayNumber: day.dayNumber,
+        category: "Airline",
+        label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
+        unitPrice,
+        totalUsd,
+        costs: buildTourLeaderColumnCosts(a, totalUsd, paxList),
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "airline",
+      });
+    });
+
+    // Activity Suppliers — use the agent-converted price only when the
+    // itinerary's selected agent matches the vendor's agentPricing entry,
+    // same matching rule as activitySupplierCostPerPax.
+    (day.activitySupplierSelections ?? []).forEach((sup: any, selIndex: number) => {
+      if (!sup.vendorId || !sup._pricing) return;
+      if (sup._tourLeaderExcluded) return;
+      const pricing = sup._pricing as Extract<SelectionPricing, { type: "activitySupplier" }>;
+      const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null =
+        sup?.agentPricing ?? null;
+      const agentMatches =
+        !!selectedAgentNames?.length &&
+        !!agentPricingArr?.length &&
+        agentPricingArr.some(ap => selectedAgentNames!.includes(ap.agent));
+      let unitPrice =
+        agentMatches && pricing.agentPricePerPerson != null
+          ? pricing.agentPricePerPerson
+          : (pricing.pricePerPerson ?? 0);
+      if (sup._tourLeaderZeroed) unitPrice = 0;
+      if (unitPrice <= 0 && !sup._tourLeaderZeroed && (sup._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
+      const totalUsd = unitPrice * tourLeaderCount;
+      lines.push({
+        dayNumber: day.dayNumber,
+        category: "Activity Supplier",
+        label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
+        unitPrice,
+        totalUsd,
+        costs: buildTourLeaderColumnCosts(sup, totalUsd, paxList),
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+        _selectionType: "activitySupplier",
+      });
+    });
+  });
+
+  return lines;
+}

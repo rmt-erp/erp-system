@@ -20,6 +20,14 @@ export interface ItineraryDayActivity {
   notes?: string | null;
 }
 
+// A photo attached directly to a day in the plan (not tied to any vendor
+// selection) — e.g. scenery shots, reference photos for the client preview.
+export interface ItineraryDayImage {
+  id: string;
+  url: string;
+  caption?: string | null;
+}
+
 export interface ItineraryDay {
   dayNumber: number;
   title?: string | null;          // editable day title, e.g. "Arrival in Kathmandu"
@@ -36,6 +44,9 @@ export interface ItineraryDay {
   permitSelections?: ItineraryPermitSelection[];
   activitySelections?: ItineraryActivitySelection[];
   activitySupplierSelections?: ItineraryActivitySupplierSelection[];
+
+  // Free-standing images attached to this day
+  images?: ItineraryDayImage[];
 }
 
 // ── Hotel selection for a day ─────────────────────────────────────────────────
@@ -75,6 +86,7 @@ export interface ItineraryTransportSelection {
   totalPrice: number;
   perPersonPrice?: number | null;
   currency?: string;
+  description?: string;
   notes?: string | null;
 }
 
@@ -83,6 +95,7 @@ export interface ItineraryTransportSelection {
 export interface ItineraryAirlineSelection {
   vendorId: string;
   vendorName: string;
+  serviceId?: string | null;
   sectorId?: string | null;
   sectorName?: string | null;
   flightNumber?: string | null;
@@ -103,6 +116,7 @@ export interface ItineraryGuideSelection {
   totalPrice: number;
   perPersonPrice?: number | null;
   currency?: string;
+  shortDescription?: string;
   notes?: string | null;
 }
 
@@ -115,6 +129,7 @@ export interface ItineraryPermitSelection {
   totalNpr: number;
   totalUsd: number;
   currency?: string;
+  shortDescription?: string;
   notes?: string | null;
 }
 
@@ -126,6 +141,7 @@ export interface ItineraryActivitySelection {
   sellingPrice?: number | null;
   agentPrice?: number | null;
   currency?: string;
+  description?: string;
   notes?: string | null;
 }
 
@@ -181,6 +197,15 @@ export interface ItineraryNoteItem { id: string; content: string; }
 export interface ItineraryNoteList  { id: string; title: string; items: ItineraryNoteItem[]; }
 export interface ItineraryUntitledSection { id: string; title: string; lists: ItineraryNoteList[]; }
 
+// ── Tour Leader room requirement ─────────────────────────────────────────────
+// Capacity-driven (not hotel-specific) — one row per room tier selected to
+// cover the tour leader(s), e.g. { roomTypeName: "Single", capacity: 1, quantity: 1 }.
+export interface ItineraryTourLeaderRoom {
+  roomTypeName: string;
+  capacity: number;
+  quantity: number;
+}
+
 // ── Main entity ───────────────────────────────────────────────────────────────
 
 @Entity({ schema: 'auth_schema', name: 'itineraries' })
@@ -221,6 +246,40 @@ export class Itinerary {
   /** IDs of selected agents for this itinerary (used for agent-specific pricing) */
   @Column({ name: 'selected_agent_ids', type: 'jsonb', nullable: true, default: [] })
   selectedAgentIds: string[];
+
+  // ── Tour Leader ──────────────────────────────────────────────────────────────
+
+  /** Whether this itinerary includes a tour leader / leaders */
+  @Column({ name: 'has_tour_leader', type: 'boolean', default: false })
+  hasTourLeader: boolean;
+
+  /** Number of tour leaders accompanying the group */
+  @Column({ name: 'tour_leader_count', type: 'int', nullable: true, default: 0 })
+  tourLeaderCount: number | null;
+
+  /** Room type(s)/capacity(ies) assigned to cover the tour leader(s) */
+  @Column({ name: 'tour_leader_rooms', type: 'jsonb', nullable: true, default: [] })
+  tourLeaderRooms: ItineraryTourLeaderRoom[] | null;
+
+  // ── Markup ─────────────────────────────────────────────────────────────────
+
+  /** Whether a markup % should be applied on top of the Quote to get Selling Price */
+  @Column({ name: 'has_markup', type: 'boolean', default: false })
+  hasMarkup: boolean;
+
+  /** Markup percentage (e.g. 10 = 10%) applied to every Quote column */
+  @Column({
+    name: 'markup_percent',
+    type: 'numeric',
+    precision: 6,
+    scale: 2,
+    nullable: true,
+    transformer: {
+      to: (value: number | null) => value,
+      from: (value: string | null) => (value === null ? null : Number(value)),
+    },
+  })
+  markupPercent: number | null;
 
   // ── Dates (optional, for calendar/booking features) ─────────────────────────
 
@@ -269,6 +328,33 @@ export class Itinerary {
 
   @Column({ name: 'created_by', type: 'varchar', length: 255, nullable: true })
   createdBy: string | null;
+
+  // ── Editable itinerary PDF (WYSIWYG "Edit PDF" editor) ───────────────────
+  // Mirrors the equivalent fields on Booking, but lives on the itinerary
+  // itself so the office can author the document BEFORE a booking exists.
+  // When a booking is later created from this itinerary, its own pdfBodyHtml
+  // starts out generated fresh from the (by-then live) itinerary — these
+  // fields are not copied automatically, keeping the two documents distinct
+  // once a booking exists.
+
+  /** Big headline shown over the cover photo, e.g. "STORIES FROM OUR HIMALAYAS". */
+  @Column({ name: 'cover_title', type: 'varchar', nullable: true })
+  coverTitle: string | null;
+
+  /** Small kicker line above the cover title, e.g. "Stories from our". */
+  @Column({ name: 'cover_subtitle', type: 'varchar', nullable: true })
+  coverSubtitle: string | null;
+
+  /**
+   * Full rich-text HTML body of the itinerary document, authored in the
+   * CKEditor-based "Edit PDF" tab. Left null until the office first opens
+   * the editor, at which point it's seeded from the live itinerary content.
+   */
+  @Column({ name: 'pdf_body_html', type: 'text', nullable: true })
+  pdfBodyHtml: string | null;
+
+  @Column({ name: 'pdf_generated_at', type: 'timestamptz', nullable: true })
+  pdfGeneratedAt: Date | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

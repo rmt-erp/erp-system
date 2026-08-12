@@ -18,6 +18,8 @@ import {
   Bell,
   Info,
 } from "lucide-react";
+import { useAuthStore } from "@/store/auth.store";
+import { SETTINGS_CARD_ACCESS, hasAnySettingsAreaPermission } from "./settings-access";
 
 interface SettingCard {
   title: string;
@@ -147,7 +149,22 @@ const settingsCards: SettingCard[] = [
 ];
 
 export default function SettingsPage() {
-  const completedCount = settingsCards.filter(
+  const roles = useAuthStore((s) => s.user?.roles ?? []);
+  const permissions = useAuthStore((s) => s.user?.permissions ?? []);
+  const isSuperAdmin = roles.includes("super_admin");
+
+  // Only show cards this role actually has access to — a role scoped to a
+  // single granular permission (e.g. just "roles.view") no longer sees every
+  // other Settings page in this grid.
+  const visibleCards = isSuperAdmin
+    ? settingsCards
+    : settingsCards.filter((card) => {
+        const access = SETTINGS_CARD_ACCESS.find((a) => a.href === card.href);
+        if (!access) return hasAnySettingsAreaPermission(permissions, ["settings.view"]);
+        return hasAnySettingsAreaPermission(permissions, [access.viewPermission]);
+      });
+
+  const completedCount = visibleCards.filter(
     (c) =>
       c.status && ["Active", "Set", "Configured", "Done"].includes(c.status),
   ).length;
@@ -178,7 +195,7 @@ export default function SettingsPage() {
 
       {/* Cards Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {settingsCards.map((card) => (
+        {visibleCards.map((card) => (
           <Link key={card.href} href={card.href}>
             <div className="surface-hover flex h-full cursor-pointer flex-col gap-3 rounded-xl border border-border/80 bg-card p-5 shadow-sm">
               <card.icon className={cn("w-6 h-6", card.iconColor)} />

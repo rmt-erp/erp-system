@@ -28,6 +28,7 @@ interface UserTableRowProps {
   user: UserRowData;
   onEdit: (user: UserRowData) => void;
   onResetPassword: (user: UserRowData) => void;
+  onDelete: (user: UserRowData) => void;
 }
 
 function formatLastLogin(value?: string | null): string {
@@ -55,6 +56,7 @@ export function UserTableRow({
   user,
   onEdit,
   onResetPassword,
+  onDelete,
 }: UserTableRowProps) {
   return (
     <tr className="border-b border-border/60 transition-colors last:border-0 hover:bg-muted/40">
@@ -109,7 +111,7 @@ export function UserTableRow({
       {/* Actions */}
       <td className="px-4 py-3">
         <div className="flex items-center gap-1.5">
-          <Can permissions={["settings.manage", "users.update"]}>
+          <Can permissions={["settings.manage", "users.manage"]}>
             <Button
               variant="outline"
               size="sm"
@@ -119,7 +121,7 @@ export function UserTableRow({
               Edit
             </Button>
           </Can>
-          <Can permissions={["settings.manage", "users.update"]}>
+          <Can permissions={["settings.manage", "users.manage"]}>
             <Button
               variant="outline"
               size="sm"
@@ -127,6 +129,16 @@ export function UserTableRow({
               onClick={() => onResetPassword(user)}
             >
               Reset PW
+            </Button>
+          </Can>
+          <Can permissions={["settings.manage", "users.manage"]}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 px-3 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => onDelete(user)}
+            >
+              Delete
             </Button>
           </Can>
         </div>

@@ -115,12 +115,15 @@ export function DrawerFooter({
   pending,
   disabled,
   submitLabel,
+  managePermission = "settings.manage",
 }: {
   onClose: () => void;
   onSubmit: () => void;
   pending: boolean;
   disabled?: boolean;
   submitLabel: string;
+  /** Permission required to submit — defaults to the legacy blanket "settings.manage". */
+  managePermission?: string;
 }) {
   return (
     <div className="px-6 py-4 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0 bg-slate-50/60">
@@ -132,7 +135,7 @@ export function DrawerFooter({
       >
         Cancel
       </Button>
-      <Can permissions={["settings.manage"]}>
+      <Can permissions={[managePermission]}>
         <Button
           size="sm"
           onClick={onSubmit}
@@ -200,6 +203,8 @@ interface DraggableSimpleListProps {
   onDelete: (id: string) => Promise<void>;
   onReorder: (ids: string[]) => Promise<void>;
   addPlaceholder?: string;
+  /** Permission required to add/reorder/delete — defaults to the legacy blanket "settings.manage". */
+  managePermission?: string;
 }
 
 export function DraggableSimpleList({
@@ -212,8 +217,9 @@ export function DraggableSimpleList({
   onDelete,
   onReorder,
   addPlaceholder,
+  managePermission = "settings.manage",
 }: DraggableSimpleListProps) {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission(managePermission);
   const [newName, setNewName] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [localItems, setLocalItems] = React.useState<NamedItem[] | null>(null);
@@ -260,7 +266,7 @@ export function DraggableSimpleList({
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white"
         />
-        <Can permissions={["settings.manage"]}>
+        <Can permissions={[managePermission]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -298,7 +304,7 @@ export function DraggableSimpleList({
                   <GripVertical className="w-4 h-4 text-slate-300 shrink-0 group-hover:text-slate-400 transition-colors" />
                 )}
                 <span className="flex-1 text-sm text-slate-700 font-medium">{item.name}</span>
-                <Can permissions={["settings.manage"]}>
+                <Can permissions={[managePermission]}>
                   <button
                     onClick={() => onDelete(item.id).catch(() => toast.error("Failed to delete"))}
                     className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"

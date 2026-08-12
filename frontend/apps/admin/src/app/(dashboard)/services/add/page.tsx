@@ -583,7 +583,7 @@ export default function AddServicePage() {
         if (!s4Guide.rows.filter(r => r.roleId && r.paymentPerDay > 0).length) { setError('Please add at least one guide role.'); setSaving(false); return; }
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
-          ...buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0 }),
+          ...buildGuideStaffServicePayload({ catId, partnerGroups: partnerGroups as any[], partnerGrpId, s4Guide, usdRate: usdRate ?? 0, vatRate: vatRate ?? 13 }),
           agentPricing: agentPricingPayload,
         });
       } else if (isPermit) {
@@ -708,7 +708,7 @@ export default function AddServicePage() {
         )}
 
         {step === 2 && isGuideStaff && (
-          <GuideStaffStep data={s4Guide} onChange={setS4Guide} markupPercentage={markupPct} usdRate={usdRate} />
+          <GuideStaffStep data={s4Guide} onChange={setS4Guide} markupPercentage={markupPct} usdRate={usdRate} vatPercentage={vatRate ?? 13} />
         )}
 
         {step === 2 && isPermit && (

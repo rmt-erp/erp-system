@@ -103,13 +103,13 @@ export const fetchVendorCategories = () =>
 
 /** Inventory module helpers */
 export const inventoryApi = {
-  getRoomTypes: () =>
+  getRoomTypes: (): Promise<InventoryRoomTypeItem[]> =>
     apiClient.get('/inventory/room-types').then(r => r.data),
 
   getFinancialPolicy: () =>
     apiClient.get('/settings/financial-policy').then(r => r.data),
 
-  listRoomTypes: () =>
+  listRoomTypes: (): Promise<InventoryRoomTypeItem[]> =>
     apiClient.get('/inventory/room-types?active=true').then(r => r.data),
 
   getUnits: () =>
@@ -174,6 +174,14 @@ export interface InventoryAgentItem {
   name:      string;
   currency:  string;
   markupPct: number;
+  isActive:  boolean;
+}
+
+export interface InventoryRoomTypeItem {
+  id:        string;
+  name:      string;
+  capacity:  number | null;
+  sortOrder: number;
   isActive:  boolean;
 }
 

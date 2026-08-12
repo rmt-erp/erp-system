@@ -104,6 +104,50 @@ const CURRENCY_SEEDS: Array<{
   { code: 'INR', name: 'Indian Rupee',   isBase: false, fallbackRateToNpr: 1.60            },
 ];
 
+// ── Additional admin seed data ────────────────────────────────────────────────
+// These accounts are all granted the `super_admin` role, so they carry the exact
+// same full-access privileges as the primary superadmin — only the login
+// identity differs (useful for department-specific audit trails).
+
+interface AdditionalAdminSeed {
+  label: string;
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+}
+
+const ADDITIONAL_ADMIN_SEEDS: AdditionalAdminSeed[] = [
+  {
+    label:     'Transport Admin',
+    email:     'transportadmin@erp.local',
+    password:  'transport@123',
+    firstName: 'Transport',
+    lastName:  'Admin',
+  },
+  {
+    label:     'Reservation Admin',
+    email:     'reservationadmin@erp.local',
+    password:  'reservation@123',
+    firstName: 'Reservation',
+    lastName:  'Admin',
+  },
+  {
+    label:     'Ticketing Admin',
+    email:     'ticketingadmin@erp.local',
+    password:  'ticketing@123',
+    firstName: 'Ticketing',
+    lastName:  'Admin',
+  },
+  {
+    label:     'Sales Admin',
+    email:     'salesadmin@erp.local',
+    password:  'sales@123',
+    firstName: 'Sales',
+    lastName:  'Admin',
+  },
+];
+
 // ── Fiscal year helpers ───────────────────────────────────────────────────────
 
 function currentNepaliADFiscalYear(): { name: string; startDateAd: Date; endDateAd: Date } {
@@ -573,5 +617,61 @@ export class PermissionSeederService {
     this.logger.log(`  🎭  Role     : super_admin  →  ${totalPermissions} permissions (full access)`);
     this.logger.log('  ⚠️   IMPORTANT: Change the default password after first login!');
     this.logger.log('═══════════════════════════════════════════════════════');
+  }
+
+  // ── Additional full-privilege admins (Transport / Reservation / Ticketing) ──
+
+  /**
+   * Seeds the Transport Admin, Reservation Admin, and Ticketing Admin users.
+   * Each is assigned the `super_admin` role, so each has the exact same full
+   * system privileges as the primary superadmin — just a distinct login.
+   *
+   * Fully idempotent — safe to run on every deploy. Existing emails are
+   * skipped (never overwritten).
+   */
+  async seedAdditionalAdmins(): Promise<void> {
+    this.logger.log('─── Additional Admin Seeding (Transport / Reservation / Ticketing) ───');
+
+    const superAdminRole = await this.roleRepository.findOne({ where: { name: 'super_admin' } });
+
+    if (!superAdminRole) {
+      this.logger.error('❌  super_admin role not found. Run permission seeding first (seedFromYaml).');
+      return;
+    }
+
+    for (const admin of ADDITIONAL_ADMIN_SEEDS) {
+      const existingUser = await this.userRepository.findOne({ where: { email: admin.email } });
+
+      if (existingUser) {
+        this.logger.warn(`⚠️   ${admin.label} (${admin.email}) already exists — skipping.`);
+        continue;
+      }
+
+      const passwordHash = await bcrypt.hash(admin.password, 12);
+      const newUser = this.userRepository.create({
+        email:          admin.email,
+        passwordHash,
+        firstName:      admin.firstName,
+        lastName:       admin.lastName,
+        isActive:       true,
+        isEmailVerified: true,
+        emailVerificationToken: null,
+        passwordResetToken:     null,
+        passwordResetExpiry:    null,
+      });
+
+      const savedUser = await this.userRepository.save(newUser);
+      await this.userRoleRepository.save(
+        this.userRoleRepository.create({
+          userId:     savedUser.id,
+          roleId:     superAdminRole.id,
+          assignedBy: savedUser.id,
+        }),
+      );
+
+      this.logger.log(`  ✅  ${admin.label} created: ${admin.email}  →  role: super_admin (full access)`);
+    }
+
+    this.logger.log('─── Additional Admin Seeding Complete ────────────────────────────────');
   }
 }

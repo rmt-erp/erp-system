@@ -1,0 +1,163 @@
+/* Paged.js print stylesheet for the itinerary PDF body pages.
+   Mirrors backend/bookings/services/booking-pdf.service.ts (header/footer
+   templates + body typography) so the browser preview matches the real PDF. */
+
+@page {
+  size: A4;
+  margin: 110px 60px 130px 60px;
+}
+
+@page {
+  @top-left {
+    content: "";
+    /* height grew from 40px to 74px, logo anchored to the BOTTOM of that
+       taller box (not top, not an offset). The previous version tried a
+       `background-position` offset inside a still-40px-tall box — that
+       only shifts the image, it doesn't add room, so most of the logo
+       ended up below the box's own bottom edge and got clipped off
+       (visible as "only half the logo showing"). Growing the box's actual
+       height and bottom-anchoring the logo leaves genuine, unclipped
+       whitespace above it — width stays the limiting dimension for
+       background-size: contain, so the logo itself renders at the same
+       size as before, just with a real 34px gap on top of it now. */
+    background: url("/pdf-assets/header-logo-left.png") no-repeat left bottom;
+    background-size: contain;
+    width: 160px;
+    height: 74px;
+  }
+  @top-right {
+    content: "";
+    background: url("/pdf-assets/header-logo-right.png") no-repeat right bottom;
+    background-size: contain;
+    width: 130px;
+    height: 74px;
+  }
+  @bottom-center {
+    content: "";
+    /* padding-top is the real fix for content running up flush against the
+       strip — see the matching FOOTER_TOP_GAP comment in
+       itinerary-pdf.service.ts's footerTemplate(). Without it, the strip
+       sits right at the top of this margin box, which is exactly where the
+       body content is forced to stop, leaving zero visible gap between
+       "last line of content" and "top of the footer strip".
+       background-origin/clip: content-box is required alongside the
+       padding — without it, the background paints across the FULL box
+       (padding included), which would just re-center the strip across the
+       whole 90px area instead of actually sitting 40px lower, undoing the
+       gap this padding exists to create. */
+    padding-top: 40px;
+    background: url("/pdf-assets/footer-strip.jpg") no-repeat center;
+    background-size: cover;
+    background-origin: content-box;
+    background-clip: content-box;
+    width: 100%;
+    height: 50px;
+  }
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  color: #000;
+  font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
+  font-size: 11.5pt;
+  line-height: 1.5;
+}
+
+h2 {
+  font-size: 13pt;
+  font-weight: 700;
+  text-decoration: underline;
+  margin: 22px 0 10px;
+}
+
+h3 {
+  font-size: 12pt;
+  font-weight: 700;
+  margin: 18px 0 6px;
+}
+
+h4 {
+  font-size: 11.5pt;
+  font-weight: 700;
+  margin: 16px 0 6px;
+}
+
+p { margin: 0 0 10px; }
+
+mark { background: #FFFF00; padding: 0 2px; }
+
+ul, ol { margin: 0 0 14px; padding-left: 20px; }
+li { margin-bottom: 6px; }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0 20px;
+  font-size: 11pt;
+}
+table th, table td {
+  border: 1px solid #000;
+  padding: 6px 10px;
+  text-align: left;
+}
+table th { font-weight: 700; }
+
+figure { margin: 10px 0; }
+figure img, img { max-width: 100%; height: auto; }
+
+/* Support for CKEditor's image alignment styles in the rendered preview —
+   without these, an image aligned left/right/centered/as a "side" image in
+   the editor would silently render as a plain full-width block here instead,
+   since these are CKEditor's own semantic classes (see
+   ckeditor5-image/theme/imagestyle.css) and have to be styled again for any
+   surface outside the editor itself. Mirrors the equivalent rules in
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so the
+   live preview and the real PDF always match. */
+figure.image-style-side,
+figure.image-style-align-left,
+figure.image-style-align-center,
+figure.image-style-align-right { max-width: 50%; }
+figure.image-style-side { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
+figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
+figure.image-style-align-center { margin-left: auto; margin-right: auto; }
+figure.image_resized { max-width: 100%; }
+/* height:auto keeps the image scaling proportionally with whatever width
+   it ends up at, instead of stretching/squishing to a mismatched height —
+   see the matching comment in itinerary-pdf.service.ts's bodyStyles(). */
+figure.image_resized img { width: 100%; height: auto; }
+/* CASCADE FIX: an image that's both floated/aligned AND manually resized
+   carries both classes at once ("image-style-align-left image_resized").
+   These compound two-class selectors have higher specificity than either
+   rule alone, so the alignment's 50% cap always wins instead of silently
+   being canceled out by image_resized's 100% — see the matching comment in
+   itinerary-pdf.service.ts's bodyStyles() for the full explanation. */
+figure.image-style-side.image_resized,
+figure.image-style-align-left.image_resized,
+figure.image-style-align-center.image_resized,
+figure.image-style-align-right.image_resized { max-width: 50%; }
+
+figcaption {
+  font-size: 9pt;
+  color: #444;
+  text-align: center;
+  margin-top: 4px;
+}
+
+/* The auto-appended weather graphic is always the trailing element in the
+   body. Paged.js has an open bug (pagedjs/pagedjs#271) where a childless
+   overflowing element — which an <img> always is — gets silently discarded
+   instead of flowed onto a new page, rather than a real "cut off" like text
+   content gets. Forcing a page break *before* it sidesteps that buggy
+   overflow-detection path entirely: it always renders as the first, fresh
+   content of its own page instead of ever being "discovered" as overflow.
+   Targeted by `alt` (not a class) since CKEditor 5 without GeneralHtmlSupport
+   strips custom classes/inline styles it doesn't recognize on save — `alt`
+   is a standard attribute that always survives the editor round-trip. */
+img[alt="Weather"] {
+  break-before: page;
+}
+
+hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
+a { color: inherit; }

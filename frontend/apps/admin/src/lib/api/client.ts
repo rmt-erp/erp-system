@@ -1,4 +1,5 @@
 import axios, { AxiosError, AxiosRequestConfig } from "axios";
+import { toast } from "@/hooks/use-toast";
 
 const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -54,6 +55,19 @@ apiClient.interceptors.response.use(
     return res;
   },
   async (error: AxiosError) => {
+    // Canceled requests (AbortController.abort() — e.g. a debounced
+    // grammar-check or autocomplete call being superseded by a newer one,
+    // or a component unmounting mid-request) are expected and already
+    // handled by the calling code checking `signal.aborted`. They have no
+    // `error.response`, so without this check they'd hit the generic
+    // logger below AND get misclassified as "backend unreachable" —
+    // console noise on every keystroke pause, and worse, something that'd
+    // drown out a genuine outage. Reject with axios's own cancellation
+    // error so callers can still tell the difference via axios.isCancel().
+    if (axios.isCancel(error) || error.code === "ERR_CANCELED") {
+      return Promise.reject(error);
+    }
+
     const responseData = error.response?.data as any;
     const status = error.response?.status;
 
@@ -65,6 +79,24 @@ apiClient.interceptors.response.use(
       message: responseData?.message || error.message,
       code: error.code,
     });
+
+    // ── 403: authenticated but missing the required permission ───────────────
+    // The backend's PermissionsGuard throws ForbiddenException with a message
+    // like "Missing required permission: bookings.edit". Surface this as a
+    // toast instead of leaving the user staring at a failed request with no
+    // feedback — most actions that could trigger this are already hidden by
+    // <Can>/usePermission on the frontend, but this covers direct API calls,
+    // stale UI state, and permissions that changed since the page loaded.
+    if (status === 403 && typeof window !== "undefined") {
+      toast({
+        title: "Permission required",
+        description:
+          responseData?.message && typeof responseData.message === "string"
+            ? responseData.message.replace(/^Missing required permission: ?/i, "You don't have permission to do that. Required: ")
+            : "You don't have permission to perform this action.",
+        variant: "destructive",
+      });
+    }
 
     // ── 401: token expired → clear cookies and redirect to login ─────────────
     if (status === 401 && typeof window !== "undefined") {

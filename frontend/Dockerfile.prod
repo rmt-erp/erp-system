@@ -21,7 +21,10 @@ RUN turbo prune @travel-erp/admin --docker
 # Stage 3 — Build Application
 # =========================
 FROM base AS builder
+
 COPY --from=prepare /turbo-apps/out/json/ ./
+COPY --from=prepare /turbo-apps/out/full/apps/admin/scripts ./apps/admin/scripts
+
 RUN pnpm install --frozen-lockfile
 COPY --from=prepare /turbo-apps/out/full/ ./
 RUN pnpm run build --filter=@travel-erp/admin
@@ -37,6 +40,8 @@ COPY --from=builder --chown=node:node /deploy/.next ./.next
 COPY --from=builder --chown=node:node /deploy/node_modules ./node_modules
 COPY --from=builder --chown=node:node /deploy/package.json ./package.json
 COPY --from=builder --chown=node:node /deploy/next.config.js ./next.config.js
+COPY --from=builder --chown=node:node /deploy/scripts ./scripts
+COPY --from=builder --chown=node:node /deploy/public ./public
 USER node
 EXPOSE 3000
 CMD ["npm", "run", "start"]

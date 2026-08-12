@@ -8,30 +8,31 @@ import { PaymentsController } from './controllers/payments.controller';
 // Services
 import { BookingsService } from './services/bookings.service';
 import { PaymentsService } from './services/payments.service';
+import { BookingPdfService } from './services/booking-pdf.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
-import { BookingPassenger } from './entities/booking-passenger.entity';
-import { BookingRoom } from './entities/booking-room.entity';
 import { BookingPayment } from './entities/booking-payment.entity';
-import { BookingCancellation } from './entities/booking-cancellation.entity';
+import { BookingPdfImage } from './entities/booking-pdf-image.entity';
 import { PaymentSchedule } from './entities/payment-schedule.entity';
-import { CreditNote } from './entities/credit-note.entity';
+
+// Cross-module dependencies
+import { ItineraryModule } from '../itinerary/itinerary.module';
+import { MailModule } from '../mail/mail.module';
 
 @Module({
     imports: [
         TypeOrmModule.forFeature([
             Booking,
-            BookingPassenger,
-            BookingRoom,
             BookingPayment,
-            BookingCancellation,
+            BookingPdfImage,
             PaymentSchedule,
-            CreditNote,
         ]),
+        ItineraryModule,
+        MailModule,
     ],
     controllers: [BookingsController, PaymentsController],
-    providers: [BookingsService, PaymentsService],
+    providers: [BookingsService, PaymentsService, BookingPdfService],
     exports: [BookingsService, PaymentsService],
 })
 export class BookingsModule { }

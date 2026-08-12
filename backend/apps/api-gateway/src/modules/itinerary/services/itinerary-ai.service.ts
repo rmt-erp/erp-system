@@ -1,0 +1,445 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import * as cheerio from 'cheerio';
+import { AiSettingsService } from '../../ai-settings/ai-settings.service';
+import { BodyDetailLevel } from './itinerary-pdf.service';
+
+/**
+ * Tone presets offered by the "Generate with AI" tone dropdown (Edit PDF
+ * page). Each entry's `instruction`/`example` is handed to ChatGPT verbatim
+ * as the tone directive to calibrate the model — the office user only ever
+ * sees `label`/`description`.
+ */
+export const AI_TONE_PRESETS = {
+  formal: {
+    label: 'Formal',
+    description: 'Professional and respectful',
+    example: 'I would appreciate your prompt assistance regarding this matter.',
+  },
+  'semi-formal': {
+    label: 'Semi-formal',
+    description: 'Professional but conversational',
+    example: 'Could you please look into this issue?',
+  },
+  neutral: {
+    label: 'Neutral',
+    description: 'Straightforward and objective',
+    example: 'The issue still persists.',
+  },
+  friendly: {
+    label: 'Friendly',
+    description: 'Warm and approachable',
+    example: "Hi! Hope you're doing well. Could you help me with this?",
+  },
+  polite: {
+    label: 'Polite',
+    description: 'Courteous and respectful',
+    example: 'Would you mind checking this when you have a chance?',
+  },
+  passive: {
+    label: 'Passive',
+    description: 'Indirect and non-confrontational',
+    example: 'I was wondering if this could perhaps be reviewed.',
+  },
+  'passive-aggressive': {
+    label: 'Passive-aggressive',
+    description: 'Indirectly critical or sarcastic',
+    example: 'I assumed this would have been resolved by now.',
+  },
+  diplomatic: {
+    label: 'Diplomatic',
+    description: 'Tactful and solution-oriented',
+    example: "I'd appreciate discussing a solution that works for everyone.",
+  },
+  empathetic: {
+    label: 'Empathetic',
+    description: 'Understanding and compassionate',
+    example: 'I understand these situations can be challenging.',
+  },
+  persuasive: {
+    label: 'Persuasive',
+    description: 'Designed to convince',
+    example: 'Addressing this now will prevent future complications.',
+  },
+  confident: {
+    label: 'Confident',
+    description: 'Self-assured',
+    example: "I'm confident this approach will resolve the issue.",
+  },
+  humble: {
+    label: 'Humble',
+    description: 'Modest and respectful',
+    example: 'I may be mistaken, but I believe there is an issue.',
+  },
+  respectful: {
+    label: 'Respectful',
+    description: 'Maintains courtesy throughout',
+    example: 'Thank you for your attention to this matter.',
+  },
+  professional: {
+    label: 'Professional',
+    description: 'Business-appropriate',
+    example: 'Please find the requested information attached.',
+  },
+  'customer-service': {
+    label: 'Customer-service',
+    description: 'Helpful and reassuring',
+    example: "We're happy to assist and will resolve this as quickly as possible.",
+  },
+  enthusiastic: {
+    label: 'Enthusiastic',
+    description: 'Positive and energetic',
+    example: 'This is an exciting opportunity!',
+  },
+  encouraging: {
+    label: 'Encouraging',
+    description: 'Motivating and supportive',
+    example: "You're making great progress—keep going!",
+  },
+} as const;
+
+export type AiTone = keyof typeof AI_TONE_PRESETS;
+
+export const AI_TONE_VALUES = Object.keys(AI_TONE_PRESETS) as AiTone[];
+
+export const DEFAULT_AI_TONE: AiTone = 'professional';
+
+/**
+ * "rephrase" (default) preserves each section's original length/wording
+ * density — used by the itinerary PDF editor's "Generate with AI", where
+ * sections can contain pricing/facts blocks that shouldn't balloon.
+ * "compose" is for the Send Email modal's tone picker: the input is a short
+ * template stub ("Hi, please find attached...") and the office wants a
+ * complete, natural, ready-to-send email in the chosen tone — not a
+ * same-length rephrase of three sentences.
+ */
+export type AiRephraseMode = 'rephrase' | 'compose';
+
+/**
+ * "Generate with AI" for the itinerary "Edit PDF" body — sends everything
+ * EXCEPT the ITINERARY and ACCOMMODATION sections to ChatGPT for a rephrase,
+ * then stitches the response back into place.
+ *
+ * How the split works: buildDefaultBodyHtml() (see itinerary-pdf.service.ts)
+ * lays the body out as a flat sequence of top-level blocks, each optionally
+ * introduced by an <h2>/<h3> heading — "ACCOMMODATION LIST:", "ITINERARY:",
+ * "LAND PACKAGE QUOTES BASED ON:", "EXTRA SERVICES QUOTES:", "SERVICES
+ * INCLUDED…", "SERVICES EXCLUDED…". Because the office can freely edit that
+ * HTML afterward in CKEditor, we can't rely on a fixed structure — instead
+ * we walk the *current* body's top-level children at call time and start a
+ * new "section" every time we hit a heading, carrying that heading's
+ * excluded/included status forward until the next one. Anything before the
+ * first heading (the AGENCY/GROUP NAME/VALIDITY preamble) counts as
+ * "included" — it isn't itinerary or accommodation copy.
+ */
+@Injectable()
+export class ItineraryAiService {
+  constructor(private readonly aiSettings: AiSettingsService) {}
+
+  async rephraseBodyHtml(
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    mode: AiRephraseMode = 'rephrase',
+  ): Promise<string> {
+    return this.rephraseBodyHtmlStream(bodyHtml, detailLevel, tone, undefined, mode);
+  }
+
+  /**
+   * Same rephrase as above, but streams the raw model output back through
+   * `onChunk` as it's generated (SSE from OpenAI's `stream: true`) instead
+   * of only resolving once the whole ~20-30s response is done. `onChunk` is
+   * purely a live-progress side channel for the UI ("AI is writing…") — the
+   * segments/marker extraction still only happens on the FULLY accumulated
+   * text at the end, same as the non-streaming path, since a marker like
+   * `@@AI_SECTION_2_END@@` can't be reliably matched against a half-arrived
+   * chunk. `onChunk` is optional so `rephraseBodyHtml` above can delegate
+   * straight to this without every caller needing to care about streaming.
+   */
+  async rephraseBodyHtmlStream(
+    bodyHtml: string,
+    detailLevel: BodyDetailLevel = 'full',
+    tone: AiTone = DEFAULT_AI_TONE,
+    onChunk?: (delta: string) => void,
+    mode: AiRephraseMode = 'rephrase',
+  ): Promise<string> {
+    const credentials = await this.aiSettings.getCredentials();
+    if (!credentials) {
+      throw new BadRequestException(
+        'No ChatGPT API key is configured yet. Add one under Settings → AI Integration, then try again.',
+      );
+    }
+    if (!bodyHtml || !bodyHtml.trim()) return bodyHtml;
+
+    const strippedBodyHtml = this.stripWeatherImage(bodyHtml);
+    const segments = this.splitSegments(strippedBodyHtml);
+    const rephraseIndices = segments
+      .map((s, i) => (s.excluded ? -1 : i))
+      .filter((i) => i >= 0 && segments[i].html.trim());
+
+    // Nothing eligible to send (e.g. the body is currently just the
+    // itinerary/accommodation blocks) — return unchanged rather than
+    // making a pointless API call.
+    if (rephraseIndices.length === 0) return bodyHtml;
+
+    const markedInput = rephraseIndices
+      .map((idx) => `${this.startMarker(idx)}\n${segments[idx].html}\n${this.endMarker(idx)}`)
+      .join('\n\n');
+
+    const aiResponse = await this.callChatGpt(credentials, markedInput, detailLevel, tone, onChunk, mode);
+    const rephrasedByIndex = this.extractSections(aiResponse, rephraseIndices);
+
+    for (const idx of rephraseIndices) {
+      const replacement = rephrasedByIndex.get(idx);
+      // If a marker went missing from the model's response for some reason,
+      // that one segment is silently left as-is rather than losing content.
+      if (replacement && replacement.trim()) segments[idx].html = replacement.trim();
+    }
+
+    return segments.map((s) => s.html).join('\n');
+  }
+
+  // ── Weather graphic ───────────────────────────────────────────────────────
+
+  /**
+   * The trailing weather graphic (see ItineraryPdfEditor.tsx /
+   * itinerary-pdf.service.ts's withDefaultWeatherImage()) is a plain <img>,
+   * not rephrasable content — sending it to ChatGPT wastes tokens and risks
+   * the model mangling the tag despite instructions not to. Whether it
+   * belongs in the result is purely a function of detail level, decided
+   * back on the frontend once the rephrase comes back (see
+   * ItineraryPdfEditor.tsx's aiRephraseMutation), so it's simplest to just
+   * drop it here before splitting into segments and never send it at all.
+   */
+  private stripWeatherImage(bodyHtml: string): string {
+    const $ = cheerio.load(bodyHtml, null, false);
+    $('img[alt="Weather"]').each((_, img) => {
+      const $img = $(img);
+      const $figure = $img.parent('figure');
+      // Remove the wrapping <figure> too if the image was the only thing
+      // in it (the usual case — see withDefaultWeatherImage()) rather than
+      // leaving an empty <figure></figure> behind.
+      if ($figure.length && $figure.contents().length === 1) {
+        $figure.remove();
+      } else {
+        $img.remove();
+      }
+    });
+    return $.root().html() ?? '';
+  }
+
+  // ── Section splitting ─────────────────────────────────────────────────────
+
+  private static readonly EXCLUDE_HEADING_PATTERN = /itinerary|accommodat|accomodat/i;
+
+  private splitSegments(bodyHtml: string): { html: string; excluded: boolean }[] {
+    // Fragment parse (no <html>/<body> wrapper injected) so re-serializing
+    // each child's outerHTML below reproduces exactly what was there.
+    const $ = cheerio.load(bodyHtml, null, false);
+    const children = $.root().children().toArray();
+
+    const segments: { html: string; excluded: boolean }[] = [];
+    let currentExcluded = false;
+    let currentParts: string[] = [];
+
+    const flush = () => {
+      if (currentParts.length) segments.push({ html: currentParts.join(''), excluded: currentExcluded });
+      currentParts = [];
+    };
+
+    for (const el of children) {
+      const tag = (el as any).tagName?.toLowerCase();
+      const $el = $(el);
+      if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+        flush();
+        currentExcluded = ItineraryAiService.EXCLUDE_HEADING_PATTERN.test($el.text());
+      }
+      currentParts.push($.html($el));
+    }
+    flush();
+
+    return segments;
+  }
+
+  // ── Marker helpers ────────────────────────────────────────────────────────
+
+  private startMarker(idx: number): string {
+    return `@@AI_SECTION_${idx}_START@@`;
+  }
+
+  private endMarker(idx: number): string {
+    return `@@AI_SECTION_${idx}_END@@`;
+  }
+
+  private extractSections(aiResponse: string, indices: number[]): Map<number, string> {
+    const out = new Map<number, string>();
+    for (const idx of indices) {
+      const start = this.startMarker(idx);
+      const end = this.endMarker(idx);
+      const startPos = aiResponse.indexOf(start);
+      const endPos = aiResponse.indexOf(end);
+      if (startPos === -1 || endPos === -1 || endPos < startPos) continue;
+      out.set(idx, aiResponse.slice(startPos + start.length, endPos));
+    }
+    return out;
+  }
+
+  // ── ChatGPT call ──────────────────────────────────────────────────────────
+
+  // A different opening line is picked (plus a unique nonce appended) on
+  // every call — this is the "different suffix every time" the rephrase
+  // prompt starts with, so repeated "Generate with AI" clicks on the same
+  // content don't keep coming back with the same wording. Kept tone-neutral
+  // now that tone is a separate, explicit instruction (see toneInstruction
+  // in callChatGpt) driven by the office's dropdown selection — these lines
+  // only vary the phrasing of "rephrase this", not the voice.
+  private static readonly OPENING_LINES = [
+    'Please rephrase the following travel-document sections.',
+    'Rewrite the following travel-document sections.',
+    'Refresh the wording of the following travel-document sections.',
+    'Rework the following travel-document sections.',
+    'Rephrase the following travel-document sections with fresh phrasing.',
+    'Restyle the wording of the following travel-document sections.',
+  ];
+
+  private randomOpeningLine(): string {
+    const line = ItineraryAiService.OPENING_LINES[
+      Math.floor(Math.random() * ItineraryAiService.OPENING_LINES.length)
+    ];
+    const nonce = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    return `${line} (variation ${nonce})`;
+  }
+
+  private async callChatGpt(
+    credentials: { apiKey: string; model: string },
+    markedInput: string,
+    detailLevel: BodyDetailLevel,
+    tone: AiTone,
+    onChunk?: (delta: string) => void,
+    mode: AiRephraseMode = 'rephrase',
+  ): Promise<string> {
+    const detailInstruction =
+      mode === 'compose'
+        ? 'Do not just preserve the original wording length. Expand each section into a complete, natural, ' +
+          'ready-to-send email written fully in the requested tone: include a fitting greeting and sign-off if the ' +
+          'section reads like the start of a message, add natural transitions, and write full sentences rather than ' +
+          'a bare rephrase. Keep every fact, name, number, date, and price exactly as given — only add natural ' +
+          'language around them, never invent new facts or details.'
+        : detailLevel === 'short'
+        ? 'Condense each section down to its most essential wording while keeping every fact — shorter than the original.'
+        : 'Keep each section at roughly its original length and level of detail — rephrase the wording, not the amount of information.';
+
+    const tonePreset = AI_TONE_PRESETS[tone] ?? AI_TONE_PRESETS[DEFAULT_AI_TONE];
+    const toneInstruction =
+      `Write EVERY section strictly in a "${tonePreset.label}" tone — ${tonePreset.description.toLowerCase()}. ` +
+      `For calibration only (do not copy it or reuse its wording/subject matter), here is an example of that ` +
+      `tone's voice: "${tonePreset.example}". Apply this tone consistently to all sections and do not blend in ` +
+      `any other tone or voice.`;
+
+    const systemPrompt = [
+      'You are a professional travel-document copywriter.',
+      'You will receive one or more HTML sections, each wrapped between a start marker line ' +
+        '(e.g. "@@AI_SECTION_2_START@@") and a matching end marker line (e.g. "@@AI_SECTION_2_END@@").',
+      'Rephrase ONLY the human-readable text inside each section. Keep every HTML tag exactly as given ' +
+        '(same tags, same attributes, same nesting) — only the wording should change.',
+      'Never change numbers, prices, totals, currency codes, dates, percentages, or proper nouns ' +
+        '(company, agency, vendor, or place names).',
+      'Never add, remove, merge, reorder, or rename sections or markers — return exactly the markers you were given.',
+      detailInstruction,
+      toneInstruction,
+      'Return ONLY the HTML with its original markers — no commentary, no markdown code fences, no extra text.',
+    ].join(' ');
+
+    const userPrompt = `${this.randomOpeningLine()}\n\n${markedInput}`;
+
+    // Typed `any` rather than the DOM `Response` type — this file only
+    // needs Node's built-in global `fetch` (Node 18+), and the backend's
+    // tsconfig may not include DOM lib types.
+    let response: any;
+    try {
+      response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${credentials.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: credentials.model || 'gpt-4o-mini',
+          temperature: 0.9,
+          stream: true,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+    } catch (err: any) {
+      throw new BadRequestException(`Could not reach ChatGPT: ${err?.message || 'network error'}`);
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      let message = errText;
+      try {
+        message = JSON.parse(errText)?.error?.message || errText;
+      } catch {
+        /* keep raw text */
+      }
+      throw new BadRequestException(`ChatGPT request failed (${response.status}): ${message || response.statusText}`);
+    }
+
+    // ── Consume the SSE stream ────────────────────────────────────────────
+    // OpenAI's `stream: true` response body is a sequence of
+    // `data: {json}\n\n` lines (and a final `data: [DONE]\n\n`). We read it
+    // as raw bytes, split on newlines ourselves (chunk boundaries from the
+    // network don't line up with "one line per read" — a line can arrive
+    // split across two reads, hence the `buffer` carry-over below), and
+    // forward each token's text through `onChunk` the moment it arrives so
+    // the caller (the SSE controller endpoint) can relay it to the browser
+    // in near-real-time instead of the person staring at a spinner for the
+    // whole ~20-30s round trip.
+    if (!response.body || typeof response.body.getReader !== 'function') {
+      // Extremely old runtime/polyfill without a streamable body — fall
+      // back to reading it all at once (still correct, just not streamed).
+      const data: any = await response.json();
+      const content = data?.choices?.[0]?.message?.content ?? '';
+      if (content && onChunk) onChunk(content);
+      if (!content) throw new BadRequestException('ChatGPT returned an empty response.');
+      return String(content).replace(/```html|```/g, '').trim();
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let full = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? ''; // last (possibly incomplete) line carried over to the next read
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice('data:'.length).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(payload);
+          const delta: string | undefined = parsed?.choices?.[0]?.delta?.content;
+          if (delta) {
+            full += delta;
+            onChunk?.(delta);
+          }
+        } catch {
+          // Malformed/partial JSON on a line boundary — skip rather than
+          // crash the whole generation over one unparsable SSE frame.
+        }
+      }
+    }
+
+    if (!full) throw new BadRequestException('ChatGPT returned an empty response.');
+    return full.replace(/```html|```/g, '').trim();
+  }
+}

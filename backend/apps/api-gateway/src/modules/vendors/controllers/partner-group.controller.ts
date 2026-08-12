@@ -69,6 +69,7 @@ export class PartnerGroupController {
 
   // ── POST ─────────────────────────────────────────────────────────────────────
   @Post()
+  @RequirePermission('vendors.create')
   async create(@Body() dto: CreatePartnerGroupDto) {
     const count  = await this.repo.count({ where: { categoryId: dto.categoryId } });
     const entity = this.repo.create({ ...dto, sortOrder: count });
@@ -77,6 +78,7 @@ export class PartnerGroupController {
 
   // ── PATCH ────────────────────────────────────────────────────────────────────
   @Patch(':id')
+  @RequirePermission('vendors.edit')
   async update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdatePartnerGroupDto,
@@ -106,6 +108,7 @@ export class PartnerGroupController {
   // ── DELETE ───────────────────────────────────────────────────────────────────
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('vendors.delete')
   async remove(@Param('id', new ParseUUIDPipe()) id: string) {
     const item = await this.repo.findOne({ where: { id } });
     if (!item) throw new NotFoundException('Partner group not found');

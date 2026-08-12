@@ -38,7 +38,7 @@ export const AgentFormDrawer = React.memo(function AgentFormDrawer({
   initial,
   salesPersons,
 }: AgentFormDrawerProps) {
-  const canManage = usePermission("settings.manage");
+  const canManage = usePermission("inventory.lookups.agents.manage");
   const create = useCreateInventoryAgent();
   const update = useUpdateInventoryAgent();
   const { data: companiesData = [] } = useQuery({

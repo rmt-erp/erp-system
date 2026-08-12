@@ -37,5 +37,5 @@
         "libs/**/*",
         "scripts/**/*"
     ],
-    "exclude": ["node_modules", "dist", "**/*.spec.ts"]
+    "exclude": ["node_modules", "dist", "**/*.spec.ts", "assets"]
 }

@@ -6,14 +6,20 @@ import {
   ArrowLeft, Save, Loader2, Globe, LayoutList,
   CheckCircle, ChevronDown, ChevronRight,
   Users, BarChart2, Edit3, X, Check, Plus,
-  Search, Share2, Calendar,
-  MapPin, ArrowRight,
+  Search, Calendar, FileEdit,
+  MapPin, ArrowRight, UserCog,
+  Mail, Send, AlertTriangle,
 } from "lucide-react";
-import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
-import { ClientItinerary } from "../../components/ClientItinerary";
-import { OfficeItinerary } from "../../components/OfficeItinerary";
 import { DayAccordion } from "./components/DayAccordion";
+import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
+import { SendEmailModal } from "../../components/SendEmailModal";
+import { getHotelCapacityTiers } from "./components/types";
+import { sanitizeTourLeaderRooms } from "../../components/types";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { usePermission } from "@/hooks/use-permission";
 import {
   fetchInventoryRoomTypes,
   fetchInventoryVehicleTypes,
@@ -34,10 +40,9 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const NAV_SECTIONS = [
-  { id: "overview"       as SectionKey, label: "Overview",    icon: Globe      },
-  { id: "itinerary"      as SectionKey, label: "Itinerary",   icon: LayoutList },
-  { id: "client-preview" as SectionKey, label: "Client View", icon: Share2     },
-  { id: "office-preview" as SectionKey, label: "Office Sheet",icon: BarChart2  },
+  { id: "overview"  as SectionKey, label: "Overview",  icon: Globe      },
+  { id: "itinerary" as SectionKey, label: "Itinerary", icon: LayoutList },
+  { id: "edit-pdf"  as SectionKey, label: "Edit PDF",  icon: FileEdit   },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -79,6 +84,46 @@ function SaveBtn({ saving, isDirty, lastSaved, saveError, onSave }: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// SendEmailButton — opens SendEmailModal (compose screen) rather than
+// sending immediately. Recipients default to whichever agent(s) are
+// selected on the Overview tab, but the modal lets the office add/edit
+// recipients directly, so this button no longer needs an agent to already
+// be selected to be usable.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function SendEmailButton({ sending, onOpen, compact }: {
+  sending: boolean; onOpen: () => void; compact?: boolean;
+}) {
+  const title = "Compose and send the Short Detail PDF by email";
+
+  if (compact) {
+    return (
+      <button
+        onClick={onOpen}
+        disabled={sending}
+        title={title}
+        style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B" }}
+      >
+        {sending ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Send size={14} />}
+        Send Email
+      </button>
+    );
+  }
+
+  return (
+    <button
+      onClick={onOpen}
+      disabled={sending}
+      title={title}
+      style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B", marginBottom: 1, textAlign: "left" }}
+    >
+      {sending ? <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} /> : <Mail size={15} />}
+      Send Email
+    </button>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // OverviewField
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -90,6 +135,32 @@ function OverviewField({ label, children }: { label: string; children: React.Rea
       </div>
       {children}
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TourLeaderToggle — inline pill switch, matches the Overview tab's design
+// language (no Tailwind dependency, since this page is fully inline-styled).
+// ─────────────────────────────────────────────────────────────────────────────
+
+function TourLeaderToggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      onClick={() => onChange(!checked)}
+      style={{
+        width: 44, height: 24, borderRadius: 12, border: "none", cursor: "pointer",
+        background: checked ? "#4F46E5" : "#E2E8F0",
+        position: "relative", transition: "background 0.15s", flexShrink: 0, padding: 0,
+      }}
+    >
+      <span
+        style={{
+          position: "absolute", top: 2, left: checked ? 22 : 2,
+          width: 20, height: 20, borderRadius: "50%", background: "#fff",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.25)", transition: "left 0.15s",
+        }}
+      />
+    </button>
   );
 }
 
@@ -251,12 +322,26 @@ export default function PlanItineraryPage() {
   const [activeDay, setActiveDay] = useState(1);
   const [openDays, setOpenDays]   = useState<Record<number, boolean>>({ 1: true });
   const [vehicleTypes, setVehicleTypes]             = useState<any[]>([]);
+
+  // "Edit PDF" needs the full page (cover editor + rich-text + live preview
+  // side by side), so it opens as its own route instead of an in-page tab —
+  // every other nav item just switches the local `section` state.
+  const goToSection = (sid: SectionKey) => {
+    if (sid === "edit-pdf") {
+      router.push(`/itinerary/plan/${id}/edit-pdf`);
+    } else {
+      setSection(sid);
+    }
+  };
   const [guideRoles, setGuideRoles]                 = useState<any[]>([]);
   const [nprPerUsd, setNprPerUsd] = useState<number>(134);
   const [inventoryRoomTypes, setInventoryRoomTypes] = useState<InventoryRoomType[]>([]);
   const [agents, setAgents]           = useState<InventoryAgentItem[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [sidebarEditing, setSidebarEditing] = useState(false);
+  const [tourLeaderModalOpen, setTourLeaderModalOpen] = useState(false);
+  const [sendEmailNotice, setSendEmailNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [sendEmailModalOpen, setSendEmailModalOpen] = useState(false);
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -266,6 +351,16 @@ export default function PlanItineraryPage() {
   const gitFitType: "GIT" | "FIT" = itinerary
     ? ((itinerary as any).gitFitType?.toUpperCase() === "GIT" || itinerary.groupSize > 6 ? "GIT" : "FIT")
     : "FIT";
+
+  // Real capacity tiers (e.g. Capacity 1 / Capacity 2) sourced from the
+  // hotels actually booked on this itinerary's days — these are the exact
+  // rooms/prices already chosen in the costing hotel section, so the Tour
+  // Leader room picker stays in sync with real costing instead of an
+  // unrelated global "Settings → Room Types" list.
+  const tourLeaderHotelCapacityTiers = React.useMemo(
+    () => (itinerary ? getHotelCapacityTiers(itinerary.days) : []),
+    [itinerary?.days],
+  );
 
   useEffect(() => {
     Promise.all([
@@ -277,7 +372,11 @@ export default function PlanItineraryPage() {
       inventoryApi.getAgents(),
     ])
       .then(([it, vTypes, gRoles, rtypes, usdRate, agts]) => {
-        setItinerary(it);
+        // Defensive: strip any malformed tour-leader room entries (missing
+        // capacity/quantity from legacy or partially-failed saves) so the
+        // Overview summary never renders "undefined× Capacity undefined".
+        const cleanedRooms = sanitizeTourLeaderRooms(it.tourLeaderRooms);
+        setItinerary({ ...it, tourLeaderRooms: cleanedRooms });
         setVehicleTypes(vTypes);
         setGuideRoles(gRoles);
         setInventoryRoomTypes(rtypes);
@@ -311,6 +410,19 @@ export default function PlanItineraryPage() {
       setSaving(false);
     }
   }, [itinerary]);
+
+  // Auto-dismiss the send-email notice after a few seconds so it doesn't
+  // linger indefinitely, without needing a full toast system on this page.
+  useEffect(() => {
+    if (!sendEmailNotice) return;
+    const t = setTimeout(() => setSendEmailNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [sendEmailNotice]);
+
+  const handleEmailSent = useCallback((sentTo: string[]) => {
+    setSendEmailModalOpen(false);
+    setSendEmailNotice({ type: "success", text: `Itinerary emailed to ${sentTo.join(", ")}` });
+  }, []);
 
   const mutate = useCallback((updater: (prev: Itinerary) => Itinerary) => {
     setItinerary(prev => {
@@ -366,6 +478,11 @@ export default function PlanItineraryPage() {
           startDate:        target.startDate ?? undefined,
           endDate:          target.endDate ?? undefined,
           notes:            target.notes ?? undefined,
+          hasTourLeader:    target.hasTourLeader ?? false,
+          tourLeaderCount:  target.tourLeaderCount ?? 0,
+          tourLeaderRooms:  target.tourLeaderRooms ?? [],
+          hasMarkup:        target.hasMarkup ?? false,
+          markupPercent:    target.markupPercent ?? null,
         });
         setIsDirty(false);
         setLastSaved(new Date());
@@ -405,8 +522,52 @@ export default function PlanItineraryPage() {
   const days = itinerary.days ?? [];
 
   return (
+    <Can
+      permission="itinerary.edit"
+      fallback={
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <AccessDeniedFallback mode="inline" action="edit this itinerary plan" />
+        </div>
+      }
+    >
     <div style={{ display: "flex", height: "100vh", overflow: "hidden", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", background: "#F8FAFC", color: "#0F172A" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
+
+      {sendEmailNotice && (
+        <div
+          role="status"
+          style={{
+            position: "fixed", top: 16, right: 16, zIndex: 200,
+            display: "flex", alignItems: "flex-start", gap: 8,
+            maxWidth: 360, padding: "10px 12px", borderRadius: 10,
+            background: sendEmailNotice.type === "success" ? "#F0FDF4" : "#FEF2F2",
+            border: `1px solid ${sendEmailNotice.type === "success" ? "#86EFAC" : "#FECACA"}`,
+            boxShadow: "0 4px 16px rgba(0,0,0,0.08)",
+          }}
+        >
+          {sendEmailNotice.type === "success"
+            ? <CheckCircle size={15} color="#16A34A" style={{ flexShrink: 0, marginTop: 1 }} />
+            : <AlertTriangle size={15} color="#DC2626" style={{ flexShrink: 0, marginTop: 1 }} />}
+          <span style={{ fontSize: 12, fontWeight: 500, color: sendEmailNotice.type === "success" ? "#166534" : "#991B1B", lineHeight: 1.4 }}>
+            {sendEmailNotice.text}
+          </span>
+          <button
+            onClick={() => setSendEmailNotice(null)}
+            style={{ background: "none", border: "none", cursor: "pointer", color: sendEmailNotice.type === "success" ? "#16A34A" : "#DC2626", padding: 0, marginLeft: 2, flexShrink: 0 }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {sendEmailModalOpen && itinerary && (
+        <SendEmailModal
+          itineraryId={itinerary.id}
+          itineraryTitle={itinerary.title}
+          onClose={() => setSendEmailModalOpen(false)}
+          onSent={handleEmailSent}
+        />
+      )}
 
       {/* ─── LEFT SIDEBAR ─── */}
       <aside style={{ width: 240, flexShrink: 0, background: "#fff", borderRight: "1px solid #F1F5F9", display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -504,10 +665,14 @@ export default function PlanItineraryPage() {
 
         <div style={{ padding: "10px 12px", borderBottom: "1px solid #F8FAFC" }}>
           {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-            <button key={sid} onClick={() => setSection(sid)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: section === sid ? "#EFF6FF" : "none", cursor: "pointer", fontSize: 13, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#1D4ED8" : "#64748B", marginBottom: 1, textAlign: "left" }}>
+            <button key={sid} onClick={() => goToSection(sid)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: section === sid ? "#EFF6FF" : "none", cursor: "pointer", fontSize: 13, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#1D4ED8" : "#64748B", marginBottom: 1, textAlign: "left" }}>
               <Icon size={15} /> {label}
             </button>
           ))}
+          <SendEmailButton
+            sending={false}
+            onOpen={() => setSendEmailModalOpen(true)}
+          />
         </div>
 
         {/* Day nav */}
@@ -542,6 +707,14 @@ export default function PlanItineraryPage() {
           >
             Proceed to Pricing <ArrowRight size={13} />
           </button>
+          <button
+            onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
+            style={{ width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none", background: "#16A34A", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+            onMouseEnter={e => { e.currentTarget.style.background = "#15803D"; }}
+            onMouseLeave={e => { e.currentTarget.style.background = "#16A34A"; }}
+          >
+            Proceed to Booking <ArrowRight size={13} />
+          </button>
           {saveError && <p style={{ fontSize: 11, color: "#EF4444", textAlign: "center", marginTop: 6 }}>{saveError}</p>}
           {isDirty && !saving && <p style={{ fontSize: 10, color: "#F59E0B", textAlign: "center", marginTop: 6, fontWeight: 600 }}>Unsaved changes · ⌘S</p>}
           {lastSaved && !isDirty && <p style={{ fontSize: 10, color: "#94A3B8", textAlign: "center", marginTop: 6 }}>Saved {lastSaved.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
@@ -558,12 +731,20 @@ export default function PlanItineraryPage() {
             <ChevronRight size={13} />
             <span style={{ fontWeight: 700, color: "#0F172A", textTransform: "capitalize" }}>{section}</span>
           </nav>
-          <div style={{ display: "flex", background: "#F8FAFC", borderRadius: 10, padding: 3, gap: 2 }}>
-            {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
-              <button key={sid} onClick={() => setSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
-                <Icon size={14} /> {label}
-              </button>
-            ))}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ display: "flex", background: "#F8FAFC", borderRadius: 10, padding: 3, gap: 2 }}>
+              {NAV_SECTIONS.map(({ id: sid, label, icon: Icon }) => (
+                <button key={sid} onClick={() => goToSection(sid)} style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: section === sid ? "#fff" : "none", boxShadow: section === sid ? "0 1px 4px rgba(0,0,0,0.08)" : "none", cursor: "pointer", fontSize: 12, fontWeight: section === sid ? 700 : 500, color: section === sid ? "#0F172A" : "#64748B" }}>
+                  <Icon size={14} /> {label}
+                </button>
+              ))}
+            </div>
+            <div style={{ width: 1, height: 20, background: "#F1F5F9" }} />
+            <SendEmailButton
+              sending={false}
+              onOpen={() => setSendEmailModalOpen(true)}
+              compact
+            />
           </div>
         </header>
 
@@ -635,6 +816,9 @@ export default function PlanItineraryPage() {
                         dragDayRef={dragDayRef}
                         dayWrapRef={dayRefs}
                         nprPerUsd={nprPerUsd}
+                        selectedAgentNames={agents
+                          .filter(a => (itinerary.selectedAgentIds ?? []).includes(a.id))
+                          .map(a => a.name)}
                       />
                     ))}
                   </div>
@@ -714,6 +898,117 @@ export default function PlanItineraryPage() {
                     </div>
                   </OverviewField>
 
+                  <OverviewField label="Tour Leader">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <div style={{ width: 30, height: 30, borderRadius: 9, background: "#EEF2FF", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                          <UserCog size={15} color="#4F46E5" />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>Include Tour Leader</div>
+                          <div style={{ fontSize: 11, color: "#94A3B8" }}>Adds tour leader hotel &amp; transport costing</div>
+                        </div>
+                      </div>
+                      <TourLeaderToggle
+                        checked={!!itinerary.hasTourLeader}
+                        onChange={(v) => {
+                          if (v) {
+                            mutateHeader({
+                              hasTourLeader: true,
+                              tourLeaderCount: itinerary.tourLeaderCount && itinerary.tourLeaderCount > 0 ? itinerary.tourLeaderCount : 1,
+                            });
+                            // Prompt for room config right away if none is set yet
+                            if (!itinerary.tourLeaderRooms?.length) setTourLeaderModalOpen(true);
+                          } else {
+                            mutateHeader({ hasTourLeader: false });
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {itinerary.hasTourLeader && (
+                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F1F5F9" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                          <div style={{ fontSize: 12, fontWeight: 600, color: "#64748B" }}>No. of Tour Leaders</div>
+                          <div style={stepperStyle.wrap}>
+                            <button
+                              style={stepperStyle.btn}
+                              onClick={() => mutateHeader({ tourLeaderCount: Math.max(1, (itinerary.tourLeaderCount ?? 1) - 1) })}
+                            >
+                              −
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              value={itinerary.tourLeaderCount ?? 1}
+                              onChange={(e) => {
+                                const v = parseInt(e.target.value, 10);
+                                if (!isNaN(v) && v >= 1) mutateHeader({ tourLeaderCount: v });
+                              }}
+                              style={{ ...fieldInputStyle, textAlign: "center", width: 56, fontWeight: 700, fontSize: 15 }}
+                            />
+                            <button
+                              style={stepperStyle.btn}
+                              onClick={() => mutateHeader({ tourLeaderCount: (itinerary.tourLeaderCount ?? 1) + 1 })}
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => setTourLeaderModalOpen(true)}
+                          style={{
+                            marginTop: 10, width: "100%", textAlign: "left", padding: "9px 12px",
+                            borderRadius: 9, border: "1px solid #E2E8F0", background: "#F8FAFC",
+                            cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between",
+                          }}
+                        >
+                          <span style={{ fontSize: 12, color: (itinerary.tourLeaderRooms?.length ?? 0) > 0 ? "#334155" : "#94A3B8", fontWeight: 500 }}>
+                            {sanitizeTourLeaderRooms(itinerary.tourLeaderRooms).length > 0
+                              ? sanitizeTourLeaderRooms(itinerary.tourLeaderRooms)
+                                  .map(r => `${r.quantity}× ${r.roomTypeName || `Capacity ${r.capacity}`}`)
+                                  .join(" + ")
+                              : "Set room type for tour leader…"}
+                          </span>
+                          <Edit3 size={12} color="#94A3B8" />
+                        </button>
+                      </div>
+                    )}
+                  </OverviewField>
+
+                  <OverviewField label="Markup">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: "#0F172A" }}>Apply Markup to Quote</div>
+                        <div style={{ fontSize: 11, color: "#94A3B8" }}>Adds a % on top of the Quote to get the Selling Price</div>
+                      </div>
+                      <TourLeaderToggle
+                        checked={!!itinerary.hasMarkup}
+                        onChange={(v) => mutateHeader({ hasMarkup: v })}
+                      />
+                    </div>
+
+                    {itinerary.hasMarkup && (
+                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid #F1F5F9", display: "flex", alignItems: "center", gap: 8 }}>
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.01}
+                          value={itinerary.markupPercent ?? ""}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            const v = raw === "" ? null : parseFloat(raw);
+                            mutateHeader({ markupPercent: v !== null && isNaN(v) ? null : v });
+                          }}
+                          placeholder="e.g. 10"
+                          style={{ ...fieldInputStyle, width: 110, fontWeight: 700 }}
+                        />
+                        <span style={{ fontSize: 13, color: "#64748B", fontWeight: 600 }}>%</span>
+                      </div>
+                    )}
+                  </OverviewField>
+
                   <OverviewField label="Agents">
                     <OverviewAgentSelect agents={agents} loading={agentsLoading} selectedIds={itinerary.selectedAgentIds ?? []} onChange={ids => mutateHeader({ selectedAgentIds: ids, hasAgentPricing: ids.length > 0 })} />
                   </OverviewField>
@@ -722,24 +1017,20 @@ export default function PlanItineraryPage() {
                     <textarea value={itinerary.notes ?? ""} onChange={e => mutateHeader({ notes: e.target.value || null })} rows={3} placeholder="Internal notes about this itinerary…" style={{ ...fieldInputStyle, resize: "vertical", lineHeight: 1.5, fontFamily: "inherit" }} />
                   </OverviewField>
                 </div>
-              </div>
-            )}
 
-            {/* ── CLIENT PREVIEW ── */}
-            {section === "client-preview" && (
-              <div>
-                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Client Itinerary</h1>
-                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Preview exactly what the client will receive.</p>
-                <ClientItinerary itinerary={itinerary} />
-              </div>
-            )}
-
-            {/* ── OFFICE SHEET ── */}
-            {section === "office-preview" && (
-              <div>
-                <h1 style={{ fontSize: 26, fontWeight: 600, margin: "0 0 6px", color: "#0F172A" }}>Office Booking Sheet</h1>
-                <p style={{ color: "#64748B", fontSize: 13, marginBottom: 24 }}>Internal operational view with editable fields.</p>
-                <OfficeItinerary itinerary={itinerary} />
+                {tourLeaderModalOpen && (
+                  <TourLeaderRoomModal
+                    inventoryRoomTypes={inventoryRoomTypes}
+                    hotelCapacityTiers={tourLeaderHotelCapacityTiers}
+                    tourLeaderCount={itinerary.tourLeaderCount ?? 1}
+                    initialRooms={itinerary.tourLeaderRooms ?? []}
+                    onClose={() => setTourLeaderModalOpen(false)}
+                    onSave={(rooms) => {
+                      mutateHeader({ tourLeaderRooms: rooms });
+                      setTourLeaderModalOpen(false);
+                    }}
+                  />
+                )}
               </div>
             )}
 
@@ -747,5 +1038,6 @@ export default function PlanItineraryPage() {
         </div>
       </div>
     </div>
+    </Can>
   );
 }

@@ -1,0 +1,240 @@
+"use client";
+
+import React from "react";
+import { User, Mail, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
+import type { BookingPaxDetail } from "@/lib/api/bookingApi";
+import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
+
+const cardStyle: React.CSSProperties = {
+  background: "#F8FAFC",
+  border: "1px solid #E2E8F0",
+  borderRadius: 12,
+  padding: 16,
+};
+
+const fieldLabelStyle: React.CSSProperties = {
+  fontSize: 10, fontWeight: 700, color: "#64748B", textTransform: "uppercase",
+  letterSpacing: "0.04em", marginBottom: 5, display: "flex", alignItems: "center", gap: 5,
+};
+
+const inputStyle: React.CSSProperties = {
+  width: "100%", height: 36, borderRadius: 8, border: "1px solid #E2E8F0",
+  padding: "0 10px", fontSize: 12.5, color: "#0F172A", outline: "none",
+  boxSizing: "border-box", background: "#fff",
+};
+
+function Field({
+  icon: Icon, label, children,
+}: { icon: any; label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label style={fieldLabelStyle}><Icon size={11} />{label}</label>
+      {children}
+    </div>
+  );
+}
+
+interface PaxDetailsFormProps {
+  paxList: BookingPaxDetail[];
+  roomTypes: InventoryRoomTypeItem[];
+  onChange: (paxList: BookingPaxDetail[]) => void;
+}
+
+/**
+ * Renders one details form per pax, including that pax's own room type
+ * selection. The number of forms is fixed by paxList's length (driven by the
+ * itinerary's pax size) — this component only edits the fields of each pax,
+ * it doesn't add/remove pax entries.
+ */
+export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormProps) {
+  function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
+    const next = paxList.slice();
+    next[index] = { ...next[index], ...patch };
+    onChange(next);
+  }
+
+  function updateRoomType(index: number, roomTypeId: string) {
+    const rt = roomTypes.find((r) => r.id === roomTypeId);
+    updatePax(index, { roomTypeId: rt?.id ?? null, roomTypeName: rt?.name ?? null });
+  }
+
+  if (!paxList.length) {
+    return (
+      <div style={{ fontSize: 12, color: "#94A3B8", textAlign: "center", padding: "12px 0" }}>
+        Pax size is not set yet — select a departure date or check the itinerary group size.
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      {paxList.map((pax, i) => (
+        <div key={pax.id} style={cardStyle}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+            <div style={{
+              width: 24, height: 24, borderRadius: 7, background: "#EFF6FF", color: "#1D4ED8",
+              display: "flex", alignItems: "center", justifyContent: "center",
+              fontSize: 11, fontWeight: 800, flexShrink: 0,
+            }}>
+              {pax.label}
+            </div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
+              {pax.label} Pax
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={User} label="Pax Name (as per passport) *">
+                <input
+                  style={inputStyle}
+                  value={pax.paxName}
+                  onChange={(e) => updatePax(i, { paxName: e.target.value })}
+                  placeholder="Full name as printed on passport"
+                />
+              </Field>
+            </div>
+
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={Mail} label="Email">
+                <input
+                  type="email"
+                  style={inputStyle}
+                  value={pax.email ?? ""}
+                  onChange={(e) => updatePax(i, { email: e.target.value })}
+                  placeholder="traveller@example.com — used to send the itinerary PDF"
+                />
+              </Field>
+            </div>
+
+            <Field icon={Globe2} label="Nationality">
+              <input
+                style={inputStyle}
+                value={pax.nationality ?? ""}
+                onChange={(e) => updatePax(i, { nationality: e.target.value })}
+                placeholder="e.g. Nepali"
+              />
+            </Field>
+
+            <Field icon={User} label="Gender">
+              <select
+                style={inputStyle}
+                value={pax.gender ?? ""}
+                onChange={(e) => updatePax(i, { gender: e.target.value as BookingPaxDetail["gender"] })}
+              >
+                <option value="">Select…</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+              </select>
+            </Field>
+
+            <Field icon={Cake} label="Date of Birth">
+              <input
+                type="date"
+                style={inputStyle}
+                value={pax.dob ?? ""}
+                onChange={(e) => updatePax(i, { dob: e.target.value })}
+              />
+            </Field>
+
+            <Field icon={BookKey} label="Passport No.">
+              <input
+                style={inputStyle}
+                value={pax.passportNo ?? ""}
+                onChange={(e) => updatePax(i, { passportNo: e.target.value })}
+                placeholder="Passport number"
+              />
+            </Field>
+
+            <Field icon={CalendarClock} label="Passport Expiry Date">
+              <input
+                type="date"
+                style={inputStyle}
+                value={pax.passportExpiry ?? ""}
+                onChange={(e) => updatePax(i, { passportExpiry: e.target.value })}
+              />
+            </Field>
+
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={BedDouble} label="Room Type">
+                <select
+                  style={inputStyle}
+                  value={pax.roomTypeId ?? ""}
+                  onChange={(e) => updateRoomType(i, e.target.value)}
+                >
+                  <option value="">Select room type…</option>
+                  {roomTypes.map((rt) => (
+                    <option key={rt.id} value={rt.id}>
+                      {rt.name}{rt.capacity ? ` (${rt.capacity} pax)` : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+
+            <div style={{ gridColumn: "1 / -1" }}>
+              <Field icon={Utensils} label="Dietary Restriction">
+                <input
+                  style={inputStyle}
+                  value={pax.dietaryRestriction ?? ""}
+                  onChange={(e) => updatePax(i, { dietaryRestriction: e.target.value })}
+                  placeholder="e.g. Vegetarian, no nuts, halal…"
+                />
+              </Field>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Builds a fresh pax list of the given size, labelling pax 1, 2, 3, … */
+export function buildEmptyPaxList(size: number): BookingPaxDetail[] {
+  const list: BookingPaxDetail[] = [];
+  for (let i = 0; i < size; i++) {
+    list.push({
+      id: `pax-${i + 1}`,
+      label: String(i + 1),
+      paxName: "",
+      email: null,
+      nationality: null,
+      gender: "",
+      dob: null,
+      passportNo: null,
+      passportExpiry: null,
+      dietaryRestriction: null,
+      roomTypeId: null,
+      roomTypeName: null,
+    });
+  }
+  return list;
+}
+
+/**
+ * Resizes an existing pax list to a new size, preserving already-entered data
+ * for pax that still exist and adding/removing forms at the tail as needed.
+ */
+export function resizePaxList(current: BookingPaxDetail[], size: number): BookingPaxDetail[] {
+  if (size === current.length) return current;
+  if (size < current.length) return current.slice(0, size);
+  const grown = current.slice();
+  for (let i = current.length; i < size; i++) {
+    grown.push({
+      id: `pax-${i + 1}`,
+      label: String(i + 1),
+      paxName: "",
+      email: null,
+      nationality: null,
+      gender: "",
+      dob: null,
+      passportNo: null,
+      passportExpiry: null,
+      dietaryRestriction: null,
+      roomTypeId: null,
+      roomTypeName: null,
+    });
+  }
+  return grown;
+}

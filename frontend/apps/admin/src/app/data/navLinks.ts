@@ -58,62 +58,31 @@ export const navLinks: NavLink[] = [
     id: "itinerary",
     name: "Itinerary",
     href: "/itinerary/all",
+    requiredPermission: "itinerary.view",
     subLinks: [
       {
         id: "itinerary-all",
         name: "All Itineraries",
         href: "/itinerary/all",
+        requiredPermission: "itinerary.view",
       },
       {
         id: "itinerary-new",
         name: "Plan Itinerary",
         href: "/itinerary",
-      },
-    ],
-  },
-
-  // ── SALES / CRM ─────────────────────────────────────────────────────────
-  {
-    id: "sales",
-    name: "Sales",
-    href: "/sales/leads",
-    requiredPermission: "crm.leads.view",
-    subLinks: [
-      {
-        id: "leads",
-        name: "Leads",
-        href: "/sales/leads",
-        requiredPermission: "crm.leads.view",
+        requiredPermission: "itinerary.create",
       },
       {
-        id: "customers-agencies",
-        name: "Customers & Agencies",
-        href: "/sales/customers-agencies",
-        requiredPermission: "crm.customers.view",
+        id: "itinerary-sent-email",
+        name: "Sent Emails",
+        href: "/itinerary/sent-email",
+        requiredPermission: "itinerary.view",
       },
       {
-        id: "package-builder",
-        name: "Package Builder",
-        href: "/sales/package-builder",
-        requiredPermission: "packages.view",
-      },
-      {
-        id: "quotations",
-        name: "Quotations",
-        href: "/sales/quotations",
-        requiredPermission: "crm.quotations.view",
-      },
-      {
-        id: "series-template",
-        name: "Series Template",
-        href: "/sales/series-template",
-        requiredPermission: "seriesTemplates.manage",
-      },
-      {
-        id: "package-catalog",
-        name: "Package Catalog",
-        href: "/sales/package-catalog",
-        requiredPermission: "packages.view",
+        id: "itinerary-email-templates",
+        name: "Email Templates",
+        href: "/itinerary/email-templates",
+        requiredPermission: "itinerary.edit",
       },
     ],
   },
@@ -122,38 +91,20 @@ export const navLinks: NavLink[] = [
   {
     id: "bookings",
     name: "Bookings",
-    href: "/bookings/active-orders",
+    href: "/bookings",
     requiredPermission: "bookings.view",
     subLinks: [
       {
-        id: "active-orders",
-        name: "Active Orders",
-        href: "/bookings/active-orders",
-        requiredPermission: "bookings.view",
-      },
-      {
         id: "all-bookings",
         name: "All Bookings",
-        href: "/bookings/all-bookings",
+        href: "/bookings",
         requiredPermission: "bookings.view",
       },
       {
-        id: "passengers",
-        name: "Passengers",
-        href: "/bookings/passengers",
-        requiredPermission: "passengers.manage",
-      },
-      {
-        id: "payments-receipts",
-        name: "Payments & Receipts",
-        href: "/bookings/payments-receipts",
-        requiredPermission: "payments.view",
-      },
-      {
-        id: "invoices",
-        name: "Invoices",
-        href: "/bookings/invoices",
-        requiredPermission: "invoice.view",
+        id: "new-bookings",
+        name: "New Bookings",
+        href: "/bookings/new",
+        requiredPermission: "bookings.create",
       },
     ],
   },
@@ -245,4 +196,6 @@ export const navLinks: NavLink[] = [
     href: "/settings",
     requiredPermission: "settings.view",
   },
+
+  { id: "docs", name: "Docs", href: "/docs" },
 ];

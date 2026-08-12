@@ -18,6 +18,7 @@ import {
   type DetectedInclusion,
 } from '@/app/(dashboard)/vendors/components/vendorShared';
 import { ChevronDown, ChevronUp } from 'lucide-react';
+import type { InventoryRoomTypeItem } from '@/lib/api/vendorApi';
 
 // ── Hotel Inventory Tab ───────────────────────────────────────────────────────
 export function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
@@ -117,7 +118,7 @@ export function RoomRatesTab({
   vendor, fitMargin, gitMargin, inventoryRoomTypes, toUsd, currency, mealPlanCodes,
 }: {
   vendor: Vendor; fitMargin: number; gitMargin: number;
-  inventoryRoomTypes: { name: string; sortOrder: number }[];
+  inventoryRoomTypes: InventoryRoomTypeItem[];
   toUsd: (v: number) => number | null; currency: string;
   mealPlanCodes: { code: string; name: string; items?: string[] }[];
 }) {

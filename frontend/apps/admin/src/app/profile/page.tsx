@@ -3,10 +3,24 @@
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { User, Camera, Save, Mail, ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import {
+    User,
+    Camera,
+    Save,
+    Mail,
+    ArrowLeft,
+    Eye,
+    EyeOff,
+    Shield,
+    Send,
+    CheckCircle2,
+    AlertCircle,
+    Phone,
+} from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
+import { GmailSenderCard } from './GmailSenderCard';
 
 interface UserProfile {
     id: string;
@@ -19,6 +33,12 @@ interface UserProfile {
 }
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
+
+const NAV_ITEMS = [
+    { href: '#personal', label: 'Personal Information', icon: User },
+    { href: '#email-sending', label: 'Email Sending', icon: Send },
+    { href: '#security', label: 'Security', icon: Shield },
+];
 
 export default function ProfilePage() {
     const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -135,15 +155,15 @@ export default function ProfilePage() {
     };
 
     const handleAvatarUpload = async (file: File) => {
-        const formData = new FormData();
-        formData.append('avatar', file);
+        const formDataPayload = new FormData();
+        formDataPayload.append('avatar', file);
 
         try {
             const token = document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
             const res = await fetch(`${API_URL}/users/${profile?.id}/avatar`, {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}` },
-                body: formData
+                body: formDataPayload
             });
 
             if (res.ok) {
@@ -159,179 +179,239 @@ export default function ProfilePage() {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center py-12">
+            <div className="flex items-center justify-center py-24">
                 <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
             </div>
         );
     }
 
+    const fullName = `${profile?.firstName ?? ''} ${profile?.lastName ?? ''}`.trim();
+
     return (
-        <div className="space-y-6 max-w-2xl">
-            {/* Header */}
-            <div className="flex items-center gap-4">
-                <Link href="/dashboard" className="p-2 rounded-lg hover:bg-muted transition-colors">
-                    <ArrowLeft className="h-5 w-5" />
+        <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 page-enter sm:px-6 lg:px-8">
+            {/* Breadcrumb */}
+            <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                <Link
+                    href="/dashboard"
+                    className="flex items-center gap-1 rounded-md py-1 pr-2 -ml-1 pl-1 transition-colors hover:text-foreground"
+                >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Dashboard
                 </Link>
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight">Profile Settings</h1>
-                    <p className="text-muted-foreground text-sm">Manage your account information</p>
+                <span className="text-border">/</span>
+                <span className="font-medium text-foreground">Profile</span>
+            </div>
+
+            {/* Hero / identity card */}
+            <div className="overflow-hidden rounded-2xl border bg-card card-shadow">
+                <div className="h-24 bg-gradient-to-r from-primary to-primary/60 sm:h-28" />
+                <div className="px-6 pb-6">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                        <div className="-mt-10 flex flex-col gap-4 sm:flex-row sm:items-end">
+                            <div className="group relative w-fit">
+                                <Avatar
+                                    src={profile?.avatarUrl}
+                                    fallback={fullName}
+                                    size="xl"
+                                    className="ring-4 ring-card"
+                                />
+                                <label
+                                    title="Change photo"
+                                    className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100"
+                                >
+                                    <Camera className="h-5 w-5 text-white" />
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (file) handleAvatarUpload(file);
+                                        }}
+                                    />
+                                </label>
+                            </div>
+                            <div className="pb-1">
+                                <h1 className="text-xl font-bold tracking-tight">{fullName || 'Your profile'}</h1>
+                                <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                                    <Mail className="h-3.5 w-3.5" />
+                                    {profile?.email}
+                                    {profile?.isEmailVerified ? (
+                                        <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                                            Verified
+                                        </Badge>
+                                    ) : (
+                                        <Badge variant="outline" className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                                            Unverified
+                                        </Badge>
+                                    )}
+                                </div>
+                                {profile?.phone && (
+                                    <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                                        <Phone className="h-3.5 w-3.5" />
+                                        {profile.phone}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
             {/* Message */}
             {message && (
-                <div className={`p-4 rounded-lg text-sm ${message.type === 'success'
-                        ? 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-400'
-                        : 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-400'
-                    }`}>
+                <div
+                    className={`flex items-center gap-2 rounded-lg p-4 text-sm ${message.type === 'success'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-400'
+                            : 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-400'
+                        }`}
+                >
+                    {message.type === 'success' ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    ) : (
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                    )}
                     {message.text}
                 </div>
             )}
 
-            {/* Profile Card */}
-            <div className="rounded-xl border bg-card p-6 card-shadow">
-                <div className="flex items-center gap-2 mb-6">
-                    <User className="h-5 w-5 text-muted-foreground" />
-                    <h2 className="font-semibold">Personal Information</h2>
-                </div>
+            {/* Settings layout: sticky nav + stacked sections */}
+            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[220px_1fr]">
+                <nav className="hidden lg:sticky lg:top-20 lg:flex lg:flex-col lg:gap-1 lg:rounded-xl lg:border lg:bg-card lg:p-2 lg:card-shadow">
+                    {NAV_ITEMS.map(({ href, label, icon: Icon }) => (
+                        <a
+                            key={href}
+                            href={href}
+                            className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                        >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            {label}
+                        </a>
+                    ))}
+                </nav>
 
-                <form onSubmit={handleUpdateProfile} className="space-y-6">
-                    {/* Avatar & Basic Info */}
-                    <div className="flex items-start gap-6">
-                        <div className="relative group">
-                            <Avatar
-                                src={profile?.avatarUrl}
-                                fallback={`${profile?.firstName} ${profile?.lastName}`}
-                                size="xl"
-                                className="ring-4 ring-muted"
-                            />
-                            <label className="absolute inset-0 flex items-center justify-center bg-black/50 rounded-full opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
-                                <Camera className="h-6 w-6 text-white" />
-                                <input
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    onChange={(e) => {
-                                        const file = e.target.files?.[0];
-                                        if (file) handleAvatarUpload(file);
-                                    }}
-                                />
-                            </label>
+                <div className="min-w-0 space-y-6">
+                    {/* Personal Information */}
+                    <div id="personal" className="scroll-mt-24 rounded-xl border bg-card p-6 card-shadow">
+                        <div className="mb-6 flex items-center gap-2">
+                            <User className="h-5 w-5 text-muted-foreground" />
+                            <h2 className="font-semibold">Personal Information</h2>
                         </div>
-                        <div className="flex-1">
-                            <p className="font-medium text-lg">{profile?.firstName} {profile?.lastName}</p>
-                            <div className="flex items-center gap-2 text-sm text-muted-foreground mt-1">
-                                <Mail className="h-4 w-4" />
-                                {profile?.email}
-                                {profile?.isEmailVerified ? (
-                                    <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Verified</Badge>
-                                ) : (
-                                    <Badge variant="outline" className="border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300">Unverified</Badge>
-                                )}
+
+                        <form onSubmit={handleUpdateProfile} className="space-y-6">
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                <div>
+                                    <label className="mb-1.5 block text-sm font-medium">First Name</label>
+                                    <Input
+                                        value={formData.firstName}
+                                        onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
+                                        required
+                                    />
+                                </div>
+                                <div>
+                                    <label className="mb-1.5 block text-sm font-medium">Last Name</label>
+                                    <Input
+                                        value={formData.lastName}
+                                        onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
+                                        required
+                                    />
+                                </div>
                             </div>
-                            <p className="text-xs text-muted-foreground mt-2">Hover over avatar to change</p>
-                        </div>
+
+                            <div>
+                                <label className="mb-1.5 block text-sm font-medium">Phone</label>
+                                <Input
+                                    value={formData.phone}
+                                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                                    placeholder="+977 9800000000"
+                                />
+                            </div>
+
+                            <Button type="submit" disabled={saving} className="gap-2">
+                                <Save className="h-4 w-4" />
+                                {saving ? 'Saving...' : 'Save Changes'}
+                            </Button>
+                        </form>
                     </div>
 
-                    {/* Form Fields */}
-                    <div className="grid grid-cols-2 gap-4">
-                        <div>
-                            <label className="block text-sm font-medium mb-1.5">First Name</label>
-                            <Input
-                                value={formData.firstName}
-                                onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                                required
-                            />
-                        </div>
-                        <div>
-                            <label className="block text-sm font-medium mb-1.5">Last Name</label>
-                            <Input
-                                value={formData.lastName}
-                                onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                                required
-                            />
-                        </div>
+                    {/* Gmail Sender Card — "Send email as me" */}
+                    <div id="email-sending" className="scroll-mt-24">
+                        <GmailSenderCard />
                     </div>
 
-                    <div>
-                        <label className="block text-sm font-medium mb-1.5">Phone</label>
-                        <Input
-                            value={formData.phone}
-                            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                            placeholder="+977 9800000000"
-                        />
-                    </div>
-
-                    <Button type="submit" disabled={saving} className="gap-2">
-                        <Save className="h-4 w-4" />
-                        {saving ? 'Saving...' : 'Save Changes'}
-                    </Button>
-                </form>
-            </div>
-
-            {/* Change Password Card */}
-            <div className="rounded-xl border bg-card p-6 card-shadow">
-                <h2 className="font-semibold mb-6">Change Password</h2>
-
-                <form onSubmit={handleChangePassword} className="space-y-4">
-                    <div>
-                        <label className="block text-sm font-medium mb-1.5">Current Password</label>
-                        <div className="relative">
-                            <Input
-                                type={showPassword.old ? 'text' : 'password'}
-                                value={passwords.oldPassword}
-                                onChange={(e) => setPasswords({ ...passwords, oldPassword: e.target.value })}
-                                required
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setShowPassword({ ...showPassword, old: !showPassword.old })}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                            >
-                                {showPassword.old ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
+                    {/* Change Password */}
+                    <div id="security" className="scroll-mt-24 rounded-xl border bg-card p-6 card-shadow">
+                        <div className="mb-6 flex items-center gap-2">
+                            <Shield className="h-5 w-5 text-muted-foreground" />
+                            <h2 className="font-semibold">Security</h2>
                         </div>
+
+                        <form onSubmit={handleChangePassword} className="space-y-4">
+                            <div>
+                                <label className="mb-1.5 block text-sm font-medium">Current Password</label>
+                                <div className="relative">
+                                    <Input
+                                        type={showPassword.old ? 'text' : 'password'}
+                                        value={passwords.oldPassword}
+                                        onChange={(e) => setPasswords({ ...passwords, oldPassword: e.target.value })}
+                                        required
+                                        className="pr-9"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPassword({ ...showPassword, old: !showPassword.old })}
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                    >
+                                        {showPassword.old ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                <div>
+                                    <label className="mb-1.5 block text-sm font-medium">New Password</label>
+                                    <div className="relative">
+                                        <Input
+                                            type={showPassword.new ? 'text' : 'password'}
+                                            value={passwords.newPassword}
+                                            onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
+                                            required
+                                            className="pr-9"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPassword({ ...showPassword, new: !showPassword.new })}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                        >
+                                            {showPassword.new ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="mb-1.5 block text-sm font-medium">Confirm New Password</label>
+                                    <div className="relative">
+                                        <Input
+                                            type={showPassword.confirm ? 'text' : 'password'}
+                                            value={passwords.confirmPassword}
+                                            onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
+                                            required
+                                            className="pr-9"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPassword({ ...showPassword, confirm: !showPassword.confirm })}
+                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                        >
+                                            {showPassword.confirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                            <Button type="submit" disabled={saving}>
+                                {saving ? 'Changing...' : 'Change Password'}
+                            </Button>
+                        </form>
                     </div>
-                    <div>
-                        <label className="block text-sm font-medium mb-1.5">New Password</label>
-                        <div className="relative">
-                            <Input
-                                type={showPassword.new ? 'text' : 'password'}
-                                value={passwords.newPassword}
-                                onChange={(e) => setPasswords({ ...passwords, newPassword: e.target.value })}
-                                required
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setShowPassword({ ...showPassword, new: !showPassword.new })}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                            >
-                                {showPassword.new ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                        </div>
-                    </div>
-                    <div>
-                        <label className="block text-sm font-medium mb-1.5">Confirm New Password</label>
-                        <div className="relative">
-                            <Input
-                                type={showPassword.confirm ? 'text' : 'password'}
-                                value={passwords.confirmPassword}
-                                onChange={(e) => setPasswords({ ...passwords, confirmPassword: e.target.value })}
-                                required
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setShowPassword({ ...showPassword, confirm: !showPassword.confirm })}
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                            >
-                                {showPassword.confirm ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                            </button>
-                        </div>
-                    </div>
-                    <Button type="submit" disabled={saving}>
-                        {saving ? 'Changing...' : 'Change Password'}
-                    </Button>
-                </form>
+                </div>
             </div>
         </div>
     );

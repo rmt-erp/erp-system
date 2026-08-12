@@ -164,12 +164,20 @@ export function calcGIT(nett: number, gitMargin: number): number {
 export function calcPermitTotals(opts: {
   basePrice:        number;
   markupPercentage: number;
-  usdRate?:         number;   // kept for signature compat but unused
-  isUsd?:           boolean;  // kept for signature compat but unused
+  usdRate?:         number;
+  isUsd?:           boolean;
 }): { totalNpr: number; totalUsd: number } {
-  const { basePrice, markupPercentage } = opts;
-  const totalUsd = Math.ceil(basePrice * (1 + markupPercentage / 100));
-  return { totalNpr: 0, totalUsd };
+  const { basePrice, markupPercentage, usdRate = 0, isUsd = false } = opts;
+
+  if (isUsd) {
+    // Base price is already USD — just apply markup, no conversion needed.
+    return { totalNpr: 0, totalUsd: Math.ceil(basePrice * (1 + markupPercentage / 100)) };
+  }
+
+  // Base price is in NPR — apply markup in NPR, then convert to USD.
+  const totalNpr = basePrice * (1 + markupPercentage / 100);
+  const totalUsd = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
+  return { totalNpr, totalUsd };
 }
 
 export function uid(): string {
@@ -185,12 +193,16 @@ export function calcGuideRate(opts: {
   numberOfDays:     number;
   markupPercentage: number;
   usdRate:          number;
-}): { baseRateWithMarkup: number; totalNpr: number; totalUsd: number } {
-  const { paymentPerDay, numberOfDays, markupPercentage, usdRate } = opts;
+  /** VAT % from Settings → Financial Policy. Applied on top of the marked-up
+   *  rate (base + markup, then + VAT), same order as the Airline VAT calc. */
+  vatPercentage?:   number;
+}): { baseRateWithMarkup: number; vatAmount: number; totalNpr: number; totalUsd: number } {
+  const { paymentPerDay, numberOfDays, markupPercentage, usdRate, vatPercentage = 0 } = opts;
   const baseRateWithMarkup = paymentPerDay * (1 + markupPercentage / 100);
-  const totalNpr           = baseRateWithMarkup * numberOfDays;
+  const vatAmount          = baseRateWithMarkup * (vatPercentage / 100);
+  const totalNpr           = (baseRateWithMarkup + vatAmount) * numberOfDays;
   const totalUsd           = usdRate > 0 ? Math.ceil(totalNpr / usdRate) : 0;
-  return { baseRateWithMarkup, totalNpr, totalUsd };
+  return { baseRateWithMarkup, vatAmount, totalNpr, totalUsd };
 }
 
 // ── Payload builders ──────────────────────────────────────────────────────────
@@ -257,19 +269,22 @@ export function buildGuideStaffServicePayload(opts: {
   partnerGrpId:  string;
   s4Guide:       S4GuideStaff;
   usdRate:       number;
+  /** VAT % from Settings → Financial Policy (fp.vatRate ?? 13). */
+  vatRate?:      number;
 }) {
-  const { catId, partnerGroups, partnerGrpId, s4Guide, usdRate } = opts;
+  const { catId, partnerGroups, partnerGrpId, s4Guide, usdRate, vatRate = 0 } = opts;
   const grp              = partnerGroups.find(g => g.id === partnerGrpId);
   const markupPercentage = grp?.markupPercentage ?? 0;
 
   const guideStaffRates = s4Guide.rows
     .filter(r => r.roleId && r.paymentPerDay > 0)
     .map(r => {
-      const { baseRateWithMarkup, totalNpr, totalUsd } = calcGuideRate({
+      const { baseRateWithMarkup, vatAmount, totalNpr, totalUsd } = calcGuideRate({
         paymentPerDay:    r.paymentPerDay,
         numberOfDays:     1,
         markupPercentage,
         usdRate,
+        vatPercentage:    vatRate,
       });
       return {
         roleId:             r.roleId,
@@ -277,6 +292,13 @@ export function buildGuideStaffServicePayload(opts: {
         paymentPerDay:      r.paymentPerDay,
         markupPercentage,
         baseRateWithMarkup,
+        // VAT snapshot — the % actually applied at save time, and the NPR
+        // amount it added. Kept for audit/display; the itinerary costing
+        // engine and the Service Detail page recompute VAT live from
+        // paymentPerDay + markupPercentage + the *current* rate instead of
+        // trusting this snapshot, so older rows without it still work.
+        vatRateSnapshot:    vatRate,
+        vatAmount,
         totalNpr,
         totalUsd,
         validFrom:  r.validFrom  ?? null,
@@ -365,16 +387,21 @@ export function buildPermitServicePayload(opts: {
   const permitRates = s4Permit.rows
     .filter(r => r.name.trim() && r.basePrice > 0)
     .map(r => {
-  const totalUsd = Math.ceil(r.basePrice * (1 + r.markupPercentage / 100));
+  const { totalNpr, totalUsd } = calcPermitTotals({
+    basePrice:        r.basePrice,
+    markupPercentage: r.markupPercentage,
+    usdRate,
+    isUsd,
+  });
   return {
     id:               r.id,
     name:             r.name.trim(),
     shortDescription: r.shortDescription || null,
     basePrice:        r.basePrice,
     markupPercentage: r.markupPercentage,
-    totalNpr:         0,
+    totalNpr,
     totalUsd,
-    isUsd:            true,   // always true for permits
+    isUsd,   // reflect the group's actual currency setting, not a hardcoded true
     validFrom:        r.validFrom  ?? null,
     validUntil:       r.validUntil ?? null,
   };

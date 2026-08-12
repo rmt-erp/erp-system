@@ -13,6 +13,7 @@ import {
   Sun,
   ClipboardList,
   Bell,
+  Sparkles,
 } from "lucide-react";
 
 export interface SidebarItem {
@@ -157,6 +158,12 @@ export const sidebarGroups: SidebarGroup[] = [
         icon: Bell,
         status: "Setup",
         statusVariant: "info",
+      },
+      {
+        label: "AI Integration",
+        sublabel: "ChatGPT API key",
+        href: "/settings/ai-integration",
+        icon: Sparkles,
       },
     ],
   },

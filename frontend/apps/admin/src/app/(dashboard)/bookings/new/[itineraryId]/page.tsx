@@ -1,0 +1,472 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import {
+  ArrowLeft, Loader2, Printer,
+  CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
+  Building2, FileText, Users,
+} from "lucide-react";
+import { itineraryApi } from "@/lib/api/itineraryApi";
+import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
+import { bookingApi, BookingPaxDetail } from "@/lib/api/bookingApi";
+import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
+import { DateRangeCalendar } from "./components/DateRangeCalendar";
+import { BookingDayAccordion } from "./components/BookingDayAccordion";
+import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
+import { Can } from "@/components/can";
+import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Booking ref number preview
+// The real, authoritative booking ref number (e.g. "026QT0001") is assigned by
+// the backend on create. We fetch that same value up front (via a read-only
+// preview endpoint) so it's shown accurately before the office even hits
+// Create — this placeholder is only used for the instant before that request
+// resolves, or if it fails.
+// ─────────────────────────────────────────────────────────────────────────────
+function generateBookingNumberPreview(): string {
+  const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, "0");
+  return `${yearPrefix}QT----`;
+}
+
+function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
+      <div style={{ width: 30, height: 30, borderRadius: 9, background: "#EFF6FF", color: "#1D4ED8", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <Icon size={15} />
+      </div>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 800, color: "#0F172A" }}>{title}</div>
+        {subtitle && <div style={{ fontSize: 11, color: "#94A3B8" }}>{subtitle}</div>}
+      </div>
+    </div>
+  );
+}
+
+const cardStyle: React.CSSProperties = {
+  background: "#fff",
+  border: "1px solid #F1F5F9",
+  borderRadius: 16,
+  padding: 20,
+};
+
+const fieldLabelStyle: React.CSSProperties = {
+  fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase",
+  letterSpacing: "0.04em", marginBottom: 6, display: "block",
+};
+
+const inputStyle: React.CSSProperties = {
+  width: "100%", height: 40, borderRadius: 10, border: "1px solid #E2E8F0",
+  padding: "0 12px 0 36px", fontSize: 13, color: "#0F172A", outline: "none",
+  boxSizing: "border-box",
+};
+
+const plainInputStyle: React.CSSProperties = {
+  width: "100%", height: 40, borderRadius: 10, border: "1px solid #E2E8F0",
+  padding: "0 12px", fontSize: 13, color: "#0F172A", outline: "none",
+  boxSizing: "border-box",
+};
+
+function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div style={{ position: "relative" }}>
+      <Icon size={14} color="#94A3B8" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)" }} />
+      <input {...props} style={inputStyle} />
+    </div>
+  );
+}
+
+// Fixed height for both the left (Booking Details + Travel Dates) and right
+// (Itinerary Days + Pax Details) columns. Each column scrolls its own content
+// internally; overscrollBehavior is left at its default ("auto") on purpose so
+// that once a column hits the bottom of its own scroll, further scrolling
+// chains up to the page instead of getting trapped — that's what carries the
+// user down to the Cost Breakdown section below.
+const COLUMN_HEIGHT = "620px";
+
+export default function NewBookingFromItineraryPage() {
+  const { itineraryId } = useParams<{ itineraryId: string }>();
+  const router = useRouter();
+
+  const [itinerary, setItinerary] = useState<any | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [nprPerUsd, setNprPerUsd] = useState<number>(135);
+  const [agentNames, setAgentNames] = useState<string[]>([]);
+  // VAT rate from Financial Policy settings — used so the "Direct Cost" line
+  // items built at submit-time (buildCostingLinesFromPricing) match the same
+  // VAT-inclusive Guide/Staff totals shown in the PricingSheet above, which
+  // self-fetches this same rate. Falls back to 13 if the policy isn't set yet,
+  // mirroring PricingSheet's own fallback.
+  const [vatRate, setVatRate] = useState<number>(13);
+
+  const [bookingNumberPreview, setBookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
+
+  // Agent + booking file
+  const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
+  const [agentId, setAgentId] = useState<string>("");
+  const [bookingFileName, setBookingFileName] = useState("");
+
+  // Pax size + pax details (room type is selected per-pax inside PaxDetailsForm)
+  const [paxSize, setPaxSize] = useState<number>(1);
+  const [paxList, setPaxList] = useState<BookingPaxDetail[]>([]);
+  const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
+
+  // Dates
+  const [departureDate, setDepartureDate] = useState<string | null>(null);
+  const [returnDate, setReturnDate] = useState<string | null>(null);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [createdBooking, setCreatedBooking] = useState<{ id: string; bookingNumber: string } | null>(null);
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const [itData, usdRate, allAgents, allRoomTypes, nextNumber, financialPolicy] = await Promise.all([
+          itineraryApi.get(itineraryId),
+          inventoryApi.getUSDRate().catch(() => 135),
+          inventoryApi.getAgents().catch(() => []),
+          inventoryApi.listRoomTypes().catch(() => []),
+          bookingApi.previewNextNumber().catch(() => null),
+          fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
+        ]);
+        setItinerary(itData);
+        setNprPerUsd(usdRate ?? 135);
+        if (financialPolicy?.vatRate) setVatRate(Number(financialPolicy.vatRate));
+        setAgents(allAgents ?? []);
+        setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
+        if (nextNumber) setBookingNumberPreview(nextNumber);
+
+        const selectedIds: string[] = (itData as any)?.selectedAgentIds ?? [];
+        const names = (allAgents as any[])
+          .filter((a: any) => selectedIds.includes(a.id))
+          .map((a: any) => a.name);
+        setAgentNames(names);
+
+        // Default the agent selector to the itinerary's chosen agent, if it has one:
+        // prefer the explicit agent override, otherwise the first selected agent id.
+        const defaultAgentId: string =
+          (itData as any)?.agentOverride?.agentId ?? selectedIds[0] ?? "";
+        setAgentId(defaultAgentId);
+
+        // Pax size is auto-derived from the itinerary's group size; the pax
+        // details form is generated to match this count.
+        const size: number = (itData as any)?.groupSize ?? 1;
+        setPaxSize(size);
+        setPaxList(buildEmptyPaxList(size));
+      } catch (e: any) {
+        setError(e?.message ?? "Failed to load itinerary");
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+  }, [itineraryId]);
+
+  // When departure is chosen and there's no return date yet, suggest one based
+  // on the itinerary's day count — the user can still override it on the calendar.
+  useEffect(() => {
+    if (departureDate && !returnDate && itinerary?.numberOfDays) {
+      const dep = new Date(departureDate + "T00:00:00");
+      const suggested = new Date(dep);
+      suggested.setDate(suggested.getDate() + Math.max(0, itinerary.numberOfDays - 1));
+      const y = suggested.getFullYear();
+      const m = String(suggested.getMonth() + 1).padStart(2, "0");
+      const d = String(suggested.getDate()).padStart(2, "0");
+      setReturnDate(`${y}-${m}-${d}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [departureDate]);
+
+  const selectedAgent = useMemo(
+    () => agents.find((a) => a.id === agentId) ?? null,
+    [agents, agentId],
+  );
+
+  const canSubmit = useMemo(() => {
+    return !!departureDate && !!returnDate;
+  }, [departureDate, returnDate]);
+
+  async function handleSubmit() {
+    if (!canSubmit || !itinerary) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      // Build the costing breakdown from the exact same numbers the office
+      // just reviewed on the quote sheet above (same buildPricing() call,
+      // same pax column) instead of letting the backend recalculate
+      // independently — this is what keeps the booking's Cost Breakdown
+      // tab identical to the "new costing breakdown" screen.
+      const groupSize = itinerary.groupSize ?? 1;
+      const paxIdx = Math.max(0, groupSize - 1);
+      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
+      const costingCurrency = itinerary.currency ?? "USD";
+      const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
+        acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
+        return acc;
+      }, {});
+
+      const booking = await bookingApi.createFromItinerary({
+        itineraryId: itinerary.id,
+        agentId: agentId || undefined,
+        agentName: selectedAgent?.name,
+        bookingFileName: bookingFileName.trim() || undefined,
+        departureDate: departureDate as string,
+        returnDate: returnDate as string,
+        adultsCount: itinerary.groupSize ?? 1,
+        paxSize,
+        paxDetails: paxList,
+        currency: costingCurrency,
+        costing: {
+          lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
+          totalsByCurrency,
+          groupSize,
+          generatedAt: new Date().toISOString(),
+        },
+      });
+      setCreatedBooking({ id: booking.id, bookingNumber: booking.bookingNumber });
+    } catch (e: any) {
+      setSubmitError(e?.response?.data?.message ?? e?.message ?? "Failed to create booking");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading) return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 12 }}>
+        <Loader2 size={28} color="#3B82F6" style={{ animation: "spin 1s linear infinite" }} />
+        <p style={{ color: "#94A3B8", fontSize: 13 }}>Loading itinerary…</p>
+      </div>
+      <style>{`@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
+    </div>
+  );
+
+  if (error || !itinerary) return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+      <div style={{ textAlign: "center" }}>
+        <p style={{ color: "#EF4444", fontSize: 14, marginBottom: 8 }}>{error ?? "Itinerary not found."}</p>
+        <button onClick={() => router.back()} style={{ color: "#1D4ED8", fontWeight: 600, fontSize: 13, background: "none", border: "none", cursor: "pointer" }}>← Back</button>
+      </div>
+    </div>
+  );
+
+  return (
+    <Can
+      permission="bookings.create"
+      fallback={
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+          <AccessDeniedFallback mode="inline" action="create a booking" />
+        </div>
+      }
+    >
+    <div style={{ minHeight: "100vh", background: "#F8FAFC", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", overflowX: "hidden" }}>
+      <style>{`
+        @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+        @media print{
+          .no-print{display:none!important}
+          body{background:#fff!important}
+          .booking-left-col,.booking-right-col{max-height:none!important;height:auto!important;overflow:visible!important}
+        }
+      `}</style>
+
+      {/* ── TOP BAR ──────────────────────────────────────────────────── */}
+      <div className="no-print" style={{
+        background: "#fff", borderBottom: "1px solid #F1F5F9", padding: "14px 24px",
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        position: "sticky", top: 0, zIndex: 40,
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <button
+            onClick={() => router.back()}
+            style={{ background: "#F1F5F9", border: "none", color: "#334155", borderRadius: 8, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+          >
+            <ArrowLeft size={14} /> Back
+          </button>
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>New Booking — {itinerary.title}</div>
+            <div style={{ fontSize: 11, color: "#94A3B8" }}>
+              {itinerary.numberOfDays} days · {paxSize} PAX · {itinerary.destination ?? "—"}
+            </div>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
+            <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
+            {bookingNumberPreview}
+          </div>
+          <button
+            onClick={() => window.print()}
+            style={{ background: "#fff", border: "1px solid #E2E8F0", color: "#334155", borderRadius: 8, padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+          >
+            <Printer size={14} /> Print / PDF
+          </button>
+          {createdBooking ? (
+            <>
+              <Link href={`/bookings/new/${createdBooking.id}/edit-pdf`}>
+                <button
+                  style={{ background: "#fff", border: "1px solid #E2E8F0", color: "#334155", borderRadius: 8, padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+                >
+                  <Pencil size={14} /> Edit PDF
+                </button>
+              </Link>
+              <button
+                onClick={() => router.push(`/bookings/${createdBooking.id}`)}
+                style={{ background: "#16A34A", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+              >
+                <CheckCircle2 size={14} /> View Booking
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={handleSubmit}
+              disabled={!canSubmit || submitting}
+              style={{ background: canSubmit ? "#16A34A" : "#CBD5E1", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: canSubmit ? "pointer" : "not-allowed", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+            >
+              {submitting ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <CheckCircle2 size={14} />}
+              {submitting ? "Creating…" : "Create Booking"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {submitError && (
+        <div className="no-print" style={{ margin: "12px 24px 0", background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", borderRadius: 10, padding: "10px 14px", fontSize: 12 }}>
+          {submitError}
+        </div>
+      )}
+
+      {createdBooking && (
+        <div className="no-print" style={{ margin: "12px 24px 0", background: "#F0FDF4", border: "1px solid #DCFCE7", color: "#15803D", borderRadius: 10, padding: "10px 14px", fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+          <CheckCircle2 size={14} />
+          Booking {createdBooking.bookingNumber} created — edit its PDF or open the booking above.
+        </div>
+      )}
+
+      {/* ── BODY ─────────────────────────────────────────────────────── */}
+      <div style={{ maxWidth: "auto", margin: "0 auto", padding: "20px 24px 0" }}>
+
+        {/* Top row: Booking Details + Travel Dates (left) and Itinerary Days +
+            Pax Details (right). Both columns share the same fixed height and
+            scroll their own content internally. Neither sets
+            overscrollBehavior: "contain", so once the user scrolls to the
+            bottom of a column's inner content, the scroll gesture naturally
+            chains to the page and carries them down into Cost Breakdown. */}
+        <div style={{ display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
+
+          {/* Left column: booking details + dates */}
+          <div
+            className="booking-left-col"
+            style={{
+              display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+              height: COLUMN_HEIGHT, overflowY: "auto", paddingRight: 4,
+            }}
+          >
+
+            <div style={cardStyle}>
+              <StepLabel icon={Building2} title="Booking Details" subtitle="Agent, file reference, and pax size" />
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div>
+                  <label style={fieldLabelStyle}>Choose Agent</label>
+                  <select
+                    style={plainInputStyle}
+                    value={agentId}
+                    onChange={(e) => setAgentId(e.target.value)}
+                  >
+                    <option value="">No agent (direct booking)</option>
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label style={fieldLabelStyle}>Booking File Name</label>
+                  <InputWithIcon
+                    icon={FileText}
+                    value={bookingFileName}
+                    onChange={(e) => setBookingFileName(e.target.value)}
+                    placeholder="e.g. Sharma Family - Oct 2026"
+                  />
+                </div>
+                <div style={{ display: "flex", gap: 12 }}>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Pax Size</label>
+                    <div style={{
+                      display: "flex", alignItems: "center", gap: 8, height: 40, borderRadius: 10,
+                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                      fontSize: 13, fontWeight: 700, color: "#0F172A",
+                    }}>
+                      <Users size={14} color="#94A3B8" /> {paxSize} PAX
+                    </div>
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Booking Ref Number</label>
+                    <div style={{
+                      display: "flex", alignItems: "center", height: 40, borderRadius: 10,
+                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                      fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                    }}>
+                      {bookingNumberPreview}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div style={cardStyle}>
+              <StepLabel icon={CalendarRange} title="Travel Dates" subtitle="Click to set departure, click again to set return" />
+              <DateRangeCalendar
+                departureDate={departureDate}
+                returnDate={returnDate}
+                onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }}
+              />
+            </div>
+          </div>
+
+          {/* Right column: itinerary days + pax details */}
+          <div
+            className="booking-right-col"
+            style={{
+              display: "flex", flexDirection: "column", gap: 16, minWidth: 0,
+              height: COLUMN_HEIGHT, overflowY: "auto", paddingRight: 4,
+            }}
+          >
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={ClipboardList}
+                title="Itinerary Days"
+                subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
+              />
+              <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
+            </div>
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={Users}
+                title="Pax Details"
+                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size · each pax picks their own room type`}
+              />
+              <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
+            </div>
+          </div>
+        </div>
+
+        {/* Cost Breakdown: full width, below both columns. The sheet inside is
+            wider than the card on itineraries with many pax columns, so this
+            card scrolls its own content horizontally instead of letting the
+            table push the page layout sideways. */}
+        <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto", marginTop: 20 }}>
+          <StepLabel icon={ReceiptText} title="Cost Breakdown" subtitle="Exact pricing sheet from the itinerary pricing page" />
+          <PricingSheet itinerary={itinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
+        </div>
+      </div>
+
+      <div style={{ height: 24 }} />
+    </div>
+    </Can>
+  );
+}

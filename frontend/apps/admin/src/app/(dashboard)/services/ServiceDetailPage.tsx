@@ -103,7 +103,7 @@ function StatCard({ label, value, sub }: { label: string; value: string | number
   );
 }
 
-function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdRate: number | null }) {
+function GuideStaffTab({ rates, usdRate, vatRate }: { rates: GuideStaffRateRecord[]; usdRate: number | null; vatRate: number | null }) {
   if (!rates || rates.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 border border-dashed border-stone-200 rounded-xl">
@@ -116,16 +116,31 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
     );
   }
 
-  const enriched = rates.map(r => ({
-    ...r,
-    validityStatus: getValidityStatus((r as any).validUntil),
-  }));
+  // Rows saved before VAT support carry no vatRateSnapshot/vatAmount — fall
+  // back to the current Financial Policy VAT rate so they display correctly
+  // too, without needing any data migration. Rows saved after this change
+  // already have an accurate snapshot, which we use as-is.
+  const enriched = rates.map(r => {
+    const baseRateWithMarkup = (r as any).baseRateWithMarkup ?? 0;
+    const effectiveVatPct    = (r as any).vatRateSnapshot ?? vatRate ?? 13;
+    const vatAmount          = (r as any).vatAmount ?? (baseRateWithMarkup * effectiveVatPct / 100);
+    const totalNprWithVat    = baseRateWithMarkup + vatAmount;
+    const totalUsdWithVat    = usdRate && usdRate > 0 ? Math.ceil(totalNprWithVat / usdRate) : (r.totalUsd ?? 0);
+    return {
+      ...r,
+      validityStatus: getValidityStatus((r as any).validUntil),
+      effectiveVatPct,
+      vatAmount,
+      totalNprWithVat,
+      totalUsdWithVat,
+    };
+  });
 
   const expiredRows      = enriched.filter(r => r.validityStatus === 'expired');
   const expiringSoonRows = enriched.filter(r => r.validityStatus === 'expiring-soon');
 
-  const totalNpr = rates.reduce((s, r) => s + (r.totalNpr ?? 0), 0);
-  const totalUsd = rates.reduce((s, r) => s + (r.totalUsd ?? 0), 0);
+  const totalNpr = enriched.reduce((s, r) => s + r.totalNprWithVat, 0);
+  const totalUsd = enriched.reduce((s, r) => s + r.totalUsdWithVat, 0);
 
   return (
     <div className="space-y-5">
@@ -197,6 +212,7 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Rate w/ markup</th>
+              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-sky-600 uppercase">VAT</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Total USD</th>
             </tr>
           </thead>
@@ -271,12 +287,17 @@ function GuideStaffTab({ rates, usdRate }: { rates: GuideStaffRateRecord[]; usdR
                       NPR {Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}
                     </span>
                   </td>
+                  <td className="px-4 py-3 text-right text-xs text-sky-600 tabular-nums font-mono">
+                    <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
+                      + NPR {Math.round(row.vatAmount).toLocaleString()} ({row.effectiveVatPct}%)
+                    </span>
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <span className={cn(
                       'text-xs font-semibold tabular-nums',
                       isExpired ? 'text-red-400 line-through' : 'text-emerald-700',
                     )}>
-                      ${(row.totalUsd ?? 0).toLocaleString()}
+                      ${row.totalUsdWithVat.toLocaleString()}
                     </span>
                   </td>
                 </tr>
@@ -382,8 +403,7 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-              {/* Base is always USD */}
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base (USD)</th>
+              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
             </tr>
@@ -447,10 +467,10 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
                     )}
                   </td>
 
-                  {/* Base price — always USD */}
+                  {/* Base price — shown in whichever currency it was actually entered in (group-dependent) */}
                   <td className="px-4 py-3 text-right text-xs font-medium tabular-nums font-mono">
                     <span className={cn(isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
-                      ${Number(row.basePrice).toLocaleString()}
+                      {(row as any).isUsd === false ? 'रू ' : '$'}{Number(row.basePrice).toLocaleString()}
                     </span>
                   </td>
 
@@ -595,6 +615,7 @@ export default function ServiceDetailPage({
   const [service,       setService]       = useState<Service | null>(null);
   const [group,         setGroup]         = useState<PartnerGroup | null>(null);
   const [usdRate,       setUsdRate]       = useState<number | null>(null);
+  const [vatRate,       setVatRate]       = useState<number | null>(null);
   const [loading,       setLoading]       = useState(true);
   const [error,         setError]         = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -605,12 +626,14 @@ export default function ServiceDetailPage({
     if (!serviceId) return;
     setLoading(true); setError(null);
     try {
-      const [svc, usd] = await Promise.all([
+      const [svc, usd, fp] = await Promise.all([
         serviceApi.get(serviceId),
         serviceInventoryApi.getUSDRate().catch(() => null),
+        fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
       ]);
       setService(svc);
       setUsdRate(usd as number | null);
+      setVatRate(fp?.vatRate ? Number(fp.vatRate) : null);
       if (svc.partnerGroupId) {
         const groups = await servicePartnerGroupApi.listByCat(svc.categoryId).catch(() => []);
         setGroup((groups as PartnerGroup[]).find(g => g.id === svc.partnerGroupId) ?? null);
@@ -792,6 +815,7 @@ export default function ServiceDetailPage({
           <GuideStaffTab
             rates={(service.guideStaffRates ?? []) as GuideStaffRateRecord[]}
             usdRate={usdRate}
+            vatRate={vatRate}
           />
         )}
 
@@ -814,7 +838,7 @@ export default function ServiceDetailPage({
         )}
 
         {activeTab === 'agents' && (
-          <ServiceAgentTab service={service} />
+          <ServiceAgentTab service={service} usdRate={usdRate} />
         )}
 
         {activeTab === 'history' && (
