@@ -26,6 +26,7 @@
 // imports it via `next/dynamic` with `{ ssr: false }`.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CKEditor } from '@ckeditor/ckeditor5-react';
 import {
   ClassicEditor,
@@ -173,6 +174,13 @@ class BookingImageUploadAdapter {
 
 const GRAMMAR_MARKER_GROUP = 'grammarError';
 const AUTOCOMPLETE_DEBOUNCE_MS = 800;
+// Grammar checking auto-runs this long after the office stops typing — long
+// enough that a normal typing pause (thinking, reading back a sentence)
+// doesn't fire a request, short enough that mistakes get flagged without
+// ever having to click "Check now". Every keystroke resets the timer, so a
+// continuously-typing office only ever pays for one request per 3s pause,
+// not one per keystroke.
+const GRAMMAR_CHECK_DEBOUNCE_MS = 3000;
 const MIN_CHARS_FOR_GRAMMAR_CHECK = 8;
 const MIN_CHARS_FOR_AUTOCOMPLETE = 6;
 
@@ -359,6 +367,33 @@ interface GrammarPopoverState {
   y: number;
 }
 
+// The popover/autocomplete chip below are `position: fixed` and anchored
+// using viewport-relative coordinates from getBoundingClientRect(). That
+// only works correctly if they're positioned relative to the *viewport*.
+// But when this editor is used inside a Radix Dialog (e.g. the "New email
+// template" modal), the dialog's content panel is centered with a CSS
+// `transform` (translate-x/-y) — and per spec, a transformed ancestor
+// becomes the containing block for any `position: fixed` descendant. So
+// without a portal, these elements end up positioned relative to the
+// *modal panel* instead of the viewport, which pushes them outside the
+// modal's bounds (and off-screen/clipped) instead of anchoring under the
+// clicked word. Rendering them into a portal on `document.body` escapes
+// the modal's DOM subtree entirely and restores normal viewport-relative
+// `position: fixed` behavior. We additionally clamp the coordinates so
+// the popover never renders partly off-screen even in a narrow viewport.
+const POPOVER_WIDTH = 280;
+const POPOVER_EST_HEIGHT = 190;
+function clampToViewport(x: number, y: number, width: number, estHeight: number) {
+  if (typeof window === 'undefined') return { left: x, top: y };
+  const margin = 12;
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  const maxTop = Math.max(margin, window.innerHeight - estHeight - margin);
+  return {
+    left: Math.min(Math.max(x, margin), maxLeft),
+    top: Math.min(Math.max(y, margin), maxTop),
+  };
+}
+
 interface AutocompleteState {
   suggestion: string;
   x: number;
@@ -403,6 +438,7 @@ export function RichTextEditor({
 
   const placedIssuesRef = useRef<Map<string, PlacedIssue>>(new Map());
   const grammarAbortRef = useRef<AbortController | null>(null);
+  const grammarDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autocompleteDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autocompleteAbortRef = useRef<AbortController | null>(null);
   // Suppresses the parent `onChange` for edits CKEditor reports purely as a
@@ -426,7 +462,13 @@ export function RichTextEditor({
     lastEmittedValueRef.current = value;
     // Content was replaced wholesale (template switch, AI rewrite,
     // "Regenerate from Itinerary"...) — any grammar highlights/ghost
-    // suggestion now point at stale positions.
+    // suggestion now point at stale positions, and any debounced check
+    // queued for the OLD content should not fire on top of the fresh
+    // immediate check below.
+    if (grammarDebounceRef.current) {
+      clearTimeout(grammarDebounceRef.current);
+      grammarDebounceRef.current = null;
+    }
     clearGrammarMarkers(editor);
     placedIssuesRef.current = new Map();
     setIssueCount(0);
@@ -439,15 +481,13 @@ export function RichTextEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  // Grammar checking is deliberately NOT wired to keystrokes — it only
-  // ever runs from an explicit trigger: the "Check grammar" button, on
-  // mount if there's existing content, when the office toggles AI assist
-  // back on, or after a wholesale content replace (template switch,
-  // "Regenerate from Itinerary"). It used to also re-check on every edit
-  // (debounced), but that made typing feel laggy for little benefit and
-  // was the main source of near-simultaneous grammar-check requests being
-  // superseded/aborted mid-flight — hence "checking" always runs
-  // immediately now, no debounce parameter needed.
+  // Grammar checking runs automatically, debounced GRAMMAR_CHECK_DEBOUNCE_MS
+  // after the office stops typing (see scheduleGrammarCheck below) — no
+  // button click required. It also runs immediately (no debounce) on mount
+  // if there's existing content, when AI assist is toggled back on, after a
+  // wholesale content replace (template switch, "Regenerate from
+  // Itinerary"), and via the "Check now" button for anyone who wants an
+  // instant re-check instead of waiting out the debounce.
   const runGrammarCheck = (editor: any) => {
     if (!assistEnabled) return;
 
@@ -483,6 +523,18 @@ export function RichTextEditor({
     };
 
     fire();
+  };
+
+  /** Debounced wrapper around runGrammarCheck — called on every edit.
+   *  Every keystroke pushes the timer back out, so it only actually fires
+   *  once the office has paused for GRAMMAR_CHECK_DEBOUNCE_MS. */
+  const scheduleGrammarCheck = (editor: any) => {
+    if (!assistEnabled) return;
+    if (grammarDebounceRef.current) clearTimeout(grammarDebounceRef.current);
+    grammarDebounceRef.current = setTimeout(() => {
+      grammarDebounceRef.current = null;
+      runGrammarCheck(editor);
+    }, GRAMMAR_CHECK_DEBOUNCE_MS);
   };
 
   const applyIssue = (editor: any, placedId: string) => {
@@ -640,6 +692,7 @@ export function RichTextEditor({
   useEffect(() => {
     return () => {
       if (autocompleteDebounceRef.current) clearTimeout(autocompleteDebounceRef.current);
+      if (grammarDebounceRef.current) clearTimeout(grammarDebounceRef.current);
       grammarAbortRef.current?.abort();
       autocompleteAbortRef.current?.abort();
     };
@@ -651,6 +704,7 @@ export function RichTextEditor({
     if (!editor) return;
     if (!assistEnabled) {
       if (autocompleteDebounceRef.current) clearTimeout(autocompleteDebounceRef.current);
+      if (grammarDebounceRef.current) clearTimeout(grammarDebounceRef.current);
       grammarAbortRef.current?.abort();
       autocompleteAbortRef.current?.abort();
       clearGrammarMarkers(editor);
@@ -704,10 +758,19 @@ export function RichTextEditor({
               type="button"
               className="rte-assist-check-btn"
               disabled={checking || !assistEnabled}
-              onClick={() => editorInstanceRef.current && runGrammarCheck(editorInstanceRef.current)}
+              title="Grammar auto-checks ~3s after you stop typing — click for an instant check instead of waiting"
+              onClick={() => {
+                const editor = editorInstanceRef.current;
+                if (!editor) return;
+                if (grammarDebounceRef.current) {
+                  clearTimeout(grammarDebounceRef.current);
+                  grammarDebounceRef.current = null;
+                }
+                runGrammarCheck(editor);
+              }}
             >
               {checking ? <Loader2 size={11} className="rte-spin" /> : <Sparkles size={11} />}
-              Check grammar
+              Check now
             </button>
             <button
               type="button"
@@ -1036,61 +1099,76 @@ export function RichTextEditor({
             onChange(html);
             const editableEl = editor.ui.getEditableElement();
             if (editableEl) scheduleAutocomplete(editor, editableEl);
-            // Grammar checking is intentionally NOT run here anymore — it
-            // used to re-check on every edit (debounced), which made
-            // typing feel laggy for a background feature the office
-            // didn't ask for on every keystroke. It still runs on mount,
-            // after a template swap, when AI assist is toggled back on,
-            // and via the explicit "Check grammar" button.
+            // Debounced auto-check — see GRAMMAR_CHECK_DEBOUNCE_MS. Runs
+            // ~3s after the office stops typing, so mistakes get flagged
+            // without ever having to click "Check now".
+            scheduleGrammarCheck(editor);
           }
         }}
       />
 
-      {/* Grammar suggestion popover — anchored to the clicked highlighted span. */}
-      {popover && activePopoverIssue && (
-        <div
-          className="rte-grammar-popover"
-          style={{ top: popover.y + 6, left: popover.x }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <div className="rte-grammar-popover-header">
-            <span className={`rte-issue-type rte-issue-type-${activePopoverIssue.type}`}>{activePopoverIssue.type}</span>
-            <button type="button" className="rte-popover-close" onClick={() => setPopover(null)}>
-              <X size={12} />
-            </button>
-          </div>
-          <div className="rte-grammar-popover-body">
-            <div className="rte-grammar-popover-original">{activePopoverIssue.original}</div>
-            <div className="rte-grammar-popover-suggestion">{activePopoverIssue.suggestion}</div>
-            {activePopoverIssue.explanation && (
-              <div className="rte-grammar-popover-explanation">{activePopoverIssue.explanation}</div>
-            )}
-          </div>
-          <div className="rte-grammar-popover-actions">
-            <button
-              type="button"
-              className="rte-popover-apply"
-              onClick={() => editorInstanceRef.current && applyIssue(editorInstanceRef.current, popover.placedId)}
+      {/* Grammar suggestion popover — anchored to the clicked highlighted span.
+          Rendered in a portal on document.body (see the comment above
+          clampToViewport) so it always positions relative to the viewport,
+          even inside a transformed Dialog panel, and is clamped so it can
+          never render partly outside the visible screen. */}
+      {popover && activePopoverIssue && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const { left, top } = clampToViewport(popover.x, popover.y + 6, POPOVER_WIDTH, POPOVER_EST_HEIGHT);
+          return (
+            <div
+              className="rte-grammar-popover"
+              style={{ top, left }}
+              onMouseDown={(e) => e.stopPropagation()}
             >
-              <CheckCircle2 size={12} /> Apply suggestion
-            </button>
-            <button
-              type="button"
-              className="rte-popover-ignore"
-              onClick={() => editorInstanceRef.current && dismissIssue(editorInstanceRef.current, popover.placedId)}
-            >
-              Ignore
-            </button>
-          </div>
-        </div>
+              <div className="rte-grammar-popover-header">
+                <span className={`rte-issue-type rte-issue-type-${activePopoverIssue.type}`}>{activePopoverIssue.type}</span>
+                <button type="button" className="rte-popover-close" onClick={() => setPopover(null)}>
+                  <X size={12} />
+                </button>
+              </div>
+              <div className="rte-grammar-popover-body">
+                <div className="rte-grammar-popover-original">{activePopoverIssue.original}</div>
+                <div className="rte-grammar-popover-suggestion">{activePopoverIssue.suggestion}</div>
+                {activePopoverIssue.explanation && (
+                  <div className="rte-grammar-popover-explanation">{activePopoverIssue.explanation}</div>
+                )}
+              </div>
+              <div className="rte-grammar-popover-actions">
+                <button
+                  type="button"
+                  className="rte-popover-apply"
+                  onClick={() => editorInstanceRef.current && applyIssue(editorInstanceRef.current, popover.placedId)}
+                >
+                  <CheckCircle2 size={12} /> Apply suggestion
+                </button>
+                <button
+                  type="button"
+                  className="rte-popover-ignore"
+                  onClick={() => editorInstanceRef.current && dismissIssue(editorInstanceRef.current, popover.placedId)}
+                >
+                  Ignore
+                </button>
+              </div>
+            </div>
+          );
+        })(),
+        document.body
       )}
 
-      {/* Autocomplete ghost chip — "Tab to accept" near the caret. */}
-      {autocomplete && (
-        <div className="rte-autocomplete-chip" style={{ top: autocomplete.y + 4, left: autocomplete.x }}>
-          <span className="rte-autocomplete-text">{autocomplete.suggestion}</span>
-          <span className="rte-autocomplete-hint">Tab</span>
-        </div>
+      {/* Autocomplete ghost chip — "Tab to accept" near the caret. Same
+          portal treatment as the popover above, for the same reason. */}
+      {autocomplete && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const { left, top } = clampToViewport(autocomplete.x, autocomplete.y + 4, 380, 40);
+          return (
+            <div className="rte-autocomplete-chip" style={{ top, left }}>
+              <span className="rte-autocomplete-text">{autocomplete.suggestion}</span>
+              <span className="rte-autocomplete-hint">Tab</span>
+            </div>
+          );
+        })(),
+        document.body
       )}
 
       <style jsx global>{`

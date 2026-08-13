@@ -43,16 +43,16 @@ export class InventoryController {
     constructor(private readonly svc: InventoryService) {}
 
     // ── Vendor Categories ─────────────────────────────────────────────────────
-    @Get('vendor-categories')    @RequirePermission('settings.view')
+    @Get('vendor-categories')    @RequirePermission('inventory.lookups.vendorCategories.view', 'settings.view')
     getVendorCategories() { return this.svc.vendorCategories.findAll(); }
 
-    @Post('vendor-categories')   @RequirePermission('settings.manage')
+    @Post('vendor-categories')   @RequirePermission('inventory.lookups.vendorCategories.manage', 'settings.manage')
     createVendorCategory(@Body() dto: CreateNamedItemDto) { return this.svc.vendorCategories.create(dto); }
 
-    @Patch('vendor-categories/:id') @RequirePermission('settings.manage')
+    @Patch('vendor-categories/:id') @RequirePermission('inventory.lookups.vendorCategories.manage', 'settings.manage')
     updateVendorCategory(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.vendorCategories.update(id, dto); }
 
-    @Delete('vendor-categories/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('vendor-categories/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.vendorCategories.manage', 'settings.manage')
     deleteVendorCategory(@Param('id', UUID) id: string) { return this.svc.vendorCategories.remove(id); }
 
     // ── Room Types ────────────────────────────────────────────────────────────
@@ -69,32 +69,32 @@ export class InventoryController {
     // deleteRoomType(@Param('id', UUID) id: string) { return this.svc.roomTypes.remove(id); }
 
     // ── Room Types ────────────────────────────────────────────────────────────────
-    @Get('room-types')    @RequirePermission('settings.view')
+    @Get('room-types')    @RequirePermission('inventory.lookups.roomTypes.view', 'settings.view')
     getRoomTypes() { return this.svc.getRoomTypes(); }
 
-    @Post('room-types')   @RequirePermission('settings.manage')
+    @Post('room-types')   @RequirePermission('inventory.lookups.roomTypes.manage', 'settings.manage')
     createRoomType(@Body() dto: CreateRoomTypeDto) { return this.svc.createRoomType(dto); }
 
-    @Patch('room-types/:id') @RequirePermission('settings.manage')
+    @Patch('room-types/:id') @RequirePermission('inventory.lookups.roomTypes.manage', 'settings.manage')
     updateRoomType(@Param('id', UUID) id: string, @Body() dto: UpdateRoomTypeDto) { return this.svc.updateRoomType(id, dto); }
 
-    @Delete('room-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('room-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.roomTypes.manage', 'settings.manage')
     deleteRoomType(@Param('id', UUID) id: string) { return this.svc.deleteRoomType(id); }
 
     // ── Vehicle Types ─────────────────────────────────────────────────────────
-    @Get('vehicle-types')    @RequirePermission('settings.view')
+    @Get('vehicle-types')    @RequirePermission('inventory.lookups.vehicleTypes.view', 'settings.view')
     getVehicleTypes() { return this.svc.getVehicleTypes(); }
 
-    @Post('vehicle-types')   @RequirePermission('settings.manage')
+    @Post('vehicle-types')   @RequirePermission('inventory.lookups.vehicleTypes.manage', 'settings.manage')
     createVehicleType(@Body() dto: CreateVehicleTypeWithMarkupDto) { return this.svc.createVehicleType(dto); }
 
-    @Patch('vehicle-types/reorder') @RequirePermission('settings.manage')
+    @Patch('vehicle-types/reorder') @RequirePermission('inventory.lookups.vehicleTypes.manage', 'settings.manage')
     reorderVehicleTypes(@Body() dto: ReorderDto) { return this.svc.reorderVehicleTypes(dto.items); }
 
-    @Patch('vehicle-types/:id') @RequirePermission('settings.manage')
+    @Patch('vehicle-types/:id') @RequirePermission('inventory.lookups.vehicleTypes.manage', 'settings.manage')
     updateVehicleType(@Param('id', UUID) id: string, @Body() dto: UpdateVehicleTypeWithMarkupDto) { return this.svc.updateVehicleType(id, dto); }
 
-    @Delete('vehicle-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('vehicle-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.vehicleTypes.manage', 'settings.manage')
     deleteVehicleType(@Param('id', UUID) id: string) { return this.svc.deleteVehicleType(id); }
 
     // ── Transport Services ────────────────────────────────────────────────────
@@ -111,101 +111,101 @@ export class InventoryController {
     deleteTransportService(@Param('id', UUID) id: string) { return this.svc.deleteTransportService(id); }
 
     // ── Product Types ─────────────────────────────────────────────────────────
-    @Get('product-types')    @RequirePermission('settings.view')
+    @Get('product-types')    @RequirePermission('inventory.lookups.productTypes.view', 'settings.view')
     getProductTypes() { return this.svc.productTypes.findAll(); }
 
-    @Post('product-types')   @RequirePermission('settings.manage')
+    @Post('product-types')   @RequirePermission('inventory.lookups.productTypes.manage', 'settings.manage')
     createProductType(@Body() dto: CreateNamedItemDto) { return this.svc.productTypes.create(dto); }
 
-    @Patch('product-types/:id') @RequirePermission('settings.manage')
+    @Patch('product-types/:id') @RequirePermission('inventory.lookups.productTypes.manage', 'settings.manage')
     updateProductType(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.productTypes.update(id, dto); }
 
-    @Delete('product-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('product-types/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.productTypes.manage', 'settings.manage')
     deleteProductType(@Param('id', UUID) id: string) { return this.svc.productTypes.remove(id); }
 
     // ── Meal Plans ────────────────────────────────────────────────────────────
-    @Get('meal-plans')    @RequirePermission('settings.view')
+    @Get('meal-plans')    @RequirePermission('inventory.lookups.mealPlans.view', 'settings.view')
     getMealPlans() { return this.svc.getMealPlans(); }
 
-    @Post('meal-plans')   @RequirePermission('settings.manage')
+    @Post('meal-plans')   @RequirePermission('inventory.lookups.mealPlans.manage', 'settings.manage')
     createMealPlan(@Body() dto: CreateMealPlanDto) { return this.svc.createMealPlan(dto); }
 
-    @Patch('meal-plans/:id') @RequirePermission('settings.manage')
+    @Patch('meal-plans/:id') @RequirePermission('inventory.lookups.mealPlans.manage', 'settings.manage')
     updateMealPlan(@Param('id', UUID) id: string, @Body() dto: UpdateMealPlanDto) { return this.svc.updateMealPlan(id, dto); }
 
-    @Delete('meal-plans/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('meal-plans/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.mealPlans.manage', 'settings.manage')
     deleteMealPlan(@Param('id', UUID) id: string) { return this.svc.deleteMealPlan(id); }
 
     // ── Destination Codes ─────────────────────────────────────────────────────
-    @Get('destination-codes')    @RequirePermission('settings.view')
+    @Get('destination-codes')    @RequirePermission('destinations.view', 'settings.view')
     getDestinationCodes() { return this.svc.getDestinationCodes(); }
 
-    @Post('destination-codes')   @RequirePermission('settings.manage')
+    @Post('destination-codes')   @RequirePermission('destinations.manage', 'settings.manage')
     createDestinationCode(@Body() dto: CreateDestinationCodeDto) { return this.svc.createDestinationCode(dto); }
 
-    @Patch('destination-codes/:id') @RequirePermission('settings.manage')
+    @Patch('destination-codes/:id') @RequirePermission('destinations.manage', 'settings.manage')
     updateDestinationCode(@Param('id', UUID) id: string, @Body() dto: UpdateDestinationCodeDto) { return this.svc.updateDestinationCode(id, dto); }
 
-    @Delete('destination-codes/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('destination-codes/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('destinations.manage', 'settings.manage')
     deleteDestinationCode(@Param('id', UUID) id: string) { return this.svc.deleteDestinationCode(id); }
 
     // ── World Area Codes ──────────────────────────────────────────────────────
-    @Get('world-area-codes')    @RequirePermission('settings.view')
+    @Get('world-area-codes')    @RequirePermission('destinations.view', 'settings.view')
     getWorldAreaCodes() { return this.svc.getWorldAreaCodes(); }
 
-    @Post('world-area-codes')   @RequirePermission('settings.manage')
+    @Post('world-area-codes')   @RequirePermission('destinations.manage', 'settings.manage')
     createWorldAreaCode(@Body() dto: CreateWorldAreaCodeDto) { return this.svc.createWorldAreaCode(dto); }
 
-    @Patch('world-area-codes/:id') @RequirePermission('settings.manage')
+    @Patch('world-area-codes/:id') @RequirePermission('destinations.manage', 'settings.manage')
     updateWorldAreaCode(@Param('id', UUID) id: string, @Body() dto: UpdateWorldAreaCodeDto) { return this.svc.updateWorldAreaCode(id, dto); }
 
-    @Delete('world-area-codes/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('world-area-codes/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('destinations.manage', 'settings.manage')
     deleteWorldAreaCode(@Param('id', UUID) id: string) { return this.svc.deleteWorldAreaCode(id); }
 
     // ── Seasons ───────────────────────────────────────────────────────────────
-    @Get('seasons')    @RequirePermission('settings.view')
+    @Get('seasons')    @RequirePermission('seasons.view', 'settings.view')
     getSeasons() { return this.svc.getSeasons(); }
 
-    @Post('seasons')   @RequirePermission('settings.manage')
+    @Post('seasons')   @RequirePermission('seasons.manage', 'settings.manage')
     createSeason(@Body() dto: CreateSeasonDto) { return this.svc.createSeason(dto); }
 
-    @Patch('seasons/:id') @RequirePermission('settings.manage')
+    @Patch('seasons/:id') @RequirePermission('seasons.manage', 'settings.manage')
     updateSeason(@Param('id', UUID) id: string, @Body() dto: UpdateSeasonDto) { return this.svc.updateSeason(id, dto); }
 
-    @Delete('seasons/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('seasons/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('seasons.manage', 'settings.manage')
     deleteSeason(@Param('id', UUID) id: string) { return this.svc.deleteSeason(id); }
 
     // ── Passenger Thresholds ──────────────────────────────────────────────────
-    @Get('passenger-thresholds')    @RequirePermission('settings.view')
+    @Get('passenger-thresholds')    @RequirePermission('inventory.lookups.passengerTypes.view', 'settings.view')
     getPassengerThresholds() { return this.svc.getPassengerThresholds(); }
 
-    @Post('passenger-thresholds')   @RequirePermission('settings.manage')
+    @Post('passenger-thresholds')   @RequirePermission('inventory.lookups.passengerTypes.manage', 'settings.manage')
     upsertPassengerThreshold(@Body() dto: UpsertPassengerThresholdDto) { return this.svc.upsertPassengerThreshold(dto); }
 
     // ── Units ─────────────────────────────────────────────────────────────────
-    @Get('units')    @RequirePermission('settings.view')
+    @Get('units')    @RequirePermission('inventory.lookups.units.view', 'settings.view')
     getUnits() { return this.svc.units.findAll(); }
 
-    @Post('units')   @RequirePermission('settings.manage')
+    @Post('units')   @RequirePermission('inventory.lookups.units.manage', 'settings.manage')
     createUnit(@Body() dto: CreateNamedItemDto) { return this.svc.units.create(dto); }
 
-    @Patch('units/:id') @RequirePermission('settings.manage')
+    @Patch('units/:id') @RequirePermission('inventory.lookups.units.manage', 'settings.manage')
     updateUnit(@Param('id', UUID) id: string, @Body() dto: UpdateNamedItemDto) { return this.svc.units.update(id, dto); }
 
-    @Delete('units/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('units/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.units.manage', 'settings.manage')
     deleteUnit(@Param('id', UUID) id: string) { return this.svc.units.remove(id); }
 
     // ── Package Bases ─────────────────────────────────────────────────────────
-    @Get('package-bases')    @RequirePermission('settings.view')
+    @Get('package-bases')    @RequirePermission('inventory.lookups.packageBases.view', 'settings.view')
     getPackageBases() { return this.svc.packageBases.findAll(); }
 
-    @Post('package-bases')   @RequirePermission('settings.manage')
+    @Post('package-bases')   @RequirePermission('inventory.lookups.packageBases.manage', 'settings.manage')
     createPackageBasis(@Body() dto: CreatePackageBasisDto) { return this.svc.packageBases.create(dto); }
 
-    @Patch('package-bases/:id') @RequirePermission('settings.manage')
+    @Patch('package-bases/:id') @RequirePermission('inventory.lookups.packageBases.manage', 'settings.manage')
     updatePackageBasis(@Param('id', UUID) id: string, @Body() dto: UpdatePackageBasisDto) { return this.svc.packageBases.update(id, dto); }
 
-    @Delete('package-bases/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('package-bases/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.packageBases.manage', 'settings.manage')
     deletePackageBasis(@Param('id', UUID) id: string) { return this.svc.packageBases.remove(id); }
 
     // ── Sales Persons ─────────────────────────────────────────────────────────
@@ -223,102 +223,102 @@ export class InventoryController {
     deleteSalesPerson(@Param('id', UUID) id: string) { return this.svc.deleteSalesPerson(id); }
 
     // ── Agents ────────────────────────────────────────────────────────────────
-    @Get('agents')    @RequirePermission('settings.view')
+    @Get('agents')    @RequirePermission('inventory.lookups.agents.view', 'settings.view')
     getAgents() { return this.svc.getAgents(); }
 
-    @Post('agents')   @RequirePermission('settings.manage')
+    @Post('agents')   @RequirePermission('inventory.lookups.agents.manage', 'settings.manage')
     createAgent(@Body() dto: CreateAgentDto) { return this.svc.createAgent(dto); }
 
-    @Patch('agents/:id') @RequirePermission('settings.manage')
+    @Patch('agents/:id') @RequirePermission('inventory.lookups.agents.manage', 'settings.manage')
     updateAgent(@Param('id', UUID) id: string, @Body() dto: UpdateAgentDto) { return this.svc.updateAgent(id, dto); }
 
-    @Delete('agents/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('agents/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.agents.manage', 'settings.manage')
     deleteAgent(@Param('id', UUID) id: string) { return this.svc.deleteAgent(id); }
 
     // ── Road Captains ─────────────────────────────────────────────────────────────
-    @Get('road-captains')    @RequirePermission('settings.view')
+    @Get('road-captains')    @RequirePermission('inventory.lookups.roadCaptains.view', 'settings.view')
     getRoadCaptains() { return this.svc.getRoadCaptains(); }
 
-    @Post('road-captains')   @RequirePermission('settings.manage')
+    @Post('road-captains')   @RequirePermission('inventory.lookups.roadCaptains.manage', 'settings.manage')
     createRoadCaptain(@Body() dto: CreatePersonDto) { return this.svc.createRoadCaptain(dto); }
 
-    @Patch('road-captains/:id') @RequirePermission('settings.manage')
+    @Patch('road-captains/:id') @RequirePermission('inventory.lookups.roadCaptains.manage', 'settings.manage')
     updateRoadCaptain(@Param('id', UUID) id: string, @Body() dto: UpdatePersonDto) { return this.svc.updateRoadCaptain(id, dto); }
 
-    @Delete('road-captains/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('road-captains/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.roadCaptains.manage', 'settings.manage')
     deleteRoadCaptain(@Param('id', UUID) id: string) { return this.svc.deleteRoadCaptain(id); }
 
     // ── Vehicle Consultants ───────────────────────────────────────────────────────
-    @Get('vehicle-consultants')    @RequirePermission('settings.view')
+    @Get('vehicle-consultants')    @RequirePermission('inventory.lookups.vehicleConsultants.view', 'settings.view')
     getVehicleConsultants() { return this.svc.getVehicleConsultants(); }
 
-    @Post('vehicle-consultants')   @RequirePermission('settings.manage')
+    @Post('vehicle-consultants')   @RequirePermission('inventory.lookups.vehicleConsultants.manage', 'settings.manage')
     createVehicleConsultant(@Body() dto: CreatePersonDto) { return this.svc.createVehicleConsultant(dto); }
 
-    @Patch('vehicle-consultants/:id') @RequirePermission('settings.manage')
+    @Patch('vehicle-consultants/:id') @RequirePermission('inventory.lookups.vehicleConsultants.manage', 'settings.manage')
     updateVehicleConsultant(@Param('id', UUID) id: string, @Body() dto: UpdatePersonDto) { return this.svc.updateVehicleConsultant(id, dto); }
 
-    @Delete('vehicle-consultants/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('vehicle-consultants/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.vehicleConsultants.manage', 'settings.manage')
     deleteVehicleConsultant(@Param('id', UUID) id: string) { return this.svc.deleteVehicleConsultant(id); }
 
     // ── Guide Roles ───────────────────────────────────────────────────────────────
-    @Get('guide-roles')    @RequirePermission('settings.view')
+    @Get('guide-roles')    @RequirePermission('inventory.lookups.guideRoles.view', 'settings.view')
     getGuideRoles() { return this.svc.getGuideRoles(); }
 
-    @Post('guide-roles')   @RequirePermission('settings.manage')
+    @Post('guide-roles')   @RequirePermission('inventory.lookups.guideRoles.manage', 'settings.manage')
     createGuideRole(@Body() dto: CreateGuideRoleDto) { return this.svc.createGuideRole(dto); }
 
-    @Patch('guide-roles/:id') @RequirePermission('settings.manage')
+    @Patch('guide-roles/:id') @RequirePermission('inventory.lookups.guideRoles.manage', 'settings.manage')
     updateGuideRole(@Param('id', UUID) id: string, @Body() dto: UpdateGuideRoleDto) { return this.svc.updateGuideRole(id, dto); }
 
-    @Delete('guide-roles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('guide-roles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.guideRoles.manage', 'settings.manage')
     deleteGuideRole(@Param('id', UUID) id: string) { return this.svc.deleteGuideRole(id); }
 
     // ── Guide Staff Members ───────────────────────────────────────────────────────
-    @Get('guide-staff')    @RequirePermission('settings.view')
+    @Get('guide-staff')    @RequirePermission('inventory.lookups.guideStaff.view', 'settings.view')
     getGuideStaffMembers() { return this.svc.getGuideStaffMembers(); }
 
-    @Post('guide-staff')   @RequirePermission('settings.manage')
+    @Post('guide-staff')   @RequirePermission('inventory.lookups.guideStaff.manage', 'settings.manage')
     createGuideStaffMember(@Body() dto: CreateGuideStaffMemberDto) { return this.svc.createGuideStaffMember(dto); }
 
-    @Patch('guide-staff/:id') @RequirePermission('settings.manage')
+    @Patch('guide-staff/:id') @RequirePermission('inventory.lookups.guideStaff.manage', 'settings.manage')
     updateGuideStaffMember(@Param('id', UUID) id: string, @Body() dto: UpdateGuideStaffMemberDto) { return this.svc.updateGuideStaffMember(id, dto); }
 
-    @Delete('guide-staff/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('guide-staff/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.guideStaff.manage', 'settings.manage')
     deleteGuideStaffMember(@Param('id', UUID) id: string) { return this.svc.deleteGuideStaffMember(id); }
 
     // ── Activities ────────────────────────────────────────────────────────────────
-    @Get('activities')    @RequirePermission('settings.view')
+    @Get('activities')    @RequirePermission('inventory.activities.view', 'settings.view')
     getActivities() { return this.svc.getActivities(); }
 
-    @Post('activities')   @RequirePermission('settings.manage')
+    @Post('activities')   @RequirePermission('inventory.activities.manage', 'settings.manage')
     createActivity(@Body() dto: CreateActivityDto) { return this.svc.createActivity(dto); }
 
-    @Patch('activities/:id') @RequirePermission('settings.manage')
+    @Patch('activities/:id') @RequirePermission('inventory.activities.manage', 'settings.manage')
     updateActivity(@Param('id', UUID) id: string, @Body() dto: UpdateActivityDto) { return this.svc.updateActivity(id, dto); }
 
-    @Delete('activities/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('settings.manage')
+    @Delete('activities/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.activities.manage', 'settings.manage')
     deleteActivity(@Param('id', UUID) id: string) { return this.svc.deleteActivity(id); }
 
     @Get('airport-sectors')
-    @RequirePermission('settings.view')
+    @RequirePermission('inventory.lookups.airportSectors.view', 'settings.view')
     getAirportSectors() { return this.svc.getAirportSectors(); }
     
     @Post('airport-sectors')
-    @RequirePermission('settings.manage')
+    @RequirePermission('inventory.lookups.airportSectors.manage', 'settings.manage')
     createAirportSector(@Body() dto: CreateAirportSectorDto) {
         return this.svc.createAirportSector(dto);
     }
     
     @Patch('airport-sectors/:id')
-    @RequirePermission('settings.manage')
+    @RequirePermission('inventory.lookups.airportSectors.manage', 'settings.manage')
     updateAirportSector(@Param('id', UUID) id: string, @Body() dto: UpdateAirportSectorDto) {
         return this.svc.updateAirportSector(id, dto);
     }
     
     @Delete('airport-sectors/:id')
     @HttpCode(HttpStatus.NO_CONTENT)
-    @RequirePermission('settings.manage')
+    @RequirePermission('inventory.lookups.airportSectors.manage', 'settings.manage')
     deleteAirportSector(@Param('id', UUID) id: string) {
         return this.svc.deleteAirportSector(id);
     }

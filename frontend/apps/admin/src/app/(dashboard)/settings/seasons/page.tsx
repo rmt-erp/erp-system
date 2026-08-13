@@ -17,7 +17,12 @@ import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
 
 function SeasonsContent() {
-  const canManage = usePermission("settings.manage");
+  // Blanket "settings.manage" still works (super_admin etc.), but a role can
+  // now also be scoped to just the granular "seasons.manage" permission —
+  // matches the pattern already used by fiscalYear/currency/brands/etc.
+  // (checking the granular permission ALONE, as this previously did, would
+  // silently lock out anyone who only has "seasons.manage").
+  const canManage = usePermission("settings.manage") || usePermission("seasons.manage");
   const { data: items = [], isLoading } = useSeasons();
   const create = useCreateSeason();
   const remove = useDeleteSeason();
@@ -88,7 +93,7 @@ function SeasonsContent() {
               className="h-9 text-sm border-slate-200 bg-slate-50 flex-1"
             />
           </div>
-          <Can permissions={["settings.manage"]}>
+          <Can permissions={["seasons.manage", "settings.manage"]}>
             <Button
               size="sm"
               onClick={handleAdd}
@@ -140,7 +145,7 @@ function SeasonsContent() {
                   <span className="ml-1 text-xs font-normal text-blue-400">low</span>
                 )}
               </span>
-              <Can permissions={["settings.manage"]}>
+              <Can permissions={["seasons.manage", "settings.manage"]}>
                 <button
                   onClick={() => remove.mutate(item.id)}
                   className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
@@ -169,7 +174,7 @@ function SeasonsContent() {
 export default function SeasonsPage() {
   return (
     <Can
-      permissions={["settings.view"]}
+      permissions={["seasons.view", "settings.view"]}
       fallback={
         <div className="flex min-h-[60vh] items-center justify-center p-8">
           <AccessDeniedFallback mode="inline" action="view seasons" />

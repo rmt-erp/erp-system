@@ -132,8 +132,8 @@ export default function FiscalYearPage() {
               Create your first fiscal year to configure calendar, period lock,
               and holidays.
             </p>
-            {/* Only users with settings.manage can create */}
-            <Can permission="settings.manage">
+            {/* Users with the granular fiscalYear.manage permission, or blanket settings.manage, can create */}
+            <Can permissions={["fiscalYear.manage", "settings.manage"]}>
               <button
                 onClick={() => router.push("/settings/fiscalYear/plan/new")}
                 className="px-4 py-2 mt-4 text-sm font-medium border rounded-lg hover:bg-muted"

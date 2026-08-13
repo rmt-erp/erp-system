@@ -547,7 +547,7 @@ export class ItineraryPdfService {
     const imagesByDay = dayImageMap(images);
 
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, imagesByDay);
+      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate);
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
@@ -1050,7 +1050,6 @@ export class ItineraryPdfService {
     days: ItineraryDay[],
     agentNames: string[],
     vatRate: number,
-    imagesByDay: Map<number, string> = new Map(),
   ): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const nightsTable = deriveNightsTable(sortedDays);
@@ -1082,11 +1081,15 @@ export class ItineraryPdfService {
           ? activities.map((a: any) => escapeHtml(a.title)).join(', ')
           : 'None';
         const accommodation = day.hotelSelections?.[0]?.vendorName;
-        const dayImageHtml = buildDayImageFigure(day.dayNumber, imagesByDay.get(day.dayNumber) ?? DAY_IMAGE_PLACEHOLDER);
+        // Short Detail is the bare-facts quotation format — no per-day
+        // photo here (unlike Full Detail's buildDayImageFigure() call
+        // above). See the "Day Photos" strip in ItineraryPdfEditor.tsx,
+        // which is hidden entirely while a Short Detail body is open, for
+        // why: there is deliberately nothing to place a photo next to in
+        // this format.
 
         return `
           <p><strong>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</strong></p>
-          ${dayImageHtml}
           <p><strong>Activity of the day: </strong>${activityLine}</p>
           <p><strong>Accommodation: </strong>${accommodation ? escapeHtml(accommodation) : 'None'}</p>
           <p><strong>Meals Included: </strong>[Add meals]</p>

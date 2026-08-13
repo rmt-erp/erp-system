@@ -22,7 +22,9 @@ import { usePermission } from "@/hooks/use-permission";
 
 // ── Destination Codes ─────────────────────────────────────────────────────────
 function DestinationCodesTab() {
-  const canManage = usePermission("settings.manage");
+  // Blanket "settings.manage" OR the granular "destinations.manage" — see
+  // the matching note in WorldAreaCodesTab below.
+  const canManage = usePermission("settings.manage") || usePermission("destinations.manage");
   const { data: items = [], isLoading } = useDestinationCodes();
   const create = useCreateDestinationCode();
   const remove = useDeleteDestinationCode();
@@ -85,7 +87,7 @@ function DestinationCodesTab() {
             <option value="airport">Airport</option>
             <option value="city">City</option>
           </select>
-          <Can permissions={["settings.manage"]}>
+          <Can permissions={["destinations.manage", "settings.manage"]}>
             <Button
               size="sm"
               onClick={handleAdd}
@@ -120,7 +122,7 @@ function DestinationCodesTab() {
               </span>
               <span className="text-sm text-slate-700">{item.name}</span>
               <span className="text-xs text-slate-400 capitalize">{item.type ?? "—"}</span>
-              <Can permissions={["settings.manage"]}>
+              <Can permissions={["destinations.manage", "settings.manage"]}>
                 <button
                   onClick={() => remove.mutate(item.id)}
                   className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
@@ -138,7 +140,12 @@ function DestinationCodesTab() {
 
 // ── World Area Codes ──────────────────────────────────────────────────────────
 function WorldAreaCodesTab() {
-  const canManage = usePermission("settings.manage");
+  // Same permission set as DestinationCodesTab — both tabs live on this one
+  // page, gated for view by the single "destinations.view" permission (see
+  // settings-access.ts), so manage is scoped the same way rather than
+  // checking the blanket "settings.manage" alone (which previously locked
+  // out anyone granted only "destinations.manage").
+  const canManage = usePermission("settings.manage") || usePermission("destinations.manage");
   const { data: items = [], isLoading } = useWorldAreaCodes();
   const create = useCreateWorldAreaCode();
   const remove = useDeleteWorldAreaCode();
@@ -191,7 +198,7 @@ function WorldAreaCodesTab() {
             className="h-9 text-sm border-slate-200 bg-slate-50"
             onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           />
-          <Can permissions={["settings.manage"]}>
+          <Can permissions={["destinations.manage", "settings.manage"]}>
             <Button
               size="sm"
               onClick={handleAdd}
@@ -225,7 +232,7 @@ function WorldAreaCodesTab() {
                 {item.code}
               </span>
               <span className="text-sm text-slate-700">{item.name}</span>
-              <Can permissions={["settings.manage"]}>
+              <Can permissions={["destinations.manage", "settings.manage"]}>
                 <button
                   onClick={() => remove.mutate(item.id)}
                   className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded transition-colors"
@@ -245,7 +252,7 @@ function WorldAreaCodesTab() {
 export default function DestinationsPage() {
   return (
     <Can
-      permissions={["settings.view"]}
+      permissions={["destinations.view", "settings.view"]}
       fallback={
         <div className="flex min-h-[60vh] items-center justify-center p-8">
           <AccessDeniedFallback mode="inline" action="view destinations & codes" />
