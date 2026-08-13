@@ -479,18 +479,23 @@ export class ItineraryService {
   }
 
   /**
-   * Renders the "Short Detail" (bare-facts quotation) variant of the PDF —
-   * same generator the "Regenerate from Itinerary → Short Detail" button on
-   * the Edit PDF page uses (see BodyDetailLevel), always built fresh from
-   * the live itinerary. This intentionally does NOT fall back to whatever
-   * full/short body the office last saved in `itinerary.pdfBodyHtml` — the
-   * Plan page's "Send Email" action always attaches the short quotation
-   * format, regardless of what's currently open in the editor. Nothing is
-   * written back to the database; the itinerary entity is only mutated
-   * in-memory for this one render, same convention as getPdfBuffer's
-   * `overrides` above.
+   * Renders the itinerary PDF at a given detail level — same generator the
+   * "Regenerate from Itinerary" dropdown on the Edit PDF page uses (see
+   * BodyDetailLevel), always built fresh from the live itinerary. This
+   * intentionally does NOT fall back to whatever body the office last saved
+   * in `itinerary.pdfBodyHtml` — the Plan page's "Send Email" action always
+   * attaches a freshly rendered document at whichever level was picked in
+   * the compose modal's "PDF version" toggle (see sendPlanEmail below),
+   * regardless of what's currently open in the editor. Nothing is written
+   * back to the database; the itinerary entity is only mutated in-memory
+   * for this one render, same convention as getPdfBuffer's `overrides`
+   * above.
    */
-  private async getShortDetailPdfBuffer(itineraryId: string, currentUser?: RequestUser): Promise<Buffer> {
+  private async getEmailAttachmentPdfBuffer(
+    itineraryId: string,
+    detailLevel: BodyDetailLevel,
+    currentUser?: RequestUser,
+  ): Promise<Buffer> {
     const itinerary = await this.findOne(itineraryId, currentUser);
     const images = await this.getImages(itineraryId);
     const coverImage = images.find((i) => i.dayNumber === null);
@@ -498,7 +503,7 @@ export class ItineraryService {
     itinerary.pdfBodyHtml = await this.pdfService.buildDefaultBodyHtml(
       itinerary,
       itinerary.days ?? [],
-      'short',
+      detailLevel,
       images,
     );
 
@@ -584,10 +589,12 @@ export class ItineraryService {
 
   /**
    * "Send Email" on the Plan page — sends whatever the office finalized in
-   * the compose modal (To/CC/Reply-To/Subject/Body) and always attaches
-   * the itinerary's Short Detail PDF. Every attempt — success or failure —
-   * is written to EmailLog so the Sent Emails page has a complete record,
-   * even when the SMTP send itself throws.
+   * the compose modal (To/CC/Reply-To/Subject/Body) and attaches the
+   * itinerary PDF at `dto.pdfDetailLevel` (the "PDF version" toggle in the
+   * Attachment section — defaults to Short Detail when omitted, matching
+   * this action's behavior before that toggle existed). Every attempt —
+   * success or failure — is written to EmailLog so the Sent Emails page has
+   * a complete record, even when the SMTP send itself throws.
    */
   async sendPlanEmail(
     itineraryId: string,
@@ -605,6 +612,7 @@ export class ItineraryService {
     const ccEmails = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
     const subject = dto.subject?.trim() || `${itinerary.title} — Itinerary`;
     const bodyHtml = dto.bodyHtml ?? `<p>Please find attached the itinerary for ${itinerary.destination ?? itinerary.title}.</p>`;
+    const pdfDetailLevel: BodyDetailLevel = dto.pdfDetailLevel === 'full' ? 'full' : 'short';
     const attachmentFilename = `${itinerary.title}-itinerary.pdf`;
 
     let templateName: string | null = null;
@@ -660,7 +668,7 @@ export class ItineraryService {
     }
 
     try {
-      const pdfBuffer = await this.getShortDetailPdfBuffer(itineraryId, currentUser);
+      const pdfBuffer = await this.getEmailAttachmentPdfBuffer(itineraryId, pdfDetailLevel, currentUser);
 
       await this.mailService.send({
         to: toEmails,

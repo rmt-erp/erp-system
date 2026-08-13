@@ -543,7 +543,7 @@ function GuideFormDrawer({
   open: boolean; onClose: () => void;
   initial: GuideStaffMember | null; onSaved: () => void;
 }) {
-  const canManage = usePermission('inventory.lookups.guideStaff.manage');
+  const canManage = usePermission('inventory.lookups.guideStaff.manage') || usePermission('settings.manage');
   const [form, setForm] = useState<GuideStaffMember>({ ...EMPTY_GUIDE });
   const [guideServices, setGuideServices] = useState<SelectOption[]>([]);
   const [guideServicesLoading, setGuideServicesLoading] = useState(false);
@@ -799,7 +799,7 @@ function GuideFormDrawer({
           <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg text-sm font-medium text-slate-500 hover:bg-slate-100 transition-colors">
             Cancel
           </button>
-          <Can permissions={['inventory.lookups.guideStaff.manage']}>
+          <Can permissions={['inventory.lookups.guideStaff.manage', 'settings.manage']}>
             <button type="button" onClick={handleSubmit} disabled={pending || !form.guideName.trim()}
               className="flex items-center gap-1.5 px-6 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium disabled:opacity-40 transition-colors">
               {pending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -998,7 +998,7 @@ function GuideDetailCard({
 
           {/* Actions */}
           <div className="flex items-center gap-2 pt-1">
-            <Can permissions={['inventory.lookups.guideStaff.manage']}>
+            <Can permissions={['inventory.lookups.guideStaff.manage', 'settings.manage']}>
               <button type="button" onClick={() => onEdit(guide)}
                 className="flex items-center gap-1.5 px-3 h-8 rounded-lg text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 transition-colors">
                 <ChevronRight className="w-3.5 h-3.5" /> Edit
@@ -1094,7 +1094,7 @@ export function GuideStaffInventoryTab() {
             Manage your pool of guides and staff. Link them to services and track licenses and documents.
           </p>
         </div>
-        <Can permissions={['inventory.lookups.guideStaff.manage']}>
+        <Can permissions={['inventory.lookups.guideStaff.manage', 'settings.manage']}>
           <button type="button" onClick={openCreate}
             className="flex items-center gap-1.5 h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg transition-colors shrink-0">
             <Plus className="w-3.5 h-3.5" /> Add Guide / Staff

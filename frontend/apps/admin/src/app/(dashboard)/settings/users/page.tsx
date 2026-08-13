@@ -121,7 +121,7 @@ export default function UsersPage() {
 
   return (
     <Can
-      permissions={["users.view"]}
+      permissions={["users.view", "settings.view"]}
       fallback={
         <div className="flex min-h-[60vh] items-center justify-center p-8">
           <AccessDeniedFallback mode="inline" action="view users" />
@@ -151,7 +151,7 @@ export default function UsersPage() {
               Export
             </Button>
 
-            <Can permissions={["users.manage"]}>
+            <Can permissions={["users.manage", "settings.manage"]}>
               <Button
                 size="sm"
                 onClick={openCreate}

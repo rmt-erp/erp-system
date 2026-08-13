@@ -649,8 +649,9 @@ export const itineraryApi = {
 
   /**
    * "Send Email" button on the Plan page — sends whatever the office
-   * finalized in the SendEmailModal (To/CC/Reply-To/Subject/Body). The
-   * itinerary's Short Detail PDF is always attached server-side. Uses the
+   * finalized in the SendEmailModal (To/CC/Reply-To/Subject/Body). Attaches
+   * the itinerary PDF at `payload.pdfDetailLevel` (Short Detail if
+   * omitted), rendered fresh from the live itinerary server-side. Uses the
    * same generous timeout as the PDF endpoints since this renders a PDF
    * (via Puppeteer) before sending.
    */

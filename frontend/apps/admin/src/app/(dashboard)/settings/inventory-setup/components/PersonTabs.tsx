@@ -35,7 +35,10 @@ export const PersonFormDrawer = React.memo(function PersonFormDrawer({
     type === "road-captain"
       ? "inventory.lookups.roadCaptains.manage"
       : "inventory.lookups.vehicleConsultants.manage";
-  const canManage = usePermission(managePermission);
+  // Blanket "settings.manage" OR the granular per-type permission — checking
+  // the granular permission alone would lock out anyone who only has
+  // "settings.manage".
+  const canManage = usePermission(managePermission) || usePermission("settings.manage");
   const createRC = useCreateRoadCaptain();
   const updateRC = useUpdateRoadCaptain();
   const createVC = useCreateSalesPerson();
@@ -268,7 +271,7 @@ export function RoadCaptainsTab({ onAdd, onEdit }: RoadCaptainsTabProps) {
       title="Road Captains"
       description="Define road captains who can be assigned to transport vendors."
       action={
-        <Can permissions={["inventory.lookups.roadCaptains.manage"]}>
+        <Can permissions={["inventory.lookups.roadCaptains.manage", "settings.manage"]}>
           <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0">
             Add Road Captain
           </Button>
@@ -314,7 +317,7 @@ export function VehicleConsultantsTab({ onAdd, onEdit }: VehicleConsultantsTabPr
       title="Travel Consultants"
       description="Define travel consultants available for transport operations and agent assignment."
       action={
-        <Can permissions={["inventory.lookups.vehicleConsultants.manage"]}>
+        <Can permissions={["inventory.lookups.vehicleConsultants.manage", "settings.manage"]}>
           <Button size="sm" onClick={onAdd} className="h-9 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium rounded-lg shrink-0">
             Add Consultant
           </Button>
@@ -388,7 +391,7 @@ function PersonList({
             </div>
           </div>
           <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-            <Can permissions={[managePermission]}>
+            <Can permissions={[managePermission, "settings.manage"]}>
               <button
                 onClick={() => onEdit(person)}
                 className="flex items-center gap-1 px-2.5 h-7 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"

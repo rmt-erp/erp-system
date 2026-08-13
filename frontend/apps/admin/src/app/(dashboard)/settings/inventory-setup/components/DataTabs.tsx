@@ -20,7 +20,7 @@ import { TabPage, EmptyState, useDragOrder } from "./UIPrimitives";
 
 // ── Meal Plan Codes ──────────────────────────────────────────────────────────
 export function MealPlanTab() {
-  const canManage = usePermission("inventory.lookups.mealPlans.manage");
+  const canManage = usePermission("inventory.lookups.mealPlans.manage") || usePermission("settings.manage");
   const { data: items = [], isLoading } = useMealPlans();
   const create = useCreateMealPlan();
   const remove = useDeleteMealPlan();
@@ -84,7 +84,7 @@ export function MealPlanTab() {
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 flex-1 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
         />
-        <Can permissions={["inventory.lookups.mealPlans.manage"]}>
+        <Can permissions={["inventory.lookups.mealPlans.manage", "settings.manage"]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -136,7 +136,7 @@ export function MealPlanTab() {
                   {item.code}
                 </span>
                 <span className="text-sm text-slate-700">{item.name}</span>
-                <Can permissions={["inventory.lookups.mealPlans.manage"]}>
+                <Can permissions={["inventory.lookups.mealPlans.manage", "settings.manage"]}>
                   <button
                     onClick={() => remove.mutate(item.id)}
                     className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"
@@ -155,7 +155,7 @@ export function MealPlanTab() {
 
 // ── Passenger Types ──────────────────────────────────────────────────────────
 export function PassengerTypesTab() {
-  const canManage = usePermission("inventory.lookups.passengerTypes.manage");
+  const canManage = usePermission("inventory.lookups.passengerTypes.manage") || usePermission("settings.manage");
   const { data: thresholds = [] } = usePassengerThresholds();
   const upsert = useUpsertPassengerThreshold();
   const [fitMin, setFitMin] = useState(1);
@@ -261,7 +261,7 @@ export function PassengerTypesTab() {
         ))}
       </div>
 
-      <Can permissions={["inventory.lookups.passengerTypes.manage"]}>
+      <Can permissions={["inventory.lookups.passengerTypes.manage", "settings.manage"]}>
         <div className="flex justify-end pt-1">
           <Button
             onClick={handleSave}
@@ -279,7 +279,7 @@ export function PassengerTypesTab() {
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
 export function PackageBasesTab() {
-  const canManage = usePermission("inventory.lookups.packageBases.manage");
+  const canManage = usePermission("inventory.lookups.packageBases.manage") || usePermission("settings.manage");
   const { data: bases = [], isLoading } = usePackageBases();
   const create = useCreatePackageBasis();
   const remove = useDeletePackageBasis();
@@ -446,7 +446,7 @@ export function PackageBasesTab() {
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 w-40 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg shrink-0"
         />
-        <Can permissions={["inventory.lookups.packageBases.manage"]}>
+        <Can permissions={["inventory.lookups.packageBases.manage", "settings.manage"]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -531,7 +531,7 @@ export function PackageBasesTab() {
                   disabled={!canManage}
                   className="h-8 text-sm rounded-lg border-slate-200 bg-slate-50 focus:bg-white"
                 />
-                <Can permissions={["inventory.lookups.packageBases.manage"]}>
+                <Can permissions={["inventory.lookups.packageBases.manage", "settings.manage"]}>
                   <button
                     onClick={() => remove.mutate(item.id)}
                     className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-red-400 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100"

@@ -1,4 +1,4 @@
-import { IsArray, IsEmail, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsEmail, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -6,9 +6,9 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
  * Plan page (see SendEmailModal.tsx). Recipients now DO come from the
  * client: the compose modal lets the office edit To/CC/Reply-To/Subject/Body
  * before sending, seeded from GET :id/email-preview (which resolves a
- * sensible default "to" from itinerary.selectedAgentIds). The itinerary's
- * Short Detail PDF is always attached server-side regardless of what's in
- * this body.
+ * sensible default "to" from itinerary.selectedAgentIds). Which detail
+ * level of the itinerary PDF gets attached is also chosen client-side (the
+ * "PDF version" toggle in the Attachment section) via `pdfDetailLevel`.
  */
 export class SendItineraryEmailDto {
   @ApiPropertyOptional({ type: [String], description: 'Recipient email addresses' })
@@ -41,4 +41,12 @@ export class SendItineraryEmailDto {
   @IsUUID()
   @IsOptional()
   templateId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Which detail level of the itinerary PDF to attach — defaults to "short" if omitted',
+    enum: ['full', 'short'],
+  })
+  @IsIn(['full', 'short'])
+  @IsOptional()
+  pdfDetailLevel?: 'full' | 'short';
 }

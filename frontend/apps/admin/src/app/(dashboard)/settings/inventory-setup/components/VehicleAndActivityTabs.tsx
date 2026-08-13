@@ -24,7 +24,7 @@ import { TabPage, EmptyState } from "./UIPrimitives";
 
 // ── Vehicle Types ─────────────────────────────────────────────────────────────
 export function VehicleTypesTab() {
-  const canManage = usePermission("inventory.lookups.vehicleTypes.manage");
+  const canManage = usePermission("inventory.lookups.vehicleTypes.manage") || usePermission("settings.manage");
   const { data: serverItems = [], isLoading } = useVehicleTypes();
   const create  = useCreateVehicleType();
   const update  = useUpdateVehicleType();
@@ -207,7 +207,7 @@ export function VehicleTypesTab() {
             onChange={(e) => setNewMaxCap(e.target.value)}
             className="h-9 text-sm border-slate-200 bg-slate-50 rounded-lg"
           />
-          <Can permissions={["inventory.lookups.vehicleTypes.manage"]}>
+          <Can permissions={["inventory.lookups.vehicleTypes.manage", "settings.manage"]}>
             <Button
               size="sm" onClick={handleAdd}
               disabled={pending || !newName.trim()}
@@ -304,7 +304,7 @@ export function VehicleTypesTab() {
                   <span className="text-sm text-slate-500 tabular-nums">{item.minCapacity ?? "—"}</span>
                   <span className="text-sm text-slate-500 tabular-nums">{item.maxCapacity ?? "—"}</span>
                   <div className="flex items-center justify-end gap-1">
-                    <Can permissions={["inventory.lookups.vehicleTypes.manage"]}>
+                    <Can permissions={["inventory.lookups.vehicleTypes.manage", "settings.manage"]}>
                       <button
                         onClick={() => startEdit(item)}
                         className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-300 hover:text-slate-600 hover:bg-slate-100 transition-colors opacity-0 group-hover:opacity-100"
@@ -331,7 +331,7 @@ export function VehicleTypesTab() {
 
 // ── Activities ────────────────────────────────────────────────────────────────
 export function ActivityTab() {
-  const canManage = usePermission("inventory.activities.manage");
+  const canManage = usePermission("inventory.activities.manage") || usePermission("settings.manage");
   const { data: items = [], isLoading } = useActivities();
   const create = useCreateActivity();
   const remove = useDeleteActivity();
@@ -395,7 +395,7 @@ export function ActivityTab() {
           onChange={(e) => setNewDesc(e.target.value)}
           className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg w-48 shrink-0"
         />
-        <Can permissions={["inventory.activities.manage"]}>
+        <Can permissions={["inventory.activities.manage", "settings.manage"]}>
           <Button
             size="sm" onClick={handleAdd}
             disabled={pending || !newName.trim()}
@@ -457,7 +457,7 @@ export function ActivityTab() {
                     )}
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <Can permissions={["inventory.activities.manage"]}>
+                    <Can permissions={["inventory.activities.manage", "settings.manage"]}>
                       <button
                         onClick={() => {
                           setEditId(item.id);

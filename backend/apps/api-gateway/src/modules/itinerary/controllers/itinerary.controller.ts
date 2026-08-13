@@ -296,8 +296,10 @@ export class ItineraryController {
   /**
    * "Send Email" button on the Plan page — opens SendEmailModal for the
    * office to review/edit To/CC/Reply-To/Subject/Body (seeded from
-   * :id/email-preview above) before sending. The itinerary's Short Detail
-   * PDF is always attached server-side. See ItineraryService#sendPlanEmail.
+   * :id/email-preview above) before sending. Attaches the itinerary PDF at
+   * whichever detail level the modal's "PDF version" toggle has selected
+   * (`dto.pdfDetailLevel`, Short Detail by default) — see
+   * ItineraryService#sendPlanEmail.
    */
   @Post(':id/send-email')
   @RequirePermission('itinerary.edit')

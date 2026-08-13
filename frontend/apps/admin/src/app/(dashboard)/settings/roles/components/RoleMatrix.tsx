@@ -167,7 +167,7 @@ export default function RolesMatrixPremium() {
   const saveBulkPermissionDelta = useSaveBulkPermissionDelta();
   const createRole = useCreateRole();
   const deleteRole = useDeleteRole();
-  const canManage = usePermission("roles.manage");
+  const canManage = usePermission("roles.manage") || usePermission("settings.manage");
 
   const [localMatrix, setLocalMatrix] = useState<Record<string, Set<string>>>(
     {},

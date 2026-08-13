@@ -6,7 +6,7 @@ import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 const page = () => {
   return (
     <Can
-      permission="roles.view"
+      permissions={["roles.view", "settings.view"]}
       fallback={
         <div className="flex min-h-[60vh] items-center justify-center p-8">
           <AccessDeniedFallback mode="inline" action="view user management" />

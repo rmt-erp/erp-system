@@ -147,6 +147,39 @@ function applyDayPhotoToHtml(html: string, dayNumber: number, newUrl: string): s
   return html.slice(0, insertAt) + figure + html.slice(insertAt);
 }
 
+// ── Short Detail has no per-day photo ───────────────────────────────────────
+// Short Detail is the bare-facts quotation format — the backend's
+// buildShortDetailBodyHtml() (itinerary-pdf.service.ts) never places a
+// per-day photo in it, so the "Day Photos" strip (the only UI for changing
+// one) has nothing to act on and is hidden entirely whenever the body
+// currently open is Short Detail — see bodyDetailLevel state below.
+//
+// There's no persisted "this document is Short Detail" flag — the level is
+// only ever chosen per click on "Regenerate"/"Generate with AI" (see the
+// action bar). So on load, and any time content changes underneath us in a
+// way we didn't drive ourselves, we sniff it from the HTML's own shape
+// instead: every Short Detail body opens with an "AGENCY: " line (see
+// buildShortDetailBodyHtml) that Full Detail bodies never contain, since
+// Full Detail starts straight into narrative prose/trip-summary sections.
+function detectBodyDetailLevel(html: string): 'full' | 'short' {
+  if (!html) return 'full';
+  return /<strong>\s*AGENCY:\s*<\/strong>/i.test(html) ? 'short' : 'full';
+}
+
+/**
+ * Strips any `data-day-photo="N"` figures already baked into `html` —
+ * cleanup for Short Detail documents saved before day photos were removed
+ * from that format (older saves may still carry one). Called once, only
+ * when a loaded document is detected as Short Detail, so the editor/
+ * preview/download never show a day photo for Short Detail regardless of
+ * when the underlying content was generated. A no-op (returns the same
+ * string) when there's nothing to strip.
+ */
+function stripDayPhotoFigures(html: string): string {
+  if (!html || !html.includes('data-day-photo')) return html;
+  return html.replace(/<figure[^>]*\bdata-day-photo=["']\d+["'][^>]*>[\s\S]*?<\/figure>/gi, '');
+}
+
 // ── Content-anchored scroll sync between the CKEditor panel and the live
 // preview panel (used by the effect + repagination handler inside
 // ItineraryPdfEditor below). Kept as free functions, not closures, so both
@@ -289,6 +322,13 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   const [coverSubtitle, setCoverSubtitle] = useState('');
   const [bodyHtml, setBodyHtml] = useState('');
   const [dirty, setDirty] = useState(false);
+  // Which detail level the currently-open body is — drives whether the "Day
+  // Photos" strip below shows at all (Short Detail never gets a per-day
+  // photo; see the doc comment on detectBodyDetailLevel above). Detected
+  // from the loaded HTML on open, then kept in sync explicitly by whichever
+  // action (Regenerate / Generate with AI) last rebuilt the body — see
+  // their onSuccess handlers below.
+  const [bodyDetailLevel, setBodyDetailLevel] = useState<'full' | 'short'>('full');
   const [coverTransform, setCoverTransform] = useState<CoverImageTransform>(DEFAULT_COVER_TRANSFORM);
   // Tone applied by "Generate with AI" — the office picks this from the
   // dropdown before firing Full Detail / Short Detail; sent through on
@@ -309,7 +349,17 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     if (!data) return;
     setCoverTitle(data.coverTitle);
     setCoverSubtitle(data.coverSubtitle);
-    setBodyHtml(data.bodyHtml);
+    const level = detectBodyDetailLevel(data.bodyHtml);
+    setBodyDetailLevel(level);
+    // Short Detail documents saved before day photos were removed from that
+    // format may still carry one baked into the HTML — strip it on open so
+    // it never shows in the editor/preview/download, same as a freshly
+    // generated Short Detail body. Marks the doc dirty only when it actually
+    // had something to strip, so the office sees an "Unsaved" nudge to
+    // persist the cleanup rather than it silently drifting from what's saved.
+    const cleaned = level === 'short' ? stripDayPhotoFigures(data.bodyHtml) : data.bodyHtml;
+    setBodyHtml(cleaned);
+    if (cleaned !== data.bodyHtml) setDirty(true);
   }, [data?.itinerary.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const coverImage = data?.images.find((i) => i.dayNumber === null) ?? null;
@@ -423,6 +473,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     mutationFn: (level: 'full' | 'short') => itineraryApi.regenerateDefaultBody(itineraryId, level),
     onSuccess: (html, level) => {
       setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
+      setBodyDetailLevel(level);
       setDirty(true);
       toast({ title: `Body regenerated from itinerary (${level === 'short' ? 'Short Detail' : 'Full Detail'})` });
     },
@@ -468,6 +519,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     },
     onSuccess: (html, level) => {
       setBodyHtml(level === 'full' ? withDefaultWeatherImage(html) : html);
+      setBodyDetailLevel(level);
       setDirty(true);
       setAiStreamText('');
       const toneLabel = AI_TONE_OPTIONS.find((t) => t.value === aiTone)?.label ?? aiTone;
@@ -760,13 +812,21 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
          that the CKEditor toolbar's own image-insert is switched off (see
          `disableImageInsert` below). One tile per day; position (L/C/R) is
          shown as a read-only badge, never editable — it's derived purely
-         from the day number, same as the server. */}
-      <DayPhotosStrip
-        days={data.itinerary.days ?? []}
-        images={data.images}
-        onChangePhoto={(dayNumber, file) => dayPhotoMutation.mutate({ file, dayNumber })}
-        pendingDayNumber={dayPhotoMutation.isPending ? dayPhotoMutation.variables?.dayNumber ?? null : null}
-      />
+         from the day number, same as the server.
+
+         Hidden entirely for Short Detail: that format is the bare-facts
+         quotation layout and never places a per-day photo (see
+         buildShortDetailBodyHtml on the backend), so there's nothing here
+         for this control to act on — showing it would just invite uploads
+         that silently go nowhere. */}
+      {bodyDetailLevel === 'full' && (
+        <DayPhotosStrip
+          days={data.itinerary.days ?? []}
+          images={data.images}
+          onChangePhoto={(dayNumber, file) => dayPhotoMutation.mutate({ file, dayNumber })}
+          pendingDayNumber={dayPhotoMutation.isPending ? dayPhotoMutation.variables?.dayNumber ?? null : null}
+        />
+      )}
 
       {/* Body — editor and preview as two equal-height, scroll-synced columns.
          NOTE: each panel gets an explicit height directly (h-[70vh] on

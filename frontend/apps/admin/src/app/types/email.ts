@@ -95,4 +95,6 @@ export interface SendItineraryEmailInput {
   subject: string;
   bodyHtml: string;
   templateId?: string;
+  /** Which detail level of the itinerary PDF to attach — defaults to "short" server-side if omitted. See SendEmailModal's PDF version toggle. */
+  pdfDetailLevel?: "full" | "short";
 }

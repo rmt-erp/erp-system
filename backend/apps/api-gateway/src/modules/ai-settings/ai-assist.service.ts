@@ -112,31 +112,48 @@ export class AiAssistService {
     // tag (```json ... ``` or a bare ``` ... ```) — the old regex only
     // matched the "```json" form, so a bare fence silently broke
     // JSON.parse below and fell through to the empty-issues fail-soft path.
-    const jsonText = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    let jsonText = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    let parsed: any;
     try {
-      const parsed = JSON.parse(jsonText);
-      if (!Array.isArray(parsed)) return [];
-      const validTypes: GrammarIssueType[] = ['grammar', 'spelling', 'punctuation', 'style'];
-      return parsed
-        .filter(
-          (it: any) =>
-            it && typeof it.original === 'string' && typeof it.suggestion === 'string' && it.original.trim(),
-        )
-        .slice(0, 40)
-        .map(
-          (it: any): GrammarIssue => ({
-            original: String(it.original),
-            suggestion: String(it.suggestion),
-            type: validTypes.includes(it.type) ? it.type : 'grammar',
-            explanation: typeof it.explanation === 'string' ? it.explanation : '',
-          }),
-        );
+      parsed = JSON.parse(jsonText);
     } catch {
-      // Model returned something that isn't valid JSON (rare, given the
-      // prompt) — fail soft with no issues rather than surfacing an error
-      // for what's meant to be a non-intrusive background check.
+      // The model occasionally adds a stray sentence before/after the
+      // array despite the prompt saying not to — fall back to grabbing
+      // just the outermost [...] slice rather than giving up entirely,
+      // since that's recoverable and the alternative (silently returning
+      // no issues) looks identical in the UI to "the text is clean".
+      const start = jsonText.indexOf('[');
+      const end = jsonText.lastIndexOf(']');
+      if (start !== -1 && end !== -1 && end > start) {
+        try {
+          parsed = JSON.parse(jsonText.slice(start, end + 1));
+        } catch {
+          // Still not valid JSON — genuinely unparseable, fail soft below.
+        }
+      }
+    }
+    if (!Array.isArray(parsed)) {
+      // Logged (not thrown) so a persistently-empty grammar checker is
+      // diagnosable from the backend logs instead of looking identical to
+      // "no mistakes found" in the UI.
+      console.warn('[AiAssistService] Could not parse grammar-check response as a JSON array:', raw.slice(0, 500));
       return [];
     }
+    const validTypes: GrammarIssueType[] = ['grammar', 'spelling', 'punctuation', 'style'];
+    return parsed
+      .filter(
+        (it: any) =>
+          it && typeof it.original === 'string' && typeof it.suggestion === 'string' && it.original.trim(),
+      )
+      .slice(0, 40)
+      .map(
+        (it: any): GrammarIssue => ({
+          original: String(it.original),
+          suggestion: String(it.suggestion),
+          type: validTypes.includes(it.type) ? it.type : 'grammar',
+          explanation: typeof it.explanation === 'string' ? it.explanation : '',
+        }),
+      );
   }
 
   // Typed `any` rather than the DOM `Response` type — this file only needs

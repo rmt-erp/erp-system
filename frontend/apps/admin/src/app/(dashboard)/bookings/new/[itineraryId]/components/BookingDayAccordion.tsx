@@ -6,7 +6,10 @@
 // Day-by-day accordion for the booking creation page. Day 1 is pinned to the
 // selected departure date, the last day is pinned to the selected return
 // date, and every day in between is departureDate + (dayNumber - 1) days.
-// Each day lists exactly the items that were selected for that day on the
+// Each day's badge and header lead with that resolved calendar date (falling
+// back to the plain day number/"Day N" until a departure date is picked),
+// with the itinerary day title shown underneath as supporting detail. Each
+// day lists exactly the items that were selected for that day on the
 // itinerary plan page (hotels, transport, flights, guides, permits,
 // activities, activity suppliers, and custom activities).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -142,13 +145,28 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
               onClick={() => toggle(day.dayNumber)}
               style={{ width: "100%", display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: "none", border: "none", cursor: "pointer", textAlign: "left" }}
             >
-              <div style={{ width: 30, height: 30, borderRadius: 9, background: colors.bg, color: colors.accent, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, flexShrink: 0 }}>
-                {day.dayNumber}
+              {/* Badge shows the day's actual calendar date (day-of-month over
+                  month abbreviation) once a departure date is set, since
+                  that's what the office actually needs at a glance here —
+                  falls back to the plain day number until then, when there's
+                  no date yet to show. */}
+              <div style={{ width: 30, height: 30, borderRadius: 9, background: colors.bg, color: colors.accent, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0, lineHeight: 1 }}>
+                {date ? (
+                  <>
+                    <span style={{ fontSize: 12, fontWeight: 800 }}>{format(date, "d")}</span>
+                    <span style={{ fontSize: 7, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.02em" }}>{format(date, "MMM")}</span>
+                  </>
+                ) : (
+                  <span style={{ fontSize: 12, fontWeight: 800 }}>{day.dayNumber}</span>
+                )}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
+                {/* Date first (the primary line), title second (subtitle) —
+                    the date is what actually places this day on the
+                    calendar; the itinerary title is supporting detail. */}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>
-                    {day.title || `Day ${day.dayNumber}`}
+                  <span style={{ fontSize: 13, fontWeight: 700, color: date ? "#0F172A" : "#94A3B8" }}>
+                    {date ? format(date, "EEEE, dd MMM yyyy") : "Select departure date to see dates"}
                   </span>
                   {isFirst && (
                     <span style={{ fontSize: 9, fontWeight: 700, background: "#DCFCE7", color: "#15803D", padding: "2px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Departure</span>
@@ -159,7 +177,7 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                 </div>
                 <div style={{ fontSize: 11, color: "#64748B", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
                   <MapPin size={10} />
-                  {date ? format(date, "EEEE, dd MMM yyyy") : "Select departure date to see dates"}
+                  {day.title || `Day ${day.dayNumber}`}
                   {items.length > 0 && <span style={{ color: "#CBD5E1" }}>· {items.length} item{items.length !== 1 ? "s" : ""}</span>}
                   {(day?.images ?? []).length > 0 && (
                     <span style={{ color: "#CBD5E1" }}>· {day.images.length} photo{day.images.length !== 1 ? "s" : ""}</span>

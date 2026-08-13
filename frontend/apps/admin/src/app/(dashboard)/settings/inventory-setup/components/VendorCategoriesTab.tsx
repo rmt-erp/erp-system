@@ -49,7 +49,7 @@ const CATEGORY_COLORS = [
 ];
 
 export function VendorCategoriesTab() {
-  const canManage = usePermission("inventory.lookups.vendorCategories.manage");
+  const canManage = usePermission("inventory.lookups.vendorCategories.manage") || usePermission("settings.manage");
   const { data: items = [], isLoading } = useVendorCategories();
   const create = useCreateVendorCategory();
   const remove = useDeleteVendorCategory();
@@ -84,7 +84,7 @@ export function VendorCategoriesTab() {
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg"
         />
-        <Can permissions={["inventory.lookups.vendorCategories.manage"]}>
+        <Can permissions={["inventory.lookups.vendorCategories.manage", "settings.manage"]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -122,7 +122,7 @@ export function VendorCategoriesTab() {
                 <p className="text-sm font-medium text-slate-700 truncate flex-1">
                   {item.name}
                 </p>
-                <Can permissions={["inventory.lookups.vendorCategories.manage"]}>
+                <Can permissions={["inventory.lookups.vendorCategories.manage", "settings.manage"]}>
                   <button
                     onClick={() =>
                       remove.mutateAsync(item.id).catch(() =>
