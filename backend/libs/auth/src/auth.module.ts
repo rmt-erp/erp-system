@@ -32,6 +32,7 @@ import {
   VehicleType,
   MealPlanCode,
 } from '../../../apps/api-gateway/src/modules/inventory/entities/inventory.entity';
+import { Department } from '../../../apps/api-gateway/src/modules/departments/entities/department.entity';
 
 @Global()
 @Module({
@@ -58,6 +59,7 @@ import {
       RoomType,
       VehicleType,
       MealPlanCode,
+      Department,
     ]),
   ],
   controllers: [AuthController, UsersController, RolesController],
