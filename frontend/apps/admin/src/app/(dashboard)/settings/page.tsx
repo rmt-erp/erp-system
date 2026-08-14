@@ -17,6 +17,7 @@ import {
   ClipboardList,
   Bell,
   Info,
+  Building,
 } from "lucide-react";
 import { useAuthStore } from "@/store/auth.store";
 import { SETTINGS_CARD_ACCESS, hasAnySettingsAreaPermission } from "./settings-access";
@@ -102,6 +103,15 @@ const settingsCards: SettingCard[] = [
     iconColor: "text-amber-600",
     status: "Review",
     statusVariant: "warning",
+  },
+  {
+    title: "Departments",
+    description: "Transport, Ticketing, Hotel, Permit",
+    href: "/settings/departments",
+    icon: Building,
+    iconColor: "text-indigo-500",
+    status: "Active",
+    statusVariant: "success",
   },
   {
     title: "Inventory Setup",

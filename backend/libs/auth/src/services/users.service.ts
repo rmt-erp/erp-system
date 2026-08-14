@@ -5,6 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { User } from '../entities/user.entity';
 import { UserRole } from '../entities/user-role.entity';
 import { Role } from '../entities/role.entity';
+import { Department } from '../../../../apps/api-gateway/src/modules/departments/entities/department.entity';
 
 export interface CreateUserDto {
     email: string;
@@ -12,6 +13,7 @@ export interface CreateUserDto {
     firstName: string;
     lastName: string;
     phone?: string;
+    departmentId?: string | null;
     roleIds?: string[];
 }
 
@@ -20,6 +22,7 @@ export interface UpdateUserDto {
     lastName?: string;
     phone?: string;
     isActive?: boolean;
+    departmentId?: string | null;
     roleIds?: string[];
 }
 
@@ -32,11 +35,13 @@ export class UsersService {
         private readonly userRoleRepository: Repository<UserRole>,
         @InjectRepository(Role)
         private readonly roleRepository: Repository<Role>,
+        @InjectRepository(Department)
+        private readonly departmentRepository: Repository<Department>,
     ) { }
 
     async findAll(): Promise<User[]> {
         return this.userRepository.find({
-            relations: ['userRoles', 'userRoles.role'],
+            relations: ['userRoles', 'userRoles.role', 'department'],
             order: { createdAt: 'DESC' },
         });
     }
@@ -44,7 +49,7 @@ export class UsersService {
     async findOne(id: string): Promise<User> {
         const user = await this.userRepository.findOne({
             where: { id },
-            relations: ['userRoles', 'userRoles.role'],
+            relations: ['userRoles', 'userRoles.role', 'department'],
         });
 
         if (!user) {
@@ -63,6 +68,10 @@ export class UsersService {
             throw new ConflictException('Email already registered');
         }
 
+        if (dto.departmentId) {
+            await this.assertDepartmentExists(dto.departmentId);
+        }
+
         const passwordHash = await bcrypt.hash(dto.password, 10);
 
         const user = await this.userRepository.save({
@@ -71,6 +80,7 @@ export class UsersService {
             firstName: dto.firstName,
             lastName: dto.lastName,
             phone: dto.phone,
+            departmentId: dto.departmentId ?? null,
         });
 
         // Assign roles
@@ -88,6 +98,13 @@ export class UsersService {
         if (dto.lastName) user.lastName = dto.lastName;
         if (dto.phone !== undefined) user.phone = dto.phone;
         if (dto.isActive !== undefined) user.isActive = dto.isActive;
+
+        if (dto.departmentId !== undefined) {
+            if (dto.departmentId) {
+                await this.assertDepartmentExists(dto.departmentId);
+            }
+            user.departmentId = dto.departmentId; // null clears the assignment
+        }
 
         await this.userRepository.save(user);
 
@@ -244,6 +261,13 @@ export class UsersService {
 
         user.passwordHash = await bcrypt.hash(newPassword, 10);
         await this.userRepository.save(user);
+    }
+
+    private async assertDepartmentExists(departmentId: string): Promise<void> {
+        const department = await this.departmentRepository.findOne({ where: { id: departmentId } });
+        if (!department) {
+            throw new NotFoundException(`Department with id "${departmentId}" not found`);
+        }
     }
 
     private async assignRoles(userId: string, roleIds: string[]): Promise<void> {

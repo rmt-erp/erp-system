@@ -6,10 +6,18 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { AlertCircle } from "lucide-react";
 import type { UserRowData } from "./UserTableRow";
 import { Can } from "@/components/can";
 import { apiClient } from "@/lib/api/client";
+import { useDepartments } from "@/hooks/use-departments";
 
 interface UserFormProps {
   user: UserRowData | null;
@@ -25,10 +33,13 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
     phone: user?.phone ?? "",
     password: "",
     roleIds: user?.userRoles?.map((ur) => ur.role.id) ?? [],
+    departmentId: user?.departmentId ?? user?.department?.id ?? "",
   });
   const [roles, setRoles] = useState<
     { id: string; name: string; displayName: string }[]
   >([]);
+  const { data: departments = [], isLoading: departmentsLoading } =
+    useDepartments();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -64,6 +75,7 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
             lastName: form.lastName,
             phone: form.phone,
             roleIds: form.roleIds,
+            departmentId: form.departmentId || null,
           }
         : {
             email: form.email,
@@ -72,6 +84,7 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
             phone: form.phone,
             password: form.password,
             roleIds: form.roleIds,
+            departmentId: form.departmentId || null,
           };
 
       if (user) {
@@ -144,6 +157,32 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
             onChange={(e) => set("phone", e.target.value)}
             placeholder="+977-"
           />
+        </div>
+
+        <div className="grid gap-1.5">
+          <Label className="text-xs uppercase tracking-wide text-muted-foreground">
+            Department
+          </Label>
+          <Select
+            value={form.departmentId || undefined}
+            onValueChange={(v) => set("departmentId", v)}
+            disabled={departmentsLoading}
+          >
+            <SelectTrigger>
+              <SelectValue
+                placeholder={
+                  departmentsLoading ? "Loading…" : "Select a department"
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {departments.map((dept) => (
+                <SelectItem key={dept.id} value={dept.id}>
+                  {dept.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {!user && (

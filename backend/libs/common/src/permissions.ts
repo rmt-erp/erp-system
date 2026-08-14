@@ -46,6 +46,11 @@ export const PERMISSIONS = {
     MANAGE: "roles.manage",
   },
 
+  DEPARTMENTS: {
+    VIEW: "departments.view",
+    MANAGE: "departments.manage",
+  },
+
   // 🔹 M1 — VENDORS
   VENDORS: {
     VIEW: "vendors.view",
