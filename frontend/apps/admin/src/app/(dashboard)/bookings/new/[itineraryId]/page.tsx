@@ -14,7 +14,7 @@ import { bookingApi, BookingPaxDetail } from "@/lib/api/bookingApi";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
-import { PaxDetailsForm, buildEmptyPaxList } from "./components/PaxDetailsForm";
+import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./components/PaxDetailsForm";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -79,7 +79,7 @@ function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTML
 }
 
 // Fixed height for both the left (Booking Details + Travel Dates) and right
-// (Itinerary Days + Pax Details) columns. Each column scrolls its own content
+// (Pax Details + Itinerary Days) columns. Each column scrolls its own content
 // internally; overscrollBehavior is left at its default ("auto") on purpose so
 // that once a column hits the bottom of its own scroll, further scrolling
 // chains up to the page instead of getting trapped — that's what carries the
@@ -186,6 +186,22 @@ export default function NewBookingFromItineraryPage() {
     [agents, agentId],
   );
 
+  // Pax size auto-fills from the itinerary's group size on load (see the
+  // load() effect above), but the office can adjust it here — e.g. fewer
+  // travellers actually confirmed than the itinerary was originally quoted
+  // for. Clamped to [1, itinerary.groupSize]: the Cost Breakdown below only
+  // has a priced column for each pax count up to the itinerary's own group
+  // size, so anything higher has no corresponding rate to pull from.
+  // Resizing preserves already-entered pax details for anyone still within
+  // the new size, per resizePaxList's own contract.
+  function handlePaxSizeChange(raw: number) {
+    if (!itinerary) return;
+    const maxPax = Math.max(1, itinerary.groupSize ?? 1);
+    const next = Math.min(maxPax, Math.max(1, Math.round(raw) || 1));
+    setPaxSize(next);
+    setPaxList((prev) => resizePaxList(prev, next));
+  }
+
   const canSubmit = useMemo(() => {
     return !!departureDate && !!returnDate;
   }, [departureDate, returnDate]);
@@ -196,12 +212,14 @@ export default function NewBookingFromItineraryPage() {
     setSubmitError(null);
     try {
       // Build the costing breakdown from the exact same numbers the office
-      // just reviewed on the quote sheet above (same buildPricing() call,
-      // same pax column) instead of letting the backend recalculate
-      // independently — this is what keeps the booking's Cost Breakdown
-      // tab identical to the "new costing breakdown" screen.
+      // just reviewed on the quote sheet above (same buildPricing() call),
+      // but at the pax column matching whatever the office set Pax Size to
+      // above — not necessarily the itinerary's original group size —
+      // since that's the actual headcount this booking is being created
+      // for. Clamped the same way handlePaxSizeChange clamps the input, so
+      // this can never index past the pricing sheet's last column.
       const groupSize = itinerary.groupSize ?? 1;
-      const paxIdx = Math.max(0, groupSize - 1);
+      const paxIdx = Math.max(0, Math.min(paxSize, groupSize) - 1);
       const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
       const costingCurrency = itinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
@@ -216,14 +234,14 @@ export default function NewBookingFromItineraryPage() {
         bookingFileName: bookingFileName.trim() || undefined,
         departureDate: departureDate as string,
         returnDate: returnDate as string,
-        adultsCount: itinerary.groupSize ?? 1,
+        adultsCount: paxSize,
         paxSize,
         paxDetails: paxList,
         currency: costingCurrency,
         costing: {
           lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
           totalsByCurrency,
-          groupSize,
+          groupSize: paxSize,
           generatedAt: new Date().toISOString(),
         },
       });
@@ -394,12 +412,17 @@ export default function NewBookingFromItineraryPage() {
                 <div style={{ display: "flex", gap: 12 }}>
                   <div style={{ flex: 1 }}>
                     <label style={fieldLabelStyle}>Pax Size</label>
-                    <div style={{
-                      display: "flex", alignItems: "center", gap: 8, height: 40, borderRadius: 10,
-                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
-                      fontSize: 13, fontWeight: 700, color: "#0F172A",
-                    }}>
-                      <Users size={14} color="#94A3B8" /> {paxSize} PAX
+                    <div style={{ position: "relative" }}>
+                      <Users size={14} color="#94A3B8" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
+                      <input
+                        type="number"
+                        min={1}
+                        max={Math.max(1, itinerary.groupSize ?? 1)}
+                        value={paxSize}
+                        onChange={(e) => handlePaxSizeChange(Number(e.target.value))}
+                        style={{ ...inputStyle, fontWeight: 700 }}
+                        title="Auto-filled from the itinerary's group size — editable"
+                      />
                     </div>
                   </div>
                   <div style={{ flex: 1 }}>
@@ -426,7 +449,7 @@ export default function NewBookingFromItineraryPage() {
             </div>
           </div>
 
-          {/* Right column: itinerary days + pax details */}
+          {/* Right column: pax details + itinerary days */}
           <div
             className="booking-right-col"
             style={{
@@ -437,20 +460,20 @@ export default function NewBookingFromItineraryPage() {
 
             <div style={cardStyle}>
               <StepLabel
+                icon={Users}
+                title="Pax Details"
+                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · auto-filled from the itinerary's pax size, adjustable above · each pax picks their own room type`}
+              />
+              <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
+            </div>
+
+            <div style={cardStyle}>
+              <StepLabel
                 icon={ClipboardList}
                 title="Itinerary Days"
                 subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
               />
               <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
-            </div>
-
-            <div style={cardStyle}>
-              <StepLabel
-                icon={Users}
-                title="Pax Details"
-                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} generated from the itinerary's pax size · each pax picks their own room type`}
-              />
-              <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
             </div>
           </div>
         </div>

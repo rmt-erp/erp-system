@@ -14,7 +14,7 @@ import { Can } from "@/components/can";
 import { Button } from "@/components/ui/button";
 
 export function RoomTypesTab() {
-  const canManage = usePermission("inventory.lookups.roomTypes.manage");
+  const canManage = usePermission("inventory.lookups.roomTypes.manage") || usePermission("settings.manage");
   const { data: items = [], isLoading } = useRoomTypes();
   const create = useCreateRoomType();
   const remove = useDeleteRoomType();
@@ -119,7 +119,7 @@ export function RoomTypesTab() {
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           className="h-9 w-28 text-sm border-slate-200 bg-slate-50 focus:bg-white rounded-lg shrink-0"
         />
-        <Can permissions={["inventory.lookups.roomTypes.manage"]}>
+        <Can permissions={["inventory.lookups.roomTypes.manage", "settings.manage"]}>
           <Button
             size="sm"
             onClick={handleAdd}
@@ -216,7 +216,7 @@ export function RoomTypesTab() {
                   )}
 
                   {/* Actions */}
-                  <Can permissions={["inventory.lookups.roomTypes.manage"]}>
+                  <Can permissions={["inventory.lookups.roomTypes.manage", "settings.manage"]}>
                     <div className="flex items-center justify-end gap-1">
                       {isEditing ? (
                         <>

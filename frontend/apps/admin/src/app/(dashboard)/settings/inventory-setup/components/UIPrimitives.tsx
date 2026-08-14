@@ -219,7 +219,10 @@ export function DraggableSimpleList({
   addPlaceholder,
   managePermission = "settings.manage",
 }: DraggableSimpleListProps) {
-  const canManage = usePermission(managePermission);
+  // Blanket "settings.manage" always works (super_admin etc.) in addition to
+  // whatever granular tab permission was passed in — checking the granular
+  // permission alone would lock out anyone who only has "settings.manage".
+  const canManage = usePermission(managePermission) || usePermission("settings.manage");
   const [newName, setNewName] = React.useState("");
   const [pending, setPending] = React.useState(false);
   const [localItems, setLocalItems] = React.useState<NamedItem[] | null>(null);

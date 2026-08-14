@@ -10,6 +10,13 @@ export interface UserRole {
   role: { id: string; name: string; displayName: string };
 }
 
+export interface UserDepartment {
+  id: string;
+  name: string;
+  code: string;
+  color: string | null;
+}
+
 export interface UserRowData {
   id: string;
   email: string;
@@ -22,6 +29,8 @@ export interface UserRowData {
   lastLoginAt?: string | null;
   createdAt: string;
   userRoles: UserRole[];
+  departmentId?: string | null;
+  department?: UserDepartment | null;
 }
 
 interface UserTableRowProps {
@@ -94,6 +103,28 @@ export function UserTableRow({
             <span className="text-sm text-muted-foreground">—</span>
           )}
         </div>
+      </td>
+
+      {/* Department */}
+      <td className="px-4 py-3">
+        {user.department ? (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium"
+            style={{
+              backgroundColor: `${user.department.color || "#64748b"}14`,
+              borderColor: `${user.department.color || "#64748b"}40`,
+              color: user.department.color || "#64748b",
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: user.department.color || "#64748b" }}
+            />
+            {user.department.name}
+          </span>
+        ) : (
+          <span className="text-sm text-muted-foreground">—</span>
+        )}
       </td>
 
       {/* Last Login */}

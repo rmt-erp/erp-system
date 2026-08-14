@@ -215,7 +215,7 @@ export function AddBrandDialog({
         </div>
 
         <DialogFooter>
-          <Can permission="brands.manage">
+          <Can permissions={["brands.manage", "settings.manage"]}>
             <Button
               variant="outline"
               size="sm"

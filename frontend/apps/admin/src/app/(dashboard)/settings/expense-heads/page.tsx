@@ -103,7 +103,7 @@ function ExpenseHeadDialog({
   const valid = form.name.trim().length > 0;
 
   return (
-    <Can permissions={["settings.manage", "expenseHeads.view"]}>
+    <Can permissions={["settings.manage", "expenseHeads.manage"]}>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -400,7 +400,7 @@ export default function ExpenseHeadsPage() {
                 Master list of expense categories, units and TDS rules
               </p>
             </div>
-            <Can permission="settings.manage">
+            <Can permissions={["settings.manage", "expenseHeads.manage"]}>
               <Button
                 onClick={() => setCreateOpen(true)}
                 className="bg-[#1e3a5f] hover:bg-[#162d4a] text-white font-semibold h-10 px-5 flex items-center gap-2"

@@ -4,8 +4,9 @@
 // this instead of firing the email immediately. It lets the office review
 // and edit everything (recipients, subject, body) and switch between saved
 // templates before anything actually goes out, mirroring a normal email
-// client's "compose" screen. The itinerary's Short Detail PDF is always
-// attached server-side — this modal just shows that it will be.
+// client's "compose" screen. The attached PDF is rendered server-side at
+// send time from the live itinerary — this modal just lets the office pick
+// which detail level (Short/Full) gets attached, defaulting to Short.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
@@ -264,6 +265,16 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
   const [attachmentFilename, setAttachmentFilename] = useState<string>(`${itineraryTitle}-itinerary.pdf`);
   const [showCc, setShowCc] = useState(false);
 
+  // Which detail level of the itinerary PDF gets attached — the office can
+  // switch this in the "Attachment" section below (see the toggle next to
+  // the file chip). Short Detail is selected by default (the bare-facts
+  // quotation format this modal always sent before this control existed);
+  // Full Detail renders the same narrative document as "Regenerate from
+  // Itinerary → Full Detail" on the Edit PDF page. Whichever is selected at
+  // send time is rendered fresh from the live itinerary server-side — see
+  // ItineraryService#sendPlanEmail.
+  const [pdfDetailLevel, setPdfDetailLevel] = useState<"full" | "short">("short");
+
   // Tone ChatGPT writes the AI-generated template copy in — picked from the
   // popover next to Template, and re-applied to whichever template is
   // currently selected any time it changes (see handleToneChange below).
@@ -371,6 +382,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
         subject: subject.trim(),
         bodyHtml,
         templateId: templateId ?? undefined,
+        pdfDetailLevel,
       });
       onSent(res.sentTo);
     } catch (e: any) {
@@ -522,16 +534,54 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
               <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={220} compact />
             </div>
 
-            {/* Attachment (always the itinerary's Short Detail PDF) */}
-            <div style={{ margin: "16px 22px 22px", display: "flex", alignItems: "center", gap: 10, padding: "11px 13px", borderRadius: 11, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>
-              <div style={{ width: 22, height: 22, borderRadius: 6, background: "#22C55E", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                <Paperclip size={12} color="#fff" />
+            {/* Attachment — the office picks which detail level of the
+               itinerary PDF goes out; Short Detail is selected by default.
+               Whichever is active is rendered fresh from the live itinerary
+               at send time (see ItineraryService#sendPlanEmail), same as
+               the "Regenerate from Itinerary" dropdown on the Edit PDF
+               page — nothing here is pulled from whatever's currently open
+               in that editor. */}
+            <div style={{ margin: "16px 22px 22px", display: "flex", flexDirection: "column", gap: 9, padding: "11px 13px", borderRadius: 11, background: "#F0FDF4", border: "1px solid #BBF7D0" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{ width: 22, height: 22, borderRadius: 6, background: "#22C55E", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                  <Paperclip size={12} color="#fff" />
+                </div>
+                <FileText size={14} color="#16A34A" />
+                <span style={{ fontSize: 12, fontWeight: 600, color: "#166534" }}>{attachmentFilename}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 3, marginLeft: "auto", fontSize: 10.5, fontWeight: 700, color: "#15803D", background: "#DCFCE7", padding: "3px 8px", borderRadius: 20 }}>
+                  <Check size={10} /> Attached
+                </span>
               </div>
-              <FileText size={14} color="#16A34A" />
-              <span style={{ fontSize: 12, fontWeight: 600, color: "#166534" }}>{attachmentFilename}</span>
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 3, marginLeft: "auto", fontSize: 10.5, fontWeight: 700, color: "#15803D", background: "#DCFCE7", padding: "3px 8px", borderRadius: 20 }}>
-                <Check size={10} /> Always attached
-              </span>
+
+              <div style={{ display: "flex", alignItems: "center", gap: 8, paddingLeft: 32 }}>
+                <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: 0.3, textTransform: "uppercase", color: "#4D7C0F" }}>PDF version</span>
+                <div style={{ display: "inline-flex", borderRadius: 8, background: "#DCFCE7", padding: 2, gap: 2 }}>
+                  {(["short", "full"] as const).map((level) => {
+                    const isActive = pdfDetailLevel === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => setPdfDetailLevel(level)}
+                        title={level === "short" ? "Bare-facts quotation format" : "Full narrative document"}
+                        style={{
+                          padding: "4px 11px",
+                          borderRadius: 6,
+                          border: "none",
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          background: isActive ? "#16A34A" : "transparent",
+                          color: isActive ? "#fff" : "#166534",
+                          transition: "background 0.15s, color 0.15s",
+                        }}
+                      >
+                        {level === "short" ? "Short Detail" : "Full Detail"}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {sendError && (

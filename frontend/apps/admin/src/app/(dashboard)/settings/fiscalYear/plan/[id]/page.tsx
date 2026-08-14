@@ -26,7 +26,7 @@ export default function PlanFiscalYearPage() {
 
   return (
     <Can
-      permission="fiscalYear.manage"
+      permissions={["fiscalYear.manage", "settings.manage"]}
       fallback={
         <div className="flex items-center justify-center min-h-[60vh]">
           <AccessDeniedFallback mode="inline" action="plan fiscal year" />

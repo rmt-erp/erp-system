@@ -23,6 +23,7 @@ export const SETTINGS_CARD_ACCESS: SettingsCardAccess[] = [
   { href: "/settings/expense-heads", viewPermission: "expenseHeads.view" },
   { href: "/settings/users", viewPermission: "users.view" },
   { href: "/settings/roles", viewPermission: "roles.view" },
+  { href: "/settings/departments", viewPermission: "departments.view" },
   // Inventory Setup is unlocked by settings.view/settings.manage OR by having
   // view access to at least one of its own tabs (see types/types.ts).
   { href: "/settings/inventory-setup", viewPermission: "inventory.lookups." },

@@ -14,6 +14,7 @@ import {
   ClipboardList,
   Bell,
   Sparkles,
+  Building,
 } from "lucide-react";
 
 export interface SidebarItem {
@@ -110,6 +111,14 @@ export const sidebarGroups: SidebarGroup[] = [
         icon: Shield,
         status: "Review",
         statusVariant: "warning",
+      },
+      {
+        label: "Departments",
+        sublabel: "Transport, Ticketing, Hotel, Permit",
+        href: "/settings/departments",
+        icon: Building,
+        status: "Active",
+        statusVariant: "success",
       },
     ],
   },

@@ -5,10 +5,17 @@ import {
     CreateDateColumn,
     UpdateDateColumn,
     OneToMany,
+    ManyToOne,
+    JoinColumn,
     DeleteDateColumn,
 } from 'typeorm';
 import { Exclude } from 'class-transformer';
 import { UserRole } from './user-role.entity';
+// Department lives in the api-gateway app (Settings → Departments), not in
+// this lib. Imported directly (not via DepartmentsModule) to avoid a
+// circular dependency — same pattern already used for the inventory
+// lookup entities below in auth.module.ts / permission-seeder.service.ts.
+import { Department } from '../../../../apps/api-gateway/src/modules/departments/entities/department.entity';
 
 @Entity({ name: 'users', schema: 'auth_schema' })
 export class User {
@@ -36,6 +43,13 @@ export class User {
 
     @Column({ name: 'is_active', default: true })
     isActive: boolean;
+
+    @Column({ name: 'department_id', type: 'uuid', nullable: true })
+    departmentId: string | null;
+
+    @ManyToOne(() => Department, { nullable: true, onDelete: 'SET NULL' })
+    @JoinColumn({ name: 'department_id' })
+    department: Department | null;
 
     @Column({ name: 'is_email_verified', default: false })
     isEmailVerified: boolean;

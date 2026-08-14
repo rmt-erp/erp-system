@@ -4,7 +4,15 @@ import { Search, Users } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { UserTableRow, type UserRowData } from "./UserTableRow";
 
-const COLUMNS = ["User", "Email", "Role", "Last Login", "Status", "Actions"];
+const COLUMNS = [
+  "User",
+  "Email",
+  "Role",
+  "Department",
+  "Last Login",
+  "Status",
+  "Actions",
+];
 
 interface UserTableProps {
   users: UserRowData[];
@@ -75,7 +83,7 @@ export function UserTable({
             {loading ? (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-4 py-10 text-center text-sm text-muted-foreground"
                 >
                   <div className="flex items-center justify-center gap-2">
@@ -87,7 +95,7 @@ export function UserTable({
             ) : filtered.length === 0 ? (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-4 py-10 text-center text-sm text-muted-foreground"
                 >
                   No users found
