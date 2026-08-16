@@ -767,6 +767,8 @@ roles:
       - inventory.vehicles.manage
       - inventory.activities.view
       - inventory.activities.manage
+      # Agent lookup — needed for the agent-pricing picker on the itinerary form
+      - inventory.lookups.agents.view
       - documents.view
       - documents.generate
 
@@ -862,6 +864,8 @@ roles:
       # Itinerary & Services (read) — needed to quote against live itineraries
       - itinerary.view
       - services.view
+      # Agent lookup — needed for the agent-pricing picker on the itinerary form
+      - inventory.lookups.agents.view
       # M3 - Bookings (read)
       - bookings.view
       - bookings.vendors.view
@@ -891,6 +895,8 @@ roles:
       - crm.communications.log
       - packages.view
       - itinerary.view
+      # Agent lookup — needed for the agent-pricing picker on the itinerary form
+      - inventory.lookups.agents.view
       - bookings.view
       - documents.view
 

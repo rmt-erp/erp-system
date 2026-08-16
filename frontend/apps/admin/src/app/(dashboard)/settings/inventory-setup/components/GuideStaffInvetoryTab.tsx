@@ -543,7 +543,9 @@ function GuideFormDrawer({
   open: boolean; onClose: () => void;
   initial: GuideStaffMember | null; onSaved: () => void;
 }) {
-  const canManage = usePermission('inventory.lookups.guideStaff.manage') || usePermission('settings.manage');
+  const canManageA = usePermission('inventory.lookups.guideStaff.manage');
+  const canManageFromSettings = usePermission('settings.manage');
+  const canManage = canManageA || canManageFromSettings;
   const [form, setForm] = useState<GuideStaffMember>({ ...EMPTY_GUIDE });
   const [guideServices, setGuideServices] = useState<SelectOption[]>([]);
   const [guideServicesLoading, setGuideServicesLoading] = useState(false);

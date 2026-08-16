@@ -49,7 +49,9 @@ const CATEGORY_COLORS = [
 ];
 
 export function VendorCategoriesTab() {
-  const canManage = usePermission("inventory.lookups.vendorCategories.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.vendorCategories.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: items = [], isLoading } = useVendorCategories();
   const create = useCreateVendorCategory();
   const remove = useDeleteVendorCategory();

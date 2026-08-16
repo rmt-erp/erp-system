@@ -35,7 +35,9 @@ export default function EmailTemplatesPage() {
   // "Send Email" composers, so either module's edit permission is enough to
   // manage them here — mirrors how the backend doesn't scope this endpoint
   // to one module either.
-  const canManage = usePermission("itinerary.edit") || usePermission("bookings.edit");
+  const canManageA = usePermission("itinerary.edit");
+  const canManageB = usePermission("bookings.edit");
+  const canManage = canManageA || canManageB;
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");

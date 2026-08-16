@@ -20,7 +20,9 @@ import { TabPage, EmptyState, useDragOrder } from "./UIPrimitives";
 
 // ── Meal Plan Codes ──────────────────────────────────────────────────────────
 export function MealPlanTab() {
-  const canManage = usePermission("inventory.lookups.mealPlans.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.mealPlans.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: items = [], isLoading } = useMealPlans();
   const create = useCreateMealPlan();
   const remove = useDeleteMealPlan();
@@ -155,7 +157,9 @@ export function MealPlanTab() {
 
 // ── Passenger Types ──────────────────────────────────────────────────────────
 export function PassengerTypesTab() {
-  const canManage = usePermission("inventory.lookups.passengerTypes.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.passengerTypes.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: thresholds = [] } = usePassengerThresholds();
   const upsert = useUpsertPassengerThreshold();
   const [fitMin, setFitMin] = useState(1);
@@ -279,7 +283,9 @@ export function PassengerTypesTab() {
 
 // ── Package Bases ─────────────────────────────────────────────────────────────
 export function PackageBasesTab() {
-  const canManage = usePermission("inventory.lookups.packageBases.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.packageBases.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: bases = [], isLoading } = usePackageBases();
   const create = useCreatePackageBasis();
   const remove = useDeletePackageBasis();

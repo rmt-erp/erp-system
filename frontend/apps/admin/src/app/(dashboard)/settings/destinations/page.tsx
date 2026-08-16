@@ -24,7 +24,9 @@ import { usePermission } from "@/hooks/use-permission";
 function DestinationCodesTab() {
   // Blanket "settings.manage" OR the granular "destinations.manage" — see
   // the matching note in WorldAreaCodesTab below.
-  const canManage = usePermission("settings.manage") || usePermission("destinations.manage");
+  const canManageA = usePermission("settings.manage");
+  const canManageB = usePermission("destinations.manage");
+  const canManage = canManageA || canManageB;
   const { data: items = [], isLoading } = useDestinationCodes();
   const create = useCreateDestinationCode();
   const remove = useDeleteDestinationCode();
@@ -145,7 +147,9 @@ function WorldAreaCodesTab() {
   // settings-access.ts), so manage is scoped the same way rather than
   // checking the blanket "settings.manage" alone (which previously locked
   // out anyone granted only "destinations.manage").
-  const canManage = usePermission("settings.manage") || usePermission("destinations.manage");
+  const canManageA = usePermission("settings.manage");
+  const canManageB = usePermission("destinations.manage");
+  const canManage = canManageA || canManageB;
   const { data: items = [], isLoading } = useWorldAreaCodes();
   const create = useCreateWorldAreaCode();
   const remove = useDeleteWorldAreaCode();

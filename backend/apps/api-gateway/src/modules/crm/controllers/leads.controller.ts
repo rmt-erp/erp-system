@@ -11,7 +11,15 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { LeadsService } from '../services/leads.service';
-import { CreateLeadDto, UpdateLeadDto, LeadFilterDto } from '../dto/lead.dto';
+import {
+    CreateLeadDto,
+    UpdateLeadDto,
+    LeadFilterDto,
+    BulkAssignDto,
+    BulkTemperatureDto,
+    BulkStatusDto,
+    BulkLeadIdsDto,
+} from '../dto/lead.dto';
 import { CurrentUser } from '@app/auth';
 import { RequirePermission, OwnerOnly } from '@app/auth';
 
@@ -41,6 +49,34 @@ export class LeadsController {
     @RequirePermission('crm.leads.view')
     getStats() {
         return this.leadsService.getLeadStats();
+    }
+
+    @Patch('bulk/assign')
+    @ApiOperation({ summary: 'Assign multiple leads to a user at once' })
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
+    bulkAssign(@Body() dto: BulkAssignDto) {
+        return this.leadsService.bulkAssign(dto);
+    }
+
+    @Patch('bulk/temperature')
+    @ApiOperation({ summary: 'Mark multiple leads as hot/warm/cold at once' })
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
+    bulkTemperature(@Body() dto: BulkTemperatureDto) {
+        return this.leadsService.bulkUpdateTemperature(dto);
+    }
+
+    @Patch('bulk/status')
+    @ApiOperation({ summary: 'Move multiple leads to a pipeline stage at once' })
+    @RequirePermission('crm.leads.edit', 'crm.leads.edit_own')
+    bulkStatus(@Body() dto: BulkStatusDto) {
+        return this.leadsService.bulkUpdateStatus(dto);
+    }
+
+    @Post('bulk/delete')
+    @ApiOperation({ summary: 'Delete multiple leads at once' })
+    @RequirePermission('crm.leads.delete')
+    bulkDelete(@Body() dto: BulkLeadIdsDto) {
+        return this.leadsService.bulkRemove(dto.ids);
     }
 
     @Get(':id')
