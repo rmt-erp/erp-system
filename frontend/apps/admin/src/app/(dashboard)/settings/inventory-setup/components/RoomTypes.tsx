@@ -14,7 +14,9 @@ import { Can } from "@/components/can";
 import { Button } from "@/components/ui/button";
 
 export function RoomTypesTab() {
-  const canManage = usePermission("inventory.lookups.roomTypes.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.roomTypes.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: items = [], isLoading } = useRoomTypes();
   const create = useCreateRoomType();
   const remove = useDeleteRoomType();

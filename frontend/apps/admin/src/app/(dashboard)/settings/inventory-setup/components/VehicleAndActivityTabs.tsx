@@ -24,7 +24,9 @@ import { TabPage, EmptyState } from "./UIPrimitives";
 
 // ── Vehicle Types ─────────────────────────────────────────────────────────────
 export function VehicleTypesTab() {
-  const canManage = usePermission("inventory.lookups.vehicleTypes.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.vehicleTypes.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: serverItems = [], isLoading } = useVehicleTypes();
   const create  = useCreateVehicleType();
   const update  = useUpdateVehicleType();
@@ -331,7 +333,9 @@ export function VehicleTypesTab() {
 
 // ── Activities ────────────────────────────────────────────────────────────────
 export function ActivityTab() {
-  const canManage = usePermission("inventory.activities.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.activities.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: items = [], isLoading } = useActivities();
   const create = useCreateActivity();
   const remove = useDeleteActivity();

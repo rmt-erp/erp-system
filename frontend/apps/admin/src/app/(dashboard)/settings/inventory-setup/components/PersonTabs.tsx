@@ -38,7 +38,9 @@ export const PersonFormDrawer = React.memo(function PersonFormDrawer({
   // Blanket "settings.manage" OR the granular per-type permission — checking
   // the granular permission alone would lock out anyone who only has
   // "settings.manage".
-  const canManage = usePermission(managePermission) || usePermission("settings.manage");
+  const canManageA = usePermission(managePermission);
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const createRC = useCreateRoadCaptain();
   const updateRC = useUpdateRoadCaptain();
   const createVC = useCreateSalesPerson();

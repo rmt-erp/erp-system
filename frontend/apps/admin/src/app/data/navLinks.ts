@@ -87,6 +87,28 @@ export const navLinks: NavLink[] = [
     ],
   },
 
+  // ── CRM ───────────────────────────────────────────────────────────────────
+  {
+    id: "crm",
+    name: "CRM",
+    href: "/crm",
+    requiredPermission: "crm.leads.view",
+    subLinks: [
+      {
+        id: "crm-overview",
+        name: "Overview",
+        href: "/crm",
+        requiredPermission: "crm.leads.view",
+      },
+      {
+        id: "crm-leads",
+        name: "Leads",
+        href: "/crm/leads",
+        requiredPermission: "crm.leads.view",
+      },
+    ],
+  },
+
   // ── BOOKINGS ─────────────────────────────────────────────────────────────
   {
     id: "bookings",
