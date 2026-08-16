@@ -134,7 +134,9 @@ function InlineEditRow({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function AirportSectorTab() {
-  const canManage = usePermission("inventory.lookups.airportSectors.manage") || usePermission("settings.manage");
+  const canManageA = usePermission("inventory.lookups.airportSectors.manage");
+  const canManageFromSettings = usePermission("settings.manage");
+  const canManage = canManageA || canManageFromSettings;
   const { data: items = [], isLoading } = useAirportSectors();
   const create    = useCreateAirportSector();
   const update    = useUpdateAirportSector();

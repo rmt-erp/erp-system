@@ -120,25 +120,52 @@ export class UpdateLeadDto extends PartialType(CreateLeadDto) {
 }
 
 export class LeadFilterDto {
-    @ApiPropertyOptional({ enum: LeadStatus })
+    @ApiPropertyOptional({ enum: LeadStatus, description: 'Single status (kept for backward compatibility)' })
     @IsEnum(LeadStatus)
     @IsOptional()
     status?: LeadStatus;
 
-    @ApiPropertyOptional({ enum: LeadTemperature })
+    @ApiPropertyOptional({ enum: LeadTemperature, description: 'Single temperature (kept for backward compatibility)' })
     @IsEnum(LeadTemperature)
     @IsOptional()
     temperature?: LeadTemperature;
 
-    @ApiPropertyOptional({ enum: LeadSource })
+    @ApiPropertyOptional({ enum: LeadSource, description: 'Single source (kept for backward compatibility)' })
     @IsEnum(LeadSource)
     @IsOptional()
     source?: LeadSource;
+
+    @ApiPropertyOptional({ description: 'Comma-separated list of statuses, e.g. "new,contacted,qualified"' })
+    @IsString()
+    @IsOptional()
+    statuses?: string;
+
+    @ApiPropertyOptional({ description: 'Comma-separated list of temperatures, e.g. "hot,warm"' })
+    @IsString()
+    @IsOptional()
+    temperatures?: string;
+
+    @ApiPropertyOptional({ description: 'Comma-separated list of sources' })
+    @IsString()
+    @IsOptional()
+    sources?: string;
 
     @ApiPropertyOptional()
     @IsUUID()
     @IsOptional()
     assignedTo?: string;
+
+    @ApiPropertyOptional({ description: 'Only leads with no owner assigned' })
+    @IsOptional()
+    unassigned?: boolean;
+
+    @ApiPropertyOptional({
+        enum: ['overdue', 'today', 'this_week', 'no_followup'],
+        description: 'Convenience filter for the "Follow-up" section of the sidebar',
+    })
+    @IsString()
+    @IsOptional()
+    followUp?: 'overdue' | 'today' | 'this_week' | 'no_followup';
 
     @ApiPropertyOptional()
     @IsString()
@@ -155,6 +182,16 @@ export class LeadFilterDto {
     @IsOptional()
     toDate?: string;
 
+    @ApiPropertyOptional({ enum: ['createdAt', 'nextFollowUpDate', 'updatedAt', 'firstName'], default: 'createdAt' })
+    @IsString()
+    @IsOptional()
+    sortBy?: 'createdAt' | 'nextFollowUpDate' | 'updatedAt' | 'firstName' = 'createdAt';
+
+    @ApiPropertyOptional({ enum: ['ASC', 'DESC'], default: 'DESC' })
+    @IsString()
+    @IsOptional()
+    sortOrder?: 'ASC' | 'DESC' = 'DESC';
+
     @ApiPropertyOptional({ default: 1 })
     @Type(() => Number)
     @IsNumber()
@@ -166,4 +203,29 @@ export class LeadFilterDto {
     @IsNumber()
     @IsOptional()
     limit?: number = 20;
+}
+
+export class BulkLeadIdsDto {
+    @ApiProperty({ type: [String] })
+    @IsArray()
+    @IsUUID('4', { each: true })
+    ids: string[];
+}
+
+export class BulkAssignDto extends BulkLeadIdsDto {
+    @ApiProperty()
+    @IsUUID()
+    assignedTo: string;
+}
+
+export class BulkTemperatureDto extends BulkLeadIdsDto {
+    @ApiProperty({ enum: LeadTemperature })
+    @IsEnum(LeadTemperature)
+    temperature: LeadTemperature;
+}
+
+export class BulkStatusDto extends BulkLeadIdsDto {
+    @ApiProperty({ enum: LeadStatus })
+    @IsEnum(LeadStatus)
+    status: LeadStatus;
 }

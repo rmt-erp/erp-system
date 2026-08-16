@@ -20,7 +20,9 @@ import { useDragOrder, TabPage } from './UIPrimitives';
 // ── Main Tab ──────────────────────────────────────────────────────────────────
 
 export function GuideRolesTab() {
-  const canManage  = usePermission('inventory.lookups.guideRoles.manage') || usePermission('settings.manage');
+  const canManageFromRole = usePermission('inventory.lookups.guideRoles.manage');
+  const canManageFromSettings = usePermission('settings.manage');
+  const canManage = canManageFromRole || canManageFromSettings;
   const guideRoles = useGuideRoles();
   const createGR   = useCreateGuideRole();
   const deleteGR   = useDeleteGuideRole();

@@ -22,7 +22,9 @@ function SeasonsContent() {
   // matches the pattern already used by fiscalYear/currency/brands/etc.
   // (checking the granular permission ALONE, as this previously did, would
   // silently lock out anyone who only has "seasons.manage").
-  const canManage = usePermission("settings.manage") || usePermission("seasons.manage");
+  const canManageA = usePermission("settings.manage");
+  const canManageB = usePermission("seasons.manage");
+  const canManage = canManageA || canManageB;
   const { data: items = [], isLoading } = useSeasons();
   const create = useCreateSeason();
   const remove = useDeleteSeason();

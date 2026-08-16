@@ -1,169 +1,637 @@
 "use client";
 
-import { UtensilsCrossed, ChefHat, BellRing, XCircle } from "lucide-react";
-import { FilterSidebar } from "@/components/layout/filter-sidebar";
-import { OrderCard, OrderStatus } from "@/components/ui/order-card";
+import { useMemo } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Building2,
+  PackageSearch,
+  Route,
+  CalendarCheck,
+  ArrowRight,
+  MapPin,
+  Users,
+  Trophy,
+  Crown,
+  Plus,
+  Sparkles,
+  Compass,
+  CalendarDays,
+  Clock,
+} from "lucide-react";
 
-const stats = [
-  {
-    label: "New orders",
-    value: "18",
-    icon: UtensilsCrossed,
-    color: "bg-indigo-600",
-    textColor: "text-indigo-100",
-  },
-  {
-    label: "On progress",
-    value: "2",
-    icon: ChefHat,
-    color: "bg-yellow-500",
-    textColor: "text-yellow-100",
-  },
-  {
-    label: "Ready to serve",
-    value: "7",
-    icon: BellRing,
-    color: "bg-emerald-500",
-    textColor: "text-emerald-100",
-  },
-  {
-    label: "Cancelled orders",
-    value: "3",
-    icon: XCircle,
-    color: "bg-red-500",
-    textColor: "text-red-100",
-  },
-];
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/hooks/use-auth";
+import { Can } from "@/components/can";
+import { Badge } from "@/components/ui/badge";
+import { apiClient } from "@/lib/api/client";
+import { vendorApi } from "@/lib/api/vendorApi";
+import { serviceApi } from "@/lib/api/serviceApi";
+import { itineraryApi, type Itinerary } from "@/lib/api/itineraryApi";
+import { bookingApi, type Booking, type BookingStatus } from "@/lib/api/bookingApi";
 
-const orders: any[] = [
-  {
-    id: "1",
-    guestName: "Alex Trie",
-    guestImage: "",
-    roomNumber: "S-01",
-    status: "new" as OrderStatus,
-    total: 27.5,
-    items: [
-      { name: "Grilled salmon with vegetables", price: 18.5, quantity: 1 },
-      { name: "Garden salad", price: 6.0, quantity: 1 },
-      { name: "Iced Tea", price: 3.0, quantity: 2 },
-    ],
-    notes: "No dressing on the salad.",
-  },
-  {
-    id: "2",
-    guestName: "Jerome Bell",
-    guestImage: "",
-    roomNumber: "D-08",
-    status: "on-progress" as OrderStatus,
-    total: 31.0,
-    items: [
-      { name: "Beef steak", price: 22.5, quantity: 1 },
-      { name: "Mashed potatoes", price: 5.0, quantity: 1 },
-    ],
-    notes: "Steak well-done, no gravy on potatoes.",
-  },
-  {
-    id: "3",
-    guestName: "Annette Black",
-    guestImage: "",
-    roomNumber: "S-22",
-    status: "ready" as OrderStatus,
-    total: 36.5,
-    items: [
-      { name: "Chicken curry with basmati rice", price: 16.5, quantity: 1 },
-      { name: "Garden salad", price: 6.0, quantity: 1 },
-      { name: "Naan Bread", price: 4.0, quantity: 2 },
-    ],
-    notes: "Mild spice level.",
-  },
-  {
-    id: "4",
-    guestName: "Kristin Watson",
-    guestImage: "",
-    roomNumber: "S-05",
-    status: "ready" as OrderStatus,
-    total: 105.0,
-    items: [
-      { name: "Seafood Platter", price: 85.0, quantity: 1 },
-      { name: "White Wine", price: 20.0, quantity: 1 },
-    ],
-  },
-  {
-    id: "5",
-    guestName: "Jenny Wilson",
-    guestImage: "",
-    roomNumber: "S-12",
-    status: "on-progress" as OrderStatus,
-    total: 21.0,
-    items: [
-      { name: "Spaghetti Carbonara", price: 16.0, quantity: 1 },
-      { name: "Garlic Bread", price: 5.0, quantity: 1 },
-    ],
-  },
-];
+// ── Status style maps (kept in sync with the itinerary & bookings pages) ──────
+
+const ITINERARY_STATUS_STYLES: Record<Itinerary["status"], string> = {
+  draft: "bg-slate-100 text-slate-500 border-slate-200",
+  confirmed: "bg-sky-50 text-sky-600 border-sky-200",
+  cancelled: "bg-rose-50 text-rose-500 border-rose-200",
+};
+
+const BOOKING_STATUS_STYLES: Record<BookingStatus, string> = {
+  draft: "bg-slate-100 text-slate-500 border-slate-200",
+  tentative: "bg-amber-50 text-amber-600 border-amber-200",
+  confirmed: "bg-sky-50 text-sky-600 border-sky-200",
+  partially_paid: "bg-violet-50 text-violet-600 border-violet-200",
+  fully_paid: "bg-emerald-50 text-emerald-600 border-emerald-200",
+  in_progress: "bg-blue-50 text-blue-600 border-blue-200",
+  completed: "bg-slate-100 text-slate-600 border-slate-200",
+  cancelled: "bg-rose-50 text-rose-500 border-rose-200",
+};
+
+// ── Small helpers ──────────────────────────────────────────────────────────────
+
+function fmtDate(d: string | null | undefined) {
+  if (!d) return "—";
+  return new Date(d).toLocaleDateString("en-US", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function timeAgo(d: string | null | undefined) {
+  if (!d) return "—";
+  const diffMs = Date.now() - new Date(d).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return fmtDate(d);
+}
+
+function initials(first?: string, last?: string) {
+  return `${first?.[0] ?? ""}${last?.[0] ?? ""}`.toUpperCase() || "?";
+}
+
+interface UserLite {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
+// ── Stat card ────────────────────────────────────────────────────────────────
+
+function StatCard({
+  label,
+  value,
+  href,
+  icon: Icon,
+  accent,
+  loading,
+}: {
+  label: string;
+  value: number | string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  accent: string;
+  loading?: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      className="card-enter group relative overflow-hidden rounded-2xl border border-border/80 bg-card p-6 shadow-sm transition-all duration-200 hover:-translate-y-px hover:shadow-md"
+    >
+      <div
+        className={cn(
+          "absolute -right-4 -top-4 h-24 w-24 rounded-full blur-2xl opacity-20",
+          accent,
+        )}
+      />
+      <div className="relative z-10 flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-medium text-muted-foreground">{label}</h3>
+          <div className="mt-3 text-3xl font-bold tabular-nums">
+            {loading ? (
+              <span className="inline-block h-8 w-14 animate-pulse rounded-md bg-muted" />
+            ) : (
+              value
+            )}
+          </div>
+        </div>
+        <div
+          className={cn(
+            "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm",
+            accent,
+          )}
+        >
+          <Icon className="h-5 w-5" />
+        </div>
+      </div>
+      <div className="relative z-10 mt-4 flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+        View all
+        <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+      </div>
+    </Link>
+  );
+}
+
+// ── Section shell ────────────────────────────────────────────────────────────
+
+function SectionCard({
+  title,
+  icon: Icon,
+  action,
+  children,
+}: {
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+  action?: { label: string; href: string };
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="card-enter rounded-2xl border border-border/80 bg-card shadow-sm">
+      <div className="flex items-center justify-between border-b border-border/70 px-5 py-4">
+        <div className="flex items-center gap-2">
+          <Icon className="h-4 w-4 text-muted-foreground" />
+          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+        </div>
+        {action && (
+          <Link
+            href={action.href}
+            className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+          >
+            {action.label}
+            <ArrowRight className="h-3 w-3" />
+          </Link>
+        )}
+      </div>
+      <div className="p-5">{children}</div>
+    </div>
+  );
+}
+
+function EmptyRow({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
+      <Compass className="h-8 w-8 text-muted-foreground/40" />
+      <p className="text-sm text-muted-foreground">{label}</p>
+    </div>
+  );
+}
+
+function RowSkeleton() {
+  return (
+    <div className="space-y-3">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="h-14 w-full animate-pulse rounded-xl bg-muted/60" />
+      ))}
+    </div>
+  );
+}
+
+// ── Quick action ─────────────────────────────────────────────────────────────
+
+function QuickAction({
+  href,
+  label,
+  icon: Icon,
+}: {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex items-center gap-2 rounded-xl border border-border/80 bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-sm transition-all hover:-translate-y-px hover:border-primary/40 hover:shadow-md"
+    >
+      <Icon className="h-4 w-4 text-primary" />
+      {label}
+    </Link>
+  );
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
+  const { user, isSuperAdmin, hasPermission } = useAuth();
+
+  // ── Core lists (scoped server-side to the logged-in user for non-admins) ──
+  const canViewItineraries = hasPermission("itinerary.view") || isSuperAdmin;
+  const canViewBookings = hasPermission("bookings.view") || isSuperAdmin;
+  const canViewVendors = hasPermission("vendors.view") || isSuperAdmin;
+  const canViewServices = hasPermission("services.view") || isSuperAdmin;
+
+  const { data: itineraries = [], isLoading: loadingItineraries } = useQuery({
+    queryKey: ["dashboard", "itineraries"],
+    queryFn: () => itineraryApi.list(),
+    enabled: canViewItineraries,
+    staleTime: 60_000,
+  });
+
+  const { data: itineraryStats = [] } = useQuery({
+    queryKey: ["dashboard", "itinerary-stats"],
+    queryFn: () => itineraryApi.stats(),
+    enabled: canViewItineraries,
+    staleTime: 60_000,
+  });
+
+  const { data: bookingsPage, isLoading: loadingBookings } = useQuery({
+    queryKey: ["dashboard", "bookings", "recent"],
+    queryFn: () => bookingApi.list({ limit: 8, page: 1 }),
+    enabled: canViewBookings,
+    staleTime: 60_000,
+  });
+
+  const { data: vendorsPage } = useQuery({
+    queryKey: ["dashboard", "vendors", "count"],
+    queryFn: () => vendorApi.list(),
+    enabled: canViewVendors,
+    staleTime: 60_000,
+  });
+
+  const { data: servicesPage } = useQuery({
+    queryKey: ["dashboard", "services", "count"],
+    queryFn: () => serviceApi.list(),
+    enabled: canViewServices,
+    staleTime: 60_000,
+  });
+
+  // ── Super-admin-only aggregates ────────────────────────────────────────────
+  const { data: allBookings = [], isLoading: loadingAllBookings } = useQuery({
+    queryKey: ["dashboard", "bookings", "all-for-leaderboard"],
+    queryFn: () => bookingApi.list({ limit: 300, page: 1 }).then((r) => r.data),
+    enabled: isSuperAdmin,
+    staleTime: 60_000,
+  });
+
+  const { data: allUsers = [] } = useQuery({
+    queryKey: ["dashboard", "users"],
+    queryFn: () => apiClient.get<UserLite[]>("/users").then((r) => r.data),
+    enabled: isSuperAdmin,
+    staleTime: 5 * 60_000,
+  });
+
+  const itineraryTotal = itineraryStats.reduce((sum, s) => sum + s.count, 0);
+  const bookingsTotal = bookingsPage?.meta.total ?? 0;
+  const vendorsTotal = vendorsPage?.total ?? 0;
+  const servicesTotal = servicesPage?.total ?? 0;
+
+  const myItineraries = useMemo(() => {
+    if (!itineraries.length) return [];
+    const mine = user
+      ? itineraries.filter((it) => it.createdBy === user.id)
+      : itineraries;
+    // Fall back to the full (already server-scoped) list if nothing matched
+    // by id — e.g. legacy rows created before createdBy was tracked.
+    const source = mine.length > 0 || isSuperAdmin ? mine : itineraries;
+    return [...source]
+      .sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt))
+      .slice(0, 6);
+  }, [itineraries, user, isSuperAdmin]);
+
+  const recentBookings = bookingsPage?.data ?? [];
+
+  // ── Most booked itineraries (super admin) ──────────────────────────────────
+  const mostBookedItineraries = useMemo(() => {
+    if (!allBookings.length) return [];
+    const counts = new Map<
+      string,
+      { itineraryId: string; title: string; destination: string; count: number }
+    >();
+    for (const b of allBookings) {
+      const existing = counts.get(b.itineraryId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(b.itineraryId, {
+          itineraryId: b.itineraryId,
+          title: b.itineraryTitle || "Untitled itinerary",
+          destination: b.destination || "—",
+          count: 1,
+        });
+      }
+    }
+    return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 5);
+  }, [allBookings]);
+
+  // ── Top itineraries by user — who's creating the most itineraries ─────────
+  const topCreators = useMemo(() => {
+    if (!itineraries.length) return [];
+    const userMap = new Map(allUsers.map((u) => [u.id, u]));
+    const counts = new Map<string, number>();
+    for (const it of itineraries) {
+      if (!it.createdBy) continue;
+      counts.set(it.createdBy, (counts.get(it.createdBy) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([userId, count]) => {
+        const u = userMap.get(userId);
+        return {
+          userId,
+          name: u ? `${u.firstName} ${u.lastName}`.trim() : "Unknown user",
+          firstName: u?.firstName,
+          lastName: u?.lastName,
+          count,
+        };
+      })
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+  }, [itineraries, allUsers]);
+
+  const maxBookedCount = mostBookedItineraries[0]?.count ?? 1;
+  const maxCreatorCount = topCreators[0]?.count ?? 1;
+
   return (
     <div className="container page-enter space-y-8 overflow-x-hidden">
       {/* Page Header */}
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight text-foreground">
-          Restaurant
-        </h1>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+            {user ? `Welcome back, ${user.firstName}` : "Dashboard"}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {isSuperAdmin
+              ? "Here's how the whole office is doing today."
+              : "Here's what's on your plate today."}
+          </p>
+        </div>
+
+        {/* Quick actions */}
+        <div className="flex flex-wrap gap-2">
+          <Can permission="itinerary.create">
+            <QuickAction href="/itinerary" label="New Itinerary" icon={Plus} />
+          </Can>
+          <Can permission="bookings.create">
+            <QuickAction href="/bookings/new" label="New Booking" icon={Plus} />
+          </Can>
+          <Can permission="vendors.create">
+            <QuickAction href="/vendors/add" label="New Vendor" icon={Plus} />
+          </Can>
+        </div>
       </div>
 
       {/* Stats Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {stats.map((stat) => (
-          <div
-            key={stat.label}
-            className="card-enter relative overflow-hidden rounded-2xl border border-border bg-card p-6 text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-px hover:shadow-md"
-          >
-            {/* Subtle Background Decoration */}
-            <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-primary/10 blur-2xl" />
-
-            <div className="relative z-10">
-              <h3 className="text-sm font-medium text-muted-foreground">
-                {stat.label}
-              </h3>
-              <div className="mt-4 flex items-center justify-between">
-                <span className="text-4xl font-bold">{stat.value}</span>
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-full ${stat.color} text-white shadow-sm ring-1 ring-border/40`}
-                >
-                  <stat.icon className="h-5 w-5" />
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
+        <Can permission="vendors.view">
+          <StatCard
+            label="Vendors"
+            value={vendorsTotal}
+            href="/vendors/vendor-master"
+            icon={Building2}
+            accent="bg-indigo-600"
+          />
+        </Can>
+        <Can permission="services.view">
+          <StatCard
+            label="Services"
+            value={servicesTotal}
+            href="/services"
+            icon={PackageSearch}
+            accent="bg-amber-500"
+          />
+        </Can>
+        <Can permission="itinerary.view">
+          <StatCard
+            label="Itineraries"
+            value={itineraryTotal}
+            href="/itinerary/all"
+            icon={Route}
+            accent="bg-emerald-500"
+            loading={loadingItineraries}
+          />
+        </Can>
+        <Can permission="bookings.view">
+          <StatCard
+            label="Bookings"
+            value={bookingsTotal}
+            href="/bookings"
+            icon={CalendarCheck}
+            accent="bg-sky-500"
+            loading={loadingBookings}
+          />
+        </Can>
       </div>
 
-      {/* Main Content Layout */}
-      <div className="flex flex-col gap-8 lg:flex-row">
-        {/* Filters Sidebar */}
-        <FilterSidebar />
-
-        {/* Orders Grid */}
-        <div className="flex-1">
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3">
-            {orders.map((order) => (
-              <OrderCard
-                key={order.id}
-                id={order.id}
-                guestName={order.guestName}
-                guestImage={order.guestImage}
-                roomNumber={order.roomNumber}
-                status={order.status}
-                items={order.items}
-                total={order.total}
-                notes={order.notes}
-              />
+      {/* Itinerary status breakdown */}
+      <Can permission="itinerary.view">
+        {itineraryStats.length > 0 && (
+          <div className="card-enter flex flex-wrap items-center gap-3 rounded-2xl border border-border/80 bg-card px-5 py-4 shadow-sm">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Itinerary pipeline
+            </span>
+            {itineraryStats.map((s) => (
+              <Badge
+                key={s.status}
+                variant="outline"
+                className={cn(
+                  "capitalize",
+                  ITINERARY_STATUS_STYLES[s.status as Itinerary["status"]] ??
+                    "bg-muted text-muted-foreground",
+                )}
+              >
+                {s.status}
+                <span className="ml-1 font-bold">{s.count}</span>
+              </Badge>
             ))}
           </div>
+        )}
+      </Can>
+
+      {/* Main content: itineraries + bookings */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* My / recent itineraries */}
+        <div className="lg:col-span-2">
+          <Can permission="itinerary.view">
+            <SectionCard
+              title={isSuperAdmin ? "Recent Itineraries" : "My Itineraries"}
+              icon={Route}
+              action={{ label: "View all", href: "/itinerary/all" }}
+            >
+              {loadingItineraries ? (
+                <RowSkeleton />
+              ) : myItineraries.length === 0 ? (
+                <EmptyRow label="No itineraries yet — create your first one." />
+              ) : (
+                <div className="space-y-2">
+                  {myItineraries.map((it) => (
+                    <Link
+                      key={it.id}
+                      href={`/itinerary/plan/${it.id}`}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-transparent px-3 py-3 transition-colors hover:border-border hover:bg-muted/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {it.title || "Untitled itinerary"}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span className="flex items-center gap-1">
+                            <MapPin className="h-3 w-3" />
+                            {it.destination || "—"}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <CalendarDays className="h-3 w-3" />
+                            {fmtDate(it.startDate)}
+                          </span>
+                          <span className="flex items-center gap-1">
+                            <Clock className="h-3 w-3" />
+                            Updated {timeAgo(it.updatedAt)}
+                          </span>
+                        </div>
+                      </div>
+                      <Badge
+                        variant="outline"
+                        className={cn("shrink-0 capitalize", ITINERARY_STATUS_STYLES[it.status])}
+                      >
+                        {it.status}
+                      </Badge>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+          </Can>
+        </div>
+
+        {/* Recent bookings */}
+        <div>
+          <Can permission="bookings.view">
+            <SectionCard
+              title="Recent Bookings"
+              icon={CalendarCheck}
+              action={{ label: "View all", href: "/bookings" }}
+            >
+              {loadingBookings ? (
+                <RowSkeleton />
+              ) : recentBookings.length === 0 ? (
+                <EmptyRow label="No bookings yet." />
+              ) : (
+                <div className="space-y-2">
+                  {recentBookings.map((b: Booking) => (
+                    <Link
+                      key={b.id}
+                      href={`/bookings/${b.id}`}
+                      className="block rounded-xl border border-transparent px-3 py-3 transition-colors hover:border-border hover:bg-muted/40"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {b.bookingNumber}
+                        </p>
+                        <Badge
+                          variant="outline"
+                          className={cn("shrink-0 capitalize", BOOKING_STATUS_STYLES[b.status])}
+                        >
+                          {b.status.replace("_", " ")}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 truncate text-xs text-muted-foreground">
+                        {b.itineraryTitle || "—"}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Departs {fmtDate(b.departureDate)}
+                      </p>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+          </Can>
         </div>
       </div>
+
+      {/* ── Super admin: office-wide leaderboards ───────────────────────────── */}
+      {isSuperAdmin && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <SectionCard title="Most Booked Itineraries" icon={Trophy}>
+            {loadingAllBookings ? (
+              <RowSkeleton />
+            ) : mostBookedItineraries.length === 0 ? (
+              <EmptyRow label="No bookings yet to rank." />
+            ) : (
+              <div className="space-y-4">
+                {mostBookedItineraries.map((row, idx) => (
+                  <div key={row.itineraryId} className="flex items-center gap-3">
+                    <div
+                      className={cn(
+                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                        idx === 0
+                          ? "bg-amber-100 text-amber-700"
+                          : idx === 1
+                            ? "bg-slate-200 text-slate-600"
+                            : idx === 2
+                              ? "bg-orange-100 text-orange-700"
+                              : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {idx + 1}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {row.title}
+                        </p>
+                        <span className="shrink-0 text-xs font-bold text-foreground">
+                          {row.count} booking{row.count !== 1 ? "s" : ""}
+                        </span>
+                      </div>
+                      <p className="truncate text-xs text-muted-foreground">{row.destination}</p>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary"
+                          style={{ width: `${Math.max((row.count / maxBookedCount) * 100, 6)}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Top Itineraries by User" icon={Crown}>
+            {loadingItineraries ? (
+              <RowSkeleton />
+            ) : topCreators.length === 0 ? (
+              <EmptyRow label="No itinerary activity yet." />
+            ) : (
+              <div className="space-y-4">
+                {topCreators.map((row, idx) => (
+                  <div key={row.userId} className="flex items-center gap-3">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+                      {row.firstName || row.lastName ? (
+                        initials(row.firstName, row.lastName)
+                      ) : (
+                        <Users className="h-4 w-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {row.name}
+                        </p>
+                        <span className="shrink-0 text-xs font-bold text-foreground">
+                          {row.count} itinerar{row.count !== 1 ? "ies" : "y"}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-amber-500"
+                          style={{ width: `${Math.max((row.count / maxCreatorCount) * 100, 6)}%` }}
+                        />
+                      </div>
+                    </div>
+                    {idx === 0 && <Sparkles className="h-4 w-4 shrink-0 text-amber-500" />}
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+        </div>
+      )}
     </div>
   );
 }
