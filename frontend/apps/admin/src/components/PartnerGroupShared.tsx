@@ -267,10 +267,10 @@ function CategoryCells({ catName, group, onUpdate }: {
 
 // ── Group row ──────────────────────────────────────────────────────────────────
 
-export function GroupRow({ group, catName, onUpdate, onRemove, isDeleting, isLast }: {
+export function GroupRow({ group, catName, onUpdate, onRemove, isDeleting, isLast, canDelete = true }: {
   group: PartnerGroup; catName: string;
   onUpdate: (key: keyof PartnerGroup, value: any) => void;
-  onRemove: () => void; isDeleting: boolean; isLast: boolean;
+  onRemove: () => void; isDeleting: boolean; isLast: boolean; canDelete?: boolean;
 }) {
   return (
     <div
@@ -294,12 +294,14 @@ export function GroupRow({ group, catName, onUpdate, onRemove, isDeleting, isLas
       </div>
       <CategoryCells catName={catName} group={group} onUpdate={onUpdate} />
       <div className="flex justify-end">
-        <button type="button" onClick={onRemove} disabled={isDeleting}
-          className="opacity-0 group-hover/row:opacity-100 w-6 h-6 rounded flex items-center justify-center text-stone-300 hover:text-red-500 hover:bg-red-50 transition-all">
-          {isDeleting
-            ? <Loader2 className="w-3 h-3 animate-spin text-stone-400" />
-            : <X className="w-3.5 h-3.5" />}
-        </button>
+        {canDelete && (
+          <button type="button" onClick={onRemove} disabled={isDeleting}
+            className="opacity-0 group-hover/row:opacity-100 w-6 h-6 rounded flex items-center justify-center text-stone-300 hover:text-red-500 hover:bg-red-50 transition-all">
+            {isDeleting
+              ? <Loader2 className="w-3 h-3 animate-spin text-stone-400" />
+              : <X className="w-3.5 h-3.5" />}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -307,10 +309,10 @@ export function GroupRow({ group, catName, onUpdate, onRemove, isDeleting, isLas
 
 // ── Group table ────────────────────────────────────────────────────────────────
 
-export function GroupTable({ catName, groups, onUpdate, onRemove, deletingIds }: {
+export function GroupTable({ catName, groups, onUpdate, onRemove, deletingIds, canDelete = true }: {
   catName: string; groups: PartnerGroup[];
   onUpdate: (id: string, key: keyof PartnerGroup, value: any) => void;
-  onRemove: (id: string) => void; deletingIds: Set<string>;
+  onRemove: (id: string) => void; deletingIds: Set<string>; canDelete?: boolean;
 }) {
   return (
     <div className="border border-stone-200 rounded-xl overflow-hidden">
@@ -321,6 +323,7 @@ export function GroupTable({ catName, groups, onUpdate, onRemove, deletingIds }:
           onRemove={() => onRemove(g.id)}
           isDeleting={deletingIds.has(g.id)}
           isLast={i === groups.length - 1}
+          canDelete={canDelete}
         />
       ))}
     </div>

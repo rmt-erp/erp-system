@@ -21,9 +21,12 @@ import { Step4Airline } from '../components/AirlineStep4';
 import { Step4Transport } from '../components/TransportStep4';
 import { ServiceSelectorStep } from '../components/ServiceSelector';
 import { Step4Activity, type ActivityVendorRate } from '../components/ActivityStep4';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 export default function AddVendorPage() {
   const router = useRouter();
+  const canCreate = usePermission('vendors.create');
   const [step, setStep] = useState(1);
   const [categories, setCategories] = useState<VendorCategory[]>([]);
   const [partnerGroups, setPartnerGroups] = useState<PartnerGroup[]>([]);
@@ -160,6 +163,7 @@ export default function AddVendorPage() {
   };
 
   const handleSubmit = async () => {
+    if (!canCreate) return;
     setSaving(true); setError(null);
     try {
       const payload = buildVendorPayload({
@@ -184,6 +188,14 @@ export default function AddVendorPage() {
       setError(e instanceof Error ? e.message : 'Failed to create vendor.');
     } finally { setSaving(false); }
   };
+
+  if (!canCreate) {
+    return (
+      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center p-8">
+        <AccessDeniedFallback mode="inline" action="create vendors" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f5f4f0]">

@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories, partnerGroupApi, inventoryApi } from '@/lib/api/vendorApi';
 import type { VendorCategory, CreateVendorPayload } from '../app/types/vendor';
 import { VendorPartnerGroupsModal } from '@/app/(dashboard)/vendors/components/VendorPartnerGroup';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
 
@@ -912,6 +914,7 @@ export interface AddVendorDialogProps {
 }
 
 export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDialogProps) {
+  const canCreate = usePermission('vendors.create');
   const [step,               setStep]               = useState(1);
   const [categories,         setCategories]         = useState<VendorCategory[]>([]);
   const [partnerGroups,      setPartnerGroups]      = useState<PartnerGroup[]>([]);
@@ -963,6 +966,7 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
   };
 
   const handleSubmit = async () => {
+    if (!canCreate) return;
     setSaving(true); setError(null);
     try {
       const grp = partnerGroups.find(g => g.id === partnerGrpId);
@@ -1027,6 +1031,17 @@ export function AddVendorDialog({ open, onOpenChange, onSuccess }: AddVendorDial
   };
 
   if (!open) return null;
+
+  if (!canCreate) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={close} />
+        <div className="relative bg-white rounded-2xl shadow-2xl p-6">
+          <AccessDeniedFallback mode="inline" action="create vendors" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

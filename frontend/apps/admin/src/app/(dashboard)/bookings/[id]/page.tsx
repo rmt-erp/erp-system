@@ -13,6 +13,7 @@ import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientIt
 import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
+import { ConfirmBookingButton, SupplierStatusPanel, VouchersPanel, AmendmentsPanel } from '../components/BookingFulFillmentPanels';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -33,7 +34,7 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
   cancelled:      { label: 'Cancelled',      icon: <Ban className="w-3 h-3" />,          className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };
 
-const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet'] as const;
+const TABS = ['Overview', 'Fulfilment', 'Cost Breakdown', 'Office Sheet', 'Client Sheet'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
@@ -123,7 +124,10 @@ export default function BookingDetailPage() {
               {sc.icon}{sc.label}
             </span>
           </div>
-          <SendItineraryPdfDialog booking={booking} />
+          <div className="flex items-center gap-2 shrink-0">
+            <ConfirmBookingButton booking={booking} />
+            <SendItineraryPdfDialog booking={booking} />
+          </div>
         </div>
       </div>
 
@@ -247,6 +251,16 @@ export default function BookingDetailPage() {
                 <p className="text-sm text-slate-600 whitespace-pre-wrap">{booking.notes}</p>
               </Panel>
             )}
+          </div>
+        )}
+
+        {activeTab === 'Fulfilment' && (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+            <SupplierStatusPanel bookingId={booking.id} />
+            <VouchersPanel bookingId={booking.id} />
+            <div className="xl:col-span-2">
+              <AmendmentsPanel booking={booking} />
+            </div>
           </div>
         )}
 

@@ -17,6 +17,9 @@ import {
 } from '@/lib/api/serviceApi';
 import ServiceDetailPage from './ServiceDetailPage';
 import { ServicePartnerGroupsModal } from './components/ServicePartnerGroup';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
+import { usePermission } from '@/hooks/use-permission';
 
 const SERVICE_CATEGORIES = ['Transport', 'Airline', 'Guide / Staff', 'Permit', 'Activities'];
 
@@ -181,6 +184,9 @@ const PAGE_LIMIT = 50;
 export default function ServiceMasterPage() {
   const router = useRouter();
   const { selectedFyId, setSelectedFyId } = useFiscalYear();
+  const canCreate = usePermission('services.create');
+  const canDelete = usePermission('services.delete');
+  const canViewVendors = usePermission('vendors.view');
 
   // Data state
   const [services,         setServices]         = useState<Service[]>([]);
@@ -323,6 +329,7 @@ export default function ServiceMasterPage() {
   const exitBulk = () => { setBulkMode(false); setCheckedIds(new Set()); };
 
   const handleBulkDelete = async () => {
+    if (!canDelete) return;
     if (!window.confirm(`Delete ${checkedIds.size} service(s)?`)) return;
     await Promise.all([...checkedIds].map(id => serviceApi.remove(id)));
     exitBulk();
@@ -330,42 +337,58 @@ export default function ServiceMasterPage() {
   };
 
   return (
+    <Can
+      permission="services.view"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-stone-50">
+          <AccessDeniedFallback mode="inline" action="view services" />
+        </div>
+      }
+    >
     <div className="flex h-screen bg-stone-50">
       {/* Sidebar */}
       <div className="w-72 shrink-0 flex flex-col border-r border-stone-200 bg-white">
 
         {/* Toolbar */}
         {bulkMode && checkedIds.size > 0 ? (
-          <BulkBar count={checkedIds.size} onDelete={handleBulkDelete} onExit={exitBulk} />
+          <Can permission="services.delete" fallback={<BulkBar count={checkedIds.size} onDelete={exitBulk} onExit={exitBulk} />}>
+            <BulkBar count={checkedIds.size} onDelete={handleBulkDelete} onExit={exitBulk} />
+          </Can>
         ) : (
           <div className="flex items-center gap-2 px-3 py-3 border-b border-stone-100">
-            <Button
-              size="sm"
-              className="inline-flex items-center bg-blue-900 hover:bg-blue-700 text-white text-xs gap-1.5 h-8 shadow-none rounded-xl transition-colors"
-              onClick={() => router.push('/services/add')}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              service
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                'gap-1.5 h-8 text-xs px-2.5 shadow-none border-stone-200 rounded-md',
-                bulkMode && 'bg-stone-300 hover:bg-stone-300',
-              )}
-              onClick={() => bulkMode ? exitBulk() : setBulkMode(true)}
-            >
-              <List className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-1.5 h-8 text-xs px-2.5 shadow-none border-stone-200 rounded-md"
-              onClick={() => setGroupsOpen(true)}
-            >
-              <UsersRound className="h-3.5 w-3.5" />
-            </Button>
+            <Can permission="services.create">
+              <Button
+                size="sm"
+                className="inline-flex items-center bg-blue-900 hover:bg-blue-700 text-white text-xs gap-1.5 h-8 shadow-none rounded-xl transition-colors"
+                onClick={() => router.push('/services/add')}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                service
+              </Button>
+            </Can>
+            <Can permission="services.delete">
+              <Button
+                variant="outline"
+                size="sm"
+                className={cn(
+                  'gap-1.5 h-8 text-xs px-2.5 shadow-none border-stone-200 rounded-md',
+                  bulkMode && 'bg-stone-300 hover:bg-stone-300',
+                )}
+                onClick={() => bulkMode ? exitBulk() : setBulkMode(true)}
+              >
+                <List className="h-3.5 w-3.5" />
+              </Button>
+            </Can>
+            <Can permission="vendors.view">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 h-8 text-xs px-2.5 shadow-none border-stone-200 rounded-md"
+                onClick={() => setGroupsOpen(true)}
+              >
+                <UsersRound className="h-3.5 w-3.5" />
+              </Button>
+            </Can>
           </div>
         )}
 
@@ -445,12 +468,14 @@ export default function ServiceMasterPage() {
             <div className="flex flex-col items-center justify-center h-32 text-stone-400 text-sm gap-2">
               <Truck className="w-6 h-6 text-stone-300" />
               <p>No services found</p>
-              <button
-                onClick={() => router.push('/services/add')}
-                className="text-xs text-stone-500 underline underline-offset-2 hover:text-stone-800"
-              >
-                Add your first service
-              </button>
+              <Can permission="services.create">
+                <button
+                  onClick={() => router.push('/services/add')}
+                  className="text-xs text-stone-500 underline underline-offset-2 hover:text-stone-800"
+                >
+                  Add your first service
+                </button>
+              </Can>
             </div>
           ) : (
             <>
@@ -506,11 +531,14 @@ export default function ServiceMasterPage() {
         )}
       </div>
 
-      <ServicePartnerGroupsModal
-        open={groupsOpen}
-        onClose={handleGroupsClose}
-        categories={categories as any}
-      />
+      <Can permission="vendors.view">
+        <ServicePartnerGroupsModal
+          open={groupsOpen}
+          onClose={handleGroupsClose}
+          categories={categories as any}
+        />
+      </Can>
     </div>
+    </Can>
   );
 }

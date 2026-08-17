@@ -50,7 +50,7 @@ export const PERMISSIONS = {
   VENDORS: {
     VIEW: "vendors.view",
     CREATE: "vendors.create",
-    UPDATE: "vendors.update",
+    UPDATE: "vendors.edit",
     DELETE: "vendors.delete",
 
     PO: {

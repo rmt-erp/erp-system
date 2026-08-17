@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { vendorApi } from '@/lib/api/vendorApi';
 import type { VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs } from '../../../../types/vendor';
 import { EmptyState, fmtRelative, fieldLabel } from './Shared';
+import { usePermission } from '@/hooks/use-permission';
 
 // ── Local type cfg (avoids importing from Shared to prevent circular dep) ─────
 const CHANGE_TYPE_CFG = {
@@ -169,6 +170,7 @@ interface Props {
 }
 
 export function ChangeLogsTab({ vendorId, onRevertSuccess }: Props) {
+  const canRevertLogs = usePermission('vendors.edit');
   const [result,       setResult]       = useState<PaginatedChangeLogs | null>(null);
   const [loading,      setLoading]      = useState(true);
   const [filters,      setFilters]      = useState<VendorChangeLogQuery>({ page: 1, limit: 20 });
@@ -197,7 +199,7 @@ export function ChangeLogsTab({ vendorId, onRevertSuccess }: Props) {
     setFilters(f => ({ ...f, changeType: t, page: 1 }));
 
   const handleRevertConfirm = async () => {
-    if (!revertTarget) return;
+    if (!revertTarget || !canRevertLogs) return;
     setReverting(true);
     setRevertError(null);
     try {
@@ -352,7 +354,7 @@ export function ChangeLogsTab({ vendorId, onRevertSuccess }: Props) {
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {revertable && !isRevert && (
+                    {revertable && !isRevert && canRevertLogs && (
                       <button
                         onClick={() => { setRevertTarget(log); setRevertError(null); setRevertOkId(null); }}
                         className="flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg hover:bg-amber-100 transition-colors"

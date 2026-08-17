@@ -11,7 +11,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation, ApiConsumes } from '@nestjs/swagg
 import { VendorService } from '../services/vendors.service';
 import { CreateVendorDto, UpdateVendorDto, VendorQueryDto } from '../dto/vendor.dto';
 import { VendorChangeLogQueryDto } from '../dto/vendor-change-log-dto';
-import { CurrentUser } from '@app/auth';
+import { CurrentUser, RequirePermission } from '@app/auth';
 
 const VENDOR_DOCS_DIR = join(process.cwd(), 'uploads', 'vendor', 'docs');
 
@@ -42,12 +42,14 @@ export class VendorController {
 
   @Get()
   @ApiOperation({ summary: 'List all vendors with optional filters' })
+  @RequirePermission('vendors.view')
   list(@Query() query: VendorQueryDto) {
     return this.svc.list(query);
   }
 
   @Get('stats')
   @ApiOperation({ summary: 'Vendor count grouped by category' })
+  @RequirePermission('vendors.view')
   stats() {
     return this.svc.stats();
   }
@@ -56,6 +58,7 @@ export class VendorController {
 
   @Get(':id/with-group')
   @ApiOperation({ summary: 'Get vendor + resolved partner group (includes commission margins)' })
+  @RequirePermission('vendors.view')
   findOneWithGroup(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.findOneWithGroup(id);
   }
@@ -68,6 +71,7 @@ export class VendorController {
    */
   @Get(':id/change-logs/recent')
   @ApiOperation({ summary: 'Last 5 change-log entries (Dashboard widget)' })
+  @RequirePermission('vendors.view')
   recentChangeLogs(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.getRecentChangeLogs(id, 5);
   }
@@ -78,6 +82,7 @@ export class VendorController {
    */
   @Get(':id/change-logs')
   @ApiOperation({ summary: 'Paginated change-log for a vendor' })
+  @RequirePermission('vendors.view')
   changeLogs(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Query() query: VendorChangeLogQueryDto,
@@ -91,9 +96,13 @@ export class VendorController {
    * For UPDATE logs  → restores previousData.
    * For DELETE logs  → re-creates the vendor from previousData.
    * For CREATE logs  → not supported (returns 400).
+   *
+   * Treated as a mutation of the vendor record, so it requires edit rights
+   * (not just the ability to view the audit trail).
    */
   @Post(':vendorId/change-logs/:logId/revert')
   @ApiOperation({ summary: 'Revert vendor to the state captured in a change-log entry' })
+  @RequirePermission('vendors.edit')
   revertToLog(
     @Param('vendorId', new ParseUUIDPipe()) vendorId: string,
     @Param('logId',    new ParseUUIDPipe()) logId:    string,
@@ -107,6 +116,7 @@ export class VendorController {
   @Post('upload-doc')
   @ApiOperation({ summary: 'Upload a vendor compliance document. Returns the saved file path.' })
   @ApiConsumes('multipart/form-data')
+  @RequirePermission('vendors.create', 'vendors.edit')
   @UseInterceptors(FileInterceptor('file', {
     storage: docStorage,
     limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
@@ -129,12 +139,14 @@ export class VendorController {
   // ── Bare :id routes LAST ───────────────────────────────────────────────────
 
   @Get(':id')
+  @RequirePermission('vendors.view')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.findOne(id);
   }
 
   @Post()
   @ApiOperation({ summary: 'Create a new vendor (onboard partner)' })
+  @RequirePermission('vendors.create')
   create(
     @Body() dto: CreateVendorDto,
     @CurrentUser('id') userId: string,
@@ -143,6 +155,7 @@ export class VendorController {
   }
 
   @Patch(':id')
+  @RequirePermission('vendors.edit')
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateVendorDto,
@@ -153,6 +166,7 @@ export class VendorController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermission('vendors.delete')
   remove(
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser('id') userId: string,
@@ -163,6 +177,7 @@ export class VendorController {
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Copy vendors from one fiscal year into another' })
+  @RequirePermission('vendors.create')
   importFromFiscalYear(
     @Body() body: { sourceFiscalYearId: string; targetFiscalYearId: string },
   ) {

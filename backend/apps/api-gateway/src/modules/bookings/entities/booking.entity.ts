@@ -157,6 +157,14 @@ export class Booking {
     @Column({ type: 'enum', enum: BookingStatus, default: BookingStatus.DRAFT })
     status: BookingStatus;
 
+    /**
+     * Bumped by one every time a date-change or pax-change amendment is
+     * applied (see BookingAmendmentService). The full change history for
+     * each bump lives in booking_amendments, keyed by versionFrom/versionTo.
+     */
+    @Column({ type: 'int', default: 1 })
+    version: number;
+
     // ── Editable itinerary PDF ───────────────────────────────────────────────
     /** Office-editable cover note / intro text shown at the top of the PDF. */
     @Column({ name: 'pdf_intro', type: 'text', nullable: true })

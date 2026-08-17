@@ -213,17 +213,17 @@ export default function LeadsPage() {
         </div>
       }
     >
-      <div className="space-y-5">
+      <div className="mx-auto w-full max-w-[1600px] space-y-6 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-6">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">Leads</h1>
-            <p className="text-sm text-muted-foreground">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Leads</h1>
+            <p className="mt-1.5 text-sm text-muted-foreground">
               {meta ? `${meta.total} lead${meta.total === 1 ? '' : 's'}` : 'Manage your travel inquiry pipeline'}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center rounded-lg border border-border bg-card p-0.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center rounded-lg border border-border bg-card p-0.5 shadow-sm">
               <button
                 onClick={() => setView('list')}
                 className={cn(
@@ -244,7 +244,7 @@ export default function LeadsPage() {
               </button>
             </div>
             <Can permission="crm.leads.create">
-              <Button onClick={openCreate}>
+              <Button onClick={openCreate} className="shadow-sm">
                 <Plus className="mr-1.5 h-4 w-4" /> New Lead
               </Button>
             </Can>
@@ -265,7 +265,7 @@ export default function LeadsPage() {
           <div className="min-w-0 flex-1 space-y-3">
             {/* Bulk action bar */}
             {selectedIds.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 shadow-sm">
                 <span className="text-xs font-semibold text-foreground">{selectedIds.length} selected</span>
 
                 <DropdownMenu>
@@ -329,7 +329,7 @@ export default function LeadsPage() {
                 />
 
                 {meta && meta.totalPages > 1 && (
-                  <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+                  <div className="flex items-center justify-between rounded-xl border border-border/80 bg-card px-4 py-3 text-xs text-muted-foreground shadow-sm">
                     <span>
                       Page {meta.page} of {meta.totalPages}
                     </span>
