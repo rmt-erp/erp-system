@@ -5,6 +5,9 @@ import { Plus, X, ChevronLeft, ChevronRight, AlertCircle, Save } from 'lucide-re
 import { cn } from '@/lib/utils';
 import { vendorApi, fetchVendorCategories } from '@/lib/api/vendorApi';
 import type { Vendor, VendorCategory } from '../../../types/vendor';
+import { Can } from '@/components/can';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 interface RoomRow {
   // Stable key — either the roomTypeName (unique per vendor) used as identifier
   roomTypeName: string;
@@ -213,6 +216,9 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 export default function HotelInventoryPage() {
+  const canView = usePermission('vendors.view');
+  const canEdit = usePermission('vendors.edit');
+
   const [hotels,      setHotels]      = useState<Vendor[]>([]);
   const [activeHotel, setActiveHotel] = useState<Vendor | null>(null);
   const [rooms,       setRooms]       = useState<RoomRow[]>([]);
@@ -248,7 +254,7 @@ export default function HotelInventoryPage() {
 
   // ── Persist rooms back to the vendor via PATCH /vendors/:id ──────────────
   const saveRooms = useCallback(async (updatedRooms: RoomRow[]) => {
-    if (!activeHotel) return;
+    if (!activeHotel || !canEdit) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -266,10 +272,11 @@ export default function HotelInventoryPage() {
     } finally {
       setSaving(false);
     }
-  }, [activeHotel]);
+  }, [activeHotel, canEdit]);
 
   // ── Room operations ──────────────────────────────────────────────────────
   const handleAddRoom = (room: RoomRow) => {
+    if (!canEdit) return;
     const next = [...rooms, room];
     setRooms(next);
     setDirty(true);
@@ -277,12 +284,14 @@ export default function HotelInventoryPage() {
   };
 
   const handleDeleteRoom = (name: string) => {
+    if (!canEdit) return;
     const next = rooms.filter(r => r.roomTypeName !== name);
     setRooms(next);
     setDirty(true);
   };
 
   const handleRoomChange = (name: string, key: keyof RoomRow, val: number) => {
+    if (!canEdit) return;
     const next = rooms.map(r => r.roomTypeName === name ? { ...r, [key]: val } : r);
     setRooms(next);
     setDirty(true);
@@ -316,7 +325,15 @@ export default function HotelInventoryPage() {
   const existingRoomNames = new Set(rooms.map(r => r.roomTypeName));
   const blackoutList = Array.from(blackouts).sort();
 
-  // ── Loading / empty states ────────────────────────────────────────────────
+  // ── Permission / loading / empty states ───────────────────────────────────
+  if (!canView) {
+    return (
+      <div className="flex items-center justify-center h-full p-8">
+        <AccessDeniedFallback mode="inline" action="view hotel inventory" />
+      </div>
+    );
+  }
+
   if (loading) return (
     <div className="flex items-center justify-center h-full text-stone-400 text-sm">Loading…</div>
   );
@@ -341,13 +358,15 @@ export default function HotelInventoryPage() {
           </div>
           <div className="flex items-center gap-2.5">
             {dirty && (
-              <button
-                onClick={() => saveRooms(rooms)}
-                disabled={saving}
-                className="flex items-center gap-1.5 text-sm px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow-sm transition-colors disabled:opacity-50">
-                <Save className="w-4 h-4" />
-                {saving ? 'Saving…' : 'Save Changes'}
-              </button>
+              <Can permission="vendors.edit">
+                <button
+                  onClick={() => saveRooms(rooms)}
+                  disabled={saving}
+                  className="flex items-center gap-1.5 text-sm px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium shadow-sm transition-colors disabled:opacity-50">
+                  <Save className="w-4 h-4" />
+                  {saving ? 'Saving…' : 'Save Changes'}
+                </button>
+              </Can>
             )}
           </div>
         </div>
@@ -458,10 +477,12 @@ export default function HotelInventoryPage() {
                             <OccupancyBar pct={occ} />
                           </td>
                           <td className="pr-4 py-4">
-                            <button onClick={() => handleDeleteRoom(room.roomTypeName)}
-                              className="opacity-0 group-hover:opacity-100 text-stone-300 hover:text-red-400 transition-all">
-                              <X className="w-3.5 h-3.5" />
-                            </button>
+                            <Can permission="vendors.edit">
+                              <button onClick={() => handleDeleteRoom(room.roomTypeName)}
+                                className="opacity-0 group-hover:opacity-100 text-stone-300 hover:text-red-400 transition-all">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </Can>
                           </td>
                         </tr>
                       );
@@ -484,10 +505,12 @@ export default function HotelInventoryPage() {
                 </table>
 
                 <div className="px-6 py-3 border-t border-stone-50">
-                  <button onClick={() => setAddRoomOpen(true)}
-                    className="flex items-center gap-1.5 text-xs text-stone-400 hover:text-stone-700 font-medium transition-colors">
-                    <Plus className="w-3.5 h-3.5" /> Add Room Type
-                  </button>
+                  <Can permission="vendors.edit">
+                    <button onClick={() => setAddRoomOpen(true)}
+                      className="flex items-center gap-1.5 text-xs text-stone-400 hover:text-stone-700 font-medium transition-colors">
+                      <Plus className="w-3.5 h-3.5" /> Add Room Type
+                    </button>
+                  </Can>
                 </div>
               </div>
 

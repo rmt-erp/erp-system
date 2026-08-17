@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { X, Plus, Loader2, Truck, DollarSign } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { partnerGroupApi } from '@/lib/api/vendorApi';
+import { usePermission } from '@/hooks/use-permission';
 import type { VendorCategory } from '../../../types/vendor';
 import {
   type PartnerGroup,
@@ -22,6 +23,10 @@ export function ServicePartnerGroupsModal({
   categories: VendorCategory[];
 }) {
   const visibleCats = categories.filter(c => SERVICE_CATEGORIES.includes(c.name));
+  const canCreate = usePermission('vendors.create');
+  const canEdit   = usePermission('vendors.edit');
+  const canDelete = usePermission('vendors.delete');
+  const canSave   = canCreate || canEdit;
 
   const [activeCatId,      setActiveCatId]      = useState<string>('');
   const [activeAirlineType, setActiveAirlineType] = useState<AirlineType>('local');
@@ -85,6 +90,7 @@ export function ServicePartnerGroupsModal({
   const foreignerCount = isAirlineCat ? allCatGroups.filter(g => g.airlineType === 'foreigner').length : 0;
 
   const addGroup = () => {
+    if (!canCreate) return;
     if (!activeCatId || !activeCat) return;
 
     let prefix: string;
@@ -126,10 +132,17 @@ export function ServicePartnerGroupsModal({
 
   const removeGroup = async (id: string) => {
     if (id.startsWith('new-')) {
+      // Not yet persisted — discarding a local draft only requires the
+      // create permission that was needed to add it in the first place.
+      if (!canCreate) return;
       setGroups(prev => ({
         ...prev,
         [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id),
       }));
+      return;
+    }
+    if (!canDelete) {
+      setSaveError('You do not have permission to delete partner groups.');
       return;
     }
     setDeletingIds(prev => new Set(prev).add(id));
@@ -157,6 +170,10 @@ export function ServicePartnerGroupsModal({
   };
 
   const saveAll = async () => {
+    if (!canSave) {
+      setSaveError('You do not have permission to save partner groups.');
+      return;
+    }
     setSaving(true);
     setSaveError(null);
     try {
@@ -249,7 +266,14 @@ export function ServicePartnerGroupsModal({
               )}
 
               {catGroups.length === 0 ? (
-                <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
+                canCreate
+                  ? <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
+                  : (
+                    <div className="flex flex-col items-center justify-center h-52 gap-2 text-center text-stone-400">
+                      <p className="text-sm">No groups yet.</p>
+                      <p className="text-xs">You don't have permission to add groups.</p>
+                    </div>
+                  )
               ) : (
                 <>
                   <GroupTable
@@ -258,6 +282,7 @@ export function ServicePartnerGroupsModal({
                     onUpdate={updateGroup}
                     onRemove={removeGroup}
                     deletingIds={deletingIds}
+                    canDelete={canDelete}
                   />
 
                   {/* ── Permit USD toggles ── */}
@@ -334,18 +359,20 @@ export function ServicePartnerGroupsModal({
         {/* ── Footer ── */}
         <div className="flex-shrink-0 border-t border-stone-100 px-6 py-3 flex items-center justify-between">
           <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              onClick={addGroup}
-              disabled={!activeCatId}
-              className="flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-stone-900 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              {isAirlineCat
-                ? `Add ${activeAirlineType === 'local' ? 'local' : 'foreigner'} airline group`
-                : 'Add group'
-              }
-            </button>
+            {canCreate && (
+              <button
+                type="button"
+                onClick={addGroup}
+                disabled={!activeCatId}
+                className="flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-stone-900 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {isAirlineCat
+                  ? `Add ${activeAirlineType === 'local' ? 'local' : 'foreigner'} airline group`
+                  : 'Add group'
+                }
+              </button>
+            )}
             {saveError && (
               <p className="text-[11px] text-red-500 max-w-xs leading-snug">{saveError}</p>
             )}
@@ -357,8 +384,9 @@ export function ServicePartnerGroupsModal({
               onClick={onClose}
               className="px-3.5 py-1.5 text-xs font-medium text-stone-500 hover:text-stone-800 hover:bg-stone-100 rounded-lg transition-colors"
             >
-              Cancel
+              {canSave ? 'Cancel' : 'Close'}
             </button>
+            {canSave && (
             <button
               type="button"
               onClick={saveAll}
@@ -368,6 +396,7 @@ export function ServicePartnerGroupsModal({
               {saving && <Loader2 className="w-3 h-3 animate-spin" />}
               {saving ? 'Saving…' : 'Save changes'}
             </button>
+            )}
           </div>
         </div>
       </div>

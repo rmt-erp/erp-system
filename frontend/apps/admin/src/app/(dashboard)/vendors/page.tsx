@@ -12,6 +12,9 @@ import {
 import { cn } from '@/lib/utils';
 import { vendorApi, partnerGroupApi, type PartnerGroupDetail } from '@/lib/api/vendorApi';
 import type { Vendor } from '../../types/vendor';
+import { Can } from '@/components/can';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -154,6 +157,10 @@ export default function VendorDetailPage() {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const canView   = usePermission('vendors.view');
+  const canEdit   = usePermission('vendors.edit');
+  const canDelete = usePermission('vendors.delete');
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -172,6 +179,7 @@ export default function VendorDetailPage() {
   useEffect(() => { load(); }, [load]);
 
   const handleDelete = async () => {
+    if (!canDelete) return;
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
     setDeleting(true);
     try {
@@ -188,6 +196,14 @@ export default function VendorDetailPage() {
   const fitMargin  = group?.fitMargin        ?? 0;
   const gitMargin  = group?.gitMargin        ?? 0;
   const commMargin = group?.commissionMargin ?? 0;
+
+  if (!canView) {
+    return (
+      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center p-8">
+        <AccessDeniedFallback mode="inline" action="view this vendor" />
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -262,25 +278,29 @@ export default function VendorDetailPage() {
           <span className={cn('text-[10px] font-bold px-2.5 py-1 rounded-full border capitalize', STATUS_STYLES[vendor.status])}>
             {vendor.status}
           </span>
-          <button
-            onClick={() => router.push(`/vendors/${id}/edit`)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 transition-colors">
-            <Edit3 className="w-3.5 h-3.5" /> Edit
-          </button>
-          <button
-            onClick={handleDelete}
-            disabled={deleting}
-            className={cn(
-              'flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-all',
-              deleteConfirm
-                ? 'bg-red-600 text-white hover:bg-red-700'
-                : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50',
-            )}>
-            {deleting
-              ? <span className="w-3.5 h-3.5 border-2 border-current/30 border-t-current rounded-full animate-spin" />
-              : <Trash2 className="w-3.5 h-3.5" />}
-            {deleteConfirm ? 'Confirm delete' : 'Delete'}
-          </button>
+          <Can permission="vendors.edit">
+            <button
+              onClick={() => router.push(`/vendors/${id}/edit`)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 transition-colors">
+              <Edit3 className="w-3.5 h-3.5" /> Edit
+            </button>
+          </Can>
+          <Can permission="vendors.delete">
+            <button
+              onClick={handleDelete}
+              disabled={deleting}
+              className={cn(
+                'flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-all',
+                deleteConfirm
+                  ? 'bg-red-600 text-white hover:bg-red-700'
+                  : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50',
+              )}>
+              {deleting
+                ? <span className="w-3.5 h-3.5 border-2 border-current/30 border-t-current rounded-full animate-spin" />
+                : <Trash2 className="w-3.5 h-3.5" />}
+              {deleteConfirm ? 'Confirm delete' : 'Delete'}
+            </button>
+          </Can>
         </div>
       </div>
 

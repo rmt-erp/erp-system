@@ -1,0 +1,80 @@
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from 'typeorm';
+
+/** The kind of supplier this status line is tracking. */
+export enum SupplierType {
+    HOTEL = 'hotel',
+    TRANSPORT = 'transport',
+    GUIDE = 'guide',
+    FLIGHT = 'flight',
+}
+
+export enum SupplierBookingStatusValue {
+    PENDING = 'pending',
+    CONFIRMED = 'confirmed',
+    CANCELLED = 'cancelled',
+}
+
+/**
+ * One line of the "who's confirmed" board for a booking — one row per
+ * supplier (hotel/transport/guide/flight) that needs its own confirmation
+ * from the office, independent of the overall booking status.
+ *
+ * Rows are seeded automatically from the booking's itinerarySnapshot (see
+ * BookingSupplierStatusService#autoSeed) so the office doesn't have to
+ * re-type vendor names already captured on the itinerary, but can be added
+ * to / edited freely afterwards (e.g. a supplier not on the itinerary).
+ */
+@Entity({ name: 'booking_supplier_statuses', schema: 'booking_schema' })
+export class BookingSupplierStatus {
+    @PrimaryGeneratedColumn('uuid')
+    id: string;
+
+    @Column({ name: 'booking_id', type: 'uuid' })
+    bookingId: string;
+
+    @Column({ name: 'supplier_type', type: 'enum', enum: SupplierType })
+    supplierType: SupplierType;
+
+    @Column({ name: 'supplier_name' })
+    supplierName: string;
+
+    /** Vendor id this row was seeded from, if any (lets us dedupe re-seeds). */
+    @Column({ name: 'vendor_id', type: 'uuid', nullable: true })
+    vendorId: string | null;
+
+    /** Which itinerary day this line relates to (null = trip-wide, e.g. a flight). */
+    @Column({ name: 'day_number', type: 'int', nullable: true })
+    dayNumber: number | null;
+
+    @Column({ type: 'date', nullable: true })
+    date: Date | null;
+
+    @Column({
+        type: 'enum',
+        enum: SupplierBookingStatusValue,
+        default: SupplierBookingStatusValue.PENDING,
+    })
+    status: SupplierBookingStatusValue;
+
+    @Column({
+        name: 'confirmation_number',
+        type: 'varchar',
+        nullable: true,
+    })
+    confirmationNumber?: string;
+
+    @Column({ type: 'text', nullable: true })
+    notes: string | null;
+
+    @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
+    confirmedAt: Date | null;
+
+    @Column({ name: 'updated_by', type: 'uuid', nullable: true })
+    updatedBy: string | null;
+
+    @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+    createdAt: Date;
+
+    @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+    updatedAt: Date;
+}

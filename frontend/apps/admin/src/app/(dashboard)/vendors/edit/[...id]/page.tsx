@@ -30,6 +30,8 @@ import { serviceApi } from '@/lib/api/serviceApi';
 import type { InventoryServiceItem } from '../../components/vendorShared';
 import { ServiceSelectorStep } from '../../components/ServiceSelector';
 import { Step4Activity, type ActivityVendorRate } from '../../components/ActivityStep4';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 // ── Hydration helpers ─────────────────────────────────────────────────────────
 
@@ -182,6 +184,8 @@ export default function EditVendorPage() {
   const router = useRouter();
   const params = useParams();
   const vendorId = Array.isArray(params?.id) ? params.id[0] : (params?.id as string);
+
+  const canEdit = usePermission('vendors.edit');
 
   const [loading,    setLoading]    = useState(true);
   const [loadError,  setLoadError]  = useState<string | null>(null);
@@ -437,6 +441,7 @@ export default function EditVendorPage() {
   };
 
   const handleSubmit = async () => {
+    if (!canEdit) return;
     setSaving(true); setError(null);
     try {
       const payload = buildVendorPayload({
@@ -459,7 +464,15 @@ export default function EditVendorPage() {
     } finally { setSaving(false); }
   };
 
-  // ── Loading / error states ─────────────────────────────────────────────────
+  // ── Loading / error / permission states ────────────────────────────────────
+
+  if (!canEdit) {
+    return (
+      <div className="min-h-screen bg-[#f5f4f0] flex items-center justify-center p-8">
+        <AccessDeniedFallback mode="inline" action="edit vendors" />
+      </div>
+    );
+  }
 
   if (loading) {
     return (

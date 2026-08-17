@@ -15,6 +15,9 @@ import type { Vendor, VendorCategory, CategoryStat } from '../../../types/vendor
 import { AddVendorDialog } from '@/components/AddVendorDailog';
 import VendorDetailPage from './VendorDetailPage';
 import { VendorPartnerGroupsModal } from '../components/VendorPartnerGroup';
+import { Can } from '@/components/can';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 // ── Category icons ─────────────────────────────────────────────────────────
 const CAT_ICON: Record<string, React.ElementType> = {
@@ -202,20 +205,24 @@ function BulkBar({ count, onStatus, onGroup, onPriority, onDelete, onExit }: {
   return (
     <div className="flex items-center gap-1 px-1 py-2.5 rounded-md">
       <span className="text-slate-700 text-xs font-semibold mr-1">{count}</span>
-      {[
-        { label: 'Status',   fn: onStatus   },
-        { label: 'Group',    fn: onGroup    },
-        { label: 'Priority', fn: onPriority },
-      ].map(a => (
-        <button key={a.label} onClick={a.fn}
-          className="text-[11px] px-2.5 py-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:border-slate-300 font-medium transition-colors">
-          {a.label}
+      <Can permission="vendors.edit">
+        {[
+          { label: 'Status',   fn: onStatus   },
+          { label: 'Group',    fn: onGroup    },
+          { label: 'Priority', fn: onPriority },
+        ].map(a => (
+          <button key={a.label} onClick={a.fn}
+            className="text-[11px] px-2.5 py-1.5 rounded-md bg-white border border-slate-200 text-slate-600 hover:border-slate-300 font-medium transition-colors">
+            {a.label}
+          </button>
+        ))}
+      </Can>
+      <Can permission="vendors.delete">
+        <button onClick={onDelete}
+          className="text-[11px] px-2.5 py-1.5 rounded-md bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 font-medium transition-colors">
+          Delete
         </button>
-      ))}
-      <button onClick={onDelete}
-        className="text-[11px] px-2.5 py-1.5 rounded-md bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 font-medium transition-colors">
-        Delete
-      </button>
+      </Can>
       <div className="flex-1" />
       <button onClick={onExit}
         className="text-[11px] px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-100 font-medium transition-colors">
@@ -233,6 +240,11 @@ const ALLOWED_CATS = ['Hotel / Lodge', 'Transport', 'Airline', 'Activity Supplie
 export default function VendorsPage() {
   const router = useRouter();
   const { selectedFyId, setSelectedFyId } = useFiscalYear();
+
+  const canView   = usePermission('vendors.view');
+  const canCreate = usePermission('vendors.create');
+  const canEdit   = usePermission('vendors.edit');
+  const canDelete = usePermission('vendors.delete');
   
 
   // Data state
@@ -352,6 +364,7 @@ export default function VendorsPage() {
   const exitBulk = () => { setBulkMode(false); setCheckedIds(new Set()); };
 
   const handleBulkDelete = async () => {
+    if (!canDelete) return;
     if (!window.confirm(`Delete ${checkedIds.size} vendors?`)) return;
     await Promise.all([...checkedIds].map(id => vendorApi.remove(id)));
     exitBulk();
@@ -359,12 +372,21 @@ export default function VendorsPage() {
   };
 
   const handleBulkStatus = async () => {
+    if (!canEdit) return;
     const status = window.prompt('Set status (active/inactive/pending):');
     if (!status) return;
     await Promise.all([...checkedIds].map(id => vendorApi.update(id, { status: status as any })));
     exitBulk();
     loadPage1(selectedFyId);
   };
+
+  if (!canView) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-50 p-8">
+        <AccessDeniedFallback mode="inline" action="view vendors" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-slate-50 font-sans">
@@ -391,23 +413,27 @@ export default function VendorsPage() {
             />
           ) : (
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => router.push('/vendors/add')}
-                className="flex items-center gap-1.5 h-8 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5" /> Vendor
-              </button>
-              <button
-                onClick={() => bulkMode ? exitBulk() : setBulkMode(true)}
-                className={cn(
-                  'flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors',
-                  bulkMode
-                    ? 'bg-slate-800 text-white border-slate-800'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-50',
-                )}
-              >
-                <List className="h-3.5 w-3.5" />
-              </button>
+              <Can permission="vendors.create">
+                <button
+                  onClick={() => router.push('/vendors/add')}
+                  className="flex items-center gap-1.5 h-8 px-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium rounded-lg transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Vendor
+                </button>
+              </Can>
+              <Can permission="vendors.delete">
+                <button
+                  onClick={() => bulkMode ? exitBulk() : setBulkMode(true)}
+                  className={cn(
+                    'flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border transition-colors',
+                    bulkMode
+                      ? 'bg-slate-800 text-white border-slate-800'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-50',
+                  )}
+                >
+                  <List className="h-3.5 w-3.5" />
+                </button>
+              </Can>
               <button
                 onClick={() => setGroupsOpen(true)}
                 className="flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 transition-colors"

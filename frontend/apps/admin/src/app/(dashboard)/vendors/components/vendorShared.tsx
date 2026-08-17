@@ -12,6 +12,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { VendorCategory } from '../../../types/vendor';
 import { vendorApi } from '@/lib/api/vendorApi';
+import { usePermission } from '@/hooks/use-permission';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 export interface RoomTypeInventory { id: string; name: string; isActive: boolean; }
@@ -982,10 +983,15 @@ function DocUploadRow({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Defense-in-depth: the pages that render this row (Add/Edit Vendor) are
+  // already gated on vendors.create / vendors.edit, but the upload endpoint
+  // itself accepts either, so mirror that here in case this is ever reused
+  // outside those already-guarded flows.
+  const canUpload = usePermission('vendors.create') || usePermission('vendors.edit');
 
   const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !canUpload) return;
     setError(null);
     onFileSelect(file); // track the File object
     setUploading(true);
@@ -1014,7 +1020,7 @@ function DocUploadRow({
           {error && <p className="text-[10px] text-red-500 mt-0.5">{error}</p>}
         </div>
       </div>
-      <label className="cursor-pointer flex items-center gap-2">
+      <label className={cn('flex items-center gap-2', canUpload ? 'cursor-pointer' : 'cursor-not-allowed opacity-60')}>
         {uploading ? (
           <span className="flex items-center gap-1.5 text-xs font-medium text-stone-500 bg-stone-50 border border-stone-200 px-3 py-1.5 rounded-md">
             <Loader2 className="w-3 h-3 animate-spin" />Uploading…
@@ -1033,6 +1039,7 @@ function DocUploadRow({
           type="file"
           className="hidden"
           accept=".pdf,.jpg,.jpeg,.png"
+          disabled={!canUpload}
           onChange={handleChange}
         />
       </label>

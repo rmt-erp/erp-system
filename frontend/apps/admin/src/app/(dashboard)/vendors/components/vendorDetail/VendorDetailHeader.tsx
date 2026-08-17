@@ -11,6 +11,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { Vendor } from '../../../../types/vendor';
 import { Chip, STATUS_CFG } from './Shared';
+import { Can } from '@/components/can';
 
 const CATEGORY_ICON: Record<string, React.ElementType> = {
   'Hotel / Lodge':   Hotel,
@@ -120,29 +121,33 @@ export function VendorDetailHeader({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => router.push(`/vendors/edit/${vendorId}`)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-700 transition-colors"
-          >
-            <Edit3 className="w-3 h-3" />
-            <span className="hidden sm:inline">Edit</span>
-          </button>
-          <button
-            onClick={onDelete}
-            disabled={deleting}
-            className={cn(
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-              deleteConfirm
-                ? 'bg-red-600 text-white hover:bg-red-700'
-                : 'border border-slate-200 text-slate-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50',
-            )}
-          >
-            {deleting
-              ? <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" />
-              : <Trash2 className="w-3 h-3" />
-            }
-            <span className="hidden sm:inline">{deleteConfirm ? 'Confirm' : 'Delete'}</span>
-          </button>
+          <Can permission="vendors.edit">
+            <button
+              onClick={() => router.push(`/vendors/edit/${vendorId}`)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-700 transition-colors"
+            >
+              <Edit3 className="w-3 h-3" />
+              <span className="hidden sm:inline">Edit</span>
+            </button>
+          </Can>
+          <Can permission="vendors.delete">
+            <button
+              onClick={onDelete}
+              disabled={deleting}
+              className={cn(
+                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                deleteConfirm
+                  ? 'bg-red-600 text-white hover:bg-red-700'
+                  : 'border border-slate-200 text-slate-500 hover:border-red-300 hover:text-red-600 hover:bg-red-50',
+              )}
+            >
+              {deleting
+                ? <span className="w-3 h-3 border-2 border-current/30 border-t-current rounded-full animate-spin" />
+                : <Trash2 className="w-3 h-3" />
+              }
+              <span className="hidden sm:inline">{deleteConfirm ? 'Confirm' : 'Delete'}</span>
+            </button>
+          </Can>
         </div>
       </div>
 

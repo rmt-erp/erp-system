@@ -51,7 +51,7 @@ export const navLinks: NavLink[] = [
     ],
   },
 
-  { id: "services", name: "Services", href: "/services" },
+  { id: "services", name: "Services", href: "/services", requiredPermission: "services.view" },
 
   // ── ITINERARY (replaces Finance in navigation) ────────────────────────────
   {

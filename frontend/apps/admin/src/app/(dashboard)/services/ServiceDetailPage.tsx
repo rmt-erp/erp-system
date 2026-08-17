@@ -23,6 +23,8 @@ import { ServiceHistoryTab } from './components/ServiceHistoryTab';
 import { ActivitiesTab } from './components/ActivitiesTab';
 import { fmtDateDisplay, getValidityStatus } from './components/ServiceShared';
 import { ServiceAgentTab } from './components/ServiceAgentTab';
+import { Can } from '@/components/can';
+import { usePermission } from '@/hooks/use-permission';
 
 interface PartnerGroup {
   id:               string;
@@ -611,6 +613,8 @@ export default function ServiceDetailPage({
   onDeleted?: () => void;
 }) {
   const router = useRouter();
+  const canEdit = usePermission('services.edit');
+  const canDelete = usePermission('services.delete');
 
   const [service,       setService]       = useState<Service | null>(null);
   const [group,         setGroup]         = useState<PartnerGroup | null>(null);
@@ -660,6 +664,7 @@ export default function ServiceDetailPage({
   }, [service?.id]);
 
   const handleDelete = async () => {
+    if (!canDelete) return;
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
     setDeleting(true);
     try {
@@ -740,29 +745,33 @@ export default function ServiceDetailPage({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => router.push(`/services/edit/${serviceId}`)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 transition-colors"
-            >
-              <Pencil className="w-3 h-3" />
-              Edit
-            </button>
-            <button
-              onClick={handleDelete}
-              disabled={deleting}
-              className={cn(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                deleteConfirm
-                  ? 'bg-red-600 text-white hover:bg-red-700'
-                  : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600',
-              )}
-            >
-              {deleting
-                ? <Loader2 className="w-3 h-3 animate-spin" />
-                : <Trash2 className="w-3 h-3" />
-              }
-              {deleteConfirm ? 'Confirm delete' : 'Delete'}
-            </button>
+            <Can permission="services.edit">
+              <button
+                onClick={() => router.push(`/services/edit/${serviceId}`)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 transition-colors"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            </Can>
+            <Can permission="services.delete">
+              <button
+                onClick={handleDelete}
+                disabled={deleting}
+                className={cn(
+                  'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
+                  deleteConfirm
+                    ? 'bg-red-600 text-white hover:bg-red-700'
+                    : 'border border-stone-200 text-stone-500 hover:border-red-300 hover:text-red-600',
+                )}
+              >
+                {deleting
+                  ? <Loader2 className="w-3 h-3 animate-spin" />
+                  : <Trash2 className="w-3 h-3" />
+                }
+                {deleteConfirm ? 'Confirm delete' : 'Delete'}
+              </button>
+            </Can>
           </div>
         </div>
 
