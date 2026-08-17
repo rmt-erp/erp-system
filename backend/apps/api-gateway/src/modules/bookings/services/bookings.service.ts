@@ -279,6 +279,25 @@ export class BookingsService {
     return this.bookingRepository.save(booking);
   }
 
+  // ── One-click "accepted quotation" → confirmed booking ──────────────────────
+  //
+  // A booking is effectively a quotation up until the customer accepts it —
+  // draft (not sent yet) or tentative (PDF sent, awaiting a reply). This
+  // flips the status straight to CONFIRMED using data already on the
+  // booking record, so the office never has to re-key anything the way a
+  // brand-new booking form would require.
+
+  async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(id, currentUser);
+    if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) {
+      throw new BadRequestException(
+        `Booking is already "${booking.status}" — only a draft or tentative (sent) booking can be confirmed this way.`,
+      );
+    }
+    booking.status = BookingStatus.CONFIRMED;
+    return this.bookingRepository.save(booking);
+  }
+
   // ── Step 3: office edits the itinerary PDF (text + images) before sending ─
 
   async updatePdfContent(id: string, dto: UpdateBookingPdfDto, currentUser?: RequestUser): Promise<Booking> {

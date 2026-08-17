@@ -43,6 +43,9 @@ import { PermitStep }     from '../components/PermitStep';
 import { AirlineV2Step }  from '../components/Airlinev2step';
 import { ActivitiesStep } from '../components/ActivitiesStep';
 import { ServiceAgentPricingSection } from '../components/ServiceAgentPricingSection';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
+import { usePermission } from '@/hooks/use-permission';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -370,6 +373,7 @@ function ClassificationStep({
 
 export default function AddServicePage() {
   const router = useRouter();
+  const canCreate = usePermission('services.create');
 
   const { selectedFyId } = useFiscalYear();
   const [step,              setStep]              = useState(1);
@@ -531,6 +535,7 @@ export default function AddServicePage() {
   };
 
   const handleSubmit = async () => {
+    if (!canCreate) { setError('You do not have permission to create services.'); return; }
     setSaving(true); setError(null);
     const agentPricingPayload = agentPricing.length ? agentPricing : undefined;
     try {
@@ -603,6 +608,14 @@ export default function AddServicePage() {
   };
 
   return (
+    <Can
+      permission="services.create"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-stone-50">
+          <AccessDeniedFallback mode="inline" action="add a new service" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-stone-50">
       {/* Top bar */}
       <div className="bg-white border-b border-stone-200 px-6 py-3 flex items-center gap-4 sticky top-0 z-10">
@@ -754,5 +767,6 @@ export default function AddServicePage() {
         </div>
       </div>
     </div>
+    </Can>
   );
 }

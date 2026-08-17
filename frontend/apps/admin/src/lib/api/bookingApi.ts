@@ -77,6 +77,8 @@ export interface Booking {
   balanceAmount: number;
   currency: string;
   status: BookingStatus;
+  /** Bumped by one every time a date-change or pax-change amendment is applied. */
+  version: number;
   pdfIntro: string | null;
   pdfOutro: string | null;
   pdfDayOverrides: Record<string, { title?: string; description?: string }>;
@@ -163,6 +165,99 @@ export interface SendBookingEmailPayload {
   ccEmails?: string[];
   subject?: string;
   message?: string;
+}
+
+// ── Supplier status tracking ────────────────────────────────────────────────
+
+export type SupplierType = 'hotel' | 'transport' | 'guide' | 'flight';
+export type SupplierBookingStatusValue = 'pending' | 'confirmed' | 'cancelled';
+
+export interface BookingSupplierStatus {
+  id: string;
+  bookingId: string;
+  supplierType: SupplierType;
+  supplierName: string;
+  vendorId: string | null;
+  dayNumber: number | null;
+  date: string | null;
+  status: SupplierBookingStatusValue;
+  confirmationNumber: string | null;
+  notes: string | null;
+  confirmedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSupplierStatusPayload {
+  supplierType: SupplierType;
+  supplierName: string;
+  dayNumber?: number | null;
+  date?: string | null;
+  notes?: string;
+}
+
+export interface UpdateSupplierStatusPayload {
+  supplierName?: string;
+  status?: SupplierBookingStatusValue;
+  confirmationNumber?: string;
+  notes?: string;
+}
+
+export interface SupplierStatusSummary {
+  total: number;
+  confirmed: number;
+  pending: number;
+  cancelled: number;
+}
+
+// ── Vouchers ─────────────────────────────────────────────────────────────────
+
+export type VoucherType = 'hotel' | 'transfer';
+export type VoucherStatus = 'generated' | 'sent' | 'cancelled';
+
+export interface BookingVoucher {
+  id: string;
+  voucherNumber: string;
+  bookingId: string;
+  voucherType: VoucherType;
+  vendorId: string | null;
+  dayNumber: number | null;
+  details: Record<string, any>;
+  status: VoucherStatus;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+// ── Amendments (version history) ────────────────────────────────────────────
+
+export type AmendmentType = 'date_change' | 'pax_change' | 'other';
+
+export interface AmendmentFieldChange {
+  field: string;
+  label: string;
+  oldValue: string | number | null;
+  newValue: string | number | null;
+}
+
+export interface BookingAmendment {
+  id: string;
+  bookingId: string;
+  amendmentType: AmendmentType;
+  versionFrom: number;
+  versionTo: number;
+  changes: AmendmentFieldChange[];
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface CreateAmendmentPayload {
+  amendmentType: AmendmentType;
+  departureDate?: string;
+  returnDate?: string;
+  adultsCount?: number;
+  childrenCount?: number;
+  infantsCount?: number;
+  reason?: string;
 }
 
 // ── API calls ────────────────────────────────────────────────────────────────
@@ -264,4 +359,66 @@ export const bookingApi = {
 
   sendEmail: (id: string, payload: SendBookingEmailPayload) =>
     apiClient.post<Booking>(`/bookings/${id}/send-email`, payload).then((r) => r.data),
+
+  /** One-click convert an accepted (draft/tentative) booking into a confirmed booking — no re-entry required. */
+  confirm: (id: string) =>
+    apiClient.post<Booking>(`/bookings/${id}/confirm`).then((r) => r.data),
+
+  // ── Supplier booking status tracking ─────────────────────────────────────
+
+  listSuppliers: (bookingId: string) =>
+    apiClient.get<BookingSupplierStatus[]>(`/bookings/${bookingId}/suppliers`).then((r) => r.data),
+
+  supplierSummary: (bookingId: string) =>
+    apiClient.get<SupplierStatusSummary>(`/bookings/${bookingId}/suppliers/summary`).then((r) => r.data),
+
+  autoSeedSuppliers: (bookingId: string) =>
+    apiClient.post<BookingSupplierStatus[]>(`/bookings/${bookingId}/suppliers/auto-seed`).then((r) => r.data),
+
+  createSupplier: (bookingId: string, payload: CreateSupplierStatusPayload) =>
+    apiClient.post<BookingSupplierStatus>(`/bookings/${bookingId}/suppliers`, payload).then((r) => r.data),
+
+  updateSupplier: (bookingId: string, id: string, payload: UpdateSupplierStatusPayload) =>
+    apiClient.patch<BookingSupplierStatus>(`/bookings/${bookingId}/suppliers/${id}`, payload).then((r) => r.data),
+
+  removeSupplier: (bookingId: string, id: string) =>
+    apiClient.delete(`/bookings/${bookingId}/suppliers/${id}`).then((r) => r.data),
+
+  // ── Vouchers ──────────────────────────────────────────────────────────────
+
+  listVouchers: (bookingId: string) =>
+    apiClient.get<BookingVoucher[]>(`/bookings/${bookingId}/vouchers`).then((r) => r.data),
+
+  generateVouchers: (bookingId: string, payload?: { voucherType?: VoucherType; vendorId?: string; dayNumber?: number }) =>
+    apiClient.post<BookingVoucher[]>(`/bookings/${bookingId}/vouchers/generate`, payload ?? {}).then((r) => r.data),
+
+  markVoucherSent: (bookingId: string, id: string) =>
+    apiClient.patch<BookingVoucher>(`/bookings/${bookingId}/vouchers/${id}/mark-sent`).then((r) => r.data),
+
+  removeVoucher: (bookingId: string, id: string) =>
+    apiClient.delete(`/bookings/${bookingId}/vouchers/${id}`).then((r) => r.data),
+
+  voucherPdfDownloadUrl: (bookingId: string, id: string) =>
+    `${apiClient.defaults.baseURL}/bookings/${bookingId}/vouchers/${id}/pdf`,
+
+  downloadVoucherPdf: async (bookingId: string, id: string, filename?: string): Promise<void> => {
+    const response = await apiClient.get(`/bookings/${bookingId}/vouchers/${id}/pdf`, { responseType: 'blob' });
+    const blob = new Blob([response.data], { type: 'application/pdf' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || `${id}-voucher.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
+
+  // ── Amendments (version history) ─────────────────────────────────────────
+
+  listAmendments: (bookingId: string) =>
+    apiClient.get<BookingAmendment[]>(`/bookings/${bookingId}/amendments`).then((r) => r.data),
+
+  createAmendment: (bookingId: string, payload: CreateAmendmentPayload) =>
+    apiClient.post<{ booking: Booking; amendment: BookingAmendment }>(`/bookings/${bookingId}/amendments`, payload).then((r) => r.data),
 };

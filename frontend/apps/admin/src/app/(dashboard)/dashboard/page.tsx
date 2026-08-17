@@ -103,7 +103,7 @@ function StatCard({
   return (
     <Link
       href={href}
-      className="card-enter group relative overflow-hidden rounded-2xl border border-border/80 bg-card p-6 shadow-sm transition-all duration-200 hover:-translate-y-px hover:shadow-md"
+      className="card-enter group relative overflow-hidden rounded-2xl border border-border/80 bg-card p-6 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-black/5"
     >
       <div
         className={cn(
@@ -153,8 +153,8 @@ function SectionCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="card-enter rounded-2xl border border-border/80 bg-card shadow-sm">
-      <div className="flex items-center justify-between border-b border-border/70 px-5 py-4">
+    <div className="card-enter overflow-hidden rounded-2xl border border-border/80 bg-card shadow-sm">
+      <div className="flex items-center justify-between border-b border-border/70 bg-muted/20 px-5 py-4">
         <div className="flex items-center gap-2">
           <Icon className="h-4 w-4 text-muted-foreground" />
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
@@ -162,7 +162,7 @@ function SectionCard({
         {action && (
           <Link
             href={action.href}
-            className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+            className="flex items-center gap-1 text-xs font-medium text-primary transition-colors hover:text-primary/80 hover:underline"
           >
             {action.label}
             <ArrowRight className="h-3 w-3" />
@@ -347,14 +347,14 @@ export default function DashboardPage() {
   const maxCreatorCount = topCreators[0]?.count ?? 1;
 
   return (
-    <div className="container page-enter space-y-8 overflow-x-hidden">
+    <div className="page-enter mx-auto w-full max-w-[1600px] space-y-8 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       {/* Page Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-5 border-b border-border/70 pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-foreground">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             {user ? `Welcome back, ${user.firstName}` : "Dashboard"}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1.5 text-sm text-muted-foreground">
             {isSuperAdmin
               ? "Here's how the whole office is doing today."
               : "Here's what's on your plate today."}
@@ -362,7 +362,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Quick actions */}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2.5">
           <Can permission="itinerary.create">
             <QuickAction href="/itinerary" label="New Itinerary" icon={Plus} />
           </Can>
@@ -376,7 +376,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Stats Row */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         <Can permission="vendors.view">
           <StatCard
             label="Vendors"

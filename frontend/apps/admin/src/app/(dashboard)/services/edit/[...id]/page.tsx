@@ -37,6 +37,9 @@ import { PermitStep }      from '../../components/PermitStep';
 import { AirlineV2Step }   from '../../components/Airlinev2step';
 import { ActivitiesStep }  from '../../components/ActivitiesStep';
 import { ServiceAgentPricingSection } from '../../components/ServiceAgentPricingSection';
+import { Can } from '@/components/can';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
+import { usePermission } from '@/hooks/use-permission';
 
 interface AirlinePartnerGroup extends ServicePartnerGroup {
   serviceType?: AirlineServiceType | null;
@@ -319,6 +322,7 @@ export default function EditServicePage() {
   const router    = useRouter();
   const params    = useParams();
   const serviceId = Array.isArray(params.id) ? params.id[0] : (params.id as string);
+  const canEdit   = usePermission('services.edit');
 
   const [step,              setStep]              = useState(1);
   const [loading,           setLoading]           = useState(true);
@@ -555,6 +559,7 @@ export default function EditServicePage() {
 
   // ── Submit ────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
+    if (!canEdit) { setError('You do not have permission to edit services.'); return; }
     setSaving(true); setError(null);
     const agentPricingPayload = agentPricing.length ? agentPricing : undefined;
     try {
@@ -636,17 +641,34 @@ export default function EditServicePage() {
   // ── Loading / error states ────────────────────────────────────────────────
   if (loading) {
     return (
+      <Can
+        permission="services.edit"
+        fallback={
+          <div className="flex min-h-screen items-center justify-center p-8 bg-stone-50">
+            <AccessDeniedFallback mode="inline" action="edit services" />
+          </div>
+        }
+      >
       <div className="min-h-screen bg-stone-50 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-7 h-7 text-stone-400 animate-spin" />
           <p className="text-sm text-stone-500">Loading service…</p>
         </div>
       </div>
+      </Can>
     );
   }
 
   if (loadError) {
     return (
+      <Can
+        permission="services.edit"
+        fallback={
+          <div className="flex min-h-screen items-center justify-center p-8 bg-stone-50">
+            <AccessDeniedFallback mode="inline" action="edit services" />
+          </div>
+        }
+      >
       <div className="min-h-screen bg-stone-50 flex items-center justify-center p-8">
         <div className="bg-white rounded-xl border border-red-200 px-8 py-8 flex flex-col items-center gap-4 max-w-sm text-center">
           <AlertCircle className="w-8 h-8 text-red-400" />
@@ -661,12 +683,21 @@ export default function EditServicePage() {
           </button>
         </div>
       </div>
+      </Can>
     );
   }
 
   const meta = catName ? CAT_META[catName] : null;
 
   return (
+    <Can
+      permission="services.edit"
+      fallback={
+        <div className="flex min-h-screen items-center justify-center p-8 bg-stone-50">
+          <AccessDeniedFallback mode="inline" action="edit services" />
+        </div>
+      }
+    >
     <div className="min-h-screen bg-stone-50">
 
       {/* ── Top bar ── */}
@@ -837,5 +868,6 @@ export default function EditServicePage() {
         </div>
       </div>
     </div>
+    </Can>
   );
 }

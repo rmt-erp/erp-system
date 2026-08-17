@@ -122,7 +122,7 @@ export function LeadFilterSidebar({
     list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 
   return (
-    <div className="relative w-full shrink-0 space-y-6 py-2 lg:sticky lg:top-24 lg:h-[calc(100vh-6rem)] lg:w-[264px] lg:overflow-y-auto lg:pr-1">
+    <div className="relative w-full shrink-0 space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-sm lg:sticky lg:top-24 lg:h-[calc(100vh-6rem)] lg:w-[272px] lg:overflow-y-auto">
       <div className="flex items-center justify-between">
         <h3 className="text-base font-bold text-foreground">Filters</h3>
         {hasActiveFilters(filters) && (

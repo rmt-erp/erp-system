@@ -11,6 +11,8 @@ import {
   CAT_ICON, CAT_BADGE, PREFIXES, GROUP_COLORS,
   GroupTable,
 } from '@/components/PartnerGroupShared';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 export function VendorPartnerGroupsModal({
   open, onClose, categories,
@@ -20,6 +22,14 @@ export function VendorPartnerGroupsModal({
   categories: VendorCategory[];
 }) {
   const visibleCats = categories.filter(c => VENDOR_CATEGORIES.includes(c.name));
+
+  const canView   = usePermission('vendors.view');
+  const canCreate = usePermission('vendors.create');
+  const canEdit   = usePermission('vendors.edit');
+  const canDelete = usePermission('vendors.delete');
+  // saveAll() bulk-persists both new (POST) and existing (PATCH) rows in one
+  // call, so the "Add group" / "Save changes" actions need both rights.
+  const canManage = canCreate && canEdit;
 
   const [activeCatId, setActiveCatId] = useState<string>('');
   const [groups,      setGroups]      = useState<Record<string, PartnerGroup[]>>({});
@@ -58,7 +68,7 @@ export function VendorPartnerGroupsModal({
   });
 
   const addGroup = () => {
-    if (!activeCatId || !activeCat) return;
+    if (!canManage || !activeCatId || !activeCat) return;
     const newGroup: PartnerGroup = {
       id:               `new-${Date.now()}`,
       categoryId:       activeCatId,
@@ -78,6 +88,7 @@ export function VendorPartnerGroupsModal({
   };
 
   const removeGroup = async (id: string) => {
+    if (!canDelete) return;
     if (id.startsWith('new-')) {
       setGroups(prev => ({ ...prev, [activeCatId]: (prev[activeCatId] ?? []).filter(g => g.id !== id) }));
       return;
@@ -98,6 +109,7 @@ export function VendorPartnerGroupsModal({
   };
 
   const updateGroup = (id: string, key: keyof PartnerGroup, value: any) => {
+    if (!canManage) return;
     setGroups(prev => ({
       ...prev,
       [activeCatId]: (prev[activeCatId] ?? []).map(g => g.id === id ? { ...g, [key]: value } : g),
@@ -105,6 +117,7 @@ export function VendorPartnerGroupsModal({
   };
 
   const saveAll = async () => {
+    if (!canManage) return;
     setSaving(true);
     setSaveError(null);
     try {
@@ -118,6 +131,17 @@ export function VendorPartnerGroupsModal({
   };
 
   if (!open) return null;
+
+  if (!canView) {
+    return (
+      <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+        <div className="absolute inset-0 bg-black/20 backdrop-blur-[2px]" onClick={onClose} />
+        <div className="relative bg-white rounded-2xl shadow-xl ring-1 ring-black/5 p-6">
+          <AccessDeniedFallback mode="inline" action="view vendor partner groups" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -184,7 +208,13 @@ export function VendorPartnerGroupsModal({
               <span className="text-xs">Loading…</span>
             </div>
           ) : catGroups.length === 0 ? (
-            <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
+            canManage
+              ? <EmptyState onAdd={addGroup} catName={activeCat?.name ?? ''} />
+              : (
+                <div className="flex flex-col items-center justify-center h-40 gap-2 text-stone-400">
+                  <span className="text-xs">No groups configured for this category.</span>
+                </div>
+              )
           ) : (
             <GroupTable
               catName={activeCat?.name ?? ''}
@@ -192,6 +222,7 @@ export function VendorPartnerGroupsModal({
               onUpdate={updateGroup}
               onRemove={removeGroup}
               deletingIds={deletingIds}
+              canDelete={canDelete}
             />
           )}
         </div>

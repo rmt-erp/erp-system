@@ -127,6 +127,13 @@ export class BookingsController {
     return this.bookingsService.update(id, dto, user ?? undefined);
   }
 
+  @Post(':id/confirm')
+  @ApiOperation({ summary: 'One-click convert an accepted (draft/tentative) booking into a confirmed booking — no re-entry required' })
+  @RequirePermission('bookings.edit')
+  confirmBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.confirmBooking(id, user ?? undefined);
+  }
+
   @Delete(':id')
   @ApiOperation({ summary: 'Permanently delete a booking' })
   @RequirePermission('bookings.delete')

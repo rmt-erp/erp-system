@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { vendorApi } from '@/lib/api/vendorApi';
 import { serviceApi } from '@/lib/api/serviceApi';
 import { itineraryApi } from '@/lib/api/itineraryApi';
+import { usePermission } from '@/hooks/use-permission';
 
 interface FiscalYearOption {
   id:       string;
@@ -32,6 +33,10 @@ interface Props {
 type ImportStatus = 'idle' | 'running' | 'done' | 'error';
 
 export function ImportFromFiscalYear({ targetFyId, targetFyName, years, isFyClosed }: Props) {
+  const canImportVendors     = usePermission('vendors.create');
+  const canImportServices    = usePermission('services.create');
+  const canImportItineraries = usePermission('itinerary.import');
+
   const [sourceFyId,  setSourceFyId]  = useState('');
   const [what,        setWhat]        = useState<{ vendors: boolean; services: boolean; itineraries: boolean }>({
     vendors:     true,
@@ -54,9 +59,9 @@ export function ImportFromFiscalYear({ targetFyId, targetFyName, years, isFyClos
 
     try {
       const [v, s, i] = await Promise.all([
-        what.vendors     ? vendorApi.importFromFiscalYear(sourceFyId, targetFyId)     : Promise.resolve({ imported: 0 }),
-        what.services    ? serviceApi.importFromFiscalYear(sourceFyId, targetFyId)    : Promise.resolve({ imported: 0 }),
-        what.itineraries ? itineraryApi.importFromFiscalYear(sourceFyId, targetFyId)  : Promise.resolve({ imported: 0 }),
+        what.vendors && canImportVendors         ? vendorApi.importFromFiscalYear(sourceFyId, targetFyId)     : Promise.resolve({ imported: 0 }),
+        what.services && canImportServices        ? serviceApi.importFromFiscalYear(sourceFyId, targetFyId)    : Promise.resolve({ imported: 0 }),
+        what.itineraries && canImportItineraries  ? itineraryApi.importFromFiscalYear(sourceFyId, targetFyId)  : Promise.resolve({ imported: 0 }),
       ]);
       setResult({ vendors: v.imported, services: s.imported, itineraries: i.imported });
       setStatus('done');
@@ -68,6 +73,7 @@ export function ImportFromFiscalYear({ targetFyId, targetFyName, years, isFyClos
   };
 
   if (isFyClosed) return null;
+  if (!canImportVendors && !canImportServices && !canImportItineraries) return null;
 
   return (
     <div className="overflow-hidden border rounded-xl border-border/70 bg-card shadow-sm">
@@ -128,10 +134,12 @@ export function ImportFromFiscalYear({ targetFyId, targetFyName, years, isFyClos
               </label>
               <div className="flex flex-wrap gap-2">
                 {([
-                  { key: 'vendors',     label: '🏢 Vendors'     },
-                  { key: 'services',    label: '⚙️ Services'    },
-                  { key: 'itineraries', label: '🗺️ Itineraries' },
-                ] as const).map(({ key, label }) => (
+                  { key: 'vendors',     label: '🏢 Vendors',     allowed: canImportVendors     },
+                  { key: 'services',    label: '⚙️ Services',    allowed: canImportServices    },
+                  { key: 'itineraries', label: '🗺️ Itineraries', allowed: canImportItineraries },
+                ] as const)
+                  .filter(({ allowed }) => allowed)
+                  .map(({ key, label }) => (
                   <button
                     key={key}
                     type="button"

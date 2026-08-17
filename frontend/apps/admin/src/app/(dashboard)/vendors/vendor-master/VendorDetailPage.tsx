@@ -17,6 +17,8 @@ import { serviceApi } from '@/lib/api/serviceApi';
 import { apiClient } from '@/lib/api/client';
 import type { Vendor, VendorChangeLog } from '../../../types/vendor';
 import { ActivityRatesTab } from '../components/ActivityTab';
+import { usePermission } from '@/hooks/use-permission';
+import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 
 
@@ -134,6 +136,9 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const params = useParams<{ id: string }>();
   const id     = propId ?? params?.id;
 
+  const canView   = usePermission('vendors.view');
+  const canDelete = usePermission('vendors.delete');
+
   const [vendor,                  setVendor]                  = useState<Vendor | null>(null);
   const [group,                   setGroup]                   = useState<PartnerGroupDetail | null>(null);
   const [inventoryRTs,            setInventoryRTs]            = useState<InventoryRoomTypeItem[]>([]);
@@ -241,6 +246,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   }, [id]);
 
   const handleDelete = async () => {
+    if (!canDelete) return;
     if (!deleteConfirm) { setDeleteConfirm(true); return; }
     setDeleting(true);
     try {
@@ -258,6 +264,14 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const fitMargin = Number(group?.fitMargin  ?? 0);
   const gitMargin = Number(group?.gitMargin  ?? 0);
   const { toUsd } = useCurrencyConverter(currency, usdRate);
+
+  if (!canView) {
+    return (
+      <div className="flex items-center justify-center h-full p-8">
+        <AccessDeniedFallback mode="inline" action="view this vendor" />
+      </div>
+    );
+  }
 
   if (loading) return <LoadingSkeleton />;
 
