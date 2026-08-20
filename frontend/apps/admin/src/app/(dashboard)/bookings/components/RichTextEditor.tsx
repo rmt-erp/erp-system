@@ -948,6 +948,21 @@ export function RichTextEditor({
                       classes: ['day-photo-img'],
                       attributes: { src: true, alt: true },
                     },
+                    // Gallery images (the "Images" panel's 0-10 scattered
+                    // photos) — same least-privilege reasoning as the
+                    // day-photo entries above, matching exactly the shape
+                    // buildGalleryImageFigureHtml() emits in
+                    // ItineraryPdfEditor.tsx.
+                    {
+                      name: 'figure',
+                      classes: ['gallery-photo-row', /^gallery-photo-row--(left|center|right|lg|md|sm|xs)$/],
+                      attributes: { 'data-gallery-photo': true, contenteditable: 'false' },
+                    },
+                    {
+                      name: 'img',
+                      classes: ['gallery-photo-img'],
+                      attributes: { src: true, alt: true },
+                    },
                   ],
                 },
               }

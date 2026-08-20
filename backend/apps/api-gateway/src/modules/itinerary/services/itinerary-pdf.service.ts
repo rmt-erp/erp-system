@@ -983,6 +983,29 @@ export class ItineraryPdfService {
       .day-photo-row--right { float: right; margin: 0 0 10px 16px; }
       .day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
       .day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
+      /* Gallery images — see buildGalleryImageFigureHtml() /
+         applyGalleryImagesToHtml() in ItineraryPdfEditor.tsx (the "Images"
+         panel). Unlike the per-day photo above, these are NOT one-per-day —
+         the office picks a count (0-10) and each one is auto-scattered to a
+         different point in the document as a full-width section-break
+         banner (matching the sample-PDF pattern of a full-bleed photo
+         sitting at the top of a page under a heading, or as the last thing
+         on a page before the next section) — never a small floated
+         thumbnail with text wrapping around it. Mirrors the equivalent
+         rules in public/pdf-assets/pdf-body-print.css so the live preview
+         and the real PDF always match, and reuses the "figure { break-inside:
+         avoid }" rule above so a gallery image is never split across a page
+         break. */
+      .gallery-photo-row { width: 100%; margin: 20px 0; clear: both; }
+      .gallery-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; object-fit: cover; }
+      /* Size buckets — the more gallery images selected, the shorter (never
+         narrower — these stay full width) each one renders, which is what
+         keeps a 2-page document at roughly 2 pages whether 2 or 10 images
+         are picked, instead of every added image linearly adding page
+         length. */
+      .gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
+      .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
+      .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
     `;
   }
 

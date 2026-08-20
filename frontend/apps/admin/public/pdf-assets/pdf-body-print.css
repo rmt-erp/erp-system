@@ -214,4 +214,26 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-row--right { float: right; margin: 0 0 10px 16px; }
 .day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
 .day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
+
+/* Gallery images — the office-picked "Number of images" (0-10) in the
+   "Images" panel, ItineraryPdfEditor.tsx. Same system-managed idea as the
+   per-day photo above (not a CKEditor Image widget, `contenteditable="false"`,
+   never draggable/resizable from inside the editor) but NOT one-per-day:
+   each one is auto-scattered to a different point across the whole document
+   by applyGalleryImagesToHtml() in ItineraryPdfEditor.tsx — full-width
+   section-break banners (matching the sample PDF's own photo pages: a
+   full-bleed image sitting at the top of a page right under a heading, or
+   as the last thing on a page before the next section), never a small
+   floated thumbnail with text wrapping around it. Height (not width) gets
+   shorter as more images are selected — see galleryImageSizeForCount() —
+   so picking more images fills more of the SAME pages instead of linearly
+   adding new ones. MUST stay numerically identical to the equivalent rules
+   in backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so
+   the live preview and the real downloaded PDF always match. */
+.gallery-photo-row { width: 100%; margin: 20px 0; clear: both; }
+.gallery-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; object-fit: cover; }
+.gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
+.gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
+.gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
+
 a { color: inherit; }

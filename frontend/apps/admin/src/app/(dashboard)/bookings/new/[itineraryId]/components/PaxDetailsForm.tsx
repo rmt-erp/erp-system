@@ -1,9 +1,8 @@
 "use client";
 
 import React from "react";
-import { User, Mail, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
+import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
-import type { InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -36,26 +35,28 @@ function Field({
 
 interface PaxDetailsFormProps {
   paxList: BookingPaxDetail[];
-  roomTypes: InventoryRoomTypeItem[];
   onChange: (paxList: BookingPaxDetail[]) => void;
+  /**
+   * Room label to show (read-only) for a given pax id, e.g. "Twin · shared with Pax 2".
+   * Room assignment itself happens in the Room Sharing section below, not here —
+   * a pax's room is usually shared with other pax, so editing it in isolation
+   * per-pax was misleading. Pass null/undefined for "not assigned yet".
+   */
+  roomLabelForPax?: (paxId: string) => string | null | undefined;
 }
 
 /**
- * Renders one details form per pax, including that pax's own room type
- * selection. The number of forms is fixed by paxList's length (driven by the
- * itinerary's pax size) — this component only edits the fields of each pax,
- * it doesn't add/remove pax entries.
+ * Renders one details form per pax. The number of forms is fixed by
+ * paxList's length (driven by the itinerary's pax size) — this component
+ * only edits the personal-details fields of each pax, it doesn't add/remove
+ * pax entries and it doesn't assign rooms (see RoomAssignmentSection, since
+ * a room is normally shared across several pax rather than owned by one).
  */
-export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormProps) {
+export function PaxDetailsForm({ paxList, onChange, roomLabelForPax }: PaxDetailsFormProps) {
   function updatePax(index: number, patch: Partial<BookingPaxDetail>) {
     const next = paxList.slice();
     next[index] = { ...next[index], ...patch };
     onChange(next);
-  }
-
-  function updateRoomType(index: number, roomTypeId: string) {
-    const rt = roomTypes.find((r) => r.id === roomTypeId);
-    updatePax(index, { roomTypeId: rt?.id ?? null, roomTypeName: rt?.name ?? null });
   }
 
   if (!paxList.length) {
@@ -91,18 +92,6 @@ export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormP
                   value={pax.paxName}
                   onChange={(e) => updatePax(i, { paxName: e.target.value })}
                   placeholder="Full name as printed on passport"
-                />
-              </Field>
-            </div>
-
-            <div style={{ gridColumn: "1 / -1" }}>
-              <Field icon={Mail} label="Email">
-                <input
-                  type="email"
-                  style={inputStyle}
-                  value={pax.email ?? ""}
-                  onChange={(e) => updatePax(i, { email: e.target.value })}
-                  placeholder="traveller@example.com — used to send the itinerary PDF"
                 />
               </Field>
             </div>
@@ -157,19 +146,23 @@ export function PaxDetailsForm({ paxList, roomTypes, onChange }: PaxDetailsFormP
             </Field>
 
             <div style={{ gridColumn: "1 / -1" }}>
-              <Field icon={BedDouble} label="Room Type">
-                <select
-                  style={inputStyle}
-                  value={pax.roomTypeId ?? ""}
-                  onChange={(e) => updateRoomType(i, e.target.value)}
-                >
-                  <option value="">Select room type…</option>
-                  {roomTypes.map((rt) => (
-                    <option key={rt.id} value={rt.id}>
-                      {rt.name}{rt.capacity ? ` (${rt.capacity} pax)` : ""}
-                    </option>
-                  ))}
-                </select>
+              <Field icon={BedDouble} label="Room">
+                {(() => {
+                  const label = roomLabelForPax?.(pax.id);
+                  return (
+                    <div
+                      style={{
+                        ...inputStyle,
+                        display: "flex", alignItems: "center",
+                        color: label ? "#0F172A" : "#94A3B8",
+                        fontStyle: label ? "normal" : "italic",
+                        background: "#F8FAFC",
+                      }}
+                    >
+                      {label ?? "Not assigned yet — set in Room Sharing below"}
+                    </div>
+                  );
+                })()}
               </Field>
             </div>
 
