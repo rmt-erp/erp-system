@@ -6,12 +6,14 @@ import { LeadsController } from './controllers/leads.controller';
 import { CustomersController } from './controllers/customers.controller';
 import { QuotationsController } from './controllers/quotations.controller';
 import { CommunicationsController } from './controllers/communications.controller';
+import { ActivitiesController, TimelineController } from './controllers/activities.controller';
 
 // Services
 import { LeadsService } from './services/leads.service';
 import { CustomersService } from './services/customers.service';
 import { QuotationsService } from './services/quotations.service';
 import { CommunicationsService } from './services/communications.service';
+import { ActivitiesService } from './services/activities.service';
 
 // Entities
 import { Lead } from './entities/lead.entity';
@@ -43,18 +45,22 @@ import { LoyaltyTransaction } from './entities/loyalty-transaction.entity';
         CustomersController,
         QuotationsController,
         CommunicationsController,
+        ActivitiesController,
+        TimelineController,
     ],
     providers: [
         LeadsService,
         CustomersService,
         QuotationsService,
         CommunicationsService,
+        ActivitiesService,
     ],
     exports: [
         LeadsService,
         CustomersService,
         QuotationsService,
         CommunicationsService,
+        ActivitiesService,
     ],
 })
 export class CrmModule { }

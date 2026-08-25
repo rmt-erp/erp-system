@@ -92,6 +92,27 @@ function galleryImageSizeForCount(totalCount: number): GallerySize {
   return 'sm';
 }
 
+// Which edge (if any) each gallery photo bleeds off of. Rotated by slot
+// number in a 4-step cycle — 1st photo bleeds off the top of a page
+// (forced to start a fresh page, then pulled up over that page's
+// header-logo band), 2nd bleeds off the bottom (forced to end its page,
+// pulled down over the footer strip), 3rd is a full-width-but-not-full-
+// height banner sitting mid-page (touching both left/right content edges
+// but never covering the header/footer logos), 4th bleeds off the bottom
+// again — then it repeats (5th back to top, 6th bottom, 7th center, 8th
+// bottom, ...). This is what keeps consecutive photos from ever landing on
+// the same page or with the same treatment, matching the sample PDF's mix
+// of full-bleed top photos, full-bleed bottom photos, and full-width
+// mid-page banners scattered through the day-to-day itinerary, instead of
+// every gallery photo looking identical and piling onto the same page.
+// Purely a function of slot number, same as galleryImageSizeForCount —
+// deterministic, never re-shuffled on re-render.
+type GalleryBleedVariant = 'top' | 'bottom' | 'center';
+const GALLERY_BLEED_SEQUENCE: GalleryBleedVariant[] = ['top', 'bottom', 'center', 'bottom'];
+function galleryBleedVariantForSlot(slotIndex: number): GalleryBleedVariant {
+  return GALLERY_BLEED_SEQUENCE[(slotIndex - 1) % GALLERY_BLEED_SEQUENCE.length];
+}
+
 /**
  * Builds one gallery image's `<figure>` — deliberately NOT `class="image"`
  * so CKEditor's Image plugin never claims it as a widget; GeneralHtmlSupport passes it through
@@ -99,12 +120,23 @@ function galleryImageSizeForCount(totalCount: number): GallerySize {
  * never drag/resize/reposition it from inside the editor, only replace or
  * remove it from the "Images" panel. `data-gallery-photo` carries the slot
  * number so a saved document's gallery section can be identified and fully
- * rebuilt by regenerateGalleryFigures below.
+ * rebuilt by regenerateGalleryFigures below. The `gallery-photo-row--bleed-*`
+ * class (see galleryBleedVariantForSlot above) is what actually pushes the
+ * image edge-to-edge / over the header-footer bands — sizing alone
+ * (gallery-photo-row--lg/md/sm) only ever controlled height, never how far
+ * off the page's own content margins the image sits.
  */
 function buildGalleryImageFigureHtml(slotIndex: number, totalCount: number, imageUrl: string, caption?: string | null): string {
   const size = galleryImageSizeForCount(totalCount);
+  const variant = galleryBleedVariantForSlot(slotIndex);
   const alt = caption ? escapeAttr(caption) : `Gallery photo ${slotIndex}`;
-  return `<figure class="gallery-photo-row gallery-photo-row--${size}" data-gallery-photo="${slotIndex}" contenteditable="false"><img class="gallery-photo-img" src="${escapeAttr(imageUrl)}" alt="${alt}"></figure>`;
+  // `pdf-bleed-${variant}` is the shared modifier class (see
+  // pdf-body-print.css) also used by the per-day photo figure below — kept
+  // as one shared name, not a gallery-specific one, so both photo types
+  // get identical edge-to-edge/header-footer-bleed behavior from a single
+  // set of CSS rules instead of two near-duplicate rule sets that could
+  // drift apart.
+  return `<figure class="gallery-photo-row gallery-photo-row--${size} pdf-bleed-${variant}" data-gallery-photo="${slotIndex}" contenteditable="false"><img class="gallery-photo-img" src="${escapeAttr(imageUrl)}" alt="${alt}"></figure>`;
 }
 
 /** Removes every existing gallery figure. regenerateGalleryFigures always
@@ -118,25 +150,127 @@ function stripGalleryPhotoFigures(html: string): string {
   return html.replace(/<figure[^>]*\bdata-gallery-photo=["']\d+["'][^>]*>[\s\S]*?<\/figure>/gi, '');
 }
 
-/**
- * Matches the `<h3>DAY 01: ...</h3>` headings the backend emits for each
- * itinerary day (see buildDayImageFigure / the `<h3>DAY ...` template in
- * itinerary-pdf.service.ts) — these are the section boundaries the sample
- * PDF actually hangs its full-bleed gallery photos on (either as the first
- * thing under a heading, like the intro page's welcome photo, or as the
- * last thing before the next section starts, like the Day 01/02 spread's
- * closing shot).
- */
-const DAY_HEADING_PATTERN = /^DAY\s+\d+/i;
-
-/** Every top-level `<h3>DAY NN: ...</h3>` day-section heading in `container`,
- *  in document order — the anchor points gallery images actually get
- *  scattered against, instead of every single paragraph/list-item/table in
- *  the body. */
-function getDayHeadingBlocks(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>('h3')).filter((el) =>
-    DAY_HEADING_PATTERN.test((el.textContent ?? '').trim()),
+// ── Legacy per-day placeholder cleanup ──────────────────────────────────
+// The backend used to auto-insert a small gray "Day photo" placeholder,
+// floated left/right/center in a fixed rotation, into EVERY day of EVERY
+// itinerary — because dayNumber > 0 (a real per-day photo) has never
+// actually had an upload control anywhere in this editor, only the cover
+// (dayNumber: null) and gallery (dayNumber: 0) do. That's what made the
+// generated document look so cramped/broken compared to the source
+// template's full-bleed cover + full-width gallery-banner placement (see
+// buildDayImageFigure's doc comment in itinerary-pdf.service.ts for the
+// backend half of this fix). This mirrors that backend cleanup so an
+// itinerary that already has the old placeholder baked into its saved
+// bodyHtml is cleaned up the moment it's opened here too — the editor and
+// live preview no longer need a manual "Regenerate" to look right. The
+// placeholder is always an inline SVG data URI (a real uploaded day photo,
+// if one is ever added down the line, is a "/static/..." or data:image
+// upload — never this exact marker), so this can never strip a genuine
+// photo, only ever the gray placeholder box.
+function stripDayPhotoPlaceholderFigures(html: string): string {
+  if (!html || !html.includes('data-day-photo')) return html;
+  return html.replace(
+    /<figure[^>]*\bdata-day-photo=["']\d+["'][^>]*>(?:(?!<\/figure>)[\s\S])*?data:image\/svg\+xml[\s\S]*?<\/figure>/gi,
+    '',
   );
+}
+
+/** dayNumber -> 'top' | 'bottom', mirroring dayImagePosition() in
+ *  itinerary-pdf.service.ts exactly (odd day numbers on top, even on
+ *  bottom) — used only as a fallback for upgradeDayPhotoFigures below,
+ *  since a persisted figure doesn't carry its own position anywhere else. */
+function dayImagePositionFallback(dayNumber: number): 'top' | 'bottom' {
+  return (dayNumber - 1) % 2 === 0 ? 'top' : 'bottom';
+}
+
+/**
+ * Upgrades an already-persisted per-day photo figure — one saved before
+ * the edge-to-edge bleed redesign, so it's still the plain
+ * `class="day-photo-row"` (no `pdf-bleed-*` modifier) this function was
+ * generated with at the time — to carry the bleed class the current CSS
+ * and buildDayImageFigure() (backend) both key off of now. Without this,
+ * an itinerary saved before that change keeps rendering its day photo as
+ * a plain contained banner forever, even after the stylesheet has moved
+ * on — exactly the "why is my image not bleeding" gap a fresh
+ * `data-day-photo` figure wouldn't have. Matching on the exact
+ * `class="day-photo-row"` (no extra classes yet) makes this naturally
+ * idempotent: an already-upgraded figure's class attribute no longer
+ * matches, so re-running this on every load is always safe.
+ */
+function upgradeDayPhotoFigures(html: string): string {
+  if (!html || !html.includes('data-day-photo')) return html;
+  return html.replace(
+    /<figure class="day-photo-row"( data-day-photo="(\d+)")/gi,
+    (match: string, attrs: string, dayNumberStr: string) => {
+      const position = dayImagePositionFallback(Number(dayNumberStr));
+      return `<figure class="day-photo-row pdf-bleed-${position}"${attrs}`;
+    },
+  );
+}
+
+/**
+ * Upgrades an already-persisted gallery photo figure that's missing its
+ * `pdf-bleed-*` modifier — which, until now, was EVERY gallery figure ever
+ * saved, not just old ones. buildGalleryImageFigureHtml() has always
+ * included the class when generating the figure, but CKEditor's
+ * GeneralHtmlSupport allow-list (see RichTextEditor.tsx's `htmlSupport.allow`)
+ * never included `pdf-bleed-*` in its pattern for `figure.gallery-photo-row`
+ * — so the class was silently stripped the moment the figure passed through
+ * the editor's data pipeline, the very first time the document was ever
+ * loaded or saved. The gallery-specific sizing class (gallery-photo-row--lg/
+ * md/sm) survived (it WAS allow-listed), which is exactly why affected
+ * photos rendered as correctly-sized-but-flat banners: contained, padded,
+ * never touching a page edge, never covering a header/footer logo — the
+ * class the bleed CSS keys off of just wasn't there. Now that the allow-list
+ * includes it, freshly generated figures keep their class; this patches up
+ * every figure saved before that fix, computing the same slot -> variant
+ * mapping buildGalleryImageFigureHtml() itself used
+ * (galleryBleedVariantForSlot) from the slot number already stored in
+ * `data-gallery-photo`, so this is a pure function of what's already saved —
+ * no guessing, no reshuffling. Matches `pdf-bleed-` in the figure's own class
+ * attribute (not just anywhere in `html`) so this is naturally idempotent:
+ * an already-upgraded figure's class list already contains it and is
+ * skipped, making this always safe to re-run on every load.
+ */
+function upgradeGalleryPhotoFigures(html: string): string {
+  if (!html || !html.includes('data-gallery-photo')) return html;
+  return html.replace(
+    /<figure class="([^"]*\bgallery-photo-row\b[^"]*)"( data-gallery-photo="(\d+)")/gi,
+    (match: string, classAttr: string, attrs: string, slotStr: string) => {
+      if (/\bpdf-bleed-(top|bottom|center)\b/.test(classAttr)) return match;
+      const variant = galleryBleedVariantForSlot(Number(slotStr));
+      return `<figure class="${classAttr} pdf-bleed-${variant}"${attrs}`;
+    },
+  );
+}
+
+/**
+ * Every top-level `<h2>`/`<h3>` section heading in `container`, in document
+ * order — Trip Summary, Why This Circuit Matters, Trip Highlights, Trip
+ * Impact, ITINERARY, each individual `DAY NN`, Services Included/Excluded,
+ * Accommodation (+ its Hotel/Homestay sub-headings), General Info, and so
+ * on. These are the anchor points gallery photos actually get scattered
+ * against.
+ *
+ * Previously this only matched `<h3>DAY NN: ...</h3>` headings, which
+ * meant every gallery photo — no matter how many the office added, or how
+ * the "spread across the document" math below worked out — could only ever
+ * land somewhere inside the itinerary's day-by-day section, since that was
+ * the only kind of anchor that existed. Every other page of the document
+ * (Trip Summary, Accommodation, General Info, ...) was structurally
+ * unreachable, so with only a day or two in the itinerary every photo
+ * visibly piled up right under the "ITINERARY" heading — exactly the "why
+ * do all my images land in the itinerary section" bug. Widening the anchor
+ * set to every section heading, not just day headings, is what actually
+ * lets slot 1 land near the top of the document, the last slot land near
+ * the end, and everything else spread proportionally across ALL of the
+ * document's pages/sections in between — matching what the doc comment
+ * above GALLERY_MAX_COUNT always claimed happens ("some near the top, some
+ * mid-document, some near the end") but the day-heading-only anchor set
+ * could never actually deliver.
+ */
+function getSectionAnchorBlocks(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>('h2, h3'));
 }
 
 /**
@@ -145,37 +279,44 @@ function getDayHeadingBlocks(container: HTMLElement): HTMLElement[] {
  * the top of the itinerary, some in the middle, some near the end — using
  * real DOM operations on a detached, off-screen `<div>` rather than regex,
  * since this needs to walk and split across the day headings. Anchors on
- * getDayHeadingBlocks() (the `<h3>DAY NN: ...</h3>` headings) rather than
- * every generic content block, so a gallery photo always lands as a
- * full-bleed banner sitting right before a "DAY NN" section starts —
- * matching the sample PDF's own pattern of a full-width photo at the top of
- * a page under/before a heading — and never mid-paragraph or wedged inside
- * unrelated running text the way a plain paragraph/list-item anchor could.
+ * getSectionAnchorBlocks() (every `<h2>`/`<h3>` section heading across the
+ * WHOLE document, not just the itinerary's day headings) rather than every
+ * generic content block, so a gallery photo always lands as a full-bleed
+ * banner sitting right before a section starts — matching the sample PDF's
+ * own pattern of a full-width photo at the top of a page under/before a
+ * heading — and never mid-paragraph or wedged inside unrelated running
+ * text the way a plain paragraph/list-item anchor could.
  *
- * Each image's target day heading is `Math.floor(fraction * headings.length)`
+ * Each image's target heading is `Math.floor(fraction * headings.length)`
  * where `fraction` is that image's position within the set (1 of N, 2 of
- * N, ...) — evenly spread from just after the start of the itinerary to
- * just before the end, so slot 1 always lands earliest (near Day 1/2) and
- * the last slot always lands latest (near the final day), with everything
- * in between spread proportionally, same as the sample PDF's photos
- * showing up roughly every couple of days. That's a deterministic stand-in
- * for "top / middle / bottom" that doesn't require knowing which physical
- * page anything ends up on — pagination itself is only decided later, by
- * Paged.js (preview) / Puppeteer (download). Multiple images that resolve
- * to the same heading are inserted one after another in slot order
- * (tracked via `cursors`), stacked together right before that heading,
- * instead of piling up in reverse order.
+ * N, ...) — evenly spread from just after the start of the WHOLE document
+ * to just before the end, so slot 1 always lands earliest (near the Trip
+ * Summary / start of the itinerary) and the last slot always lands latest
+ * (near General Info / the end of the document), with everything in
+ * between spread proportionally across every section in-between — Trip
+ * Summary, Why This Circuit Matters, Trip Highlights, Trip Impact,
+ * individual itinerary days, Accommodation, General Info, and so on —
+ * instead of only ever landing somewhere inside the itinerary's day
+ * headings. That's a deterministic stand-in for "page 2, page 3, page 4,
+ * ..." that doesn't require knowing which physical page anything ends up
+ * on — pagination itself is only decided later, by Paged.js (preview) /
+ * Puppeteer (download), but section headings are a good proxy for "a new
+ * page/topic starts here" since that's how the document is actually
+ * structured. Multiple images that resolve to the same heading are
+ * inserted one after another in slot order (tracked via `cursors`),
+ * stacked together right before that heading, instead of piling up in
+ * reverse order.
  */
 function applyGalleryImagesToHtml(html: string, images: ItineraryPdfImage[], totalCount: number): string {
   if (!images.length || typeof document === 'undefined') return html;
 
   const container = document.createElement('div');
   container.innerHTML = html;
-  const dayHeadings = getDayHeadingBlocks(container);
+  const sectionHeadings = getSectionAnchorBlocks(container);
 
-  if (!dayHeadings.length) {
-    // No day sections to anchor on (e.g. a Short Detail body without
-    // per-day headings) — fall back to the generic content blocks so
+  if (!sectionHeadings.length) {
+    // No section headings to anchor on at all (e.g. a stripped-down body
+    // with no h2/h3 in it) — fall back to the generic content blocks so
     // images still land somewhere sensible instead of not appearing.
     const blocks = getEditorSyncBlocks(container);
     if (!blocks.length) {
@@ -200,19 +341,20 @@ function applyGalleryImagesToHtml(html: string, images: ItineraryPdfImage[], tot
     return container.innerHTML;
   }
 
-  // Anchor each image just before a day heading — banner sits at the top
-  // of that day's section, exactly like the welcome-photo / Day-01 photo
-  // placement in the sample PDF.
+  // Anchor each image just before a section heading — banner sits at the
+  // top of that section, spread across the WHOLE document (not just the
+  // itinerary's day headings) so images land on different pages throughout
+  // — Trip Summary, individual days, Accommodation, General Info, etc.
   const cursors = new Map<number, Element>();
   images.forEach((img, i) => {
     const fraction = (i + 1) / (images.length + 1);
-    const headingIndex = Math.min(dayHeadings.length - 1, Math.max(0, Math.floor(fraction * dayHeadings.length)));
-    const heading = dayHeadings[headingIndex];
+    const headingIndex = Math.min(sectionHeadings.length - 1, Math.max(0, Math.floor(fraction * sectionHeadings.length)));
+    const heading = sectionHeadings[headingIndex];
     const figureHtml = buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption);
     const previouslyInserted = cursors.get(headingIndex);
     if (previouslyInserted) {
-      // Another gallery image already landed on this same day heading —
-      // stack this one right after it (still before the heading), keeping
+      // Another gallery image already landed on this same heading — stack
+      // this one right after it (still before the heading), keeping
       // multiple images at one boundary in slot order.
       previouslyInserted.insertAdjacentHTML('afterend', figureHtml);
       const inserted = previouslyInserted.nextElementSibling;
@@ -418,7 +560,7 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
     if (!data) return;
     setCoverTitle(data.coverTitle);
     setCoverSubtitle(data.coverSubtitle);
-    setBodyHtml(data.bodyHtml);
+    setBodyHtml(upgradeGalleryPhotoFigures(upgradeDayPhotoFigures(stripDayPhotoPlaceholderFigures(data.bodyHtml))));
 
     // Seed the gallery slot count from whatever's already on the itinerary
     // (highest gallery slot number actually uploaded) rather than always

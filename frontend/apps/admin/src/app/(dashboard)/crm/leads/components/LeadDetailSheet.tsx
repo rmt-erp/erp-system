@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   Sheet,
   SheetContent,
@@ -33,6 +34,7 @@ import {
   Snowflake,
   Clock,
   PhoneCall,
+  FileText,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { formatDateForDisplay } from '@/lib/date-format';
@@ -46,6 +48,7 @@ import {
 } from '../../../../types/lead';
 import { TemperatureBadge, StatusBadge, SourceBadge } from './Badges';
 import { leadsApi, convertLeadToCustomer, type AppUser } from '@/lib/api/leadsApi';
+import { TimelineFeed } from '../../components/TImeLIneFeed';
 
 const TEMP_OPTIONS: { id: LeadTemperature; label: string; icon: React.ElementType }[] = [
   { id: LeadTemperature.HOT, label: 'Hot', icon: Flame },
@@ -213,9 +216,12 @@ export function LeadDetailSheet({
             <TemperatureBadge temperature={current.temperature} />
             <SourceBadge source={current.source} />
             {isConverted && (
-              <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                Converted
-              </span>
+              <Link
+                href={`/crm/customers/${current.convertedToCustomerId}`}
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+              >
+                Converted — view customer profile →
+              </Link>
             )}
           </div>
 
@@ -315,12 +321,23 @@ export function LeadDetailSheet({
               </Button>
             </div>
           </div>
+
+          {/* Unified task/call/email timeline — shared with the Customer 360 page */}
+          <div className="border-t border-border/70 pt-5">
+            <TimelineFeed entityType="lead" entityId={current.id} compact />
+          </div>
         </div>
 
         <SheetFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Close
           </Button>
+          <Link href={`/crm/quotations/new?leadId=${current.id}`}>
+            <Button variant="outline">
+              <FileText className="mr-1.5 h-4 w-4" />
+              New quotation
+            </Button>
+          </Link>
           <Button onClick={handleConvert} disabled={converting || isConverted}>
             <ArrowRightCircle className="mr-1.5 h-4 w-4" />
             {isConverted ? 'Already converted' : converting ? 'Converting…' : 'Convert to Customer'}

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Users, Flame, Thermometer, Snowflake, TrendingUp, Contact } from 'lucide-react';
+import { ArrowRight, Users, Flame, Thermometer, Snowflake, TrendingUp, Contact, IdCard, FileText } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { leadsApi } from '@/lib/api/leadsApi';
 import type { LeadStats } from '../../types/lead';
@@ -93,6 +93,52 @@ export default function CRMPage() {
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
               Track every travel inquiry from first contact to conversion — filter by hot/warm/cold, pipeline stage,
               owner, and follow-up due date.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 self-end text-sm font-medium text-primary sm:self-center">
+          Open
+          <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" />
+        </div>
+      </Link>
+
+      {/* Customer 360 entry point */}
+      <Link
+        href="/crm/customers"
+        className="card-enter group flex flex-col gap-4 rounded-2xl border border-border/80 bg-card p-6 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-black/5 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <IdCard className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Customers</h2>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+              Full customer 360 profiles — contact details, family members, documents, loyalty tier and points,
+              booking history, and the full activity timeline.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 self-end text-sm font-medium text-primary sm:self-center">
+          Open
+          <ArrowRight className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-1" />
+        </div>
+      </Link>
+
+      {/* Quotations entry point */}
+      <Link
+        href="/crm/quotations"
+        className="card-enter group flex flex-col gap-4 rounded-2xl border border-border/80 bg-card p-6 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-lg hover:shadow-black/5 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-4">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <FileText className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Quotations</h2>
+            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+              Build pricing proposals with line items, send them to leads or customers, track the
+              status pipeline through to acceptance, and version revisions without losing history.
             </p>
           </div>
         </div>

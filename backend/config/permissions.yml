@@ -124,6 +124,16 @@ permissions:
     module: crm
     action: communications.log
 
+  # ── CRM Activities (tasks, follow-up reminders, meetings) ─────────────────────
+  - name: crm.activities.view
+    displayName: View Tasks & Activities
+    module: crm
+    action: activities.view
+  - name: crm.activities.manage
+    displayName: Create & Manage Tasks
+    module: crm
+    action: activities.manage
+
   # ── Itinerary ────────────────────────────────────────────────────────────────
   # Trip itineraries built for a customer/agent — the source document that
   # bookings, PDFs and quotation emails are generated from. Records are
