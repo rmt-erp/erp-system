@@ -330,6 +330,11 @@ export class ItineraryController {
     @UploadedFile() file: Express.Multer.File,
     @Body('dayNumber') dayNumber: string | undefined,
     @Body('caption') caption: string | undefined,
+    // 1-based gallery slot number — only meaningful when dayNumber is "0"
+    // (see the "Images" panel / GalleryImagesPanel in ItineraryPdfEditor.tsx
+    // and the doc comment on ItineraryService#addImage). Omitted for the
+    // cover image and for real per-day photos.
+    @Body('slotIndex') slotIndex: string | undefined,
     @Req() req: ExpressRequest,
     @CurrentUser() user: RequestUser | null,
   ) {
@@ -341,6 +346,7 @@ export class ItineraryController {
       dayNumber !== undefined && dayNumber !== '' ? Number(dayNumber) : null,
       caption,
       user ?? undefined,
+      slotIndex !== undefined && slotIndex !== '' ? Number(slotIndex) : undefined,
     );
   }
 

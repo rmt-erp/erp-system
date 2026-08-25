@@ -892,10 +892,11 @@ export function RichTextEditor({
                 'bold', 'italic', '|',
                 'bulletedList', 'numberedList', '|',
                 'link', 'insertTable', 'blockQuote', '|',
-                // No 'insertImage' here — see the plugins list above. Photos
-                // are placed automatically (one per day, fixed position) and
-                // swapped via the dedicated "Change Day Photo" control
-                // outside this editor, never from this toolbar.
+                // No 'insertImage' here — see the plugins list above. A
+                // per-day photo (when one exists) is placed automatically as
+                // a full-width banner and is never editable from this
+                // toolbar; gallery photos are managed from the "Images"
+                // panel outside this editor instead.
                 'mediaEmbed', '|',
                 'pageBreak', '|',
                 'undo', 'redo',
@@ -939,13 +940,57 @@ export function RichTextEditor({
                   // can't become a back door for inserting arbitrary HTML.
                   allow: [
                     {
+                      // The `--(left|center|right)` variants are legacy —
+                      // still allow-listed so any not-yet-cleaned-up saved
+                      // document (see stripDayPhotoPlaceholderFigures in
+                      // ItineraryPdfEditor.tsx) still loads without being
+                      // stripped as unrecognized content; new figures are
+                      // always plain `day-photo-row` now (full-width, see
+                      // buildDayImageFigure in itinerary-pdf.service.ts).
+                      // `pdf-bleed-(top|bottom|center)` is the shared bleed
+                      // modifier buildDayImageFigure() always pairs this
+                      // with (see that function's doc comment) — without
+                      // allow-listing it here too, GeneralHtmlSupport
+                      // silently strips it every time this content round-
+                      // trips through the editor (on load AND on every
+                      // save), which is why the bleed CSS in
+                      // pdf-body-print.css/bodyStyles() never actually took
+                      // effect: the class those rules key off of never
+                      // survived past the editor. Every day/gallery photo
+                      // rendering as a plain contained banner with no
+                      // full-bleed edge and no logo coverage, no matter how
+                      // correct the CSS itself was, is exactly what a
+                      // stripped modifier class looks like.
                       name: 'figure',
-                      classes: ['day-photo-row', /^day-photo-row--(left|center|right)$/],
+                      classes: ['day-photo-row', /^day-photo-row--(left|center|right)$/, /^pdf-bleed-(top|bottom|center)$/],
                       attributes: { 'data-day-photo': true, contenteditable: 'false' },
                     },
                     {
                       name: 'img',
                       classes: ['day-photo-img'],
+                      attributes: { src: true, alt: true },
+                    },
+                    // Gallery images (the "Images" panel's 0-10 scattered
+                    // photos) — same least-privilege reasoning as the
+                    // day-photo entries above, matching exactly the shape
+                    // buildGalleryImageFigureHtml() emits in
+                    // ItineraryPdfEditor.tsx. Same `pdf-bleed-*` allow-list
+                    // gap as day-photo-row above — this class is what
+                    // pdf-bleed-top/bottom/center's page-break + negative-
+                    // margin rules key off of, so without it here the
+                    // gallery photo silently loses its bleed the same way.
+                    {
+                      name: 'figure',
+                      classes: [
+                        'gallery-photo-row',
+                        /^gallery-photo-row--(left|center|right|lg|md|sm|xs)$/,
+                        /^pdf-bleed-(top|bottom|center)$/,
+                      ],
+                      attributes: { 'data-gallery-photo': true, contenteditable: 'false' },
+                    },
+                    {
+                      name: 'img',
+                      classes: ['gallery-photo-img'],
                       attributes: { src: true, alt: true },
                     },
                   ],

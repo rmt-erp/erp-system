@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Plus,
@@ -41,6 +42,8 @@ type ViewMode = 'list' | 'kanban';
 export default function LeadsPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const searchParams = useSearchParams();
+  const router = useRouter();
 
   const [view, setView] = useState<ViewMode>('list');
   const [filters, setFilters] = useState<LeadFiltersState>(DEFAULT_LEAD_FILTERS);
@@ -126,6 +129,20 @@ export default function LeadsPage() {
     setActiveLead(lead);
     setDetailOpen(true);
   };
+
+  // Deep-link support: /crm/leads?openLead=<id> (used by the dashboard's
+  // "My Follow-ups" widget) fetches that lead directly — independent of the
+  // current filters/pagination — and opens its detail sheet.
+  useEffect(() => {
+    const openLeadId = searchParams.get('openLead');
+    if (!openLeadId) return;
+    leadsApi
+      .get(openLeadId)
+      .then((lead) => openLead(lead))
+      .catch(() => toast({ title: 'Could not find that lead', variant: 'destructive' }))
+      .finally(() => router.replace('/crm/leads'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
   const openCreate = () => {
     setEditingLead(null);
     setFormOpen(true);

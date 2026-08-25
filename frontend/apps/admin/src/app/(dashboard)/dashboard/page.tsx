@@ -29,6 +29,7 @@ import { vendorApi } from "@/lib/api/vendorApi";
 import { serviceApi } from "@/lib/api/serviceApi";
 import { itineraryApi, type Itinerary } from "@/lib/api/itineraryApi";
 import { bookingApi, type Booking, type BookingStatus } from "@/lib/api/bookingApi";
+import { MyFollowUpsWidget } from "@/app/(dashboard)/crm/components/MyFollowUpsWidget";
 
 // ── Status style maps (kept in sync with the itinerary & bookings pages) ──────
 
@@ -542,6 +543,9 @@ export default function DashboardPage() {
           </Can>
         </div>
       </div>
+
+      {/* My Follow-ups — due/overdue CRM tasks for the current user */}
+      <MyFollowUpsWidget />
 
       {/* ── Super admin: office-wide leaderboards ───────────────────────────── */}
       {isSuperAdmin && (

@@ -163,19 +163,47 @@ function withImageDimensions(html: string): Promise<string> {
  * because the whole point is to catch images that never made it into the
  * rendered output at all, so there's nothing in `container` to find them
  * from. See findOverflowingImageSrcs's primary check below.
+ *
+ * `bleedSrcs` is every image src that carries a `pdf-bleed-top`/
+ * `pdf-bleed-bottom`/`pdf-bleed-center` figure (gallery/day photos — see
+ * pdf-body-print.css's "Bleed variants" rules) in the SOURCE html. These
+ * already have deterministic, CSS-native placement (`break-before: page`
+ * for top, `break-after: page` for bottom) — they don't need or benefit
+ * from this function's JS-driven escalation, and including them can only
+ * make things worse. A `pdf-bleed-*` figure's entire point is to poke past
+ * its page's content box on purpose (that's what "bleed" means), which is
+ * indistinguishable, from Paged.js's OWN internal layout engine, from a
+ * genuine pagedjs/pagedjs#271 overflow — so Paged.js itself can silently
+ * drop a bleed figure from the rendered output exactly the way it drops a
+ * real overflow bug. That trips the PRIMARY check below (missing from
+ * render), which was never guarded the way the secondary/visual check
+ * further down already is for `.pdf-bleed-bottom` — so the caller still
+ * stacks an extra `.force-page-break-before` on top of the bleed rule's
+ * own CSS-native break, exactly the "stranded alone on a near-empty page"
+ * failure mode that exclusion was meant to prevent in the first place, just
+ * reached through the other check. Excluding bleed srcs from BOTH checks
+ * (not just the visual one) is what actually closes that gap — for both
+ * pdf-bleed-top (occasionally skipping an extra page instead of landing on
+ * the very next one) and pdf-bleed-bottom (landing alone with dead space
+ * below it instead of staying wherever it naturally fit).
  */
-function findOverflowingImageSrcs(container: HTMLElement, expectedSrcs: string[]): string[] {
+function findOverflowingImageSrcs(container: HTMLElement, expectedSrcs: string[], bleedSrcs: Set<string>): string[] {
   const overflowing = new Set<string>();
 
   // Primary check: images present in the source but altogether missing
   // from the rendered output — see the doc comment above for why this is
-  // the shape the bug actually takes most of the time.
+  // the shape the bug actually takes most of the time. Bleed images are
+  // skipped here (see `bleedSrcs` doc comment above) — their placement is
+  // already guaranteed by CSS, so a Paged.js-side "missing" reading here is
+  // never a real #271 drop for them, only the bleed itself being
+  // misread as overflow.
   const renderedSrcs = new Set(
     Array.from(container.querySelectorAll('img'))
       .map((img) => img.getAttribute('src'))
       .filter((src): src is string => Boolean(src)),
   );
   expectedSrcs.forEach((src) => {
+    if (bleedSrcs.has(src)) return;
     if (!renderedSrcs.has(src)) overflowing.add(src);
   });
 
@@ -199,7 +227,20 @@ function findOverflowingImageSrcs(container: HTMLElement, expectedSrcs: string[]
     // image-style-align-center, or a plain figure like the auto-appended
     // weather graphic) — checked the same way, since #271 above hits ANY
     // childless image element, not just floated ones.
+    //
+    // EXCEPTION: .pdf-bleed-top/.pdf-bleed-bottom figures (day/gallery
+    // photos — see the "Bleed variants" rule in pdf-body-print.css) are
+    // DELIBERATELY given large negative margins so they extend past this
+    // exact `contentRect` box on purpose, reaching into the header/footer
+    // band / page edge. That's not overflow, it's the whole point of
+    // "bleed" — this check can't tell the difference, and now that
+    // `bleedSrcs` already excludes these from the primary check above too
+    // (see that check's comment), skipping them here as well means neither
+    // check penalizes intentional, designed bleed. Matched by class (not
+    // `bleedSrcs`) since this loop already has the rendered element in
+    // hand and the class survives Paged.js's clone.
     page.querySelectorAll('figure').forEach((fig) => {
+      if (fig.classList.contains('pdf-bleed-bottom') || fig.classList.contains('pdf-bleed-top')) return;
       const rect = fig.getBoundingClientRect();
       if (rect.bottom > contentRect.bottom + TOLERANCE_PX) {
         const src = fig.querySelector('img')?.getAttribute('src');
@@ -439,6 +480,22 @@ export function PagedPdfPreview({
           .map((img) => img.getAttribute('src'))
           .filter((src): src is string => Boolean(src));
 
+        // Every image src that lives inside a pdf-bleed-top/bottom/center
+        // figure in the SOURCE content — see findOverflowingImageSrcs's
+        // `bleedSrcs` doc comment for why these are excluded from its
+        // overflow checks entirely (their placement is already guaranteed
+        // by CSS, not something the JS escalation loop should second-guess).
+        // Derived once, up front, same as expectedImageSrcs — the source
+        // doesn't change between passes below.
+        const bleedImageSrcs = new Set(
+          Array.from(
+            new DOMParser().parseFromString(paginatedHtml, 'text/html')
+              .querySelectorAll('figure.pdf-bleed-top img, figure.pdf-bleed-bottom img, figure.pdf-bleed-center img'),
+          )
+            .map((img) => img.getAttribute('src'))
+            .filter((src): src is string => Boolean(src)),
+        );
+
         // Left/right/side-aligned images are floated so text genuinely
         // wraps around them (see pdf-body-print.css) — but Paged.js has an
         // upstream bug (pagedjs/pagedjs#153, see findOverflowingImageSrcs
@@ -535,7 +592,7 @@ export function PagedPdfPreview({
             throw new Error('Paged.js produced 0 pages from the current content — check the HTML for unclosed tags.');
           }
 
-          const overflowingSrcs = findOverflowingImageSrcs(staging, expectedImageSrcs);
+          const overflowingSrcs = findOverflowingImageSrcs(staging, expectedImageSrcs, bleedImageSrcs);
           // Anything already escalated to force-unfloat that's STILL
           // overflowing is treated as unfixable within our budget (both
           // stages tried) — don't keep re-queuing it pass after pass, or
