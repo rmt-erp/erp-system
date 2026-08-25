@@ -673,11 +673,20 @@ export const itineraryApi = {
    * sorted `dayNumber ASC, sortOrder ASC`, not by upload recency, so e.g.
    * the cover image (`dayNumber: null`) can sort after every content image.
    */
-  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string) => {
+  /**
+   * @param slotIndex 1-based gallery slot number — only meaningful when
+   * `dayNumber` is `0` (see the "Images" panel / GalleryImagesPanel in
+   * ItineraryPdfEditor.tsx and ItineraryService#addImage's doc comment on
+   * the backend). Uploading again into the same slot REPLACES whatever was
+   * there, same as a per-day photo. Omit for the cover image (dayNumber:
+   * null) and for real per-day photos (dayNumber > 0).
+   */
+  uploadImage: (id: string, file: File, dayNumber?: number | null, caption?: string, slotIndex?: number) => {
     const form = new FormData();
     form.append('file', file);
     if (dayNumber !== undefined && dayNumber !== null) form.append('dayNumber', String(dayNumber));
     if (caption) form.append('caption', caption);
+    if (slotIndex !== undefined) form.append('slotIndex', String(slotIndex));
     return apiClient
       .post<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }>(`/itineraries/${id}/images`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
       .then(r => r.data);

@@ -4,7 +4,16 @@
 
 @page {
   size: A4;
-  margin: 110px 60px 90px 60px;
+  /* Bottom margin MUST stay 130px, matching FOOTER_BAND_HEIGHT in
+     backend/itinerary/services/itinerary-pdf.service.ts (used for the real
+     Puppeteer page.pdf() margin on the download) and header/footerTemplate()
+     there. This used to say 90px here only — a leftover from before the
+     footer band grew to 130px on the backend side, never carried over to
+     this file — so the live preview was paginating every page 40px
+     "shorter" at the bottom than the actual downloaded PDF. That divergence
+     is also exactly what let .pdf-bleed-bottom's cancelling margin below
+     drift out of sync with its own @page box (see that rule's comment). */
+  margin: 110px 60px 130px 60px;
 }
 
 @page {
@@ -197,21 +206,126 @@ figcaption {
 
 hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 
-/* Auto per-day photo — system-managed, fixed left/center/right rotation by
-   day number (see dayImagePosition()/buildDayImageFigure() in
+/* Auto per-day photo — system-managed, rendered ONLY when a real photo has
+   been uploaded for that day (see buildDayImageFigure() in
    backend/itinerary/services/itinerary-pdf.service.ts, which this mirrors
-   exactly so the live preview and the real PDF always match). The office
-   can change which photo shows via ItineraryPdfEditor.tsx's "Change Day
-   Photo" controls but never this layout — it isn't a CKEditor Image widget
-   at all (deliberately not `class="image"` — see that function's doc
-   comment), just plain `<figure class="day-photo-row ...">` that
+   exactly so the live preview and the real PDF always match). Full-width
+   banner, matching the gallery images' placement below — never a small
+   floated thumbnail with text wrapped around it. It isn't a CKEditor Image
+   widget at all (deliberately not `class="image"` — see that function's
+   doc comment), just plain `<figure class="day-photo-row">` that
    findOverflowingImageSrcs()/withForcedPageBreaks() in PagedPdfPreview.tsx
    already handle generically like any other figure. */
-.day-photo-row { margin: 0 0 12px; }
-.day-photo-row--left,
-.day-photo-row--right { max-width: 45%; clear: both; }
-.day-photo-row--left { float: left; margin: 0 16px 10px 0; }
-.day-photo-row--right { float: right; margin: 0 0 10px 16px; }
-.day-photo-row--center { max-width: 70%; margin: 0 auto 14px; clear: both; }
-.day-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; }
+.day-photo-row { width: 100%; margin: 0 0 16px; clear: both; }
+.day-photo-img { width: 100%; height: auto; max-height: 340px; object-fit: cover; display: block; border-radius: 4px; }
+/* Bleed edge — buildDayImageFigure() (backend) always pairs this row with
+   a pdf-bleed-top/pdf-bleed-bottom modifier (see the shared "Bleed
+   variants" rules below, which this also uses); a stray .day-photo-row
+   with no modifier only happens for content saved before that pairing
+   existed, and upgradeDayPhotoFigures() in ItineraryPdfEditor.tsx patches
+   those up to carry one the moment the document is opened. */
+.day-photo-row.pdf-bleed-top .day-photo-img,
+.day-photo-row.pdf-bleed-bottom .day-photo-img { max-height: 480px; }
+
+/* Gallery images — the office-picked "Number of images" (0-10) in the
+   "Images" panel, ItineraryPdfEditor.tsx. Same system-managed idea as the
+   per-day photo above (not a CKEditor Image widget, `contenteditable="false"`,
+   never draggable/resizable from inside the editor) but NOT one-per-day:
+   each one is auto-scattered to a different point across the whole document
+   by applyGalleryImagesToHtml() in ItineraryPdfEditor.tsx — full-width
+   section-break banners (matching the sample PDF's own photo pages: a
+   full-bleed image sitting at the top of a page right under a heading, or
+   as the last thing on a page before the next section), never a small
+   floated thumbnail with text wrapping around it. Height (not width) gets
+   shorter as more images are selected — see galleryImageSizeForCount() —
+   so picking more images fills more of the SAME pages instead of linearly
+   adding new ones. MUST stay numerically identical to the equivalent rules
+   in backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so
+   the live preview and the real downloaded PDF always match. */
+.gallery-photo-row { width: 100%; margin: 20px 0; clear: both; }
+.gallery-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; object-fit: cover; }
+
+/* Bleed variants — SHARED between gallery photos (see
+   galleryBleedVariantForSlot() in ItineraryPdfEditor.tsx) and the per-day
+   photo above (see dayImagePosition()/buildDayImageFigure() in
+   itinerary-pdf.service.ts) — one modifier class, applied to whichever
+   full-width photo row it's paired with, instead of two near-identical
+   rule sets that could silently drift apart. The @page rule above sets
+   margin: 110px 60px 130px 60px (top/right/bottom/left); the negative
+   left/right margin here is exactly that 60px side margin, so the image's
+   width (100% + both margins back) reaches both page edges. "top"/"bottom"
+   additionally cancel the matching 110px/130px band and force a page break
+   immediately before/after themselves — see the class comments below for
+   why that break is what guarantees the image is actually flush against
+   ITS OWN page's edge instead of landing negative-margined mid-page.
+   MUST stay numerically identical to the equivalent rules in
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles(). */
+.gallery-photo-row.pdf-bleed-top,
+.day-photo-row.pdf-bleed-top {
+  width: calc(100% + 120px);
+  margin: -110px -60px 20px -60px;
+  /* Forces this photo to be the first thing on a fresh page — without
+     this, the negative top margin would just pull it up into whatever
+     content precedes it on its current page, not over that page's header
+     band. */
+  break-before: page;
+  page-break-before: always;
+}
+.gallery-photo-row.pdf-bleed-bottom,
+.day-photo-row.pdf-bleed-bottom {
+  width: calc(100% + 120px);
+  /* -130px, matching the @page rule's own 130px bottom margin above —
+     this used to say -90px, a leftover from before the footer band grew
+     to 130px, which under-cancelled the real margin by 40px. That 40px
+     shortfall is exactly what findOverflowingImageSrcs() in
+     PagedPdfPreview.tsx was tripping on (see that function's comment):
+     it treats a figure's designed bottom-bleed overflow as a Paged.js
+     layout bug and force-adds an extra page-break-before on top of the
+     break-after: page below, which is what stranded these photos alone
+     on their own near-empty page instead of sitting attached to the
+     bottom of whichever page they naturally landed on. */
+  margin: 20px -60px -130px -60px;
+  /* Forces this photo to be the last thing on its page, so the negative
+     bottom margin reaches that page's own footer band instead of
+     whatever section starts right after it. */
+  break-after: page;
+  page-break-after: always;
+}
+.gallery-photo-row.pdf-bleed-center,
+.day-photo-row.pdf-bleed-center {
+  /* Full page width, but no vertical bleed — sits inline with the
+     surrounding text like any other block, just edge-to-edge. */
+  width: calc(100% + 120px);
+  margin: 20px -60px;
+  /* Keep whatever follows attached to this image instead of letting the
+     page break separate them. Without this, a heading (which already
+     gets a default "don't strand it alone at the bottom of a page"
+     behavior from the browser/Paged.js) that doesn't fully fit in the
+     remaining room below the image gets pushed, whole, onto the next
+     page — leaving the image sitting above a blank gap on the current
+     page while its section heading + intro text start fresh on the next
+     one. Forcing break-after: avoid here tells the paginator the image
+     and at least the start of what follows must move together, so
+     instead of "image, then blank space, then content on the next page"
+     you get the image immediately followed by its heading/text on
+     whichever page actually has room for both. */
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
+.gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
+.gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
+/* Top/bottom bleed gallery photos additionally cover the header/footer
+   bands they're overlapping, so they read better a bit taller than the
+   in-flow "center" banner at the same count tier. (The day-photo
+   equivalent of this bump lives next to .day-photo-row above, since day
+   photos don't have a count-based size tier to combine with.) */
+.gallery-photo-row.pdf-bleed-top.gallery-photo-row--lg .gallery-photo-img,
+.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--lg .gallery-photo-img { max-height: 480px; }
+.gallery-photo-row.pdf-bleed-top.gallery-photo-row--md .gallery-photo-img,
+.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--md .gallery-photo-img { max-height: 400px; }
+.gallery-photo-row.pdf-bleed-top.gallery-photo-row--sm .gallery-photo-img,
+.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--sm .gallery-photo-img { max-height: 320px; }
+
 a { color: inherit; }

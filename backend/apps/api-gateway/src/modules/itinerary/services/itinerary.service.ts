@@ -2,7 +2,7 @@ import {
   Injectable, NotFoundException, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import { Itinerary } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Agent } from '../../inventory/entities/inventory.entity';
@@ -394,23 +394,69 @@ export class ItineraryService {
     dayNumber: number | null,
     caption?: string,
     currentUser?: RequestUser,
+    // ── Gallery slot (dayNumber === 0 only) ──────────────────────────────
+    // The "Images" panel on the Edit PDF page (see GalleryImagesPanel in
+    // ItineraryPdfEditor.tsx) lets the office pick how many extra photos to
+    // scatter through the document (0-10) and upload one per numbered slot.
+    // Those slots reuse the `dayNumber = 0` bucket (previously the "legacy
+    // free-floating content image" row shape — see ItineraryPdfImage's doc
+    // comment) with `sortOrder` repurposed as the 1-based slot number
+    // instead of an upload-order counter. `slotIndex` is that slot number;
+    // it's REQUIRED to be treated as a system-managed SLOT exactly like a
+    // per-day photo (see the dayNumber > 0 branch below) — uploading again
+    // into the same slot replaces whatever was there, it never piles up a
+    // second row. Omitted (undefined) for the cover (dayNumber: null) and
+    // for real per-day photos (dayNumber > 0), which don't use it.
+    slotIndex?: number,
   ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
     await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
 
+    // Cover image (dayNumber === null) — same system-managed SLOT semantics
+    // as a per-day photo above: there is exactly one cover photo per
+    // itinerary (see ItineraryPdfImage's doc comment), so uploading a new
+    // one REPLACES whatever was there instead of leaving the old row
+    // behind. Without this, `images.find(i => i.dayNumber === null)` on the
+    // frontend could keep resolving to a stale cover row depending on sort
+    // order — which reads to the office as "my new cover upload didn't
+    // take" even though the upload itself succeeded.
+    if (dayNumber === null) {
+      const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber: IsNull() } });
+      if (previous.length) await this.pdfImageRepo.remove(previous);
+    }
+
     // Real per-day photos (dayNumber > 0 — see ItineraryPdfImage's doc
-    // comment; null is the cover, 0 is the legacy free-floating content
-    // image) are a system-managed SLOT, not a gallery: the "Edit PDF" page
-    // auto-places exactly one fixed-position image per day (see
-    // buildDayImageFigure in itinerary-pdf.service.ts) and the office can
-    // only ever swap which photo fills that slot, never add a second one
-    // alongside it or move it. So uploading a new photo for a day that
-    // already has one REPLACES it here, instead of piling up extra rows
-    // that buildDefaultBodyHtml's dayImageMap (last-one-wins on a Map) would
-    // silently ignore anyway — this keeps the images table itself an
-    // accurate 1:1 reflection of "what's actually shown for this day".
+    // comment; null is the cover, 0 is the gallery/legacy bucket) are a
+    // system-managed SLOT, not a gallery: the "Edit PDF" page auto-places
+    // exactly one fixed-position image per day (see buildDayImageFigure in
+    // itinerary-pdf.service.ts) and the office can only ever swap which
+    // photo fills that slot, never add a second one alongside it or move
+    // it. So uploading a new photo for a day that already has one REPLACES
+    // it here, instead of piling up extra rows that buildDefaultBodyHtml's
+    // dayImageMap (last-one-wins on a Map) would silently ignore anyway —
+    // this keeps the images table itself an accurate 1:1 reflection of
+    // "what's actually shown for this day".
     if (dayNumber != null && dayNumber > 0) {
       const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber } });
       if (previous.length) await this.pdfImageRepo.remove(previous);
+    }
+
+    // Gallery slot upload — same replace-on-upload semantics as a per-day
+    // photo above, scoped to `dayNumber = 0 AND sortOrder = slotIndex`
+    // instead of just `dayNumber`, since dayNumber alone no longer
+    // identifies a single row once there can be several gallery images.
+    if (dayNumber === 0 && slotIndex != null) {
+      const previous = await this.pdfImageRepo.find({ where: { itineraryId, dayNumber: 0, sortOrder: slotIndex } });
+      if (previous.length) await this.pdfImageRepo.remove(previous);
+      const image = await this.pdfImageRepo.save(
+        this.pdfImageRepo.create({
+          itineraryId,
+          dayNumber: 0,
+          imageUrl,
+          caption: caption ?? null,
+          sortOrder: slotIndex,
+        }),
+      );
+      return { image, images: await this.getImages(itineraryId) };
     }
 
     const count = await this.pdfImageRepo.count({ where: { itineraryId } });

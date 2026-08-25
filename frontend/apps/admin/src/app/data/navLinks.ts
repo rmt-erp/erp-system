@@ -106,6 +106,18 @@ export const navLinks: NavLink[] = [
         href: "/crm/leads",
         requiredPermission: "crm.leads.view",
       },
+      {
+        id: "crm-customers",
+        name: "Customers",
+        href: "/crm/customers",
+        requiredPermission: "crm.customers.view",
+      },
+      {
+        id: "crm-quotations",
+        name: "Quotations",
+        href: "/crm/quotations",
+        requiredPermission: "crm.quotations.view",
+      },
     ],
   },
 

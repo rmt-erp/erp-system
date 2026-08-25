@@ -3,11 +3,19 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn } from 'typeor
 /**
  * An image attached to an itinerary's "Edit PDF" document:
  *  - dayNumber = null → the full-bleed cover photo (exactly one per itinerary).
- *  - dayNumber = 0    → an image inserted inline in the CKEditor body content,
- *                       not tied to any specific day (real days start at 1 —
- *                       see planHelpers.ts on the frontend). Kept distinct
- *                       from `null` so uploading a content image can never
- *                       be mistaken for (and overwrite) the cover photo.
+ *  - dayNumber = 0    → a "gallery" image, one of the 0-10 extra photos the
+ *                       office can scatter through the document via the
+ *                       "Images" panel (GalleryImagesPanel in
+ *                       ItineraryPdfEditor.tsx) — NOT tied to any specific
+ *                       day (real days start at 1 — see planHelpers.ts on
+ *                       the frontend). `sortOrder` here is repurposed as the
+ *                       1-based gallery SLOT number (not upload order) — see
+ *                       ItineraryService#addImage's `slotIndex` param — so
+ *                       there is at most one row per slot, replaced on
+ *                       re-upload exactly like a per-day photo. Kept
+ *                       distinct from `null` so uploading a gallery image
+ *                       can never be mistaken for (and overwrite) the cover
+ *                       photo.
  *  - dayNumber > 0    → a photo illustrating that specific day.
  * Mirrors BookingPdfImage, scoped to an itinerary instead of a booking so the
  * office can build out the document before a booking exists.

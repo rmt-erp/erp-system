@@ -6,10 +6,12 @@
 // Day-by-day accordion for the booking creation page. Day 1 is pinned to the
 // selected departure date, the last day is pinned to the selected return
 // date, and every day in between is departureDate + (dayNumber - 1) days.
-// Each day's badge and header lead with that resolved calendar date (falling
-// back to the plain day number/"Day N" until a departure date is picked),
-// with the itinerary day title shown underneath as supporting detail. Each
-// day lists exactly the items that were selected for that day on the
+// Each day's header leads with the itinerary day title/name (falling back to
+// "Day N" if the day has no title) as the primary bold line, with the
+// resolved calendar date shown underneath as supporting detail — falling
+// back to a prompt to pick a departure date until one is set. The badge
+// still shows the calendar date once known (falls back to the day number).
+// Each day lists exactly the items that were selected for that day on the
 // itinerary plan page (hotels, transport, flights, guides, permits,
 // activities, activity suppliers, and custom activities).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -18,7 +20,7 @@ import React, { useState } from "react";
 import { addDays, format } from "date-fns";
 import {
   ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
-  FileText, Activity, MapPin,
+  FileText, Activity, MapPin, CalendarDays,
 } from "lucide-react";
 
 const DAY_COLORS = [
@@ -161,12 +163,13 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                 )}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                {/* Date first (the primary line), title second (subtitle) —
-                    the date is what actually places this day on the
-                    calendar; the itinerary title is supporting detail. */}
+                {/* Day title/name first (the primary bold line), date second
+                    (subtitle) — the title is what identifies the day at a
+                    glance; the resolved calendar date is supporting detail. */}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: date ? "#0F172A" : "#94A3B8" }}>
-                    {date ? format(date, "EEEE, dd MMM yyyy") : "Select departure date to see dates"}
+                  <span style={{ fontSize: 13, fontWeight: 700, color: "#0F172A", display: "flex", alignItems: "center", gap: 5 }}>
+                    <MapPin size={11} />
+                    {day.title || `Day ${day.dayNumber}`}
                   </span>
                   {isFirst && (
                     <span style={{ fontSize: 9, fontWeight: 700, background: "#DCFCE7", color: "#15803D", padding: "2px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Departure</span>
@@ -176,8 +179,8 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                   )}
                 </div>
                 <div style={{ fontSize: 11, color: "#64748B", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
-                  <MapPin size={10} />
-                  {day.title || `Day ${day.dayNumber}`}
+                  <CalendarDays size={10} />
+                  {date ? format(date, "EEEE, dd MMM yyyy") : "Select departure date to see dates"}
                   {items.length > 0 && <span style={{ color: "#CBD5E1" }}>· {items.length} item{items.length !== 1 ? "s" : ""}</span>}
                   {(day?.images ?? []).length > 0 && (
                     <span style={{ color: "#CBD5E1" }}>· {day.images.length} photo{day.images.length !== 1 ? "s" : ""}</span>

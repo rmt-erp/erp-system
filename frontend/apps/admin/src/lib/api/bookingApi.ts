@@ -28,7 +28,12 @@ export interface BookingPaxDetail {
   id: string;
   label: string;
   paxName: string;
-  /** Traveller's own email — used as a send-to address for the itinerary PDF. */
+  /**
+   * Traveller's own email. Not collected on the new-booking pax form (a
+   * shared booking contact email covers PDF delivery by default — see
+   * SendItineraryPdfDialog's fallback to Booking.customerEmail); kept on
+   * the type so older bookings that do have per-pax emails still display.
+   */
   email: string | null;
   nationality: string | null;
   gender: 'male' | 'female' | 'other' | '' | null;
@@ -36,13 +41,24 @@ export interface BookingPaxDetail {
   passportNo: string | null;
   passportExpiry: string | null;
   dietaryRestriction: string | null;
-  /** Room type UUID this pax is booked into, selected from inventory. */
+  /**
+   * Room type UUID this pax is booked into. Derived/denormalized from
+   * whichever BookingRoomAssignment this pax's id appears in — not edited
+   * directly on the pax form, since rooms are normally shared across
+   * several pax rather than owned by one. Kept here so views that read the
+   * room straight off a pax record (e.g. the booking detail page) keep working.
+   */
   roomTypeId: string | null;
   /** Room type display name, sent alongside roomTypeId. */
   roomTypeName: string | null;
 }
 
-/** @deprecated Room selection now lives directly on each BookingPaxDetail. Kept for backward compatibility with older bookings. */
+/**
+ * The source of truth for room bookings: one entry per physical room, with
+ * the pax ids sharing it. A room normally connects more than one pax (Twin,
+ * Double, Triple, …) — a "Single" with exactly one pax id is the only case
+ * where a room is meant for just one person. See RoomAssignmentSection.
+ */
 export interface BookingRoomAssignment {
   id: string;
   roomTypeId: string | null;

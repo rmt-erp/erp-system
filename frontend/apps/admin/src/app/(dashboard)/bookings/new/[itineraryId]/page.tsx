@@ -6,15 +6,16 @@ import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
-  Building2, FileText, Users,
+  Building2, FileText, Users, BedDouble,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
-import { bookingApi, BookingPaxDetail } from "@/lib/api/bookingApi";
+import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./components/PaxDetailsForm";
+import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "./components/RoomAssignmentSection";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -109,10 +110,13 @@ export default function NewBookingFromItineraryPage() {
   const [agentId, setAgentId] = useState<string>("");
   const [bookingFileName, setBookingFileName] = useState("");
 
-  // Pax size + pax details (room type is selected per-pax inside PaxDetailsForm)
+  // Pax size + pax details. Room booking is handled separately in `rooms`
+  // (see RoomAssignmentSection) since a room is normally shared across
+  // several pax rather than owned by a single pax.
   const [paxSize, setPaxSize] = useState<number>(1);
   const [paxList, setPaxList] = useState<BookingPaxDetail[]>([]);
   const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
+  const [rooms, setRooms] = useState<BookingRoomAssignment[]>([]);
 
   // Dates
   const [departureDate, setDepartureDate] = useState<string | null>(null);
@@ -187,20 +191,76 @@ export default function NewBookingFromItineraryPage() {
   );
 
   // Pax size auto-fills from the itinerary's group size on load (see the
-  // load() effect above), but the office can adjust it here — e.g. fewer
-  // travellers actually confirmed than the itinerary was originally quoted
-  // for. Clamped to [1, itinerary.groupSize]: the Cost Breakdown below only
-  // has a priced column for each pax count up to the itinerary's own group
-  // size, so anything higher has no corresponding rate to pull from.
-  // Resizing preserves already-entered pax details for anyone still within
-  // the new size, per resizePaxList's own contract.
+  // load() effect above), but the office can adjust it here — either down
+  // (e.g. fewer travellers actually confirmed than the itinerary was
+  // originally quoted for) or UP past the itinerary's original group size
+  // (e.g. more travellers joined after the itinerary was quoted). Resizing
+  // preserves already-entered pax details for anyone still within the new
+  // size, per resizePaxList's own contract.
+  //
+  // When increased past the itinerary's own group size, the Cost Breakdown
+  // below can't just re-show the itinerary's original pricing columns —
+  // there's no priced column for pax 6, 7, 8, etc. yet, and the whole quote
+  // may need to flip from FIT to GIT pricing (>6 pax). `effectiveItinerary`
+  // (below) handles that by building a working copy with `groupSize` bumped
+  // to match, which regenerates every pricing column (1..paxSize) and
+  // re-derives the FIT/GIT tier from that new size — see its own comment.
   function handlePaxSizeChange(raw: number) {
     if (!itinerary) return;
-    const maxPax = Math.max(1, itinerary.groupSize ?? 1);
-    const next = Math.min(maxPax, Math.max(1, Math.round(raw) || 1));
+    const next = Math.max(1, Math.round(raw) || 1);
     setPaxSize(next);
-    setPaxList((prev) => resizePaxList(prev, next));
+    setPaxList((prev) => {
+      const resized = resizePaxList(prev, next);
+      // Drop any pax ids that no longer exist from room assignments too,
+      // so a shrunk pax list can't leave a stale "connected" pax behind.
+      setRooms((prevRooms) => pruneRoomAssignments(prevRooms, resized));
+      return resized;
+    });
   }
+
+  // Read-only "Room" label shown on each pax's card in PaxDetailsForm,
+  // derived live from the Room Sharing section below.
+  const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
+
+  // ── Effective itinerary for pricing ─────────────────────────────────────
+  // The itinerary loaded from the API has a fixed `groupSize` (and, once set,
+  // an implicit FIT/GIT tier — see PricingSheet's `groupSize > 6 ? "git" :
+  // "fit"` rule) from whenever it was originally quoted. If the office bumps
+  // Pax Size here past that original group size, the quote sheet needs to be
+  // rebuilt for the new headcount: more pax columns, and — if crossing the
+  // 6-pax line — the whole sheet repriced under GIT instead of FIT, since
+  // that tier applies to the group as a whole, not per column (see the
+  // "Pricing Type" row in PricingSheet, which shows one tier for the entire
+  // sheet). Rather than duplicating that math, we hand PricingSheet /
+  // buildCostingLinesFromPricing a shallow copy of the itinerary with
+  // `groupSize` bumped to Pax Size — everything else (buildPricing's column
+  // count, gitFitType, room-sharing math, tour leader costing) is already
+  // driven off `itinerary.groupSize`, so it recomputes correctly on its own.
+  // Below the original group size, we pass the itinerary through unchanged
+  // so nothing about the itinerary's own quote is disturbed.
+  //
+  // An itinerary can also carry an explicit manual `gitFitType` override
+  // (e.g. forced to "nett", a flat negotiated rate that's independent of
+  // headcount — see ResolvePricing's comment on nett rates). That override
+  // is preserved; only an explicit "fit"/"git" override is cleared when
+  // growing past the original group size, so the >6 rule can re-decide the
+  // tier for the new, larger headcount.
+  const effectiveItinerary = useMemo(() => {
+    if (!itinerary) return itinerary;
+    const originalGroupSize = itinerary.groupSize ?? 1;
+    if (paxSize <= originalGroupSize) return itinerary;
+    const storedGitFit = (itinerary as any).gitFitType?.toLowerCase?.();
+    const preserveOverride = storedGitFit === "nett";
+    return {
+      ...itinerary,
+      groupSize: paxSize,
+      ...(preserveOverride ? {} : { gitFitType: undefined }),
+    };
+  }, [itinerary, paxSize]);
+
+  const pricingTierChanged =
+    !!itinerary && paxSize > (itinerary.groupSize ?? 1) &&
+    (itinerary.groupSize ?? 1) <= 6 && paxSize > 6;
 
   const canSubmit = useMemo(() => {
     return !!departureDate && !!returnDate;
@@ -213,19 +273,33 @@ export default function NewBookingFromItineraryPage() {
     try {
       // Build the costing breakdown from the exact same numbers the office
       // just reviewed on the quote sheet above (same buildPricing() call),
-      // but at the pax column matching whatever the office set Pax Size to
+      // at the pax column matching whatever the office set Pax Size to
       // above — not necessarily the itinerary's original group size —
       // since that's the actual headcount this booking is being created
-      // for. Clamped the same way handlePaxSizeChange clamps the input, so
-      // this can never index past the pricing sheet's last column.
-      const groupSize = itinerary.groupSize ?? 1;
-      const paxIdx = Math.max(0, Math.min(paxSize, groupSize) - 1);
-      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
+      // for. Uses effectiveItinerary so a Pax Size increase past the
+      // itinerary's original group size (and any resulting FIT → GIT
+      // switch) is reflected in the stored costing too, not just on screen.
+      const paxIdx = Math.max(0, paxSize - 1);
+      const costingLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
       const costingCurrency = itinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
         return acc;
       }, {});
+
+      // Stamp each pax's roomTypeId/roomTypeName from whichever room they're
+      // connected to in `rooms` (a pax can only be in one room at a time —
+      // see the "taken elsewhere" chip state in RoomAssignmentSection).
+      // This keeps older views that read the room straight off a pax record
+      // (e.g. the booking detail page) showing the right shared room.
+      const paxDetailsWithRooms = paxList.map((pax) => {
+        const room = rooms.find((r) => r.paxIds.includes(pax.id));
+        return {
+          ...pax,
+          roomTypeId: room?.roomTypeId ?? null,
+          roomTypeName: room?.roomTypeName ?? null,
+        };
+      });
 
       const booking = await bookingApi.createFromItinerary({
         itineraryId: itinerary.id,
@@ -236,7 +310,8 @@ export default function NewBookingFromItineraryPage() {
         returnDate: returnDate as string,
         adultsCount: paxSize,
         paxSize,
-        paxDetails: paxList,
+        paxDetails: paxDetailsWithRooms,
+        roomAssignments: rooms,
         currency: costingCurrency,
         costing: {
           lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
@@ -417,13 +492,18 @@ export default function NewBookingFromItineraryPage() {
                       <input
                         type="number"
                         min={1}
-                        max={Math.max(1, itinerary.groupSize ?? 1)}
                         value={paxSize}
                         onChange={(e) => handlePaxSizeChange(Number(e.target.value))}
                         style={{ ...inputStyle, fontWeight: 700 }}
-                        title="Auto-filled from the itinerary's group size — editable"
+                        title="Auto-filled from the itinerary's group size — editable, including above the original size"
                       />
                     </div>
+                    {pricingTierChanged && (
+                      <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
+                        <Users size={11} />
+                        {paxSize} pax now prices as GIT (was FIT) — Cost Breakdown below is updated
+                      </div>
+                    )}
                   </div>
                   <div style={{ flex: 1 }}>
                     <label style={fieldLabelStyle}>Booking Ref Number</label>
@@ -462,9 +542,18 @@ export default function NewBookingFromItineraryPage() {
               <StepLabel
                 icon={Users}
                 title="Pax Details"
-                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · auto-filled from the itinerary's pax size, adjustable above · each pax picks their own room type`}
+                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · auto-filled from the itinerary's pax size, adjustable above`}
               />
-              <PaxDetailsForm paxList={paxList} roomTypes={roomTypes} onChange={setPaxList} />
+              <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+            </div>
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={BedDouble}
+                title="Room Sharing"
+                subtitle="Connect pax to share a room — most room types (Twin, Double, Triple…) are meant to hold more than one pax"
+              />
+              <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
             </div>
 
             <div style={cardStyle}>
@@ -483,8 +572,16 @@ export default function NewBookingFromItineraryPage() {
             card scrolls its own content horizontally instead of letting the
             table push the page layout sideways. */}
         <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto", marginTop: 20 }}>
-          <StepLabel icon={ReceiptText} title="Cost Breakdown" subtitle="Exact pricing sheet from the itinerary pricing page" />
-          <PricingSheet itinerary={itinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
+          <StepLabel
+            icon={ReceiptText}
+            title="Cost Breakdown"
+            subtitle={
+              pricingTierChanged
+                ? `Repriced for ${paxSize} pax under GIT — exact pricing sheet logic from the itinerary pricing page`
+                : "Exact pricing sheet from the itinerary pricing page"
+            }
+          />
+          <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
         </div>
       </div>
 

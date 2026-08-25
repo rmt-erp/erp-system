@@ -61,14 +61,11 @@ export const leadsApi = {
     apiClient.post('/crm/communications/log-email', payload).then((r) => r.data),
 };
 
-export const customersApi = {
-  create: (payload: {
-    firstName: string;
-    lastName: string;
-    email: string;
-    phone: string;
-  }) => apiClient.post('/crm/customers', payload).then((r) => r.data as { id: string }),
-};
+// Full customers CRUD (list/get/update/family/loyalty/segment/stats) now lives in
+// ./customersApi — re-exported here so existing `import { customersApi } from
+// '@/lib/api/leadsApi'` call sites keep working unchanged.
+export { customersApi } from './customersApi';
+import { customersApi } from './customersApi';
 
 /**
  * Zoho-style "Convert" action: creates a Customer record from the lead's
