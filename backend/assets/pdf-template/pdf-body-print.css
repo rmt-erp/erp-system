@@ -220,9 +220,9 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-img { width: 100%; height: auto; max-height: 340px; object-fit: cover; display: block; border-radius: 4px; }
 /* Bleed edge — buildDayImageFigure() (backend) always pairs this row with
    a pdf-bleed-top/pdf-bleed-bottom modifier (see the shared "Bleed
-   variants" rules below, which this also uses — including the max-height:
-   none override that makes this a full-page photo, not just a taller
-   banner); a stray .day-photo-row with no modifier only happens for
+   variants" rules below, which this also uses and which override this
+   340px cap with a full dedicated page) so it never shares a page with
+   anything else; a stray .day-photo-row with no modifier only happens for
    content saved before that pairing existed, and upgradeDayPhotoFigures()
    in ItineraryPdfEditor.tsx patches those up to carry one the moment the
    document is opened. */
@@ -233,14 +233,15 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    never draggable/resizable from inside the editor) but NOT one-per-day:
    each one is auto-scattered to a different point across the whole document
    by applyGalleryImagesToHtml() in ItineraryPdfEditor.tsx — full-width
-   section-break banners (matching the sample PDF's own photo pages: a
-   full-bleed image sitting at the top of a page right under a heading, or
-   as the last thing on a page before the next section), never a small
-   floated thumbnail with text wrapping around it. Height (not width) gets
-   shorter as more images are selected — see galleryImageSizeForCount() —
-   so picking more images fills more of the SAME pages instead of linearly
-   adding new ones. MUST stay numerically identical to the equivalent rules
-   in backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so
+   photo banners (matching the sample PDF's own photo pages: a top-bleed
+   image right under a heading, a bottom-bleed image closing out a page, or
+   a centered banner with content above and below), never a small floated
+   thumbnail with text wrapping around it. Each banner gets a fixed height
+   — see BANNER_HEIGHT_PX in the "Bleed variants" rule below — regardless
+   of how many images are selected, so it always shares its page with
+   ordinary content instead of taking the whole page over. MUST stay
+   numerically identical to the equivalent rules in
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles() so
    the live preview and the real downloaded PDF always match. */
 .gallery-photo-row { width: 100%; margin: 20px 0; clear: both; }
 .gallery-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; object-fit: cover; }
@@ -251,36 +252,58 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    itinerary-pdf.service.ts) — one modifier class, applied to whichever
    full-width photo row it's paired with, instead of two near-identical
    rule sets that could silently drift apart. The @page rule above sets
-   margin: 110px 60px 130px 60px (top/right/bottom/left); the negative
-   margin here cancels all four sides of that box, and `height: 297mm` (a
-   full A4 sheet) makes the box itself span the ENTIRE page, edge to edge
-   on every side — this photo doesn't just reach the page edges, it IS the
-   whole page. Both `break-before` and `break-after` are forced to `page`
-   for both "top" and "bottom" so that page never contains anything else:
-   no small banner photo sitting in the middle of an otherwise-blank page
-   (the old max-height: 480px version of this rule), and no forcing
-   whatever comes immediately before/after it onto a half-empty page either
-   — the neighbouring content just ends wherever it naturally ends, same as
-   the last page of any ordinary document.
+   margin: 110px 60px 130px 60px (top/right/bottom/left).
+
+   BANNER_HEIGHT_PX is a fixed 300px — roughly 27% of the ~1120px A4 page
+   height, inside the requested 20-30% band. "top" and "bottom" each cancel
+   ONLY the margin side they bleed off of (plus both side margins), not all
+   four — that's deliberate now: the photo is meant to SHARE its page with
+   ordinary content, not take the page over. `break-before: page` (top) /
+   `break-after: page` (bottom) still guarantees which page-edge the photo
+   opens/closes — top always starts a brand new page (landing slot 1 right
+   at the top of the PDF's 2nd page, just after the cover), bottom always
+   ends the page it's on before the next section starts fresh — while the
+   OTHER side's margin stays normal (20px), so text can flow right up to
+   the photo (bottom variant) or right after it (top variant) on that same
+   page instead of the photo monopolizing the whole page.
+   `position: relative; z-index: 1` keeps the photo painting above the
+   page's header/footer chrome (matters most for the downloaded PDF — see
+   headerFooterBandsHtml() in itinerary-pdf.service.ts).
    MUST stay numerically identical to the equivalent rules in
-   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles(). */
+   backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles()
+   (including BANNER_HEIGHT_PX there, mirrored as 300px here). */
 .gallery-photo-row.pdf-bleed-top,
-.day-photo-row.pdf-bleed-top,
+.day-photo-row.pdf-bleed-top {
+  width: calc(100% + 120px);
+  height: 300px;
+  margin: -110px -60px 20px -60px;
+  overflow: hidden;
+  break-before: page;
+  break-inside: avoid;
+  page-break-before: always;
+  page-break-inside: avoid;
+  position: relative;
+  z-index: 1;
+}
 .gallery-photo-row.pdf-bleed-bottom,
 .day-photo-row.pdf-bleed-bottom {
   width: calc(100% + 120px);
-  height: 297mm;
-  margin: -110px -60px -130px -60px;
+  height: 300px;
+  margin: 20px -60px -130px -60px;
   overflow: hidden;
-  break-before: page;
   break-after: page;
-  page-break-before: always;
+  break-inside: avoid;
   page-break-after: always;
+  page-break-inside: avoid;
+  position: relative;
+  z-index: 1;
 }
 .gallery-photo-row.pdf-bleed-top .gallery-photo-img,
-.day-photo-row.pdf-bleed-top .day-photo-img,
 .gallery-photo-row.pdf-bleed-bottom .gallery-photo-img,
+.day-photo-row.pdf-bleed-top .day-photo-img,
 .day-photo-row.pdf-bleed-bottom .day-photo-img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   max-height: none;
@@ -288,32 +311,67 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
   display: block;
   border-radius: 0;
 }
+
+/* Optional caption overlay (gallery images only) — see the `caption`
+   param on buildGalleryImageFigureHtml() in ItineraryPdfEditor.tsx.
+   Anchored to the edge OPPOSITE the one the photo bled off of, so
+   consecutive photo pages don't read as identical. */
+.pdf-photo-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 20px 60px;
+  color: #fff;
+  font-size: 12pt;
+  font-weight: 600;
+  text-align: left;
+  z-index: 2;
+}
+.pdf-bleed-top .pdf-photo-caption {
+  bottom: 0;
+  background: linear-gradient(to top, rgba(0,0,0,0.6), rgba(0,0,0,0));
+}
+.pdf-bleed-bottom .pdf-photo-caption {
+  top: 0;
+  background: linear-gradient(to bottom, rgba(0,0,0,0.6), rgba(0,0,0,0));
+}
+
 .gallery-photo-row.pdf-bleed-center,
 .day-photo-row.pdf-bleed-center {
   /* Full page width, but no vertical bleed — sits inline with the
-     surrounding text like any other block, just edge-to-edge. */
+     surrounding text like any other block (ordinary content above AND
+     below it), just edge-to-edge left/right. Never a forced page break,
+     so it can never manufacture a gap. Same fixed height as top/bottom
+     (BANNER_HEIGHT_PX) so all three variants read as one consistent
+     photo-banner treatment. */
   width: calc(100% + 120px);
+  height: 300px;
   margin: 20px -60px;
-  /* Keep whatever follows attached to this image instead of letting the
-     page break separate them. Without this, a heading (which already
-     gets a default "don't strand it alone at the bottom of a page"
-     behavior from the browser/Paged.js) that doesn't fully fit in the
-     remaining room below the image gets pushed, whole, onto the next
-     page — leaving the image sitting above a blank gap on the current
-     page while its section heading + intro text start fresh on the next
-     one. Forcing break-after: avoid here tells the paginator the image
-     and at least the start of what follows must move together, so
-     instead of "image, then blank space, then content on the next page"
-     you get the image immediately followed by its heading/text on
-     whichever page actually has room for both. */
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
   break-after: avoid;
   page-break-after: avoid;
+  position: relative;
+}
+.gallery-photo-row.pdf-bleed-center .gallery-photo-img,
+.day-photo-row.pdf-bleed-center .day-photo-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  display: block;
+  border-radius: 0;
 }
 
-/* Only meaningful for `pdf-bleed-center` (and any non-bleed in-flow use) —
-   pdf-bleed-top/pdf-bleed-bottom above always set max-height: none via a
-   more specific selector, since those are full-page photos regardless of
-   the office's chosen gallery size tier. */
+/* Fallback only — applies to a legacy figure that somehow carries no
+   pdf-bleed-* class at all (every current gallery figure always gets one,
+   see galleryBleedVariantForSlot() in ItineraryPdfEditor.tsx). Any
+   pdf-bleed-top/bottom/center figure always overrides these via the more
+   specific `.pdf-bleed-* .gallery-photo-img` rules above. */
 .gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
 .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
 .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }

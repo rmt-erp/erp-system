@@ -29,6 +29,20 @@ const SIDE_MARGIN = 60;
 const HEADER_LOGO_HEIGHT = 46;
 const FOOTER_STRIP_HEIGHT = 50;
 
+/**
+ * Fixed height, in CSS px, for every `pdf-bleed-top`/`pdf-bleed-bottom`/
+ * `pdf-bleed-center` gallery/day photo banner — roughly 27% of the ~1120px
+ * A4 page height, inside the requested 20-30% band. Deliberately NOT a
+ * full page: a bleed photo shares its page with ordinary content (heading,
+ * paragraphs, etc. above or below it), it only claims this fixed-height
+ * band at the page's top/bottom/middle edge. See the "Bleed variants" rule
+ * in bodyStyles() for how top/bottom still bleed past .doc's padding on
+ * their ONE bleeding side (covering that page's header or footer band)
+ * while leaving the other side's margin normal so content flows right up
+ * to (or right after) the photo instead of being pushed off the page.
+ */
+const BANNER_HEIGHT_PX = 300;
+
 const FRONTEND_WEATHER_IMAGE_SRC = '/pdf-assets/weather.png';
 
 function resolveWeatherImageForRender(html: string): string {
@@ -159,10 +173,11 @@ function upgradeDayPhotoFigures(html: string): string {
 // ItineraryPdfEditor.tsx exactly — used only by upgradeGalleryPhotoFigures()
 // below to recompute which variant a given gallery slot originally got, for
 // figures that never got to keep their pdf-bleed-* class in the first place
-// (see that function's doc comment). MUST stay numerically identical to the
-// frontend copy or a slot's bleed edge could flip between the live preview
-// and the downloaded PDF.
-const GALLERY_BLEED_SEQUENCE = ['top', 'bottom', 'center', 'bottom'] as const;
+// (see that function's doc comment). 3-step top/bottom/center rotation:
+// slot 1 top, slot 2 bottom, slot 3 center, slot 4 top again, and so on.
+// MUST stay numerically identical to the frontend copy or a slot's bleed
+// edge could flip between the live preview and the downloaded PDF.
+const GALLERY_BLEED_SEQUENCE = ['top', 'bottom', 'center'] as const;
 function galleryBleedVariantForSlot(slotIndex: number): (typeof GALLERY_BLEED_SEQUENCE)[number] {
   return GALLERY_BLEED_SEQUENCE[(slotIndex - 1) % GALLERY_BLEED_SEQUENCE.length];
 }
@@ -198,74 +213,6 @@ function upgradeGalleryPhotoFigures(html: string): string {
       return `<figure class="${classAttr} pdf-bleed-${variant}"${attrs}`;
     },
   );
-}
-
-/**
- * One piece of the body document, in original document order, split apart
- * so renderWysiwygPdfBuffer() can give every `pdf-bleed-top`/
- * `pdf-bleed-bottom` photo (day photo or gallery photo — see
- * buildDayImageFigure()/buildGalleryImageFigureHtml() and the "Bleed
- * variants" comment in bodyStyles()) its own dedicated, margin:0,
- * no-header/footer Puppeteer page — the same treatment buildCoverHtml()
- * already gets — instead of trying to paint over the header/footer
- * template layer from inside a normal margined body page, which Chromium
- * doesn't allow (see splitBodyIntoRenderSegments()'s doc comment).
- * `pdf-bleed-center` figures are deliberately NOT split out here: they
- * don't bleed vertically (no header/footer overlap to reach), so the
- * existing single-page-per-segment left/right negative-margin CSS already
- * renders them correctly in the download exactly as-is.
- */
-type BodyRenderSegment = { type: 'content'; html: string } | { type: 'bleed-image'; imgSrc: string };
-
-/**
- * Splits already-resolved body HTML (i.e. after
- * stripDayPhotoPlaceholderFigures/upgradeDayPhotoFigures/
- * upgradeGalleryPhotoFigures/resolveWeatherImageForRender/
- * rewriteHtmlImgSrcsForRender have all already run — see
- * ItineraryPdfService#resolveBodyHtmlForRender) into an ordered sequence of
- * plain-content chunks and single bleed-image markers, at every
- * `pdf-bleed-top`/`pdf-bleed-bottom` figure. Each chunk is later rendered
- * as its own independent Puppeteer page.pdf() call and the results are
- * stitched back together in this same order with pdf-lib — see
- * renderWysiwygPdfBuffer() below.
- *
- * Only figures actually carrying `pdf-bleed-top`/`pdf-bleed-bottom` are
- * pulled out; a `pdf-bleed-center` figure, or any ordinary CKEditor-inserted
- * image, is left exactly where it is, folded into whichever content chunk
- * surrounds it — those never need to reach past this page's own margins
- * top-to-bottom, so there's nothing for splitting them out to gain.
- */
-function splitBodyIntoRenderSegments(html: string): BodyRenderSegment[] {
-  const segments: BodyRenderSegment[] = [];
-  if (!html) return segments;
-
-  const figureRe = /<figure\b[^>]*class="([^"]*)"[^>]*>[\s\S]*?<\/figure>/gi;
-  let cursor = 0;
-  let match: RegExpExecArray | null;
-
-  while ((match = figureRe.exec(html))) {
-    const classAttr = match[1] || '';
-    if (!/\bpdf-bleed-(top|bottom)\b/.test(classAttr)) continue; // leave center/plain figures inline
-
-    const before = html.slice(cursor, match.index);
-    if (before.trim()) segments.push({ type: 'content', html: before });
-
-    const imgSrcMatch = match[0].match(/<img\b[^>]*\bsrc="([^"]*)"/i);
-    if (imgSrcMatch?.[1]) {
-      segments.push({ type: 'bleed-image', imgSrc: imgSrcMatch[1] });
-    } else {
-      // Shouldn't happen — these figures always wrap exactly one <img> —
-      // but if it ever does, keep the figure as ordinary content instead
-      // of silently dropping it.
-      segments.push({ type: 'content', html: match[0] });
-    }
-    cursor = figureRe.lastIndex;
-  }
-
-  const rest = html.slice(cursor);
-  if (rest.trim()) segments.push({ type: 'content', html: rest });
-
-  return segments;
 }
 
 /** dayNumber -> imageUrl, for the single (per addImage's replace-on-upload
@@ -772,123 +719,303 @@ export class ItineraryPdfService {
   }
 
   private bodyStyles(): string {
-    return `
-      * { box-sizing: border-box; }
-      body { margin: 0; padding: 0; color: #000; font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif; font-size: 11.5pt; line-height: 1.5; }
-      .doc { padding: 0; }
-      h2 { font-size: 13pt; font-weight: 700; text-decoration: underline; margin: 22px 0 10px; }
-      h3 { font-size: 12pt; font-weight: 700; margin: 18px 0 6px; }
-      h4 { font-size: 11.5pt; font-weight: 700; margin: 16px 0 6px; }
-      p { margin: 0 0 10px; }
-      mark { background: #FFFF00; padding: 0 2px; }
-      ul, ol { margin: 0 0 14px; padding-left: 20px; }
-      li { margin-bottom: 6px; }
-      table { width: 100%; border-collapse: collapse; margin: 10px 0 20px; font-size: 11pt; break-inside: avoid; page-break-inside: avoid; }
-      table th, table td { border: 1px solid #000; padding: 6px 10px; text-align: left; }
-      table th { font-weight: 700; }
-      figure { margin: 10px 0; }
-      figure img, img { max-width: 100%; height: auto; }
-      figure.image-style-side,
-      figure.image-style-align-left,
-      figure.image-style-align-center,
-      figure.image-style-align-right { max-width: 50%; }
-      figure.image-style-side { float: right; margin-left: 16px; clear: both; }
-      figure.image-style-align-left { float: left; margin-right: 16px; clear: both; }
-      figure.image-style-align-right { float: right; margin-left: 16px; clear: both; }
-      figure.image-style-align-center { margin-left: auto; margin-right: auto; }
-      figure.image_resized { max-width: 100%; }
-      figure.image_resized img { width: 100%; height: auto; }
-      figure.image-style-side.image_resized,
-      figure.image-style-align-left.image_resized,
-      figure.image-style-align-center.image_resized,
-      figure.image-style-align-right.image_resized { max-width: 50%; }
-      figure,
-      figure.image-style-side,
-      figure.image-style-align-left,
-      figure.image-style-align-right,
-      figure.image-style-align-center,
-      figure.image_resized { break-inside: avoid; page-break-inside: avoid; }
-      img { break-inside: avoid; page-break-inside: avoid; }
-      p:has(> img), p:has(> a > img) { break-inside: avoid; page-break-inside: avoid; }
-      figcaption { font-size: 9pt; color: #444; text-align: center; margin-top: 4px; }
-      hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
-      a { color: inherit; }
-      /* Auto per-day photo — see buildDayImageFigure() above. Only rendered
-         when a real photo exists for that day, as a full-width banner —
-         matching the gallery images' placement (a full-bleed photo under a
-         heading, never a small thumbnail with text wrapped around it) —
-         instead of the old floated 45%-width box. Mirrors the equivalent
-         rules in public/pdf-assets/pdf-body-print.css so the live preview
-         and the real PDF always match, and reuses the same "figure {
-         break-inside: avoid }" rule above so it's never split across a page
-         boundary. */
-      .day-photo-row { width: 100%; margin: 0 0 16px; clear: both; }
-      .day-photo-img { width: 100%; height: auto; max-height: 340px; object-fit: cover; display: block; border-radius: 4px; }
-      .gallery-photo-row { width: 100%; margin: 20px 0; clear: both; }
-      .gallery-photo-img { width: 100%; height: auto; display: block; border-radius: 4px; object-fit: cover; }
-      /* Bleed variants — SHARED between gallery photos and the per-day
-         photo above (buildDayImageFigure() pairs it with one of these too
-         — see that function's doc comment). MUST stay numerically
-         identical to the equivalent rules in
-         public/pdf-assets/pdf-body-print.css.
+  return `
+    * { box-sizing: border-box; }
 
-         "top"/"bottom" are both full-PAGE photos now — the box is sized to
-         297mm (a full A4 sheet, edge to edge) and its negative margins
-         cancel every side of the @page margin, so the image alone fills
-         its whole page with nothing left over. Both directions of page
-         break are forced (before AND after) so that page only ever
-         contains this photo — never "photo plus a lot of blank canvas
-         around it", which is what a smaller max-height banner sitting
-         alone on a forced page used to look like, and never "whatever
-         came right before/after gets stranded on a half-used page next to
-         it" either, since that neighbouring content simply ends wherever
-         it naturally ends (ordinary end-of-page whitespace, not anything
-         forced by this rule).
+    body {
+      margin: 0;
+      padding: 0;
+      color: #000;
+      font-family: Calibri, "Carlito", Arial, Helvetica, sans-serif;
+      font-size: 11.5pt;
+      line-height: 1.5;
+    }
 
-         In the DOWNLOADED PDF specifically, renderWysiwygPdfBuffer() below
-         doesn't rely on this CSS to reach the page edge at all — it splits
-         the document at every pdf-bleed-top/pdf-bleed-bottom figure and
-         renders that photo as its own dedicated, margin:0, no-header/
-         footer page (the same treatment buildCoverHtml already gets),
-         merged back in at the right spot with pdf-lib. This block is what
-         the LIVE PREVIEW (Paged.js, one continuous document, can't split
-         into separate merged PDFs) uses to reach the same full-bleed
-         result by pure CSS instead. */
-      .gallery-photo-row.pdf-bleed-top,
-      .day-photo-row.pdf-bleed-top,
-      .gallery-photo-row.pdf-bleed-bottom,
-      .day-photo-row.pdf-bleed-bottom {
-        width: calc(100% + 120px);
-        height: 297mm;
-        margin: -110px -60px -130px -60px;
-        overflow: hidden;
-        break-before: page;
-        break-after: page;
-        page-break-before: always;
-        page-break-after: always;
-      }
-      .gallery-photo-row.pdf-bleed-top .gallery-photo-img,
-      .day-photo-row.pdf-bleed-top .day-photo-img,
-      .gallery-photo-row.pdf-bleed-bottom .gallery-photo-img,
-      .day-photo-row.pdf-bleed-bottom .day-photo-img {
-        width: 100%;
-        height: 100%;
-        max-height: none;
-        object-fit: cover;
-        display: block;
-        border-radius: 0;
-      }
-      /* break-after: avoid keeps whatever section heading/text follows
-         attached to this image instead of letting it get stranded alone
-         above a blank gap while its content starts fresh on the next page
-         — see the matching, longer comment in pdf-body-print.css. */
-      .gallery-photo-row.pdf-bleed-center,
-      .day-photo-row.pdf-bleed-center { width: calc(100% + 120px); margin: 20px -60px; break-after: avoid; page-break-after: avoid; }
-      .gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
-      .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
-      .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
-    `;
-  }
+    /* .doc padding replaces the Puppeteer page.pdf() margin option */
+
+    .doc {
+      padding: ${HEADER_BAND_HEIGHT}px ${SIDE_MARGIN}px ${FOOTER_BAND_HEIGHT}px ${SIDE_MARGIN}px;
+    }
+
+    /* position: fixed repeats across printed pages */
+
+    .pdf-header-band {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: ${HEADER_BAND_HEIGHT}px;
+      box-sizing: border-box;
+      padding: 0 ${SIDE_MARGIN}px;
+      margin: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      -webkit-print-color-adjust: exact;
+      z-index: 0;
+    }
+
+    .pdf-header-band img {
+      height: ${HEADER_LOGO_HEIGHT}px;
+      object-fit: contain;
+    }
+
+    .pdf-footer-band {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: ${FOOTER_BAND_HEIGHT}px;
+      box-sizing: border-box;
+      padding: 40px ${SIDE_MARGIN}px 0;
+      margin: 0;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      -webkit-print-color-adjust: exact;
+      z-index: 0;
+    }
+
+    .pdf-footer-band img {
+      display: block;
+      width: 100%;
+      height: ${FOOTER_STRIP_HEIGHT}px;
+      object-fit: cover;
+      -webkit-print-color-adjust: exact;
+    }
+
+    h2 {
+      font-size: 13pt;
+      font-weight: 700;
+      text-decoration: underline;
+      margin: 22px 0 10px;
+    }
+
+    h3 {
+      font-size: 12pt;
+      font-weight: 700;
+      margin: 18px 0 6px;
+    }
+
+    h4 {
+      font-size: 11.5pt;
+      font-weight: 700;
+      margin: 16px 0 6px;
+    }
+
+    p { margin: 0 0 10px; }
+
+    mark {
+      background: #FFFF00;
+      padding: 0 2px;
+    }
+
+    ul, ol {
+      margin: 0 0 14px;
+      padding-left: 20px;
+    }
+
+    li { margin-bottom: 6px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 20px;
+      font-size: 11pt;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    table th,
+    table td {
+      border: 1px solid #000;
+      padding: 6px 10px;
+      text-align: left;
+    }
+
+    table th { font-weight: 700; }
+
+    figure { margin: 10px 0; }
+
+    figure img,
+    img {
+      max-width: 100%;
+      height: auto;
+    }
+
+    .day-photo-row {
+      width: 100%;
+      margin: 0 0 16px;
+      clear: both;
+    }
+
+    .day-photo-img {
+      width: 100%;
+      height: auto;
+      max-height: 340px;
+      object-fit: cover;
+      display: block;
+      border-radius: 4px;
+    }
+
+    .gallery-photo-row {
+      width: 100%;
+      margin: 20px 0;
+      clear: both;
+    }
+
+    .gallery-photo-img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 4px;
+      object-fit: cover;
+    }
+
+    /* Fixed-height bleed banner — top and bottom variants each claim a
+       BANNER_HEIGHT_PX (300px, ~27% of the page — inside the requested
+       20-30% band) strip at the page's top or bottom edge, NOT an entire
+       dedicated page. 'top' forces break-before (always starts a brand new
+       page — this is what lands gallery slot 1 at the top of the PDF's 2nd
+       page, right after the cover) and cancels only its top + side margins,
+       leaving a normal 20px bottom margin so ordinary content keeps
+       flowing on the SAME page right underneath the photo. 'bottom' is the
+       mirror image: forces break-after (always ends the page it's on, so
+       the next section starts fresh) and cancels only its bottom + side
+       margins, leaving a normal 20px top margin so content flows right up
+       to the photo before it closes out the page. Negative margins on the
+       bleeding side still reach past .doc's padding into that page's
+       header/footer band, same idea as the old full-page version, just
+       without eating the whole page to do it.
+       "top" vs "bottom" describes where in the DOCUMENT's flow the photo
+       lands: 'pdf-bleed-top' is inserted right before a section heading (a
+       section-opening photo), 'pdf-bleed-bottom' right after a section's
+       own content (a section-closing photo). See
+       galleryBleedVariantForSlot() / applyGalleryImagesToHtml() in
+       ItineraryPdfEditor.tsx. */
+    .gallery-photo-row.pdf-bleed-top,
+    .day-photo-row.pdf-bleed-top {
+      width: calc(100% + ${SIDE_MARGIN * 2}px);
+      height: ${BANNER_HEIGHT_PX}px;
+      margin: -${HEADER_BAND_HEIGHT}px -${SIDE_MARGIN}px 20px -${SIDE_MARGIN}px;
+      overflow: hidden;
+      break-before: page;
+      break-inside: avoid;
+      page-break-before: always;
+      page-break-inside: avoid;
+      position: relative;
+      z-index: 1;
+    }
+
+    .gallery-photo-row.pdf-bleed-bottom,
+    .day-photo-row.pdf-bleed-bottom {
+      width: calc(100% + ${SIDE_MARGIN * 2}px);
+      height: ${BANNER_HEIGHT_PX}px;
+      margin: 20px -${SIDE_MARGIN}px -${FOOTER_BAND_HEIGHT}px -${SIDE_MARGIN}px;
+      overflow: hidden;
+      break-after: page;
+      break-inside: avoid;
+      page-break-after: always;
+      page-break-inside: avoid;
+      position: relative;
+      z-index: 1;
+    }
+
+    .gallery-photo-row.pdf-bleed-top .gallery-photo-img,
+    .gallery-photo-row.pdf-bleed-bottom .gallery-photo-img,
+    .day-photo-row.pdf-bleed-top .day-photo-img,
+    .day-photo-row.pdf-bleed-bottom .day-photo-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-height: none;
+      object-fit: cover;
+      display: block;
+      border-radius: 0;
+    }
+
+    /* Optional caption overlay (gallery images only — see the 'caption'
+       param on buildGalleryImageFigureHtml() in ItineraryPdfEditor.tsx).
+       Anchored to the edge OPPOSITE the one the photo bled off of, so a
+       "top" photo (which already covers the header band) gets its caption
+       as a title-card strip along its own bottom edge, and a "bottom"
+       photo (covering the footer band) gets it along its own top edge —
+       keeps consecutive photo pages from reading as identical, without
+       needing any layout measurement. */
+    .pdf-photo-caption {
+      position: absolute;
+      left: 0;
+      right: 0;
+      margin: 0;
+      padding: 20px ${SIDE_MARGIN}px;
+      color: #fff;
+      font-size: 12pt;
+      font-weight: 600;
+      text-align: left;
+      z-index: 2;
+    }
+
+    .pdf-bleed-top .pdf-photo-caption {
+      bottom: 0;
+      background: linear-gradient(to top, rgba(0,0,0,0.6), rgba(0,0,0,0));
+    }
+
+    .pdf-bleed-bottom .pdf-photo-caption {
+      top: 0;
+      background: linear-gradient(to bottom, rgba(0,0,0,0.6), rgba(0,0,0,0));
+    }
+
+    /* "Center" stays a modest, in-flow banner — never a forced page break,
+       so it just sits wherever it naturally falls in the running text with
+       ordinary content above AND below it, no risk of leaving blank space
+       (nothing is ever cut short around it). break-inside/after: avoid
+       only ever keeps it glued to its own image and to whatever follows;
+       it never manufactures a gap. Same fixed BANNER_HEIGHT_PX as top/
+       bottom so all three variants read as one consistent treatment. */
+    .gallery-photo-row.pdf-bleed-center,
+    .day-photo-row.pdf-bleed-center {
+      width: calc(100% + 120px);
+      height: ${BANNER_HEIGHT_PX}px;
+      margin: 20px -${SIDE_MARGIN}px;
+      overflow: hidden;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      break-after: avoid;
+      page-break-after: avoid;
+      position: relative;
+    }
+
+    .gallery-photo-row.pdf-bleed-center .gallery-photo-img,
+    .day-photo-row.pdf-bleed-center .day-photo-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-height: none;
+      object-fit: cover;
+      display: block;
+      border-radius: 0;
+    }
+
+    /* Fallback only — applies to a legacy figure that somehow carries no
+       pdf-bleed-* class at all (every current gallery figure always gets
+       one, see galleryBleedVariantForSlot() above). Any pdf-bleed-top/
+       bottom/center figure always overrides these via the more specific
+       '.pdf-bleed-* .gallery-photo-img' rules above. */
+    .gallery-photo-row--lg .gallery-photo-img {
+      max-height: 340px;
+    }
+
+    .gallery-photo-row--md .gallery-photo-img {
+      max-height: 260px;
+    }
+
+    .gallery-photo-row--sm .gallery-photo-img {
+      max-height: 200px;
+    }
+  `;
+}
 
   private buildLandPackageSectionHtml(
     itinerary: Itinerary,
@@ -1037,9 +1164,9 @@ export class ItineraryPdfService {
   }
 
   /** Runs every stored->render HTML fixup, once, in the one fixed order
-   *  every caller needs (buildBodyDocumentHtml for the simple single-page
-   *  path; renderWysiwygPdfBuffer's segment splitting for the bleed-aware
-   *  path) — see each fixup function's own doc comment for what it fixes. */
+   *  every caller needs (buildBodyDocumentHtml and renderWysiwygPdfBuffer
+   *  both share this single-pass body render now) — see each fixup
+   *  function's own doc comment for what it fixes. */
   private resolveBodyHtmlForRender(bodyHtml: string): string {
     return rewriteHtmlImgSrcsForRender(
       resolveWeatherImageForRender(
@@ -1048,82 +1175,80 @@ export class ItineraryPdfService {
     );
   }
 
+  /**
+   * Fixed-position header/footer bands, painted as ordinary body HTML
+   * instead of via Puppeteer's page.pdf() `headerTemplate`/`footerTemplate`
+   * option. `position: fixed` elements repeat on every physical page a
+   * single page.pdf() call paginates into — that's native Chromium print
+   * behaviour, not something specific to Puppeteer's template API — so
+   * using it here means the header/footer band is just another part of
+   * this page's own DOM, painted *before* (i.e. underneath, in normal
+   * paint order) the flowing `.doc` content that comes after it in the
+   * markup. That's what actually lets a `pdf-bleed-top`/`pdf-bleed-bottom`
+   * photo's negative margin (see the "Bleed variants" rule in
+   * bodyStyles()) paint OVER this band on the one page it lands on:
+   * Puppeteer's headerTemplate/footerTemplate is a separate compositing
+   * layer normal page content can never reach into, which is exactly why
+   * this file used to carve every bleed photo out into its own fully
+   * separate, margin:0, content-free page instead (the removed
+   * splitBodyIntoRenderSegments()/buildBleedImagePageHtml() — no longer
+   * needed now that a single continuous body render can bleed into its
+   * own header/footer band directly, matching the live Paged.js preview).
+   * `.doc`'s padding (see bodyStyles()) reserves exactly this band's
+   * height so ordinary content never renders underneath it.
+   */
+  private headerFooterBandsHtml(): string {
+    return `
+  <div class="pdf-header-band">
+    <img src="${HEADER_LOGO_LEFT()}" />
+    <img src="${HEADER_LOGO_RIGHT()}" />
+  </div>
+  <div class="pdf-footer-band">
+    <img src="${FOOTER_STRIP()}" />
+  </div>`;
+  }
+
   /** Wraps already-resolved body HTML (resolveBodyHtmlForRender has already
-   *  run on it — this does NOT re-run it) in the shared doc shell/stylesheet.
-   *  Used both for the whole document (simple path) and for each individual
-   *  content segment produced by splitBodyIntoRenderSegments (bleed-aware
-   *  path) — every segment still needs its own <html>/<style> shell since
-   *  each one becomes its own independent Puppeteer page.pdf() call. */
+   *  run on it — this does NOT re-run it) in the shared doc shell/
+   *  stylesheet, including the fixed header/footer bands above. Used both
+   *  for buildBodyDocumentHtml() and for the whole body in
+   *  renderWysiwygPdfBuffer() — always ONE page.pdf() call for the entire
+   *  body now, no matter how many bleed photos it contains. */
   private wrapResolvedBodyHtml(resolvedBodyHtml: string): string {
     return `
 <!DOCTYPE html>
 <html><head><meta charset="utf-8" />
 <style>
+  @page { size: A4; margin: 0; }
   ${this.bodyStyles()}
 </style>
 </head>
-<body><div class="doc">${resolvedBodyHtml}</div></body></html>`;
-  }
-
-  /** A single `pdf-bleed-top`/`pdf-bleed-bottom` photo, rendered as its own
-   *  complete page — margin:0, no header/footer template — so it fills the
-   *  physical page edge to edge exactly like buildCoverHtml()'s cover page.
-   *  Used by renderWysiwygPdfBuffer() for each `bleed-image` segment
-   *  splitBodyIntoRenderSegments() produces. */
-  private buildBleedImagePageHtml(imgSrc: string): string {
-    return `
-<!DOCTYPE html>
-<html><head><meta charset="utf-8" />
-<style>
-  @page { size: A4; margin: 0; }
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 0; }
-  .bleed-page { position: relative; width: 100%; height: 100vh; overflow: hidden; background: #0c1420; }
-  .bleed-page img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
-</style>
-</head>
-<body>
-  <div class="bleed-page"><img src="${imgSrc}" /></div>
+<body>${this.headerFooterBandsHtml()}
+  <div class="doc">${resolvedBodyHtml}</div>
 </body></html>`;
-  }
-
-  private headerTemplate(): string {
-    return `
-      <div style="width:100%; height:${HEADER_BAND_HEIGHT}px; box-sizing:border-box; padding:0 ${SIDE_MARGIN}px; margin:0; display:flex; justify-content:space-between; align-items:center; -webkit-print-color-adjust:exact;">
-        <img src="${HEADER_LOGO_LEFT()}" style="height:${HEADER_LOGO_HEIGHT}px; object-fit:contain;" />
-        <img src="${HEADER_LOGO_RIGHT()}" style="height:${HEADER_LOGO_HEIGHT}px; object-fit:contain;" />
-      </div>`;
-  }
-
-  private footerTemplate(): string {
-    const FOOTER_TOP_GAP = 40;
-    return `
-      <div style="width:100%; height:${FOOTER_BAND_HEIGHT}px; box-sizing:border-box; padding:${FOOTER_TOP_GAP}px ${SIDE_MARGIN}px 0; margin:0; display:flex; align-items:flex-start; justify-content:center; -webkit-print-color-adjust:exact;">
-        <img src="${FOOTER_STRIP()}" style="display:block; width:100%; height:${FOOTER_STRIP_HEIGHT}px; object-fit:cover; -webkit-print-color-adjust:exact;" />
-      </div>`;
   }
 
   /**
    * Renders the WYSIWYG document (cover + body) to a single merged PDF
    * buffer. The cover always gets its own clean, margin:0/no-header-footer
-   * page. The body is split at every `pdf-bleed-top`/`pdf-bleed-bottom`
-   * photo (see splitBodyIntoRenderSegments()) into alternating "normal
-   * content" and "one dedicated full-bleed photo page" pieces, each
-   * rendered as its own independent Puppeteer page.pdf() call — plain
-   * content segments keep the usual header/footer template + margins,
-   * bleed-image segments get the SAME margin:0/no-header-footer treatment
-   * as the cover (see buildBleedImagePageHtml()) so that photo actually
-   * fills its page edge to edge, including over where the header/footer
-   * bands would otherwise sit — something a single continuous Puppeteer
-   * document can't do, since Chromium always paints headerTemplate/
-   * footerTemplate as a layer on top of, and outside of, the margin box any
-   * CSS on the page itself is confined to. All the resulting page buffers
-   * are then stitched back together in original document order with
-   * pdf-lib, so the download matches the live Paged.js preview.
+   * page (buildCoverHtml() paints its own logos directly into the page's
+   * HTML, same as the body now does).
    *
-   * A document with no bleed photos at all skips straight to the simple
-   * single-page-for-the-whole-body path — same output as before, no extra
-   * Puppeteer pages spun up for nothing.
+   * The ENTIRE body — however many physical pages it paginates into, and
+   * however many `pdf-bleed-top`/`pdf-bleed-bottom` photos it contains — is
+   * now rendered with a single page.pdf() call, margin:0, using
+   * headerFooterBandsHtml()'s fixed-position bands instead of Puppeteer's
+   * headerTemplate/footerTemplate option. That's what actually lets a
+   * bleed photo share its page with ordinary content: Puppeteer's
+   * headerTemplate/footerTemplate paints as a separate layer body content
+   * can never reach into, which is why this used to split the body apart
+   * at every bleed photo and render each one on its own dedicated,
+   * content-free page (see the removed splitBodyIntoRenderSegments()/
+   * buildBleedImagePageHtml()/per-segment loop) — every bleed photo took
+   * an entire page to itself no matter which edge it was meant to bleed
+   * off of. A single continuous render with the bands baked into the body
+   * HTML doesn't have that limitation, and it's also simpler: one
+   * Puppeteer page for the whole body, same as the cover.
    */
   async renderWysiwygPdfBuffer(itinerary: Itinerary, coverImageUrl?: string | null): Promise<Buffer> {
     let puppeteer: any;
@@ -1141,13 +1266,6 @@ export class ItineraryPdfService {
 
     const coverHtml = this.buildCoverHtml(itinerary, coverImageUrl);
     const resolvedBodyHtml = this.resolveBodyHtmlForRender(itinerary.pdfBodyHtml || '');
-    const segments = splitBodyIntoRenderSegments(resolvedBodyHtml);
-    const bodyMargin = {
-      top: `${HEADER_BAND_HEIGHT}px`,
-      bottom: `${FOOTER_BAND_HEIGHT}px`,
-      left: `${SIDE_MARGIN}px`,
-      right: `${SIDE_MARGIN}px`,
-    };
     const zeroMargin = { top: '0px', bottom: '0px', left: '0px', right: '0px' };
 
     const browser = await puppeteer.launch({
@@ -1164,49 +1282,11 @@ export class ItineraryPdfService {
       pdfBuffers.push(await coverPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
       await coverPage.close();
 
-      const hasBleedPhotos = segments.some((s) => s.type === 'bleed-image');
-
-      if (!hasBleedPhotos) {
-        // No dedicated bleed pages to splice in — render the whole body as
-        // one continuous document, exactly like before.
-        const bodyPage = await browser.newPage();
-        await setPdfPageContent(bodyPage, this.wrapResolvedBodyHtml(resolvedBodyHtml));
-        await waitForImagesToLoad(bodyPage);
-        pdfBuffers.push(
-          await bodyPage.pdf({
-            format: 'A4',
-            printBackground: true,
-            displayHeaderFooter: true,
-            headerTemplate: this.headerTemplate(),
-            footerTemplate: this.footerTemplate(),
-            margin: bodyMargin,
-          }),
-        );
-        await bodyPage.close();
-      } else {
-        for (const segment of segments) {
-          const page = await browser.newPage();
-          if (segment.type === 'bleed-image') {
-            await setPdfPageContent(page, this.buildBleedImagePageHtml(segment.imgSrc));
-            await waitForImagesToLoad(page);
-            pdfBuffers.push(await page.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
-          } else {
-            await setPdfPageContent(page, this.wrapResolvedBodyHtml(segment.html));
-            await waitForImagesToLoad(page);
-            pdfBuffers.push(
-              await page.pdf({
-                format: 'A4',
-                printBackground: true,
-                displayHeaderFooter: true,
-                headerTemplate: this.headerTemplate(),
-                footerTemplate: this.footerTemplate(),
-                margin: bodyMargin,
-              }),
-            );
-          }
-          await page.close();
-        }
-      }
+      const bodyPage = await browser.newPage();
+      await setPdfPageContent(bodyPage, this.wrapResolvedBodyHtml(resolvedBodyHtml));
+      await waitForImagesToLoad(bodyPage);
+      pdfBuffers.push(await bodyPage.pdf({ format: 'A4', printBackground: true, margin: zeroMargin }));
+      await bodyPage.close();
 
       const merged = await PDFLib.PDFDocument.create();
       for (const src of pdfBuffers) {
