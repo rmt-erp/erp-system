@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
@@ -19,7 +18,7 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
   "/operations": "operations.view",
 };
 
-const PUBLIC_ROUTES = ["/login", "/forgot-password", "/register"];
+const PUBLIC_ROUTES = ["/login", "/forgot-password", "/reset-password", "/register"];
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -37,7 +36,11 @@ export function proxy(request: NextRequest) {
   }
 
   // ── Already logged in + public route → go to dashboard ────────
-  if (isPublic && token) {
+  // Exception: /reset-password must stay reachable even for a logged-in
+  // user — e.g. an admin reset someone's password while that person still
+  // has a valid session open on another tab/device; they still need to be
+  // able to follow the emailed link and set a new password.
+  if (isPublic && token && !pathname.startsWith("/reset-password")) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 

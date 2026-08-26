@@ -72,6 +72,24 @@ export async function setAuthCookies(tokens: AuthResponse): Promise<void> {
   await new Promise((r) => setTimeout(r, 50));
 }
 
+export async function forgotPassword(email: string): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>("/auth/forgot-password", {
+    email,
+  });
+  return data;
+}
+
+export async function resetPassword(
+  token: string,
+  newPassword: string,
+): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>("/auth/reset-password", {
+    token,
+    newPassword,
+  });
+  return data;
+}
+
 export function clearAuthCookies(): void {
   const expired = "expires=Thu, 01 Jan 1970 00:00:00 GMT";
   document.cookie = `token=; path=/; ${expired}`;

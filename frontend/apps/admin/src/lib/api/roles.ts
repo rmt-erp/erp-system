@@ -74,7 +74,8 @@ export const useDeleteRole = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (roleId: string) => {
-      await apiClient.delete(`/roles/${roleId}`);
+      const { data } = await apiClient.delete(`/roles/${roleId}`);
+      return data as { message: string; usersAffected: number };
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["roles"] }),
   });

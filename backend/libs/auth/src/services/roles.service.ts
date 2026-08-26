@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  Logger,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, In } from "typeorm";
@@ -13,6 +14,7 @@ import {
   RolePermissionDeltaDto,
   RolePermissionDeltaEntryDto,
 } from "../dto/role-matrix.dto";
+import { NotificationService } from "@app/notification";
 
 export interface CreateRoleDto {
   name: string;
@@ -32,8 +34,22 @@ export interface RoleMatrixUpdateResult {
   role: Role;
 }
 
+export interface DeleteRoleResult {
+  message: string;
+  usersAffected: number;
+}
+
+// ── The ONLY role that can never be edited, have its permissions changed,
+// or be deleted. Every other role — including roles created by the YAML
+// seeder (isSystem: true) such as "admin" — is a normal, manageable role
+// from here on. `isSystem` is still stored/returned purely so the UI can
+// show a "System" badge; it no longer blocks edit/delete.
+const LOCKED_ROLE_NAME = "super_admin";
+
 @Injectable()
 export class RolesService {
+  private readonly logger = new Logger(RolesService.name);
+
   constructor(
     @InjectRepository(Role)
     private readonly roleRepository: Repository<Role>,
@@ -43,6 +59,7 @@ export class RolesService {
     private readonly rolePermissionRepository: Repository<RolePermission>,
     @InjectRepository(UserRole)
     private readonly userRoleRepository: Repository<UserRole>,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async findAll(): Promise<Role[]> {
@@ -56,6 +73,9 @@ export class RolesService {
         relations: ["permission"],
       });
       (role as any).permissions = rolePermissions.map((rp) => rp.permission);
+      (role as any).usersCount = await this.userRoleRepository.count({
+        where: { roleId: role.id },
+      });
     }
 
     return roles;
@@ -95,6 +115,12 @@ export class RolesService {
   ): Promise<RoleMatrixUpdateResult> {
     const role = await this.roleRepository.findOne({ where: { id: roleId } });
     if (!role) throw new NotFoundException("Role not found");
+
+    if (this.isLocked(role)) {
+      throw new ConflictException(
+        `"${role.displayName}" is a locked role and its permissions cannot be changed`,
+      );
+    }
 
     const currentRolePermissions = await this.rolePermissionRepository.find({
       where: { roleId },
@@ -196,10 +222,11 @@ export class RolesService {
 
   async update(id: string, dto: UpdateRoleDto): Promise<Role> {
     const role = await this.findOne(id);
-    if (role.isSystem)
+    if (this.isLocked(role)) {
       throw new ConflictException(
-        "Cannot modify system roles directly — use the matrix endpoint",
+        `"${role.displayName}" is a locked role and cannot be modified`,
       );
+    }
 
     if (dto.displayName) role.displayName = dto.displayName;
     if (dto.description !== undefined) role.description = dto.description;
@@ -213,19 +240,65 @@ export class RolesService {
     return this.findOne(id);
   }
 
-  async delete(id: string): Promise<void> {
+  /**
+   * Deletes a role. Only the `super_admin` role is protected from deletion —
+   * every other role, whether it was created by an admin in the UI or by the
+   * YAML seeder on startup (isSystem: true), can be removed.
+   *
+   * If any users currently hold the role being deleted, they are unassigned
+   * from it first (never left dangling on a deleted role), and each affected
+   * user is emailed:
+   *   - a "you no longer have any role / permissions" notice if this was
+   *     their last remaining role, or
+   *   - a lighter "this role was removed from your account" notice if they
+   *     still hold other roles.
+   */
+  async delete(id: string): Promise<DeleteRoleResult> {
     const role = await this.findOne(id);
-    if (role.isSystem)
-      throw new ConflictException("Cannot delete system roles");
+    if (this.isLocked(role)) {
+      throw new ConflictException(
+        `"${role.displayName}" is a locked role and cannot be deleted`,
+      );
+    }
 
-    const userCount = await this.userRoleRepository.count({
+    const assignments = await this.userRoleRepository.find({
       where: { roleId: id },
+      relations: ["user"],
     });
-    if (userCount > 0)
-      throw new ConflictException(`Role is assigned to ${userCount} users`);
+
+    for (const assignment of assignments) {
+      const user = assignment.user;
+
+      // Unassign the user from the role being deleted.
+      await this.userRoleRepository.delete({ userId: assignment.userId, roleId: id });
+
+      if (!user?.email) continue;
+
+      const remainingRoleCount = await this.userRoleRepository.count({
+        where: { userId: assignment.userId },
+      });
+
+      try {
+        if (remainingRoleCount === 0) {
+          await this.notifyUserNoRoleLeft(user.email, user.firstName, role.displayName);
+        } else {
+          await this.notifyUserRoleRemoved(user.email, user.firstName, role.displayName);
+        }
+      } catch (err) {
+        // Never let an email failure block the role deletion itself.
+        this.logger.warn(
+          `Failed to notify ${user.email} about role "${role.displayName}" removal: ${(err as Error).message}`,
+        );
+      }
+    }
 
     await this.rolePermissionRepository.delete({ roleId: id });
     await this.roleRepository.delete(id);
+
+    return {
+      message: `"${role.displayName}" deleted`,
+      usersAffected: assignments.length,
+    };
   }
 
   async findAllPermissions(): Promise<Permission[]> {
@@ -246,6 +319,12 @@ export class RolesService {
     );
   }
 
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  private isLocked(role: Role): boolean {
+    return role.name === LOCKED_ROLE_NAME;
+  }
+
   private async assignPermissions(
     roleId: string,
     permissionIds: string[],
@@ -255,5 +334,64 @@ export class RolesService {
         this.rolePermissionRepository.create({ roleId, permissionId }),
       );
     }
+  }
+
+  private async notifyUserNoRoleLeft(
+    email: string,
+    firstName: string,
+    removedRoleName: string,
+  ): Promise<void> {
+    const subject = "Your access has been removed";
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #1f2937;">
+        <h2 style="color: #111827;">Hi ${firstName || "there"},</h2>
+        <p>
+          The <strong>${removedRoleName}</strong> role was just deleted by a system
+          administrator, and it was the only role assigned to your account.
+        </p>
+        <p style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:12px 16px;">
+          <strong>You currently have no role or permissions assigned.</strong>
+          You may not be able to access most areas of the system until a new
+          role is assigned to your account.
+        </p>
+        <p>Please contact your system administrator to have a role re-assigned.</p>
+        <p style="color:#6b7280;font-size:12px;margin-top:24px;">
+          This is an automated notification — please do not reply to this email.
+        </p>
+      </div>
+    `;
+    const text =
+      `Hi ${firstName || "there"},\n\n` +
+      `The "${removedRoleName}" role was just deleted and it was the only role on your account.\n` +
+      `You currently have no role or permissions assigned. Please contact your system administrator.`;
+
+    await this.notificationService.sendEmail(email, subject, html, text);
+  }
+
+  private async notifyUserRoleRemoved(
+    email: string,
+    firstName: string,
+    removedRoleName: string,
+  ): Promise<void> {
+    const subject = "One of your roles was removed";
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #1f2937;">
+        <h2 style="color: #111827;">Hi ${firstName || "there"},</h2>
+        <p>
+          The <strong>${removedRoleName}</strong> role was deleted by a system
+          administrator and has been removed from your account.
+        </p>
+        <p>Your other roles and permissions are unaffected.</p>
+        <p style="color:#6b7280;font-size:12px;margin-top:24px;">
+          This is an automated notification — please do not reply to this email.
+        </p>
+      </div>
+    `;
+    const text =
+      `Hi ${firstName || "there"},\n\n` +
+      `The "${removedRoleName}" role was deleted and has been removed from your account. ` +
+      `Your other roles and permissions are unaffected.`;
+
+    await this.notificationService.sendEmail(email, subject, html, text);
   }
 }
