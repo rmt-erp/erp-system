@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Link from "next/link";
 import { Lock, Eye, EyeOff } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,12 +21,12 @@ export function PasswordField({ value, onChange }: PasswordFieldProps) {
           Password <span className="text-destructive">*</span>
         </Label>
 
-        <a
-          href="#"
+        <Link
+          href="/forgot-password"
           className="text-xs text-primary hover:underline underline-offset-4 transition-colors"
         >
           Forgot password?
-        </a>
+        </Link>
       </div>
 
       {/* Input */}

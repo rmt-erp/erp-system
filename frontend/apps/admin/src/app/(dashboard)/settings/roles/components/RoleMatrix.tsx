@@ -65,6 +65,7 @@ interface Role {
   description: string;
   isSystem: boolean;
   permissions: Permission[];
+  usersCount?: number;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -86,9 +87,11 @@ const initials = (name: string) =>
     .map((w) => w[0].toUpperCase())
     .join("");
 
-// Roles that can never be edited in the UI at all
-const isRoleLocked = (role: Role) =>
-  role.name === "super_admin" || role.name === "admin";
+// The ONLY role that can never be edited or deleted in the UI. Every other
+// role — including roles seeded on startup (role.isSystem === true) such as
+// "admin" — is now a normal, manageable role: its permissions can be toggled
+// in the matrix and it can be deleted by a super admin.
+const isRoleLocked = (role: Role) => role.name === "super_admin";
 
 const ROLE_COLORS: Record<
   string,
@@ -370,11 +373,23 @@ export default function RolesMatrixPremium() {
     }
   };
 
-  const handleDeleteRole = async (roleId: string, displayName: string) => {
-    if (!confirm(`Delete "${displayName}"? This cannot be undone.`)) return;
+  const handleDeleteRole = async (role: Role) => {
+    const userCount = role.usersCount ?? 0;
+    const warning =
+      userCount > 0
+        ? `Delete "${role.displayName}"? ${userCount} user${userCount === 1 ? "" : "s"} currently ${userCount === 1 ? "has" : "have"} this role — ${userCount === 1 ? "they" : "they"} will be removed from it and notified by email that their access has changed. This cannot be undone.`
+        : `Delete "${role.displayName}"? This cannot be undone.`;
+
+    if (!confirm(warning)) return;
+
     try {
-      await deleteRole.mutateAsync(roleId);
-      toast.success(`"${displayName}" deleted`);
+      const result = await deleteRole.mutateAsync(role.id);
+      const usersAffected = (result as any)?.usersAffected ?? 0;
+      toast.success(
+        usersAffected > 0
+          ? `"${role.displayName}" deleted — ${usersAffected} user${usersAffected === 1 ? "" : "s"} removed from it and notified`
+          : `"${role.displayName}" deleted`,
+      );
       refetchRoles();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete role");
@@ -612,7 +627,7 @@ export default function RolesMatrixPremium() {
                             {role.displayName || role.name}
                           </p>
 
-                          {role.isSystem ? (
+                          {role.isSystem && (
                             <Badge
                               variant="secondary"
                               className={cn(
@@ -623,25 +638,28 @@ export default function RolesMatrixPremium() {
                             >
                               {locked ? "Locked" : "System"}
                             </Badge>
-                          ) : canManage ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <button
-                                  onClick={() =>
-                                    handleDeleteRole(role.id, role.displayName)
-                                  }
-                                  className="flex items-center justify-center w-5 h-5 transition-colors rounded text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </TooltipTrigger>
-                              <TooltipContent side="bottom">
-                                Delete role
-                              </TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            <div className="w-5 h-5" />
                           )}
+
+                          {!locked &&
+                            (canManage ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <button
+                                    onClick={() => handleDeleteRole(role)}
+                                    className="flex items-center justify-center w-5 h-5 transition-colors rounded text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent side="bottom">
+                                  {(role.usersCount ?? 0) > 0
+                                    ? `Delete role (${role.usersCount} user${role.usersCount === 1 ? "" : "s"} will be removed from it)`
+                                    : "Delete role"}
+                                </TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <div className="w-5 h-5" />
+                            ))}
                         </div>
                       </TableHead>
                     );

@@ -16,6 +16,8 @@ import { User } from '../entities/user.entity';
 import { UserSession } from '../entities/user-session.entity';
 import { RolePermission } from '../entities/role-permission.entity';
 import { RegisterDto, LoginDto } from '../dto/auth.dto';
+import { NotificationService } from '@app/notification';
+import { getAllowedFrontendOrigins, resolveFrontendOrigin } from '@app/common';
 
 export interface JwtPayload {
   sub: string;
@@ -71,6 +73,7 @@ export class AuthService {
 
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   async validateUser(email: string, password: string): Promise<User | null> {
@@ -180,7 +183,10 @@ export class AuthService {
     };
   }
 
-  async forgotPassword(email: string): Promise<{ message: string }> {
+  async forgotPassword(
+    email: string,
+    requestOrigin?: string,
+  ): Promise<{ message: string }> {
     const user = await this.userRepository.findOne({ where: { email } });
 
     // Always return same message to prevent email enumeration
@@ -192,8 +198,23 @@ export class AuthService {
     user.passwordResetExpiry = new Date(Date.now() + 3_600_000); // 1 hour
     await this.userRepository.save(user);
 
-    // TODO: Integrate email service here
-    this.logger.debug(`Password reset token for ${email}: ${resetToken}`);
+    const resetLink = this.buildResetLink(resetToken, requestOrigin);
+
+    try {
+      await this.notificationService.sendEmail(
+        user.email,
+        'Reset your password',
+        this.buildPasswordResetEmailHtml(user.firstName, resetLink),
+        `Hi ${user.firstName || 'there'},\n\nWe received a request to reset your password. ` +
+          `Use the link below within the next hour to choose a new password:\n\n${resetLink}\n\n` +
+          `If you didn't request this, you can safely ignore this email.`,
+      );
+      this.logger.log(`Password reset email sent to ${email}`);
+    } catch (err) {
+      // Don't leak SMTP failures to the caller (would allow email enumeration
+      // and expose infra details); just log it server-side.
+      this.logger.error(`Failed to send password reset email to ${email}`, (err as Error).stack);
+    }
 
     return { message };
   }
@@ -222,7 +243,10 @@ export class AuthService {
     return { message: 'Password reset successfully' };
   }
 
-  async sendVerificationEmail(userId: string): Promise<{ message: string }> {
+  async sendVerificationEmail(
+    userId: string,
+    requestOrigin?: string,
+  ): Promise<{ message: string }> {
     const user = await this.userRepository.findOne({ where: { id: userId } });
     if (!user) throw new NotFoundException('User not found');
     if (user.isEmailVerified) return { message: 'Email already verified' };
@@ -231,8 +255,22 @@ export class AuthService {
     user.emailVerificationToken = verificationToken;
     await this.userRepository.save(user);
 
-    // TODO: Integrate email service here
-    this.logger.debug(`Verification token for ${user.email}: ${verificationToken}`);
+    const verifyLink = this.buildVerifyLink(verificationToken, requestOrigin);
+
+    try {
+      await this.notificationService.sendEmail(
+        user.email,
+        'Verify your email address',
+        `<div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #1f2937;">
+           <h2 style="color: #111827;">Hi ${user.firstName || 'there'},</h2>
+           <p>Please confirm your email address by clicking the link below:</p>
+           <p><a href="${verifyLink}" style="color:#2563EB;">${verifyLink}</a></p>
+         </div>`,
+        `Hi ${user.firstName || 'there'},\n\nPlease verify your email address:\n${verifyLink}`,
+      );
+    } catch (err) {
+      this.logger.error(`Failed to send verification email to ${user.email}`, (err as Error).stack);
+    }
 
     return { message: 'Verification email sent' };
   }
@@ -252,6 +290,57 @@ export class AuthService {
   }
 
   // ── Private helpers ─────────────────────────────────────────────────────────
+
+  /**
+   * Resolves which frontend base URL to build a clickable link against.
+   *
+   * If the request that triggered this (e.g. the browser tab where someone
+   * clicked "forgot password") came from a trusted origin — localhost:3005,
+   * admin-dev, admin-uat, or whatever FRONTEND_URLS/CORS_ORIGIN configure for
+   * this deployment — we link back to that exact origin. Otherwise (no
+   * Origin header, or an untrusted one) we fall back to FRONTEND_URL / the
+   * first trusted origin, so links never silently point at an attacker-
+   * controlled host.
+   */
+  private resolveFrontendUrl(requestOrigin?: string): string {
+    const allowedOrigins = getAllowedFrontendOrigins(this.configService);
+    const defaultOrigin = this.configService.get<string>(
+      'FRONTEND_URL',
+      allowedOrigins[0] ?? 'http://localhost:3005',
+    );
+
+    return resolveFrontendOrigin(requestOrigin, allowedOrigins, defaultOrigin);
+  }
+
+  private buildResetLink(token: string, requestOrigin?: string): string {
+    return `${this.resolveFrontendUrl(requestOrigin)}/reset-password?token=${token}`;
+  }
+
+  private buildVerifyLink(token: string, requestOrigin?: string): string {
+    return `${this.resolveFrontendUrl(requestOrigin)}/verify-email?token=${token}`;
+  }
+
+  private buildPasswordResetEmailHtml(firstName: string, resetLink: string): string {
+    return `
+      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; color: #1f2937;">
+        <h2 style="color: #111827;">Hi ${firstName || 'there'},</h2>
+        <p>We received a request to reset the password for your account.</p>
+        <p style="margin: 24px 0;">
+          <a href="${resetLink}"
+             style="background:#2563EB;color:#ffffff;padding:10px 20px;border-radius:6px;
+                    text-decoration:none;font-weight:600;display:inline-block;">
+            Reset your password
+          </a>
+        </p>
+        <p>Or copy and paste this link into your browser:</p>
+        <p style="word-break: break-all;"><a href="${resetLink}" style="color:#2563EB;">${resetLink}</a></p>
+        <p>This link expires in 1 hour. If you didn't request this, you can safely ignore this email.</p>
+        <p style="color:#6b7280;font-size:12px;margin-top:24px;">
+          This is an automated notification — please do not reply to this email.
+        </p>
+      </div>
+    `;
+  }
 
   private async resolvePermissions(roleIds: string[]): Promise<string[]> {
     if (!roleIds.length) return [];

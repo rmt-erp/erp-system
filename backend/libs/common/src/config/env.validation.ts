@@ -74,6 +74,21 @@ class EnvironmentVariables {
   @IsString()
   @IsOptional()
   CORS_ORIGINS: string = 'http://localhost:3000';
+
+  // Legacy single-origin var, still supported for backward compatibility.
+  @IsString()
+  @IsOptional()
+  CORS_ORIGIN: string = '';
+
+  // Comma-separated list of trusted frontend origins for this deployment,
+  // e.g. "http://localhost:3005,https://admin-dev-rmt.quarkinfotech.com".
+  // Used both for CORS and for building links (password reset, email
+  // verification) that are safe to email to users. localhost:3005 and
+  // localhost:3000 are always trusted in addition to this list, so local
+  // dev works without any env vars set.
+  @IsString()
+  @IsOptional()
+  FRONTEND_URLS: string = '';
 }
 
 export function validate(config: Record<string, unknown>) {

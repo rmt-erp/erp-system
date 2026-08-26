@@ -5,6 +5,8 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { GlobalExceptionFilter } from '@app/common';
 import { ResponseInterceptor } from '@app/common';
+import { getAllowedFrontendOrigins } from '@app/common';
+import { ConfigService } from '@nestjs/config';
 import { join } from 'path';
 import * as express from 'express';
 
@@ -18,13 +20,11 @@ async function bootstrap() {
   // rejects a request, the response must still carry CORS headers, or the
   // browser blocks it with a misleading "Network Error" instead of showing
   // the real error status) ─────────────────────────────────────────────────
-  const allowedOrigins = [
-    process.env.CORS_ORIGIN,
-    "http://localhost:3005",
-    "https://admin-dev-rmt.quarkinfotech.com"
-  ]
-    .filter((origin): origin is string => !!origin) // remove undefined or empty strings
-    .map(origin => origin.trim()); // remove accidental spaces
+  // Trusted origins now come from the same helper used to build links in
+  // emails (password reset, verification), so CORS and "which frontend URL
+  // do we link to" never drift apart across local / admin-dev / admin-uat.
+  const configService = app.get(ConfigService);
+  const allowedOrigins = getAllowedFrontendOrigins(configService);
 
   app.enableCors({
     origin: allowedOrigins,
