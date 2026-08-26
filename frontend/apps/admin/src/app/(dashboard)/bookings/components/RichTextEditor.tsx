@@ -993,6 +993,18 @@ export function RichTextEditor({
                       classes: ['gallery-photo-img'],
                       attributes: { src: true, alt: true },
                     },
+                    // Optional title-card caption overlay on a top/bottom
+                    // full-page gallery photo — see the `caption` param on
+                    // buildGalleryImageFigureHtml() in ItineraryPdfEditor.tsx
+                    // and the `.pdf-photo-caption` rule in pdf-body-print.css.
+                    // Without this entry GeneralHtmlSupport strips the
+                    // element (and its class, and its text) the same way it
+                    // used to strip `pdf-bleed-*` before that was allow-
+                    // listed above.
+                    {
+                      name: 'figcaption',
+                      classes: ['pdf-photo-caption'],
+                    },
                   ],
                 },
               }

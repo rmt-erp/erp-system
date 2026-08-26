@@ -80,11 +80,14 @@ function escapeAttr(s: string): string {
 // open-ended, ever-growing gallery.
 const GALLERY_MAX_COUNT = 10;
 
-// The more images the office selects, the shorter each one renders (never
-// narrower — every gallery image always spans the full content width) —
-// this is what keeps a document that paginated to (say) 2 pages roughly at
-// 2 pages whether 2 or 10 gallery images are added, instead of every extra
-// image linearly adding another page's worth of height.
+// NOTE: every gallery figure now always carries a pdf-bleed-top/-bottom/
+// -center modifier (see galleryBleedVariantForSlot below), and the bleed
+// CSS gives all three variants the same fixed ~20-30%-of-page height (see
+// BANNER_HEIGHT_PX in pdf-body-print.css) regardless of this tier — so in
+// practice this size class only ever matters as a fallback for a legacy
+// figure that somehow has no pdf-bleed-* class at all. Kept for that
+// backward-compat case: the more images the office selects, the shorter
+// each untagged legacy figure renders (never narrower).
 type GallerySize = 'lg' | 'md' | 'sm';
 function galleryImageSizeForCount(totalCount: number): GallerySize {
   if (totalCount <= 3) return 'lg';
@@ -93,22 +96,28 @@ function galleryImageSizeForCount(totalCount: number): GallerySize {
 }
 
 // Which edge (if any) each gallery photo bleeds off of. Rotated by slot
-// number in a 4-step cycle — 1st photo bleeds off the top of a page
+// number in a 3-step cycle — 1st photo bleeds off the TOP of a page
 // (forced to start a fresh page, then pulled up over that page's
-// header-logo band), 2nd bleeds off the bottom (forced to end its page,
-// pulled down over the footer strip), 3rd is a full-width-but-not-full-
-// height banner sitting mid-page (touching both left/right content edges
-// but never covering the header/footer logos), 4th bleeds off the bottom
-// again — then it repeats (5th back to top, 6th bottom, 7th center, 8th
-// bottom, ...). This is what keeps consecutive photos from ever landing on
-// the same page or with the same treatment, matching the sample PDF's mix
-// of full-bleed top photos, full-bleed bottom photos, and full-width
-// mid-page banners scattered through the day-to-day itinerary, instead of
-// every gallery photo looking identical and piling onto the same page.
-// Purely a function of slot number, same as galleryImageSizeForCount —
-// deterministic, never re-shuffled on re-render.
+// header-logo band — this is what lands slot 1 at the top of the second
+// page of the PDF, right after the cover), 2nd bleeds off the BOTTOM
+// (forced to end its page, pulled down over the footer strip — this is
+// what lands slot 2 at the end of the following page), 3rd is a
+// full-width CENTER banner sitting in the middle of the page (touching
+// both left/right content edges but never covering the header/footer
+// logos, with ordinary content above and below it) — then it repeats
+// (4th back to top, exactly like the 1st; 5th back to bottom, exactly
+// like the 2nd; 6th center again; ...). None of the three variants take
+// a whole page to themselves any more (see BANNER_HEIGHT_PX in
+// pdf-body-print.css) — each one shares its page with ordinary content,
+// it just claims a fixed-height band at the top, bottom, or middle of it.
+// This is what keeps consecutive photos from ever landing in the same
+// spot or with the same treatment, matching the sample PDF's mix of
+// top-bleed photos, bottom-bleed photos, and mid-page banners scattered
+// through the day-to-day itinerary. Purely a function of slot number,
+// same as galleryImageSizeForCount — deterministic, never re-shuffled on
+// re-render.
 type GalleryBleedVariant = 'top' | 'bottom' | 'center';
-const GALLERY_BLEED_SEQUENCE: GalleryBleedVariant[] = ['top', 'bottom', 'center', 'bottom'];
+const GALLERY_BLEED_SEQUENCE: GalleryBleedVariant[] = ['top', 'bottom', 'center'];
 function galleryBleedVariantForSlot(slotIndex: number): GalleryBleedVariant {
   return GALLERY_BLEED_SEQUENCE[(slotIndex - 1) % GALLERY_BLEED_SEQUENCE.length];
 }
@@ -129,14 +138,25 @@ function galleryBleedVariantForSlot(slotIndex: number): GalleryBleedVariant {
 function buildGalleryImageFigureHtml(slotIndex: number, totalCount: number, imageUrl: string, caption?: string | null): string {
   const size = galleryImageSizeForCount(totalCount);
   const variant = galleryBleedVariantForSlot(slotIndex);
-  const alt = caption ? escapeAttr(caption) : `Gallery photo ${slotIndex}`;
+  const escapedCaption = caption ? escapeAttr(caption) : '';
+  const alt = escapedCaption || `Gallery photo ${slotIndex}`;
   // `pdf-bleed-${variant}` is the shared modifier class (see
   // pdf-body-print.css) also used by the per-day photo figure below — kept
   // as one shared name, not a gallery-specific one, so both photo types
   // get identical edge-to-edge/header-footer-bleed behavior from a single
   // set of CSS rules instead of two near-duplicate rule sets that could
   // drift apart.
-  return `<figure class="gallery-photo-row gallery-photo-row--${size} pdf-bleed-${variant}" data-gallery-photo="${slotIndex}" contenteditable="false"><img class="gallery-photo-img" src="${escapeAttr(imageUrl)}" alt="${alt}"></figure>`;
+  //
+  // `top`/`bottom` are a fixed-height band (20-30% of the page, see
+  // BANNER_HEIGHT_PX in pdf-body-print.css) pinned to the top/bottom edge
+  // of whichever page they land on — not a full dedicated page, so
+  // ordinary content still shares that page above/below the photo — a
+  // caption renders as a title-card overlay on that band when one was
+  // provided; `center` never gets one since it's a modest in-flow banner
+  // with no room reserved for overlay text.
+  const captionHtml =
+    escapedCaption && variant !== 'center' ? `<figcaption class="pdf-photo-caption">${escapedCaption}</figcaption>` : '';
+  return `<figure class="gallery-photo-row gallery-photo-row--${size} pdf-bleed-${variant}" data-gallery-photo="${slotIndex}" contenteditable="false"><img class="gallery-photo-img" src="${escapeAttr(imageUrl)}" alt="${alt}">${captionHtml}</figure>`;
 }
 
 /** Removes every existing gallery figure. regenerateGalleryFigures always
@@ -287,22 +307,26 @@ function getSectionAnchorBlocks(container: HTMLElement): HTMLElement[] {
  * heading — and never mid-paragraph or wedged inside unrelated running
  * text the way a plain paragraph/list-item anchor could.
  *
- * Each image's target heading is `Math.floor(fraction * headings.length)`
- * where `fraction` is that image's position within the set (1 of N, 2 of
- * N, ...) — evenly spread from just after the start of the WHOLE document
- * to just before the end, so slot 1 always lands earliest (near the Trip
- * Summary / start of the itinerary) and the last slot always lands latest
- * (near General Info / the end of the document), with everything in
- * between spread proportionally across every section in-between — Trip
- * Summary, Why This Circuit Matters, Trip Highlights, Trip Impact,
- * individual itinerary days, Accommodation, General Info, and so on —
- * instead of only ever landing somewhere inside the itinerary's day
- * headings. That's a deterministic stand-in for "page 2, page 3, page 4,
- * ..." that doesn't require knowing which physical page anything ends up
- * on — pagination itself is only decided later, by Paged.js (preview) /
- * Puppeteer (download), but section headings are a good proxy for "a new
- * page/topic starts here" since that's how the document is actually
- * structured. Multiple images that resolve to the same heading are
+ * Each image's target heading is simply `headings[slotIndex - 1]` (its own
+ * 1-based slot number, 0-indexed and clamped to the last heading) — NOT a
+ * fraction of the currently-selected total count. That distinction matters:
+ * slot 1 must always land at the very first section heading — the earliest
+ * point in the body, right after the cover — regardless of whether the
+ * office picked 1 image or 10. A `fraction = slot / (totalSelected + 1)`
+ * scheme (the previous approach) would instead slide slot 1 toward the
+ * MIDDLE of the document whenever a small total count was picked (e.g.
+ * with only 1 image selected, fraction = 1/2 lands it on a mid-document
+ * heading, not the first one) — exactly the "first image doesn't start at
+ * the top of the second page" bug. Keying purely off the slot's own number
+ * makes every slot's target heading fixed and independent of how many
+ * other slots are currently selected: slot 1 -> heading[0] (top of the
+ * first body page, i.e. the PDF's 2nd page after the cover), slot 2 ->
+ * heading[1] (bottom of the next page), slot 3 -> heading[2] (a centered
+ * banner further in), slot 4 -> heading[3] (top again, like slot 1), and
+ * so on — combined with galleryBleedVariantForSlot's top/bottom/center
+ * rotation, this reproduces the sample PDF's "top photo, bottom photo,
+ * mid-page banner, top photo, ..." pattern deterministically. Multiple
+ * images that resolve to the same heading (more slots than headings) are
  * inserted one after another in slot order (tracked via `cursors`),
  * stacked together right before that heading, instead of piling up in
  * reverse order.
@@ -329,9 +353,8 @@ function applyGalleryImagesToHtml(html: string, images: ItineraryPdfImage[], tot
       return container.innerHTML;
     }
     const fallbackCursors = new Map<number, Element>();
-    images.forEach((img, i) => {
-      const fraction = (i + 1) / (images.length + 1);
-      const blockIndex = Math.min(blocks.length - 1, Math.max(0, Math.floor(fraction * blocks.length)));
+    images.forEach((img) => {
+      const blockIndex = Math.min(blocks.length - 1, Math.max(0, img.sortOrder - 1));
       const anchor = fallbackCursors.get(blockIndex) ?? blocks[blockIndex];
       const figureHtml = buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption);
       anchor.insertAdjacentHTML('afterend', figureHtml);
@@ -346,9 +369,8 @@ function applyGalleryImagesToHtml(html: string, images: ItineraryPdfImage[], tot
   // itinerary's day headings) so images land on different pages throughout
   // — Trip Summary, individual days, Accommodation, General Info, etc.
   const cursors = new Map<number, Element>();
-  images.forEach((img, i) => {
-    const fraction = (i + 1) / (images.length + 1);
-    const headingIndex = Math.min(sectionHeadings.length - 1, Math.max(0, Math.floor(fraction * sectionHeadings.length)));
+  images.forEach((img) => {
+    const headingIndex = Math.min(sectionHeadings.length - 1, Math.max(0, img.sortOrder - 1));
     const heading = sectionHeadings[headingIndex];
     const figureHtml = buildGalleryImageFigureHtml(img.sortOrder, totalCount, img.imageUrl, img.caption);
     const previouslyInserted = cursors.get(headingIndex);
