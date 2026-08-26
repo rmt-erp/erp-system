@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { NotificationsModule } from '@app/notification';
 
 import { AuthService } from './services/auth.service';
 import { UsersService } from './services/users.service';
@@ -48,6 +49,7 @@ import { Department } from '../../../apps/api-gateway/src/modules/departments/en
       }),
       inject: [ConfigService],
     }),
+    NotificationsModule,
     TypeOrmModule.forFeature([
       User,
       Role,

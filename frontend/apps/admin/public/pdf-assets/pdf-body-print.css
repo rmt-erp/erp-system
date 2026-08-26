@@ -220,12 +220,12 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
 .day-photo-img { width: 100%; height: auto; max-height: 340px; object-fit: cover; display: block; border-radius: 4px; }
 /* Bleed edge — buildDayImageFigure() (backend) always pairs this row with
    a pdf-bleed-top/pdf-bleed-bottom modifier (see the shared "Bleed
-   variants" rules below, which this also uses); a stray .day-photo-row
-   with no modifier only happens for content saved before that pairing
-   existed, and upgradeDayPhotoFigures() in ItineraryPdfEditor.tsx patches
-   those up to carry one the moment the document is opened. */
-.day-photo-row.pdf-bleed-top .day-photo-img,
-.day-photo-row.pdf-bleed-bottom .day-photo-img { max-height: 480px; }
+   variants" rules below, which this also uses — including the max-height:
+   none override that makes this a full-page photo, not just a taller
+   banner); a stray .day-photo-row with no modifier only happens for
+   content saved before that pairing existed, and upgradeDayPhotoFigures()
+   in ItineraryPdfEditor.tsx patches those up to carry one the moment the
+   document is opened. */
 
 /* Gallery images — the office-picked "Number of images" (0-10) in the
    "Images" panel, ItineraryPdfEditor.tsx. Same system-managed idea as the
@@ -252,44 +252,41 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
    full-width photo row it's paired with, instead of two near-identical
    rule sets that could silently drift apart. The @page rule above sets
    margin: 110px 60px 130px 60px (top/right/bottom/left); the negative
-   left/right margin here is exactly that 60px side margin, so the image's
-   width (100% + both margins back) reaches both page edges. "top"/"bottom"
-   additionally cancel the matching 110px/130px band and force a page break
-   immediately before/after themselves — see the class comments below for
-   why that break is what guarantees the image is actually flush against
-   ITS OWN page's edge instead of landing negative-margined mid-page.
+   margin here cancels all four sides of that box, and `height: 297mm` (a
+   full A4 sheet) makes the box itself span the ENTIRE page, edge to edge
+   on every side — this photo doesn't just reach the page edges, it IS the
+   whole page. Both `break-before` and `break-after` are forced to `page`
+   for both "top" and "bottom" so that page never contains anything else:
+   no small banner photo sitting in the middle of an otherwise-blank page
+   (the old max-height: 480px version of this rule), and no forcing
+   whatever comes immediately before/after it onto a half-empty page either
+   — the neighbouring content just ends wherever it naturally ends, same as
+   the last page of any ordinary document.
    MUST stay numerically identical to the equivalent rules in
    backend/itinerary/services/itinerary-pdf.service.ts's bodyStyles(). */
 .gallery-photo-row.pdf-bleed-top,
-.day-photo-row.pdf-bleed-top {
-  width: calc(100% + 120px);
-  margin: -110px -60px 20px -60px;
-  /* Forces this photo to be the first thing on a fresh page — without
-     this, the negative top margin would just pull it up into whatever
-     content precedes it on its current page, not over that page's header
-     band. */
-  break-before: page;
-  page-break-before: always;
-}
+.day-photo-row.pdf-bleed-top,
 .gallery-photo-row.pdf-bleed-bottom,
 .day-photo-row.pdf-bleed-bottom {
   width: calc(100% + 120px);
-  /* -130px, matching the @page rule's own 130px bottom margin above —
-     this used to say -90px, a leftover from before the footer band grew
-     to 130px, which under-cancelled the real margin by 40px. That 40px
-     shortfall is exactly what findOverflowingImageSrcs() in
-     PagedPdfPreview.tsx was tripping on (see that function's comment):
-     it treats a figure's designed bottom-bleed overflow as a Paged.js
-     layout bug and force-adds an extra page-break-before on top of the
-     break-after: page below, which is what stranded these photos alone
-     on their own near-empty page instead of sitting attached to the
-     bottom of whichever page they naturally landed on. */
-  margin: 20px -60px -130px -60px;
-  /* Forces this photo to be the last thing on its page, so the negative
-     bottom margin reaches that page's own footer band instead of
-     whatever section starts right after it. */
+  height: 297mm;
+  margin: -110px -60px -130px -60px;
+  overflow: hidden;
+  break-before: page;
   break-after: page;
+  page-break-before: always;
   page-break-after: always;
+}
+.gallery-photo-row.pdf-bleed-top .gallery-photo-img,
+.day-photo-row.pdf-bleed-top .day-photo-img,
+.gallery-photo-row.pdf-bleed-bottom .gallery-photo-img,
+.day-photo-row.pdf-bleed-bottom .day-photo-img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+  display: block;
+  border-radius: 0;
 }
 .gallery-photo-row.pdf-bleed-center,
 .day-photo-row.pdf-bleed-center {
@@ -313,19 +310,12 @@ hr { border: none; border-top: 1px solid #ccc; margin: 24px 0; }
   page-break-after: avoid;
 }
 
+/* Only meaningful for `pdf-bleed-center` (and any non-bleed in-flow use) —
+   pdf-bleed-top/pdf-bleed-bottom above always set max-height: none via a
+   more specific selector, since those are full-page photos regardless of
+   the office's chosen gallery size tier. */
 .gallery-photo-row--lg .gallery-photo-img { max-height: 340px; }
 .gallery-photo-row--md .gallery-photo-img { max-height: 260px; }
 .gallery-photo-row--sm .gallery-photo-img { max-height: 200px; }
-/* Top/bottom bleed gallery photos additionally cover the header/footer
-   bands they're overlapping, so they read better a bit taller than the
-   in-flow "center" banner at the same count tier. (The day-photo
-   equivalent of this bump lives next to .day-photo-row above, since day
-   photos don't have a count-based size tier to combine with.) */
-.gallery-photo-row.pdf-bleed-top.gallery-photo-row--lg .gallery-photo-img,
-.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--lg .gallery-photo-img { max-height: 480px; }
-.gallery-photo-row.pdf-bleed-top.gallery-photo-row--md .gallery-photo-img,
-.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--md .gallery-photo-img { max-height: 400px; }
-.gallery-photo-row.pdf-bleed-top.gallery-photo-row--sm .gallery-photo-img,
-.gallery-photo-row.pdf-bleed-bottom.gallery-photo-row--sm .gallery-photo-img { max-height: 320px; }
 
 a { color: inherit; }

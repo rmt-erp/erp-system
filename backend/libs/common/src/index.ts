@@ -4,6 +4,7 @@ export * from './services/sequence.service';
 export * from './filters/http-exception.filter';
 export * from './interceptors/response.interceptor';
 export * from './config/env.validation';
+export * from './config/frontend-origins.utils';
 export * from './middleware/logger.middleware';
 export * from './permissions';
 export * from './context/request-context.service';

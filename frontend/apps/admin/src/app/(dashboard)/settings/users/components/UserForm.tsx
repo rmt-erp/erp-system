@@ -60,7 +60,19 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
     // populated and role assignment silently failed.)
     apiClient
       .get("/roles")
-      .then(({ data }) => setRoles(Array.isArray(data) ? data : []))
+      .then(({ data }) => {
+        const list: { id: string; name: string; displayName: string }[] =
+          Array.isArray(data) ? data : [];
+        // Surface Super Admin first — it's a perfectly valid role to assign
+        // (e.g. a second full-access admin account); it should never be
+        // hidden or buried in the picker.
+        const sorted = [...list].sort((a, b) => {
+          if (a.name === "super_admin") return -1;
+          if (b.name === "super_admin") return 1;
+          return a.displayName.localeCompare(b.displayName);
+        });
+        setRoles(sorted);
+      })
       .catch(console.error);
   }, []);
 
@@ -219,9 +231,14 @@ export function UserForm({ user, onClose, onSave }: UserFormProps) {
                     />
                     <label
                       htmlFor={`role-${role.id}`}
-                      className="cursor-pointer text-sm text-foreground"
+                      className="cursor-pointer text-sm text-foreground flex items-center gap-1.5"
                     >
                       {role.displayName}
+                      {role.name === "super_admin" && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
+                          Full access
+                        </span>
+                      )}
                     </label>
                   </div>
                 ))

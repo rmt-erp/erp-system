@@ -6,14 +6,17 @@ import {
     Delete,
     Body,
     Param,
+    Req,
     UseInterceptors,
     UploadedFile,
     ParseUUIDPipe,
     HttpCode,
     HttpStatus,
 } from '@nestjs/common';
+import { Request } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
+import { extractOriginFromHeaders } from '@app/common';
 import { UsersService, CreateUserDto, UpdateUserDto } from '../services/users.service';
 import { CurrentUser } from '../decorators/current-user.decorator';
 import { RequirePermission } from '../decorators/permissions.decorator';
@@ -71,6 +74,23 @@ export class UsersController {
         return this.usersService.delete(id);
     }
 
+
+    @Post(':id/reset-password')
+    @ApiOperation({
+        summary: 'Admin-triggered password reset',
+        description:
+            'Generates a new password reset token for the user and emails them a reset ' +
+            'link via the configured SMTP account (e.g. a Gmail address + Google App ' +
+            'Password from the environment). The user sets their own new password by ' +
+            'following the link, the same way self-service "forgot password" works.',
+    })
+    @RequirePermission('users.manage')
+    resetPassword(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request) {
+        // Build the reset link against whichever admin frontend (localhost,
+        // admin-dev, admin-uat) the request actually came from.
+        const origin = extractOriginFromHeaders(req.headers);
+        return this.usersService.resetPassword(id, origin);
+    }
 
     @Get(':id/roles')
     @ApiOperation({ summary: 'Get roles assigned to a user' })
