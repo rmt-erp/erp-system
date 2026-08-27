@@ -926,6 +926,28 @@ export function RichTextEditor({
           table: {
             contentToolbar: ['tableColumn', 'tableRow', 'mergeTableCells'],
           },
+          // The hyperlinks the backend auto-generates for hotel/airline/
+          // transport/guide/permit/activity-supplier/itinerary names (see
+          // linkedName() in itinerary-pdf.service.ts) are absolute
+          // http(s)://… URLs pointing back at this app's own master-data
+          // pages, carrying `target="_blank" rel="noopener noreferrer"` so
+          // clicking one from the PDF-body preview opens that record in a
+          // new tab instead of navigating away from the editor. CKEditor's
+          // Link plugin only ever preserves `href` as its own model
+          // attribute by default — every other attribute on an `<a>`,
+          // target/rel included, is silently dropped the moment the HTML
+          // round-trips through the editor's data pipeline (on load AND on
+          // every save), the exact same "attribute quietly stripped by the
+          // editor" failure already documented for `pdf-bleed-*` above.
+          // `addTargetToExternalLinks` is CKEditor's own built-in decorator
+          // for exactly this — it matches any `http(s)://`-prefixed href
+          // (which every linkedName() URL is) and re-adds
+          // target="_blank" rel="noopener noreferrer" on both load and
+          // save, so the links keep working after the office edits and
+          // re-saves the document, not just on first load.
+          link: {
+            addTargetToExternalLinks: true,
+          },
           // When image insertion is disabled there's no `image.toolbar`/
           // `image.styles`/`insert` config at all — those all belong to the
           // ImageStyle/ImageResize/insertImage-dropdown plugins, which

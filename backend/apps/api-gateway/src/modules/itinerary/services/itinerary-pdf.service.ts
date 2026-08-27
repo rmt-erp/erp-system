@@ -6,7 +6,7 @@ import type { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Service } from '../../services/entities/service.entity';
 import { Activity, Agent } from '../../inventory/entities/inventory.entity';
-import { FinancialPolicy } from '@app/settings';
+import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { buildLandPackageQuotes, DEFAULT_NPR_PER_USD } from '../utils/land-package-pricing.util';
 import { resolveImageSrcForRender, rewriteHtmlImgSrcsForRender, waitForImagesToLoad, setPdfPageContent, pdfTemplateAssetDataUri } from '../../shared/pdf-render.util';
 
@@ -238,8 +238,59 @@ function escapeHtml(s: string | null | undefined): string {
     .replace(/>/g, '&gt;');
 }
 
+// ── Hyperlinks back into the app's own master-data records ──────────────────
+// Same FRONTEND_URL convention auth.service.ts uses to build the
+// reset-password/verify-email links — the base origin the Next.js frontend
+// is actually served from, so a link clicked from the PDF lands on the
+// correct environment (local/dev/uat/prod) instead of a hardcoded host.
+const FRONTEND_BASE_URL = (process.env.FRONTEND_URL ?? 'http://localhost:3005').replace(/\/+$/, '');
+
+function appUrl(path: string): string {
+  return `${FRONTEND_BASE_URL}${path}`;
+}
+
+/**
+ * Wraps a display name in a hyperlink back to its underlying master-data
+ * record (vendor/service/itinerary edit page) when an id is available, so
+ * office staff reading the PDF can click straight through to that hotel/
+ * airline/transport/guide/permit/activity-supplier/itinerary record instead
+ * of searching for it. Falls back to plain escaped text when there's no id
+ * to link to (e.g. a day's generic "Activity" selection, which only
+ * references the shared activity-type list, not a specific vendor/service
+ * record with its own edit page).
+ */
+function linkedName(label: string | null | undefined, href: string | null | undefined): string {
+  const text = escapeHtml(label);
+  if (!text || !href) return text;
+  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+}
+
+function vendorLink(vendorId: string | null | undefined): string | null {
+  return vendorId ? appUrl(`/vendors/edit/${vendorId}`) : null;
+}
+
+function serviceLink(serviceId: string | null | undefined): string | null {
+  return serviceId ? appUrl(`/services/edit/${serviceId}`) : null;
+}
+
+function itineraryLink(itineraryId: string | null | undefined): string | null {
+  return itineraryId ? appUrl(`/itinerary/plan/${itineraryId}`) : null;
+}
+
 function fmtMoney(n: number, currency: string): string {
   return `${currency} ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Whole-dollar version of fmtMoney — matches the Pricing page's green
+ * "QUOTE {year}" row, which shows `Math.round(grandTotals[i] +
+ * tourLeaderTotalPerPaxByCol[i])` with no decimals (e.g. "$264", not
+ * "$263.40"). Used for the "QUOTES FOR LAND PACKAGE" PDF section so the
+ * displayed figures read the same way the office is used to seeing them on
+ * the Pricing page, instead of showing exact cents.
+ */
+function fmtMoneyRounded(n: number, currency: string): string {
+  return `${currency} ${Math.round(Number(n) || 0).toLocaleString()}`;
 }
 
 function fmtValidityDate(d: string | null | undefined): string {
@@ -340,6 +391,24 @@ function deriveDestinationList(days: any[]): string[] {
   return route ? route.split(' - ').filter(Boolean) : [];
 }
 
+/**
+ * First vendorId seen for each distinct hotel/homestay name across every
+ * day's hotelSelections — lets accommodation names that show up outside a
+ * specific day block (the nights table, the Accommodation section's
+ * dedupe-by-name list) still resolve back to the right vendor record for
+ * linkedName(), since those spots only ever had the plain name string to
+ * work with, not the selection row itself.
+ */
+function hotelVendorIdByName(days: any[]): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const day of days) {
+    for (const h of day.hotelSelections ?? []) {
+      if (h.vendorName && h.vendorId && !map.has(h.vendorName)) map.set(h.vendorName, h.vendorId);
+    }
+  }
+  return map;
+}
+
 function splitDestinationSegments(destinations: string[]): string[] {
   const out: string[] = [];
   for (const d of destinations) {
@@ -411,6 +480,12 @@ export class ItineraryPdfService {
     private readonly agentRepo: Repository<Agent>,
     @InjectRepository(FinancialPolicy)
     private readonly financialPolicyRepo: Repository<FinancialPolicy>,
+    @InjectRepository(Currency)
+    private readonly currencyRepo: Repository<Currency>,
+    @InjectRepository(FiscalYear)
+    private readonly fiscalYearRepo: Repository<FiscalYear>,
+    @InjectRepository(ExchangeRate)
+    private readonly exchangeRateRepo: Repository<ExchangeRate>,
   ) {}
 
   private async resolveAgentNames(itinerary: Itinerary): Promise<string[]> {
@@ -423,6 +498,41 @@ export class ItineraryPdfService {
   private async resolveVatRate(): Promise<number> {
     const policy = await this.financialPolicyRepo.findOne({ where: { fiscalYearId: IsNull() } });
     return policy?.vatRate != null ? Number(policy.vatRate) : 13;
+  }
+
+  /**
+   * The live USD→NPR rate — same value the Itinerary → Pricing page fetches
+   * via `inventoryApi.getUSDRate()` (see vendorApi.ts) before calling
+   * buildPricing(). Replicates that same "best fiscal year" fallback chain
+   * (active-and-not-closed, else any not-closed, else most recent by start
+   * date) so the PDF's land-package figures are computed against the exact
+   * same rate the office sees on the Pricing page's green QUOTE row, instead
+   * of the DEFAULT_NPR_PER_USD constant, which is only a last-resort
+   * fallback for when no fiscal year/rate exists at all.
+   */
+  private async resolveNprPerUsd(): Promise<number> {
+    try {
+      const fiscalYears = await this.fiscalYearRepo.find();
+      if (!fiscalYears.length) return DEFAULT_NPR_PER_USD;
+
+      const bestFy =
+        fiscalYears.find((fy) => fy.isActive && !fy.isClosed) ??
+        fiscalYears.find((fy) => !fy.isClosed) ??
+        [...fiscalYears].sort(
+          (a, b) => new Date(b.startDateAd).getTime() - new Date(a.startDateAd).getTime(),
+        )[0];
+      if (!bestFy) return DEFAULT_NPR_PER_USD;
+
+      const usd = await this.currencyRepo.findOne({ where: { code: 'USD' } });
+      if (!usd) return DEFAULT_NPR_PER_USD;
+
+      const rate = await this.exchangeRateRepo.findOne({
+        where: { fiscalYearId: bestFy.id, currencyId: usd.id },
+      });
+      return rate?.rateToNpr != null ? Number(rate.rateToNpr) : DEFAULT_NPR_PER_USD;
+    } catch {
+      return DEFAULT_NPR_PER_USD;
+    }
   }
 
   private async resolveDescriptions(days: ItineraryDay[]): Promise<ResolvedDescriptions> {
@@ -467,15 +577,16 @@ export class ItineraryPdfService {
   ): Promise<string> {
     const agentNames = await this.resolveAgentNames(itinerary);
     const vatRate = await this.resolveVatRate();
+    const nprPerUsd = await this.resolveNprPerUsd();
     const imagesByDay = dayImageMap(images);
 
     if (detailLevel === 'short') {
-      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate);
+      return this.buildShortDetailBodyHtml(itinerary, days, agentNames, vatRate, nprPerUsd);
     }
 
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const resolved = await this.resolveDescriptions(sortedDays);
-    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, {
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
       heading: 'QUOTES FOR LAND PACKAGE BASED ON:',
       includeAdditionalCost: true,
     });
@@ -497,6 +608,7 @@ export class ItineraryPdfService {
         const experiential = activities.filter((a) => a.type === 'activity');
         const regular = activities.filter((a) => a.type !== 'activity');
         const accommodation = day.hotelSelections?.[0]?.vendorName;
+        const accommodationVendorId = day.hotelSelections?.[0]?.vendorId;
 
         const lines: string[] = [];
         if (regular.length) lines.push(`<p><strong>Activities of the day: </strong>${regular.map((a: any) => escapeHtml(a.title)).join(', ')}</p>`);
@@ -506,51 +618,53 @@ export class ItineraryPdfService {
             lines.push(`<p>${escapeHtml(l)}</p>`);
           }
         }
-        if (accommodation) lines.push(`<p><strong>Accommodation: </strong>${escapeHtml(accommodation)}</p>`);
+        if (accommodation) lines.push(`<p><strong>Accommodation: </strong>${linkedName(accommodation, vendorLink(accommodationVendorId))}</p>`);
 
         for (const h of day.hotelSelections ?? []) {
           const vendor = resolved.vendorById.get(h.vendorId);
           for (const room of h.rooms ?? []) {
             const desc = roomTypeDescription(vendor, room.roomTypeName);
-            if (desc) lines.push(`<p><em><strong>${escapeHtml(h.vendorName)} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`);
+            if (desc) lines.push(`<p><em><strong>${linkedName(h.vendorName, vendorLink(h.vendorId))} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`);
           }
         }
         for (const t of day.transportSelections ?? []) {
           const service = t.serviceId ? resolved.serviceById.get(t.serviceId) : undefined;
-          const desc = transportDescription(service, t.vehicleTypeId);
-          lines.push(`<p><strong>Transport: </strong>${escapeHtml(t.vendorName)}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>`);
-          lines.push(`<p><em>${escapeHtml(t.description)}</em></p>`);
+          const desc = transportDescription(service, t.vehicleTypeId) ?? t.description ?? null;
+          lines.push(`<p><strong>Transport: </strong>${linkedName(t.vendorName, vendorLink(t.vendorId))}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const air of day.airlineSelections ?? []) {
           const vendor = resolved.vendorById.get(air.vendorId);
           const service = air.serviceId ? resolved.serviceById.get(air.serviceId) : undefined;
           const desc = airlineDescription(service, vendor);
-          lines.push(`<p><strong>Airline: </strong>${escapeHtml(air.vendorName)}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>`);
+          lines.push(`<p><strong>Airline: </strong>${linkedName(air.vendorName, vendorLink(air.vendorId))}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>`);
           if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const p of day.permitSelections ?? []) {
           const service = resolved.serviceById.get(p.serviceId);
-          const desc = permitDescription(service, p.permitName ?? p.serviceName);
-          lines.push(`<p><strong>Permit: </strong>${escapeHtml(p.permitName ?? p.serviceName)}</p>`);
-          lines.push(`<p><em>${escapeHtml(p.shortDescription)}</em></p>`);
+          const desc = permitDescription(service, p.permitName ?? p.serviceName) ?? p.shortDescription ?? null;
+          lines.push(`<p><strong>Permit: </strong>${linkedName(p.permitName ?? p.serviceName, serviceLink(p.serviceId))}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const g of day.guideSelections ?? []) {
           const service = resolved.serviceById.get(g.serviceId);
-          const desc = guideDescription(service);
-          lines.push(`<p><strong>Guide: </strong>${escapeHtml(g.serviceName)}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>`);
-          lines.push(`<p><em>${escapeHtml(g.shortDescription)}</em></p>`);
+          const desc = guideDescription(service) ?? g.shortDescription ?? null;
+          lines.push(`<p><strong>Guide: </strong>${linkedName(g.serviceName, serviceLink(g.serviceId))}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const a of day.activitySelections ?? []) {
           const activity = resolved.activityById.get(a.activityId);
-          const desc = activityDescription(activity);
-          console.log(a);
+          const desc = activityDescription(activity) ?? a.description ?? null;
+          // Not linked: an activity selection only references the shared
+          // activity-type list (see linkedName's doc comment), which has no
+          // dedicated edit page of its own to link to.
           lines.push(`<p><strong>Activity: </strong>${escapeHtml(a.activityName)}</p>`);
-          lines.push(`<p><em>${escapeHtml(a.description)}</em></p>`);
+          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
         for (const s of day.activitySupplierSelections ?? []) {
           const vendor = resolved.vendorById.get(s.vendorId);
           const desc = activitySupplierDescription(vendor, s.activityName);
-          lines.push(`<p><strong>Activity Supplier: </strong>${escapeHtml(s.vendorName)}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>`);
+          lines.push(`<p><strong>Activity Supplier: </strong>${linkedName(s.vendorName, vendorLink(s.vendorId))}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>`);
           if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
         }
 
@@ -574,15 +688,17 @@ export class ItineraryPdfService {
       })
       .join('');
 
+    const hotelVendorIdMap = hotelVendorIdByName(sortedDays);
+
     const nightsTableHtml = nightsTable.length
       ? `<table><thead><tr><th>NO OF NIGHT</th><th>DESTINATION</th><th>ACCOMMODATION</th></tr></thead><tbody>${nightsTable
-          .map((r) => `<tr><td>${r.nights}</td><td>${escapeHtml(r.destination)}</td><td>${escapeHtml(r.accommodation)}</td></tr>`)
+          .map((r) => `<tr><td>${r.nights}</td><td>${escapeHtml(r.destination)}</td><td>${linkedName(r.accommodation, vendorLink(hotelVendorIdMap.get(r.accommodation)))}</td></tr>`)
           .join('')}</tbody></table>`
       : '';
 
     const tripSummaryHtml = `
       <h3>Trip Summary</h3>
-      <p>We proudly present to you, "${escapeHtml(itinerary.title)}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>
+      <p>We proudly present to you, "${linkedName(itinerary.title, itineraryLink(itinerary.id))}" — a ${escapeHtml(duration || `${sortedDays.length}-day`)} journey through ${escapeHtml(destinationTour)}, combining Nepal's mountains, culture, and communities into one immersive route.</p>
       <p>This journey begins in ${escapeHtml(firstDestination)}${midDestinations.length ? ` and travels through ${escapeHtml(midDestinations.join(', '))}` : ''}${lastDestination && lastDestination !== firstDestination ? `, concluding in ${escapeHtml(lastDestination)}` : ', before returning to conclude the trip'}. Along the way, you'll experience the landscapes, hospitality, and living heritage that make this route unforgettable. <em>(Detailed itinerary below)</em></p>
     `;
 
@@ -673,11 +789,11 @@ export class ItineraryPdfService {
       <h2>Accommodation</h2>
       ${hotelStays.length ? `
         <h3>Hotel Accommodation</h3>
-        ${hotelStays.map((s) => `<p><strong>${escapeHtml(s.accommodation)}</strong> (${escapeHtml(s.destination)}) — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
+        ${hotelStays.map((s) => `<p><strong>${linkedName(s.accommodation, vendorLink(hotelInfoByName.get(s.accommodation)?.vendorId))}</strong> (${escapeHtml(s.destination)}) — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
       ` : ''}
       ${homestayStays.length ? `
         <h3>Homestay Accommodation</h3>
-        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${escapeHtml(s.accommodation)}</strong> — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
+        ${homestayStays.map((s) => `<p>In <strong>${escapeHtml(s.destination)}</strong>, you'll stay at <strong>${linkedName(s.accommodation, vendorLink(hotelInfoByName.get(s.accommodation)?.vendorId))}</strong> — <em>${stayDescriptionHtml(s.accommodation)}</em></p>`).join('')}
       ` : ''}
     `;
 
@@ -692,7 +808,7 @@ export class ItineraryPdfService {
 
       ${tripImpactHtml}
 
-      <p><mark><strong>TRIP NAME: ${escapeHtml(itinerary.title)}</strong></mark></p>
+      <p><mark><strong>TRIP NAME: ${linkedName(itinerary.title, itineraryLink(itinerary.id))}</strong></mark></p>
       <p><strong>DURATION: </strong>${escapeHtml(duration)}</p>
       ${route ? `<p><strong>ROUTE: </strong>${escapeHtml(route)}</p>` : ''}
       <p><strong>GROUP SIZE: </strong>${itinerary.groupSize} pax</p>
@@ -1022,23 +1138,24 @@ export class ItineraryPdfService {
     sortedDays: ItineraryDay[],
     agentNames: string[],
     vatRate: number,
+    nprPerUsd: number,
     opts: { heading: string; includeAdditionalCost: boolean },
   ): string {
-    const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, DEFAULT_NPR_PER_USD, vatRate);
+    const quotes = buildLandPackageQuotes(itinerary, sortedDays as any[], agentNames, nprPerUsd, vatRate);
 
     const landRows = quotes.paxList
-      .map((n, i) => `<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${fmtMoney(quotes.landPerPax[i], 'USD')} per person</p>`)
+      .map((n, i) => `<p><strong>${String(n).padStart(2, '0')} Paying Pax Group: </strong>${fmtMoneyRounded(quotes.landPerPax[i], 'USD')} per person</p>`)
       .join('');
 
     const singleSupplementLine = quotes.singleSupplementUsd > 0
-      ? fmtMoney(quotes.singleSupplementUsd, 'USD')
+      ? fmtMoneyRounded(quotes.singleSupplementUsd, 'USD')
       : '[Add surcharge]';
 
     const hasFlights = quotes.flightPerPax.some((v) => v > 0);
     const additionalCostHtml = opts.includeAdditionalCost && hasFlights
       ? `
         <h3>Additional Cost:</h3>
-        <p><strong>Domestic Flight Fare${quotes.flightLabel ? ` – ${escapeHtml(quotes.flightLabel)}` : ''}: </strong>${fmtMoney(quotes.flightPerPax[quotes.flightPerPax.length - 1], 'USD')} per person</p>
+        <p><strong>Domestic Flight Fare${quotes.flightLabel ? ` – ${escapeHtml(quotes.flightLabel)}` : ''}: </strong>${fmtMoneyRounded(quotes.flightPerPax[quotes.flightPerPax.length - 1], 'USD')} per person</p>
         <p><em>** Note: Flight fare are subject to change without prior notice at the time of issuing flight ticket. We will notify the change in flight fare as we receive.</em></p>
       `
       : '';
@@ -1056,6 +1173,7 @@ export class ItineraryPdfService {
     days: ItineraryDay[],
     agentNames: string[],
     vatRate: number,
+    nprPerUsd: number,
   ): string {
     const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
     const nightsTable = deriveNightsTable(sortedDays);
@@ -1067,11 +1185,13 @@ export class ItineraryPdfService {
       ? `${fmtValidityDate(itinerary.startDate)} - ${fmtValidityDate(itinerary.endDate)}`
       : '[Add validity dates]';
 
+    const hotelVendorIdMap = hotelVendorIdByName(sortedDays);
+
     const accommodationListHtml = nightsTable.length
       ? `<table>
           <thead><tr><th>DESTINATION</th><th>ACCOMMODATION NAME</th><th>NO OF NIGHTS</th></tr></thead>
           <tbody>${nightsTable
-            .map((r) => `<tr><td>${escapeHtml(r.destination)}</td><td>${escapeHtml(r.accommodation)}</td><td>${r.nights}</td></tr>`)
+            .map((r) => `<tr><td>${escapeHtml(r.destination)}</td><td>${linkedName(r.accommodation, vendorLink(hotelVendorIdMap.get(r.accommodation)))}</td><td>${r.nights}</td></tr>`)
             .join('')}</tbody>
         </table>`
       : '';
@@ -1083,25 +1203,26 @@ export class ItineraryPdfService {
           ? activities.map((a: any) => escapeHtml(a.title)).join(', ')
           : 'None';
         const accommodation = day.hotelSelections?.[0]?.vendorName;
+        const accommodationVendorId = day.hotelSelections?.[0]?.vendorId;
 
         return `
           <p><strong>DAY ${String(day.dayNumber).padStart(2, '0')}: ${escapeHtml((day.title ?? '').toUpperCase())}</strong></p>
           <p><strong>Activity of the day: </strong>${activityLine}</p>
-          <p><strong>Accommodation: </strong>${accommodation ? escapeHtml(accommodation) : 'None'}</p>
+          <p><strong>Accommodation: </strong>${accommodation ? linkedName(accommodation, vendorLink(accommodationVendorId)) : 'None'}</p>
           <p><strong>Meals Included: </strong>[Add meals]</p>
         `;
       })
       .join('');
 
     const maxPax = Math.max(itinerary.groupSize || 1, 1);
-    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, {
+    const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
       heading: 'LAND PACKAGE QUOTES BASED ON:',
       includeAdditionalCost: false,
     });
 
     return `
       <p><strong>AGENCY: </strong>${escapeHtml(agencyName)}</p>
-      <p><strong>GROUP NAME: </strong>${escapeHtml(itinerary.title)}</p>
+      <p><strong>GROUP NAME: </strong>${linkedName(itinerary.title, itineraryLink(itinerary.id))}</p>
       <p><strong>MAXIMUM PAX: </strong>${maxPax}</p>
       <p><strong>VALIDITY: </strong>${escapeHtml(validity)}</p>
 

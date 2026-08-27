@@ -10,7 +10,7 @@ import { Service } from '../services/entities/service.entity';
 import { Activity, Agent } from '../inventory/entities/inventory.entity';
 import { ItineraryAiService } from './services/itinerary-ai.service';
 import { AiSettingsModule } from '../ai-settings/ai-settings.module';
-import { FinancialPolicy } from '@app/settings';
+import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { MailModule } from '../mail/mail.module';
 
 @Module({
@@ -38,7 +38,15 @@ import { MailModule } from '../mail/mail.module';
   // LAND PACKAGE" PDF section are VAT-inclusive just like the Pricing page
   // and the booking Cost Breakdown — same table the Airline pricing on this
   // PDF already reads from.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy]), AiSettingsModule, MailModule],
+  //
+  // Currency/FiscalYear/ExchangeRate are registered so ItineraryPdfService
+  // can resolve the LIVE USD->NPR rate (resolveNprPerUsd()) the same way the
+  // Itinerary -> Pricing page does via inventoryApi.getUSDRate(), instead of
+  // always falling back to the DEFAULT_NPR_PER_USD constant — otherwise the
+  // "QUOTES FOR LAND PACKAGE" PDF figures drift from the Pricing page's
+  // QUOTE row whenever the office's configured exchange rate isn't exactly
+  // that fallback value.
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy, Currency, FiscalYear, ExchangeRate]), AiSettingsModule, MailModule],
   controllers: [ItineraryController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],
