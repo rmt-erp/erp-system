@@ -7,6 +7,8 @@ import {
   buildGuidePricing,
   costPerPax,
   computeSingleSupplement,
+  computeTourLeaderHotelCosting,
+  computeTourLeaderItemsCosting,
 } from './resolve-pricing.util';
 
 /**
@@ -39,6 +41,21 @@ import {
  * doc comment), exactly like the Pricing page does. Hotel/transport/permit/
  * guide selections are instead rebuilt fresh from the stored selection data
  * with the live `nprPerUsd` rate, also exactly like the Pricing page.
+ *
+ * NOTE on matching the Pricing page's green "QUOTE" row exactly:
+ *  - Guide rows honor `g._pricingOverrides` (the same per-pax manual
+ *    overrides the Pricing page lets staff type into a guide cell) instead
+ *    of always recomputing from the pricing snapshot — otherwise a manual
+ *    override made on the Pricing page silently disappears from the PDF.
+ *  - Tour Leader Hotel Costing and Tour Leader Items Costing (the two
+ *    "Total Tour Leader Cost (Per Person)" blocks on the Pricing page) are
+ *    added into `landPerPax` exactly like `grandTotalForPax()` /
+ *    `buildCostingLinesFromPricing()` do on the frontend. Skipping these
+ *    (as the previous version of this file did) undercounts the quote by
+ *    the full tour-leader hotel + permit/airline/activity-supplier cost
+ *    whenever `itinerary.hasTourLeader` is set — the PDF total would then
+ *    never match the Pricing page's QUOTE row for any itinerary with a
+ *    tour leader.
  */
 export interface LandPackageQuotes {
   /** 1, 2, 3, … up to the itinerary's configured group size. */
@@ -72,6 +89,7 @@ export function buildLandPackageQuotes(
     groupSize?: number;
     hasTourLeader?: boolean;
     tourLeaderCount?: number | null;
+    tourLeaderRooms?: Array<{ roomTypeName: string; capacity: number; quantity: number }> | null;
     selectedAgentIds?: string[] | null;
   },
   days: any[],
@@ -95,6 +113,19 @@ export function buildLandPackageQuotes(
   const addToLand = (pricing: SelectionPricing, sel: any, extraTourLeader?: number) => {
     paxList.forEach((pax, i) => {
       landPerPax[i] += costPerPax(pricing, sel, pax, gitFitType, resolvedAgentNames, extraTourLeader);
+    });
+  };
+
+  // Same shape as PricingSheet.tsx's guide loop: a manual per-pax override
+  // (typed into a cell on the Pricing page) always wins over the recomputed
+  // price for that column.
+  const addGuideToLand = (pricing: SelectionPricing, sel: any) => {
+    const overrides: (number | null | undefined)[] = sel._pricingOverrides ?? [];
+    paxList.forEach((pax, i) => {
+      const override = overrides[i];
+      landPerPax[i] += override !== undefined && override !== null
+        ? override
+        : costPerPax(pricing, sel, pax, gitFitType, resolvedAgentNames);
     });
   };
 
@@ -127,7 +158,7 @@ export function buildLandPackageQuotes(
         ? buildGuidePricing(g, nprPerUsd, vatPercentage)
         : (g._pricing as SelectionPricing | undefined);
       if (!pricing) continue;
-      addToLand(pricing, g);
+      addGuideToLand(pricing, g);
     }
 
     for (const p of day.permitSelections ?? []) {
@@ -149,6 +180,28 @@ export function buildLandPackageQuotes(
       addToLand(sup._pricing as SelectionPricing, sup);
     }
   }
+
+  // Tour Leader Hotel Costing + Tour Leader Items Costing — added on top of
+  // the section subtotal, per pax column, exactly like grandTotalForPax() /
+  // buildCostingLinesFromPricing() do on the Pricing page. Without this, an
+  // itinerary with a tour leader shows a land-package total here that's
+  // lower than the Pricing page's actual QUOTE row by the full tour-leader
+  // hotel + permit/airline/activity-supplier cost.
+  const hasTourLeaderHotels = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
+  const tourLeaderHotelLines = hasTourLeaderHotels
+    ? computeTourLeaderHotelCosting(days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, resolvedAgentNames, paxList)
+    : [];
+
+  const hasTourLeaderItems = !!itinerary.hasTourLeader && tourLeaderCount > 0;
+  const tourLeaderItemLines = hasTourLeaderItems
+    ? computeTourLeaderItemsCosting(days ?? [], tourLeaderCount, resolvedAgentNames, paxList)
+    : [];
+
+  paxList.forEach((_, i) => {
+    landPerPax[i] +=
+      tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
+      tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0);
+  });
 
   const singleSupplementUsd = computeSingleSupplement(days ?? [], nprPerUsd, gitFitType, resolvedAgentNames);
 
