@@ -40,10 +40,13 @@ export function ItineraryPicker({
   value,
   onChange,
   disabled,
+  unlinkedOnly = true,
 }: {
   value: SelectedItinerary | null;
   onChange: (itinerary: SelectedItinerary | null) => void;
   disabled?: boolean;
+  /** Only offer itineraries not already linked to another lead/customer. Defaults to true — the only current caller (Lead form) needs this to avoid a confusing 400 on save. */
+  unlinkedOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -60,7 +63,7 @@ export function ItineraryPicker({
     if (!open) return;
     setLoading(true);
     itineraryApi
-      .list({ search: debounced || undefined })
+      .list({ search: debounced || undefined, unlinked: unlinkedOnly || undefined })
       .then((rows) =>
         rows.map((it) => ({
           id: it.id,
@@ -75,7 +78,7 @@ export function ItineraryPicker({
       .then(setResults)
       .catch(() => setResults([]))
       .finally(() => setLoading(false));
-  }, [debounced, open]);
+  }, [debounced, open, unlinkedOnly]);
 
   if (value) {
     const meta = STATUS_META[value.status];
@@ -134,7 +137,14 @@ export function ItineraryPicker({
           {!loading && results.length === 0 && (
             <div className="flex flex-col items-center gap-1 px-2 py-6 text-center">
               <Ban className="h-4 w-4 text-muted-foreground/60" />
-              <p className="text-xs text-muted-foreground">No itineraries found.</p>
+              <p className="text-xs text-muted-foreground">
+                {unlinkedOnly ? 'No unlinked itineraries found.' : 'No itineraries found.'}
+              </p>
+              {unlinkedOnly && (
+                <p className="max-w-56 text-[10.5px] text-muted-foreground/70">
+                  Itineraries already linked to another lead or customer aren't shown here.
+                </p>
+              )}
             </div>
           )}
           {!loading &&

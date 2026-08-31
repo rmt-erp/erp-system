@@ -3,7 +3,7 @@ import {
   IsDateString, IsBoolean, Min, IsObject, IsUUID,
   IsNumber, ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import { PartialType } from '@nestjs/mapped-types';
 import type {
   ItineraryDay, ItineraryReservation,
@@ -198,4 +198,16 @@ export class ItineraryQueryDto {
   @IsOptional()
   @IsUUID()
   agentId?: string;
+
+  // Used by the Lead form's itinerary picker so it only ever offers
+  // itineraries that aren't already the record of truth for another
+  // lead/customer — otherwise picking one just surfaces a 400 from
+  // LeadsService#linkItinerary after the fact, which is confusing (the
+  // user only sees it as a raw toast/console error with no indication of
+  // which other itineraries are actually available). Accepts the usual
+  // truthy query-string values ('true', '1') via class-transformer.
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  unlinked?: boolean;
 }

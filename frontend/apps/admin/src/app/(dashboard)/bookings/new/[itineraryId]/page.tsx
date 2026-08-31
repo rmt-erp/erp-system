@@ -11,6 +11,7 @@ import {
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
+import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
@@ -22,14 +23,31 @@ import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 // ─────────────────────────────────────────────────────────────────────────────
 // Booking ref number preview
 // The real, authoritative booking ref number (e.g. "026QT0001") is assigned by
-// the backend on create. We fetch that same value up front (via a read-only
-// preview endpoint) so it's shown accurately before the office even hits
-// Create — this placeholder is only used for the instant before that request
-// resolves, or if it fails.
+// the backend on create, based on the *travel (departure) year* — not the
+// year the booking is created in. We fetch that same value up front (via a
+// read-only preview endpoint) so it's shown accurately before the office even
+// hits Create; this placeholder is only used for the instant before that
+// request resolves, or if it fails. It's re-fetched whenever the selected
+// departure date crosses into a different year (see the effect below).
 // ─────────────────────────────────────────────────────────────────────────────
 function generateBookingNumberPreview(): string {
   const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, "0");
-  return `${yearPrefix}QT----`;
+  return `${yearPrefix}QT`;
+}
+
+// Calls the real backend wrapper (bookingApi), which now accepts an optional
+// travelDate — see the fix in lib/api/bookingApi.ts. This goes through the
+// shared axios `apiClient`, which is configured with the correct
+// NEXT_PUBLIC_API_URL base (e.g. http://localhost:3001/api/v1) — a plain
+// relative fetch('/api/...') does NOT work here since this Next.js app has
+// no server-side rewrite for /api and talks to the backend directly.
+async function fetchNextBookingNumber(travelDate?: string | null): Promise<string | null> {
+  try {
+    return await bookingApi.previewNextNumber(travelDate ?? undefined);
+  } catch (err) {
+    console.error("next-number fetch error", err);
+    return null;
+  }
 }
 
 function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
@@ -104,6 +122,12 @@ export default function NewBookingFromItineraryPage() {
   const [vatRate, setVatRate] = useState<number>(13);
 
   const [bookingNumberPreview, setBookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
+  // True while the exact sequence number is being fetched/refetched (initial
+  // load, or right after the travel date crosses into a new year). The ref
+  // number box shows a small spinner during this window instead of a fake
+  // placeholder string, so nothing ever gets truncated with "…" unless the
+  // real value is genuinely too wide for the box.
+  const [bookingNumberLoading, setBookingNumberLoading] = useState(true);
 
   // Agent + booking file
   const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
@@ -134,8 +158,8 @@ export default function NewBookingFromItineraryPage() {
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
-          bookingApi.previewNextNumber().catch(() => null),
-          fetch('/api/settings/financial-policy').then(r => r.json()).catch(() => null),
+          fetchNextBookingNumber(departureDate),
+          apiClient.get('/settings/financial-policy').then(r => r.data).catch(() => null),
         ]);
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);
@@ -165,6 +189,7 @@ export default function NewBookingFromItineraryPage() {
         setError(e?.message ?? "Failed to load itinerary");
       } finally {
         setLoading(false);
+        setBookingNumberLoading(false);
       }
     }
     load();
@@ -182,6 +207,46 @@ export default function NewBookingFromItineraryPage() {
       const d = String(suggested.getDate()).padStart(2, "0");
       setReturnDate(`${y}-${m}-${d}`);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [departureDate]);
+
+  // Re-preview the booking ref number whenever the selected travel (departure)
+  // date lands in a different year than the one currently shown — e.g. picking
+  // a 2027 departure date updates "026QT----" to "027QT0003" (or whatever the
+  // next free number for 2027 is). The year-prefix part updates instantly on
+  // the client so the office sees the change the moment they click the date;
+  // the exact sequence number is filled in once the backend responds.
+  useEffect(() => {
+    if (!departureDate) return;
+    const selectedYearPrefix = String(new Date(departureDate + "T00:00:00").getFullYear() % 1000).padStart(3, "0");
+    const currentYearPrefix = bookingNumberPreview.slice(0, 3);
+    if (selectedYearPrefix === currentYearPrefix) return;
+
+    setBookingNumberLoading(true);
+    let cancelled = false;
+
+    async function run() {
+      // One retry on transient failure (e.g. a dropped request) before giving
+      // up — we never want to fall back to a bare "027QT" with no sequence
+      // digits, since that's not a real, usable booking number.
+      let nextNumber = await fetchNextBookingNumber(departureDate);
+      if (!nextNumber || !nextNumber.startsWith(selectedYearPrefix)) {
+        nextNumber = await fetchNextBookingNumber(departureDate);
+      }
+      if (cancelled) return;
+      if (nextNumber && nextNumber.startsWith(selectedYearPrefix)) {
+        setBookingNumberPreview(nextNumber);
+        setBookingNumberLoading(false);
+      } else {
+        // Still couldn't get a real number for the new year — keep the
+        // spinner showing (better than displaying an incomplete/wrong
+        // value) rather than resolving to a broken placeholder.
+        console.error("Could not resolve booking number for", departureDate);
+      }
+    }
+    run();
+
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [departureDate]);
 
@@ -389,7 +454,7 @@ export default function NewBookingFromItineraryPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
             <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
-            {bookingNumberPreview}
+            {bookingNumberLoading ? <Loader2 size={12} className="animate-spin" /> : bookingNumberPreview}
           </div>
           <button
             onClick={() => window.print()}
@@ -512,7 +577,7 @@ export default function NewBookingFromItineraryPage() {
                       border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
                       fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
                     }}>
-                      {bookingNumberPreview}
+                      {bookingNumberLoading ? <Loader2 size={13} className="animate-spin" color="#94A3B8" /> : bookingNumberPreview}
                     </div>
                   </div>
                 </div>
