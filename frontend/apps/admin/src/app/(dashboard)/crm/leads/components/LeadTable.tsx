@@ -1,7 +1,17 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import { Check, MoreHorizontal, Phone, Mail, MapPin, ArrowUpDown } from 'lucide-react';
+import {
+  Check,
+  MoreHorizontal,
+  Phone,
+  Mail,
+  MapPin,
+  ArrowUp,
+  ArrowDown,
+  ChevronDown,
+  Filter,
+} from 'lucide-react';
 import {
   Table,
   TableHeader,
@@ -15,13 +25,91 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuSeparator,
+  DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { formatDateForDisplay } from '@/lib/date-format';
-import { Lead, leadFullName } from '../../../../types/lead';
+import {
+  Lead,
+  leadFullName,
+  LeadTemperature,
+  LeadStatus,
+  LeadSource,
+  LEAD_TEMPERATURE_META,
+  LEAD_STATUS_META,
+  LEAD_SOURCE_META,
+} from '../../../../types/lead';
 import { TemperatureBadge, StatusBadge, SourceBadge } from './Badges';
 import type { AppUser } from '@/lib/api/leadsApi';
+import type { LeadFiltersState } from './filter-state';
+
+// ── Follow-up health (Zoho-style colored date indicator) ────────────────────
+// green  = on track (3+ days away, or no urgency)
+// yellow = due today / due within the next 2 days
+// red    = overdue
+// gray   = no follow-up date set
+type FollowUpHealth = 'green' | 'yellow' | 'red' | 'none';
+
+function getFollowUpHealth(date: string | null): FollowUpHealth {
+  if (!date) return 'none';
+  const d = new Date(date);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const dueDate = new Date(d);
+  dueDate.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+  if (diffDays < 0) return 'red';
+  if (diffDays <= 2) return 'yellow';
+  return 'green';
+}
+
+const HEALTH_DOT: Record<FollowUpHealth, string> = {
+  green: 'bg-emerald-500',
+  yellow: 'bg-amber-500',
+  red: 'bg-rose-500',
+  none: 'bg-muted-foreground/30',
+};
+
+const HEALTH_RING: Record<FollowUpHealth, string> = {
+  green: 'ring-emerald-500/20',
+  yellow: 'ring-amber-500/20',
+  red: 'ring-rose-500/20',
+  none: 'ring-transparent',
+};
+
+function FollowUpIndicatorCell({ date }: { date: string | null }) {
+  const health = getFollowUpHealth(date);
+  if (!date) {
+    return (
+      <div className="flex items-center gap-2">
+        <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full ring-4', HEALTH_DOT.none, HEALTH_RING.none)} />
+        <span className="text-xs text-muted-foreground">No follow-up</span>
+      </div>
+    );
+  }
+  const label =
+    health === 'red' ? 'Overdue' : health === 'yellow' ? 'Due soon' : 'On track';
+  return (
+    <div className="flex items-center gap-2">
+      <span className={cn('h-2.5 w-2.5 shrink-0 rounded-full ring-4', HEALTH_DOT[health], HEALTH_RING[health])} />
+      <div className="flex flex-col leading-tight">
+        <span className="text-xs font-medium text-foreground">{formatDateForDisplay(date)}</span>
+        <span
+          className={cn(
+            'text-[10px] font-semibold',
+            health === 'red' && 'text-rose-600',
+            health === 'yellow' && 'text-amber-600',
+            health === 'green' && 'text-emerald-600',
+          )}
+        >
+          {label}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 function AssigneeChip({ userId, users }: { userId: string | null; users: AppUser[] }) {
   if (!userId) return <span className="text-xs text-muted-foreground">Unassigned</span>;
@@ -43,19 +131,103 @@ function AssigneeChip({ userId, users }: { userId: string | null; users: AppUser
   );
 }
 
-function FollowUpCell({ date }: { date: string | null }) {
-  if (!date) return <span className="text-xs text-muted-foreground">—</span>;
-  const d = new Date(date);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const isOverdue = d < today;
+// ── Generic Zoho-style column header menu: sort asc/desc + optional quick filter ──
+function ColumnHeaderMenu({
+  label,
+  sortKey,
+  sortBy,
+  sortOrder,
+  onSort,
+  filterOptions,
+  activeValues,
+  onToggleFilter,
+  align = 'start',
+}: {
+  label: string;
+  sortKey?: string;
+  sortBy?: string;
+  sortOrder?: 'ASC' | 'DESC';
+  onSort?: (col: string, order: 'ASC' | 'DESC') => void;
+  filterOptions?: { value: string; label: string; dot?: string }[];
+  activeValues?: string[];
+  onToggleFilter?: (value: string) => void;
+  align?: 'start' | 'end';
+}) {
+  const isSortedCol = !!sortKey && sortBy === sortKey;
+  const filterActive = !!activeValues && activeValues.length > 0;
+
   return (
-    <span className={cn('text-xs font-medium', isOverdue ? 'text-rose-600' : 'text-foreground')}>
-      {formatDateForDisplay(date)}
-      {isOverdue && <span className="ml-1 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] font-semibold text-rose-700">Overdue</span>}
-    </span>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button className="group flex w-full items-center gap-1 whitespace-nowrap text-left">
+          <span>{label}</span>
+          {isSortedCol &&
+            (sortOrder === 'ASC' ? (
+              <ArrowUp className="h-3 w-3 text-foreground" />
+            ) : (
+              <ArrowDown className="h-3 w-3 text-foreground" />
+            ))}
+          {filterActive && <Filter className="h-3 w-3 text-primary" />}
+          <ChevronDown className="h-3 w-3 text-muted-foreground/50 opacity-0 transition-opacity group-hover:opacity-100" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={align} className="w-52">
+        {sortKey && onSort && (
+          <>
+            <DropdownMenuItem onClick={() => onSort(sortKey, 'ASC')}>
+              <ArrowUp className="mr-2 h-3.5 w-3.5" /> Sort Ascending
+              {sortBy === sortKey && sortOrder === 'ASC' && <Check className="ml-auto h-3.5 w-3.5" />}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onSort(sortKey, 'DESC')}>
+              <ArrowDown className="mr-2 h-3.5 w-3.5" /> Sort Descending
+              {sortBy === sortKey && sortOrder === 'DESC' && <Check className="ml-auto h-3.5 w-3.5" />}
+            </DropdownMenuItem>
+          </>
+        )}
+        {filterOptions && onToggleFilter && (
+          <>
+            {sortKey && <DropdownMenuSeparator />}
+            <DropdownMenuLabel className="text-[10px] tracking-wide text-muted-foreground uppercase">
+              Filter by {label}
+            </DropdownMenuLabel>
+            <div className="max-h-56 overflow-y-auto">
+              {filterOptions.map((opt) => (
+                <DropdownMenuCheckboxItem
+                  key={opt.value}
+                  checked={activeValues?.includes(opt.value)}
+                  onCheckedChange={() => onToggleFilter(opt.value)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  <span className="flex items-center gap-2">
+                    {opt.dot && <span className={cn('h-2 w-2 rounded-full', opt.dot)} />}
+                    {opt.label}
+                  </span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </div>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
+
+const TEMPERATURE_OPTIONS = Object.values(LeadTemperature).map((t) => ({
+  value: t,
+  label: LEAD_TEMPERATURE_META[t].label,
+  dot:
+    t === LeadTemperature.HOT ? 'bg-red-500' : t === LeadTemperature.WARM ? 'bg-amber-500' : 'bg-sky-500',
+}));
+
+const STATUS_OPTIONS = Object.values(LeadStatus).map((s) => ({
+  value: s,
+  label: LEAD_STATUS_META[s].label,
+}));
+
+const SOURCE_OPTIONS = Object.values(LeadSource).map((s) => ({
+  value: s,
+  label: LEAD_SOURCE_META[s]?.label ?? s,
+}));
 
 export function LeadTable({
   leads,
@@ -68,9 +240,14 @@ export function LeadTable({
   onEditLead,
   onDeleteLead,
   onConvertLead,
+  onLogComment,
+  onCreateMeeting,
+  onCreateTask,
   sortBy,
   sortOrder,
   onSort,
+  filters,
+  onFilterChange,
 }: {
   leads: Lead[];
   loading: boolean;
@@ -82,23 +259,31 @@ export function LeadTable({
   onEditLead: (lead: Lead) => void;
   onDeleteLead: (lead: Lead) => void;
   onConvertLead: (lead: Lead) => void;
+  onLogComment?: (lead: Lead) => void;
+  onCreateMeeting?: (lead: Lead) => void;
+  onCreateTask?: (lead: Lead) => void;
   sortBy: string;
   sortOrder: 'ASC' | 'DESC';
-  onSort: (col: string) => void;
+  onSort: (col: string, order: 'ASC' | 'DESC') => void;
+  filters?: LeadFiltersState;
+  onFilterChange?: (patch: Partial<LeadFiltersState>) => void;
 }) {
   const allSelected = leads.length > 0 && selectedIds.length === leads.length;
 
-  const SortHead = ({ col, children }: { col: string; children: React.ReactNode }) => (
-    <TableHead
-      className="cursor-pointer select-none whitespace-nowrap"
-      onClick={() => onSort(col)}
-    >
-      <span className="flex items-center gap-1">
-        {children}
-        <ArrowUpDown className={cn('h-3 w-3', sortBy === col ? 'text-foreground' : 'text-muted-foreground/40')} />
-      </span>
-    </TableHead>
-  );
+  const toggle = <T,>(list: T[], value: T): T[] =>
+    list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
+
+  const toggleTemperature = (value: string) =>
+    filters &&
+    onFilterChange?.({ temperatures: toggle(filters.temperatures, value as LeadTemperature) });
+  const toggleStatus = (value: string) =>
+    filters && onFilterChange?.({ statuses: toggle(filters.statuses, value as LeadStatus) });
+  const toggleSource = (value: string) =>
+    filters && onFilterChange?.({ sources: toggle(filters.sources, value as LeadSource) });
+  const toggleOwner = (value: string) =>
+    onFilterChange?.({ assignedTo: filters?.assignedTo === value ? 'all' : value });
+
+  const ownerOptions = users.map((u) => ({ value: u.id, label: `${u.firstName} ${u.lastName}` }));
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -117,15 +302,64 @@ export function LeadTable({
                   {allSelected && <Check className="h-3 w-3" />}
                 </button>
               </TableHead>
-              <SortHead col="firstName">Lead</SortHead>
+
+              <TableHead className="min-w-[150px]">
+                <ColumnHeaderMenu
+                  label="Follow-up"
+                  sortKey="nextFollowUpDate"
+                  sortBy={sortBy}
+                  sortOrder={sortOrder}
+                  onSort={onSort}
+                />
+              </TableHead>
+
+              <TableHead className="min-w-[160px]">
+                <ColumnHeaderMenu label="Lead" sortKey="firstName" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+              </TableHead>
+
               <TableHead>Contact</TableHead>
               <TableHead>Destination</TableHead>
-              <TableHead>Temperature</TableHead>
-              <TableHead>Stage</TableHead>
-              <TableHead>Source</TableHead>
-              <TableHead>Owner</TableHead>
-              <SortHead col="nextFollowUpDate">Next Follow-up</SortHead>
-              <SortHead col="createdAt">Created</SortHead>
+
+              <TableHead>
+                <ColumnHeaderMenu
+                  label="Temperature"
+                  filterOptions={TEMPERATURE_OPTIONS}
+                  activeValues={filters?.temperatures}
+                  onToggleFilter={toggleTemperature}
+                />
+              </TableHead>
+
+              <TableHead>
+                <ColumnHeaderMenu
+                  label="Stage"
+                  filterOptions={STATUS_OPTIONS}
+                  activeValues={filters?.statuses}
+                  onToggleFilter={toggleStatus}
+                />
+              </TableHead>
+
+              <TableHead>
+                <ColumnHeaderMenu
+                  label="Source"
+                  filterOptions={SOURCE_OPTIONS}
+                  activeValues={filters?.sources}
+                  onToggleFilter={toggleSource}
+                />
+              </TableHead>
+
+              <TableHead>
+                <ColumnHeaderMenu
+                  label="Owner"
+                  filterOptions={ownerOptions}
+                  activeValues={filters?.assignedTo && ownerOptions.some((o) => o.value === filters.assignedTo) ? [filters.assignedTo] : []}
+                  onToggleFilter={toggleOwner}
+                />
+              </TableHead>
+
+              <TableHead>
+                <ColumnHeaderMenu label="Created" sortKey="createdAt" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+              </TableHead>
+
               <TableHead className="w-10" />
             </TableRow>
           </TableHeader>
@@ -166,6 +400,11 @@ export function LeadTable({
                       {selectedIds.includes(lead.id) && <Check className="h-3 w-3" />}
                     </button>
                   </TableCell>
+
+                  <TableCell onClick={() => onOpenLead(lead)}>
+                    <FollowUpIndicatorCell date={lead.nextFollowUpDate} />
+                  </TableCell>
+
                   <TableCell onClick={() => onOpenLead(lead)}>
                     <div className="font-medium text-foreground">{leadFullName(lead)}</div>
                     <div className="text-[11px] text-muted-foreground">{lead.leadNumber}</div>
@@ -205,9 +444,6 @@ export function LeadTable({
                   <TableCell onClick={() => onOpenLead(lead)}>
                     <AssigneeChip userId={lead.assignedTo} users={users} />
                   </TableCell>
-                  <TableCell onClick={() => onOpenLead(lead)}>
-                    <FollowUpCell date={lead.nextFollowUpDate} />
-                  </TableCell>
                   <TableCell onClick={() => onOpenLead(lead)} className="whitespace-nowrap text-xs text-muted-foreground">
                     {formatDateForDisplay(lead.createdAt)}
                   </TableCell>
@@ -221,6 +457,17 @@ export function LeadTable({
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onClick={() => onOpenLead(lead)}>View details</DropdownMenuItem>
                         <DropdownMenuItem onClick={() => onEditLead(lead)}>Edit lead</DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        {onLogComment && (
+                          <DropdownMenuItem onClick={() => onLogComment(lead)}>Add comment</DropdownMenuItem>
+                        )}
+                        {onCreateMeeting && (
+                          <DropdownMenuItem onClick={() => onCreateMeeting(lead)}>Create meeting</DropdownMenuItem>
+                        )}
+                        {onCreateTask && (
+                          <DropdownMenuItem onClick={() => onCreateTask(lead)}>Create task</DropdownMenuItem>
+                        )}
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => onConvertLead(lead)}>Convert to customer</DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => onDeleteLead(lead)} className="text-destructive focus:text-destructive">

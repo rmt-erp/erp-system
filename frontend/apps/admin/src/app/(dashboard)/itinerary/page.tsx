@@ -13,12 +13,21 @@ import { inventoryApi, InventoryAgentItem } from "@/lib/api/vendorApi";
 import { buildOptimalTourLeaderRooms, sanitizeTourLeaderRooms } from "./components/types";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { PartyPicker, SelectedParty } from "@/components/party-picker";
+import { customersApi } from "@/lib/api/customersApi";
+import { leadsApi } from "@/lib/api/leadsApi";
+import { customerFullName } from "@/app/types/customer";
+import { leadFullName } from "@/app/types/lead";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 interface FormValues {
   title: string;
   destination: string;
+  // "Link to CRM" — same customer-or-lead picker used on the Quotation
+  // form (see @/components/party-picker), generalized so this create/edit
+  // form can reuse it rather than building a second one.
+  party: SelectedParty | null;
   numberOfDays: string;
   groupSize: string;
   selectedAgentIds: string[];
@@ -652,6 +661,7 @@ export default function ItineraryCreatePage() {
   const [values, setValues] = useState<FormValues>({
     title: "",
     destination: "",
+    party: null,
     numberOfDays: "",
     groupSize: "",
     selectedAgentIds: [],
@@ -704,10 +714,26 @@ export default function ItineraryCreatePage() {
   useEffect(() => {
     if (!editId) return;
     itineraryApi.get(editId)
-      .then((it) => {
+      .then(async (it) => {
+        // Resolve the linked customer/lead (if any) into a SelectedParty for
+        // the picker — same pattern as crm/quotations/[id]/page.tsx.
+        let party: SelectedParty | null = null;
+        try {
+          if (it.customerId) {
+            const c = await customersApi.get(it.customerId);
+            party = { type: "customer", id: c.id, label: customerFullName(c), subLabel: c.customerNumber };
+          } else if (it.leadId) {
+            const l = await leadsApi.get(it.leadId);
+            party = { type: "lead", id: l.id, label: leadFullName(l), subLabel: l.leadNumber };
+          }
+        } catch {
+          // Best-effort — a stale/deleted CRM link shouldn't block editing.
+        }
+
         setValues({
           title: it.title,
           destination: it.destination ?? "",
+          party,
           numberOfDays: String(it.numberOfDays ?? it.totalDays ?? 1),
           groupSize: String(it.groupSize ?? 1),
           selectedAgentIds: it.selectedAgentIds ?? [],
@@ -763,6 +789,9 @@ export default function ItineraryCreatePage() {
     const payload: CreateItineraryPayload = {
       title: values.title.trim(),
       destination: values.destination.trim() || undefined,
+      customerId: values.party?.type === "customer" ? values.party.id : undefined,
+      leadId: values.party?.type === "lead" ? values.party.id : undefined,
+      customerName: values.party?.label || undefined,
       numberOfDays: parseInt(values.numberOfDays, 10),
       groupSize: parseInt(values.groupSize, 10),
       hasGitFitPricing: true,
@@ -875,6 +904,15 @@ export default function ItineraryCreatePage() {
                 placeholder="e.g. Kathmandu, Nepal (optional)"
                 className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-slate-50 text-[14px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
+            </Field>
+
+            {/* Link to CRM — same customer/lead picker as the Quotation form */}
+            <Field
+              label="Link to CRM"
+              icon={UserCheck}
+              hint="Optional — link this itinerary to the customer or lead it's for, so bookings created from it stay traceable."
+            >
+              <PartyPicker value={values.party} onChange={(p) => set("party")(p)} />
             </Field>
 
             {/* Number of Days + Group Size */}

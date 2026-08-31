@@ -86,6 +86,17 @@ export class Booking {
     @Column({ name: 'destination', type: 'varchar', nullable: true })
     destination: string | null;
 
+    // ── CRM funnel links ──────────────────────────────────────────────────────
+    // Copied from the source Itinerary at createFromItinerary time (see
+    // BookingsService#createFromItinerary) so a booking is traceable all the
+    // way back to the Lead/Quotation that produced it, mirroring the same
+    // link on Itinerary. Nullable — most bookings still won't have one.
+    @Column({ name: 'lead_id', type: 'uuid', nullable: true })
+    leadId: string | null;
+
+    @Column({ name: 'quotation_id', type: 'uuid', nullable: true })
+    quotationId: string | null;
+
     // ── Agent / booking file ─────────────────────────────────────────────────
     @Column({ name: 'agent_id', type: 'uuid', nullable: true })
     agentId: string | null;

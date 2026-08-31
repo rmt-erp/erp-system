@@ -22,6 +22,22 @@ export class EmailLogQueryDto {
   @IsUUID() @IsOptional()
   itineraryId?: string;
 
+  @ApiPropertyOptional({ enum: ['b2c_customer', 'b2b_agent', 'other'], description: 'Filter to B2B agent sends vs B2C customer/lead sends' })
+  @IsString() @IsOptional()
+  recipientType?: 'b2c_customer' | 'b2b_agent' | 'other';
+
+  @ApiPropertyOptional()
+  @IsUUID() @IsOptional()
+  customerId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID() @IsOptional()
+  leadId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID() @IsOptional()
+  agentId?: string;
+
   @ApiPropertyOptional()
   @IsString() @IsOptional()
   dateFrom?: string;

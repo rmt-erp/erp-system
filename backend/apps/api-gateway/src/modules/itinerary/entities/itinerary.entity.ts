@@ -222,6 +222,28 @@ export class Itinerary {
   @Column({ name: 'destination', type: 'varchar', length: 500, nullable: true })
   destination: string | null;
 
+  // ── CRM funnel links ─────────────────────────────────────────────────────────
+  // Optional trail back to the Lead/Customer/Quotation this itinerary came
+  // from, so every itinerary (and, downstream, every Booking created from
+  // it — see Booking.leadId/quotationId) is traceable to the CRM record
+  // that produced it. Populated either by the "Link to CRM" picker on this
+  // form or automatically by ItineraryService#createFromQuotation when the
+  // itinerary is built from the quotation detail page's "Build Itinerary"
+  // action. All nullable — an itinerary never needs a CRM link to exist.
+
+  @Column({ name: 'lead_id', type: 'uuid', nullable: true })
+  leadId: string | null;
+
+  @Column({ name: 'customer_id', type: 'uuid', nullable: true })
+  customerId: string | null;
+
+  @Column({ name: 'quotation_id', type: 'uuid', nullable: true })
+  quotationId: string | null;
+
+  /** Denormalized display name for the linked customer/lead (mirrors Booking.customerName), so list views don't need an extra lookup per row. */
+  @Column({ name: 'customer_name', type: 'varchar', nullable: true })
+  customerName: string | null;
+
   // ── NEW: PAX / pricing flags ────────────────────────────────────────────────
 
   /** Number of days — replaces the old date-derived calculation as source of truth */

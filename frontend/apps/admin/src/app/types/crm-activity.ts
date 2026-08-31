@@ -39,6 +39,7 @@ export interface Activity {
 export interface CreateActivityPayload {
   customerId?: string;
   leadId?: string;
+  agentId?: string;
   activityType: ActivityType;
   subject: string;
   description?: string;
@@ -67,6 +68,7 @@ export interface DueTask extends Activity {
 export interface ActivityQuery {
   customerId?: string;
   leadId?: string;
+  agentId?: string;
   assignedTo?: string;
   status?: ActivityStatus;
   activityType?: ActivityType;
@@ -91,6 +93,18 @@ export interface Communication {
   openedAt: string | null;
   createdAt: string;
 }
+
+/**
+ * Quotation/booking lifecycle events merged into the timeline read-side by
+ * TimelineFeed (see crm/components/TImeLIneFeed.tsx) — CRM funnel Phase 2.
+ * These are NOT persisted Activity rows; they're synthesized client-side
+ * from the existing Quotation/Booking/BookingPayment API responses each
+ * time the timeline is fetched, per the "don't create new activity rows,
+ * just merge them into the feed read-side" requirement. `id` is a stable
+ * synthetic id (not a real backend record id) so React can key on it.
+ */
+export type QuotationTimelineEvent = 'created' | 'sent' | 'viewed' | 'accepted' | 'rejected' | 'expired' | 'converted';
+export type BookingTimelineEvent = 'created' | 'pdf_sent' | 'payment_received';
 
 export type TimelineEntry =
   | ({
@@ -119,6 +133,45 @@ export type TimelineEntry =
       sentAt: string | null;
       openedAt: string | null;
       sentBy: string | null;
+    })
+  | ({
+      /**
+       * A real, actually-sent email — sourced from the EmailLog table (see
+       * mail/entities/email-log.entity.ts), i.e. the same data backing the
+       * Sent Emails page. Replaces the old manually-typed "Log email" entry:
+       * every send from the itinerary/quotation/booking email flows already
+       * writes one of these rows, so the lead/customer/agent timeline can
+       * just read them instead of asking someone to re-type what was sent.
+       */
+      kind: 'email_log';
+      id: string;
+      timestamp: string;
+      subject: string;
+      to: string[];
+      status: string;
+      sourceTitle: string | null;
+      templateName: string | null;
+      sentByName: string | null;
+    })
+  | ({
+      kind: 'quotation';
+      id: string;
+      timestamp: string;
+      event: QuotationTimelineEvent;
+      quotationId: string;
+      quotationNumber: string;
+      amount: number;
+      currency: string;
+    })
+  | ({
+      kind: 'booking';
+      id: string;
+      timestamp: string;
+      event: BookingTimelineEvent;
+      bookingId: string;
+      bookingNumber: string;
+      amount: number | null;
+      currency: string | null;
     });
 
 export interface TimelineResponse {

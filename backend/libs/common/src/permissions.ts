@@ -97,6 +97,10 @@ export const PERMISSIONS = {
       DELETE: "crm.leads.delete",
       UPDATE_OWN: "crm.leads.edit_own",
     },
+    LEAD_SOURCES: {
+      VIEW: "crm.leadSources.view",
+      MANAGE: "crm.leadSources.manage",
+    },
     CUSTOMERS: {
       VIEW: "crm.customers.view",
       MANAGE: "crm.customers.manage",

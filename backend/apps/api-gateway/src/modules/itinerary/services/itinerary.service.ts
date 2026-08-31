@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
-import { Itinerary } from '../entities/itinerary.entity';
+import { Itinerary, ItineraryDay, ItineraryDayActivity } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Agent } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
@@ -17,6 +17,10 @@ import { EmailLogService } from '../../mail/services/email-log.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
+import { QuotationsService } from '../../crm/services/quotations.service';
+import { CustomersService } from '../../crm/services/customers.service';
+import { LeadsService } from '../../crm/services/leads.service';
+import { CommunicationsService } from '../../crm/services/communications.service';
 
 // ── Ownership scoping ─────────────────────────────────────────────────────────
 // Minimal shape of the authenticated user, as attached to the request by
@@ -43,6 +47,10 @@ export class ItineraryService {
     private readonly emailTemplateService: EmailTemplateService,
     private readonly emailLogService: EmailLogService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly quotationsService: QuotationsService,
+    private readonly customersService: CustomersService,
+    private readonly leadsService: LeadsService,
+    private readonly communicationsService: CommunicationsService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -99,18 +107,145 @@ export class ItineraryService {
     return this.repo.save(itinerary);
   }
 
+  // ── "Build Itinerary from this Quotation" (CRM funnel Phase 1) ────────────
+  //
+  // Triggered from the quotation detail page. Creates a brand-new Itinerary
+  // pre-filled with the quotation's customer/lead link, a best-effort day
+  // count derived from validFrom/validTill, pax counts, and the quotation's
+  // line items mapped onto day-1 activities (a quotation has no per-day
+  // structure of its own, so there's nowhere more specific to place them —
+  // the office finishes distributing/pricing them across days in the
+  // itinerary editor this hands off to). The itinerary keeps a `quotationId`
+  // link so BookingsService#createFromItinerary can later close the loop
+  // automatically via QuotationsService#convertToBooking.
+  private static readonly ITINERARY_ACTIVITY_TYPES = new Set([
+    'custom', 'hotel', 'transport', 'airline', 'guide', 'activity', 'permit',
+  ]);
+
+  async createFromQuotation(quotationId: string, currentUser?: RequestUser): Promise<Itinerary> {
+    const quotation = await this.quotationsService.findOne(quotationId);
+
+    // Denormalized display name, same convention as Booking.customerName —
+    // best-effort only; a lookup failure here shouldn't block the itinerary
+    // from being created.
+    let customerName: string | null = null;
+    if (quotation.customerId) {
+      try {
+        const customer = await this.customersService.findOne(quotation.customerId);
+        customerName = `${customer.firstName} ${customer.lastName}`.trim() || null;
+      } catch { /* customer lookup is best-effort */ }
+    } else if (quotation.leadId) {
+      try {
+        const lead = await this.leadsService.findOne(quotation.leadId);
+        customerName = `${lead.firstName} ${lead.lastName ?? ''}`.trim() || null;
+      } catch { /* lead lookup is best-effort */ }
+    }
+
+    const groupSize = Math.max(
+      1,
+      (quotation.adultsCount ?? 1) + (quotation.childrenCount ?? 0) + (quotation.infantsCount ?? 0),
+    );
+
+    // Quotations don't carry travel dates of their own (validFrom/validTill
+    // is the quote's *validity* window, not the trip) — using that window's
+    // span is the best available signal for an initial day count. The
+    // office adjusts this in the itinerary editor once real travel dates
+    // are known.
+    let numberOfDays = 1;
+    if (quotation.validFrom && quotation.validTill) {
+      const from = new Date(quotation.validFrom).getTime();
+      const till = new Date(quotation.validTill).getTime();
+      if (Number.isFinite(from) && Number.isFinite(till) && till > from) {
+        numberOfDays = Math.max(1, Math.round((till - from) / (24 * 60 * 60 * 1000)) + 1);
+      }
+    }
+
+    const items = (quotation.items ?? [])
+      .slice()
+      .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+
+    const day1Activities: ItineraryDayActivity[] = items.map((item, idx) => ({
+      id: `qi-${item.id}`,
+      time: null,
+      title: item.description || `Quotation item ${idx + 1}`,
+      description: null,
+      type: (ItineraryService.ITINERARY_ACTIVITY_TYPES.has(item.itemType) ? item.itemType : 'custom') as ItineraryDayActivity['type'],
+      refId: null,
+      refName: null,
+      sellingPrice: item.unitPrice != null ? Number(item.unitPrice) : null,
+      agentPrice: null,
+      currency: quotation.currency,
+      durationHours: null,
+      notes: `From ${quotation.quotationNumber} — qty ${item.quantity} × ${item.unitPrice} = ${item.totalPrice} ${quotation.currency}`,
+    }));
+
+    const days: ItineraryDay[] = Array.from({ length: numberOfDays }, (_, i) => ({
+      dayNumber: i + 1,
+      title: null,
+      activities: i === 0 ? day1Activities : [],
+      notes: null,
+      hotelSelections: [],
+      transportSelections: [],
+      airlineSelections: [],
+      guideSelections: [],
+      permitSelections: [],
+      activitySelections: [],
+    }));
+
+    const itinerary = this.repo.create({
+      title: `Itinerary for ${quotation.quotationNumber}`,
+      destination: null,
+      fiscalYearId: null,
+      numberOfDays,
+      groupSize,
+      hasGitFitPricing: false,
+      gitFitType: null,
+      hasAgentPricing: false,
+      selectedAgentIds: [],
+      totalDays: numberOfDays,
+      totalNights: numberOfDays > 0 ? numberOfDays - 1 : 0,
+      status: 'draft',
+      days,
+      reservations: [],
+      noteLists: [],
+      untitledSections: [],
+      agentOverride: null,
+      currency: quotation.currency,
+      leadId: quotation.leadId ?? null,
+      customerId: quotation.customerId ?? null,
+      quotationId: quotation.id,
+      customerName,
+      createdBy: currentUser?.id ?? null,
+    });
+
+    return this.repo.save(itinerary);
+  }
+
   async findAll(query: ItineraryQueryDto = {}, currentUser?: RequestUser): Promise<Itinerary[]> {
     let qb = this.repo.createQueryBuilder('it')
       .where('it.deleted_at IS NULL');
 
     // Scope to "my own" unless the caller is a super_admin (or this is an
-    // internal call made with no user context at all).
-    if (!this.canBypassOwnership(currentUser)) {
+    // internal call made with no user context at all) — OR unless this is
+    // an agentId lookup. Agent 360 (Phase 4) is inherently a cross-rep
+    // aggregate: an agent's book of business spans every itinerary anyone
+    // on the team has quoted them, so ownership scoping would silently hide
+    // most of it. The endpoint is still gated by itinerary.view.
+    if (!this.canBypassOwnership(currentUser) && !query.agentId) {
       qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
     }
 
     if (query.fiscalYearId) {
       qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: query.fiscalYearId });
+    }
+
+    if (query.agentId) {
+      // selected_agent_ids is jsonb (array of agent ids) — @> is Postgres's
+      // jsonb containment operator, true when the left array contains the
+      // right one.
+      qb = qb.andWhere('it.selected_agent_ids @> :agentIdJson', {
+        agentIdJson: JSON.stringify([query.agentId]),
+      });
     }
 
     if (query.status) {
@@ -684,6 +819,28 @@ export class ItineraryService {
       bodyHtml,
     });
 
+    // ── Recipient classification (B2B agent vs B2C customer/lead) ──────────
+    // Drives the CRM's "Email Logs" view (which itinerary was sent to which
+    // customer, and whether that customer is a B2B agent or a B2C
+    // lead/customer). An itinerary is treated as a B2B send when agent
+    // pricing is switched on and at least one agent is selected — that's
+    // the same signal the "QUOTES FOR LAND PACKAGE" PDF section and the
+    // Agent 360 Itineraries tab already key off of. Otherwise it falls back
+    // to the B2C customer/lead link, and finally to 'other' for one-off
+    // addresses with no CRM link at all.
+    let recipientType: 'b2c_customer' | 'b2b_agent' | 'other' = 'other';
+    let recipientName: string | null = null;
+    let recipientAgentId: string | null = null;
+    if (itinerary.hasAgentPricing && itinerary.selectedAgentIds?.length) {
+      recipientType = 'b2b_agent';
+      recipientAgentId = itinerary.selectedAgentIds[0];
+      const agent = await this.agentRepo.findOne({ where: { id: recipientAgentId } });
+      recipientName = agent?.name ?? null;
+    } else if (itinerary.customerId || itinerary.leadId) {
+      recipientType = 'b2c_customer';
+      recipientName = itinerary.customerName ?? null;
+    }
+
     const logBase = {
       sourceType: 'itinerary',
       itineraryId: itinerary.id,
@@ -699,6 +856,11 @@ export class ItineraryService {
       attachmentFilename,
       sentByUserId: sentBy?.id ?? null,
       sentByName: sentBy?.name ?? null,
+      recipientType,
+      recipientName,
+      customerId: itinerary.customerId ?? null,
+      leadId: itinerary.leadId ?? null,
+      agentId: recipientAgentId,
     };
 
     // Send AS the office user who clicked "Send Email", not a shared system
@@ -734,6 +896,35 @@ export class ItineraryService {
       });
 
       await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });
+
+      // Unified activity trail (CRM funnel Phase 2): every real send shows
+      // up on the linked lead/customer's — or, for B2B, the agent's —
+      // timeline automatically, not just manually-logged emails.
+      //
+      // Fix: this previously only fired for `itinerary.leadId ||
+      // itinerary.customerId`, so an agent-priced (B2B) itinerary with no
+      // customer/lead link left zero CRM trail on send — the Agent 360
+      // "Timeline" tab (which reads from this same Communication table via
+      // findByAgent) would silently never show itinerary emails. Now also
+      // fires whenever a recipient agent was resolved above.
+      //
+      // Best-effort and non-fatal — the email has already gone out and been
+      // recorded in EmailLog above, so a CRM logging hiccup shouldn't
+      // surface as a failed send to the office.
+      if (itinerary.leadId || itinerary.customerId || recipientAgentId) {
+        try {
+          await this.communicationsService.logEmail({
+            customerId: itinerary.customerId ?? undefined,
+            leadId: itinerary.leadId ?? undefined,
+            agentId: recipientAgentId ?? undefined,
+            subject,
+            message: `Itinerary PDF sent to ${toEmails.join(', ')} (${itinerary.title}).`,
+            templateId: dto.templateId,
+            sentBy: sentBy?.id ?? null,
+          });
+        } catch { /* CRM activity logging is best-effort */ }
+      }
+
       return { sentTo: toEmails };
     } catch (err: any) {
       await this.emailLogService.record({

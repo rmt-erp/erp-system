@@ -288,6 +288,27 @@ export function LeadDetailSheet({
             <InfoRow icon={Clock} label="Next follow-up" value={current.nextFollowUpDate ? formatDateForDisplay(current.nextFollowUpDate) : undefined} />
           </div>
 
+          {current.itinerary && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Linked Itinerary</p>
+              <Link
+                href={`/itinerary/plan/${current.itinerary.id}`}
+                target="_blank"
+                className="flex items-center justify-between rounded-lg border border-border bg-muted/20 p-3 text-sm transition-colors hover:bg-muted/40"
+              >
+                <div>
+                  <p className="font-medium text-foreground">{current.itinerary.title}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {current.itinerary.destination ?? '—'} · {current.itinerary.groupSize} pax
+                  </p>
+                </div>
+                <span className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] font-medium capitalize text-muted-foreground">
+                  {current.itinerary.status}
+                </span>
+              </Link>
+            </div>
+          )}
+
           {current.specialRequirements && (
             <div className="space-y-1.5">
               <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Special Requirements</p>
@@ -308,7 +329,7 @@ export function LeadDetailSheet({
             <div className="flex items-start gap-2 pt-1">
               <Textarea
                 rows={2}
-                placeholder="Log a call outcome, email summary, or a general note…"
+                placeholder="Log a call outcome or a general note…"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 className="text-sm"

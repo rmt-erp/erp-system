@@ -95,6 +95,24 @@ export class ItineraryController {
     return this.itineraryService.remove(id, user ?? undefined);
   }
   
+  /**
+   * "Build Itinerary from this Quotation" — invoked from the quotation
+   * detail page (crm/quotations/[id]/page.tsx) once a quotation is
+   * Accepted. Creates a brand-new Itinerary pre-filled from the quotation
+   * (customer/lead link, day count, pax, line items as day-1 activities —
+   * see ItineraryService#createFromQuotation) and hands the office
+   * straight to the itinerary plan editor to finish it.
+   */
+  @Post('from-quotation/:quotationId')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('itinerary.create')
+  createFromQuotation(
+    @Param('quotationId', ParseUUIDPipe) quotationId: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.createFromQuotation(quotationId, user ?? undefined);
+  }
+
   @Post('import')
   @HttpCode(HttpStatus.CREATED)
   @RequirePermission('itinerary.import')

@@ -26,7 +26,7 @@ export default function SentEmailsPage() {
 
   return (
     <Can
-      permission="itinerary.view"
+      permissions={["itinerary.view", "crm.communications.view"]}
       fallback={
         <div className="flex min-h-screen items-center justify-center p-8">
           <AccessDeniedFallback mode="inline" action="view sent itinerary emails" />

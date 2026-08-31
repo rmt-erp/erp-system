@@ -75,6 +75,12 @@ export interface Booking {
   agentId: string | null;
   agentName: string | null;
   bookingFileName: string | null;
+  // CRM funnel links (see backend Booking entity's lead_id/quotation_id
+  // columns, added in Phase 1) — surfaced here so the CRM timeline/pipeline
+  // work in Phase 2 can filter/attribute bookings back to a lead or
+  // quotation, mirroring customerId below.
+  leadId: string | null;
+  quotationId: string | null;
   customerId: string | null;
   customerName: string | null;
   customerEmail: string | null;
@@ -279,7 +285,7 @@ export interface CreateAmendmentPayload {
 // ── API calls ────────────────────────────────────────────────────────────────
 
 export const bookingApi = {
-  list: (params?: { status?: BookingStatus; customerId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number }) =>
+  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number }) =>
     apiClient.get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings', { params }).then((r) => r.data),
 
   getOne: (id: string) =>

@@ -467,7 +467,18 @@ export class InventoryService {
 
     async getAgents() {
         const agents = await this.agentRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+        return this.enrichAgentsWithSalesPersons(agents);
+    }
 
+    /** Single-agent lookup for the Agent 360 view (Phase 4) — same sales-person enrichment as the list. */
+    async getAgent(id: string) {
+        const agent = await this.agentRepo.findOne({ where: { id } });
+        if (!agent) throw new NotFoundException('Agent not found');
+        const [enriched] = await this.enrichAgentsWithSalesPersons([agent]);
+        return enriched;
+    }
+
+    private async enrichAgentsWithSalesPersons(agents: Agent[]) {
         const allSpIds = new Set<string>();
         for (const a of agents) {
             if (a.salesPersonId) allSpIds.add(a.salesPersonId);

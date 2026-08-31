@@ -44,6 +44,16 @@ permissions:
     module: crm
     action: leads.delete
 
+  # Lead Sources (manageable list backing the dynamic "Lead source" dropdown)
+  - name: crm.leadSources.view
+    displayName: View Lead Sources
+    module: crm
+    action: leadSources.view
+  - name: crm.leadSources.manage
+    displayName: Manage Lead Sources
+    module: crm
+    action: leadSources.manage
+
   # Customers
   - name: crm.customers.view
     displayName: View Customers
@@ -713,6 +723,8 @@ roles:
       - crm.leads.create
       - crm.leads.edit
       - crm.leads.delete
+      - crm.leadSources.view
+      - crm.leadSources.manage
       - crm.customers.view
       - crm.customers.create
       - crm.customers.edit
@@ -854,6 +866,8 @@ roles:
       - crm.leads.create
       - crm.leads.edit
       - crm.leads.delete
+      - crm.leadSources.view
+      - crm.leadSources.manage
       - crm.customers.view
       - crm.customers.create
       - crm.customers.edit
@@ -874,7 +888,9 @@ roles:
       # Itinerary & Services (read) — needed to quote against live itineraries
       - itinerary.view
       - services.view
-      # Agent lookup — needed for the agent-pricing picker on the itinerary form
+      # Agent lookup — needed for the agent-pricing picker on the itinerary
+      # form, and for the Agent picker on the Lead form when the selected
+      # lead source is "Agent"
       - inventory.lookups.agents.view
       # M3 - Bookings (read)
       - bookings.view
@@ -897,6 +913,7 @@ roles:
       - crm.leads.view
       - crm.leads.create
       - crm.leads.edit_own
+      - crm.leadSources.view
       - crm.customers.view
       - crm.quotations.view
       - crm.quotations.create
@@ -905,7 +922,9 @@ roles:
       - crm.communications.log
       - packages.view
       - itinerary.view
-      # Agent lookup — needed for the agent-pricing picker on the itinerary form
+      # Agent lookup — needed for the agent-pricing picker on the itinerary
+      # form, and for the Agent picker on the Lead form when the selected
+      # lead source is "Agent"
       - inventory.lookups.agents.view
       - bookings.view
       - documents.view
@@ -990,6 +1009,8 @@ roles:
       - crm.leads.create
       - crm.leads.edit
       - crm.leads.delete
+      - crm.leadSources.view
+      - crm.leadSources.manage
       - crm.customers.view
       - crm.customers.create
       - crm.customers.edit

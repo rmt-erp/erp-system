@@ -2,13 +2,55 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, Mail, FileText } from "lucide-react";
+import Link from "next/link";
+import { ChevronLeft, ChevronRight, Eye, Mail, FileText, Building2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmailStatusBadge } from "./EmailStatusBadge";
 import { EmailLogDetailDrawer } from "./EmailLogDetailDrawer";
+import { RECIPIENT_TYPE_META } from "@/app/types/email";
 import type { EmailLog, EmailLogFilters, PaginatedEmailLogs } from "@/app/types/email";
 import { cn } from "@/lib/utils";
+
+/** Where the recipient's own record lives, based on which party this email log is linked to. */
+function recipientHref(log: EmailLog): string | null {
+  if (log.recipientType === "b2b_agent" && log.agentId) return `/vendors/agents/${log.agentId}`;
+  if (log.customerId) return `/crm/customers/${log.customerId}`;
+  if (log.leadId) return `/crm/leads?openLead=${log.leadId}`;
+  return null;
+}
+
+function RecipientCell({ log }: { log: EmailLog }) {
+  const meta = RECIPIENT_TYPE_META[log.recipientType];
+  const href = recipientHref(log);
+  const Icon = log.recipientType === "b2b_agent" ? Building2 : User;
+
+  const content = (
+    <>
+      <p className="flex items-center gap-1 truncate text-xs font-medium text-foreground">
+        <Icon className="h-3 w-3 shrink-0 text-muted-foreground" />
+        {log.recipientName ?? "—"}
+      </p>
+      <span
+        className={cn(
+          "mt-0.5 inline-block rounded-full border px-1.5 py-0.5 text-[10px] font-medium",
+          meta.text,
+          meta.bg,
+          meta.border,
+        )}
+      >
+        {meta.label}
+      </span>
+    </>
+  );
+
+  if (!href) return <div className="min-w-0">{content}</div>;
+  return (
+    <Link href={href} onClick={(e) => e.stopPropagation()} className="min-w-0 hover:underline">
+      {content}
+    </Link>
+  );
+}
 
 function relative(date: string): string {
   const diff = Date.now() - new Date(date).getTime();
@@ -53,8 +95,8 @@ export function EmailLogTable({ data, isLoading, filters, onPageChange }: Props)
   return (
     <>
       <div className="overflow-hidden surface-panel card-shadow">
-        <div className="hidden sm:grid grid-cols-[90px_1fr_170px_110px_40px] items-center gap-3 border-b border-border/60 bg-muted/30 px-4 py-2.5">
-          {["Status", "Subject / Recipients", "Itinerary", "Time", ""].map((h) => (
+        <div className="hidden sm:grid grid-cols-[90px_1fr_140px_170px_110px_40px] items-center gap-3 border-b border-border/60 bg-muted/30 px-4 py-2.5">
+          {["Status", "Subject / Recipients", "Recipient", "Itinerary", "Time", ""].map((h) => (
             <span key={h} className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
               {h}
             </span>
@@ -77,7 +119,7 @@ export function EmailLogTable({ data, isLoading, filters, onPageChange }: Props)
               <div
                 key={log.id}
                 className={cn(
-                  "group grid grid-cols-1 sm:grid-cols-[90px_1fr_170px_110px_40px]",
+                  "group grid grid-cols-1 sm:grid-cols-[90px_1fr_140px_170px_110px_40px]",
                   "items-center gap-2 sm:gap-3 px-4 py-3 transition-all duration-200",
                   "hover:bg-muted/50 cursor-pointer",
                 )}
@@ -99,8 +141,20 @@ export function EmailLogTable({ data, isLoading, filters, onPageChange }: Props)
                   </p>
                 </div>
 
+                <RecipientCell log={log} />
+
                 <div className="min-w-0">
-                  <p className="text-xs truncate text-muted-foreground">{log.sourceTitle ?? "—"}</p>
+                  {log.itineraryId ? (
+                    <Link
+                      href={`/itinerary/plan/${log.itineraryId}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-xs truncate text-foreground hover:underline"
+                    >
+                      {log.sourceTitle ?? "—"}
+                    </Link>
+                  ) : (
+                    <p className="text-xs truncate text-muted-foreground">{log.sourceTitle ?? "—"}</p>
+                  )}
                   {log.templateName && (
                     <p className="text-[10px] truncate text-muted-foreground/60">via {log.templateName}</p>
                   )}

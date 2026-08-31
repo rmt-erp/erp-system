@@ -31,8 +31,8 @@ export const activitiesApi = {
 };
 
 export const timelineApi = {
-  /** Merged tasks + calls + emails feed for a customer or lead, newest first. */
-  get: (type: 'customer' | 'lead', id: string) =>
+  /** Merged tasks + calls + emails feed for a customer, lead, or agent, newest first. */
+  get: (type: 'customer' | 'lead' | 'agent', id: string) =>
     apiClient.get<TimelineResponse>(`/crm/timeline/${type}/${id}`).then((r) => r.data),
 };
 
@@ -45,9 +45,13 @@ export const communicationsApi = {
   getByLead: (leadId: string, page = 1, limit = 20) =>
     apiClient.get(`/crm/communications/lead/${leadId}`, { params: { page, limit } }).then((r) => r.data),
 
-  logCall: (payload: { customerId?: string; leadId?: string; duration: number; outcome: string; notes?: string }) =>
+  getByAgent: (agentId: string, page = 1, limit = 20) =>
+    apiClient.get(`/crm/communications/agent/${agentId}`, { params: { page, limit } }).then((r) => r.data),
+
+  logCall: (payload: { customerId?: string; leadId?: string; agentId?: string; duration: number; outcome: string; notes?: string }) =>
     apiClient.post('/crm/communications/log-call', payload).then((r) => r.data),
 
-  logEmail: (payload: { customerId?: string; leadId?: string; subject: string; message: string }) =>
-    apiClient.post('/crm/communications/log-email', payload).then((r) => r.data),
+  // No logEmail here anymore — real sent emails are pulled automatically
+  // from emailLogApi (see TImeLIneFeed.tsx's emailLogEvents()) instead of
+  // being manually logged.
 };
