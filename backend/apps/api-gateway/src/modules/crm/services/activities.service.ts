@@ -37,6 +37,7 @@ export class ActivitiesService {
         const {
             customerId,
             leadId,
+            agentId,
             assignedTo,
             status,
             activityType,
@@ -50,6 +51,7 @@ export class ActivitiesService {
 
         if (customerId) qb.andWhere('activity.customerId = :customerId', { customerId });
         if (leadId) qb.andWhere('activity.leadId = :leadId', { leadId });
+        if (agentId) qb.andWhere('activity.agentId = :agentId', { agentId });
         if (status) qb.andWhere('activity.status = :status', { status });
         if (activityType) qb.andWhere('activity.activityType = :activityType', { activityType });
 
@@ -147,9 +149,10 @@ export class ActivitiesService {
         await this.activityRepository.remove(activity);
     }
 
-    /** Combined chronological feed for a customer or lead — used by the timeline endpoint. */
-    async getForEntity(type: 'customer' | 'lead', id: string) {
-        const where = type === 'customer' ? { customerId: id } : { leadId: id };
+    /** Combined chronological feed for a customer, lead, or agent — used by the timeline endpoint. */
+    async getForEntity(type: 'customer' | 'lead' | 'agent', id: string) {
+        const where =
+            type === 'customer' ? { customerId: id } : type === 'lead' ? { leadId: id } : { agentId: id };
         return this.activityRepository.find({
             where,
             order: { createdAt: 'DESC' },

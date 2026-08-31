@@ -41,6 +41,31 @@ export class EmailLog {
   @Column({ name: 'template_id', type: 'uuid', nullable: true })
   templateId: string | null;
 
+  // ── Recipient party (B2B agent vs B2C customer/lead) ─────────────────────
+  // Populated at send time from the itinerary being emailed (see
+  // ItineraryService#sendPlanEmail): 'b2c_customer' when the itinerary is
+  // linked to a Customer/Lead, 'b2b_agent' when it's an agent-priced
+  // itinerary sent to one of its selectedAgentIds, 'other' otherwise (e.g.
+  // a one-off address typed in with no CRM link at all). This is what lets
+  // the CRM's "Email Logs" view show which itinerary went to which
+  // customer/agent and filter by B2B vs B2C, which the bare `to` array
+  // alone can't answer.
+  @Column({ name: 'recipient_type', type: 'varchar', length: 20, default: 'other' })
+  recipientType: 'b2c_customer' | 'b2b_agent' | 'other';
+
+  /** Snapshot of the recipient's display name at send time (customer/lead full name, or agent name). */
+  @Column({ name: 'recipient_name', type: 'varchar', length: 255, nullable: true })
+  recipientName: string | null;
+
+  @Column({ name: 'customer_id', type: 'uuid', nullable: true })
+  customerId: string | null;
+
+  @Column({ name: 'lead_id', type: 'uuid', nullable: true })
+  leadId: string | null;
+
+  @Column({ name: 'agent_id', type: 'uuid', nullable: true })
+  agentId: string | null;
+
   @Column({ name: 'template_name', type: 'varchar', length: 150, nullable: true })
   templateName: string | null;
 

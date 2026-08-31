@@ -107,6 +107,12 @@ export const navLinks: NavLink[] = [
         requiredPermission: "crm.leads.view",
       },
       {
+        id: "crm-lead-sources",
+        name: "Lead Sources",
+        href: "/crm/leads/sources",
+        requiredPermission: "crm.leadSources.view",
+      },
+      {
         id: "crm-customers",
         name: "Customers",
         href: "/crm/customers",
@@ -117,6 +123,15 @@ export const navLinks: NavLink[] = [
         name: "Quotations",
         href: "/crm/quotations",
         requiredPermission: "crm.quotations.view",
+      },
+      {
+        id: "crm-pipeline",
+        name: "Pipeline",
+        href: "/crm/pipeline",
+        // No dedicated crm.pipeline.view permission — gated the same as
+        // Leads since the board is built from leads + quotations and the
+        // quotations controller itself is ungated at the read level.
+        requiredPermission: "crm.leads.view",
       },
     ],
   },

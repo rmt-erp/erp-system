@@ -124,6 +124,10 @@ export const inventoryApi = {
   getAgents: (): Promise<InventoryAgentItem[]> =>
     apiClient.get('/inventory/agents').then(r => r.data).catch(() => []),
 
+  // Phase 4 — Agent 360 view single-record fetch (same enrichment as the list).
+  getAgent: (id: string): Promise<AgentDetail> =>
+    apiClient.get(`/inventory/agents/${id}`).then(r => r.data),
+
   getVehicleTypes: () =>
     apiClient.get('/inventory/vehicle-types').then(r => r.data).catch(() => []),
 
@@ -175,6 +179,27 @@ export interface InventoryAgentItem {
   currency:  string;
   markupPct: number;
   isActive:  boolean;
+}
+
+// Phase 4 — full record returned by GET /inventory/agents/:id, for the
+// Agent 360 view. Superset of InventoryAgentItem (the list-row shape).
+export interface AgentDetail extends InventoryAgentItem {
+  agencyAddress: string | null;
+  contactPerson: string | null;
+  contactNumber: string | null;
+  emailId: string | null;
+  invoicingEmailId: string | null;
+  invoicingCurrency: string;
+  pricingType: 'default' | 'agent';
+  creditFacility: boolean;
+  creditTerms: string | null;
+  invoicingTerms: string | null;
+  paymentTerms: string | null;
+  invoicingCompany: string | null;
+  logoUrl: string | null;
+  salesPerson: { id: string; name: string; email: string | null; phone: string | null } | null;
+  salesPersons: { id: string; name: string; email: string | null; phone: string | null }[];
+  createdAt: string;
 }
 
 export interface InventoryRoomTypeItem {

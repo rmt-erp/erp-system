@@ -30,6 +30,67 @@ export enum LeadTemperature {
   COLD = 'cold',
 }
 
+export enum GuestGender {
+  MALE = 'male',
+  FEMALE = 'female',
+  OTHER = 'other',
+  PREFER_NOT_TO_SAY = 'prefer_not_to_say',
+}
+
+export enum GuestRelationship {
+  SELF = 'self',
+  SPOUSE = 'spouse',
+  CHILD = 'child',
+  COLLEAGUE = 'colleague',
+  FRIEND = 'friend',
+  OTHER = 'other',
+}
+
+export enum GuestVisaStatus {
+  REQUIRED = 'required',
+  NOT_REQUIRED = 'not_required',
+  IN_PROCESS = 'in_process',
+  APPROVED = 'approved',
+}
+
+export enum GuestRoomSharingPreference {
+  SINGLE = 'single',
+  DOUBLE = 'double',
+  TWIN = 'twin',
+  TRIPLE = 'triple',
+}
+
+/** One guest/pax attached to a lead — mirrors backend LeadGuest entity. */
+export interface LeadGuest {
+  id?: string;
+  fullName: string;
+  dateOfBirth?: string | null;
+  gender?: GuestGender | null;
+  relationship?: GuestRelationship | null;
+  nationality?: string | null;
+  passportNumber?: string | null;
+  passportExpiryDate?: string | null;
+  passportScanUrl?: string | null;
+  visaStatus?: GuestVisaStatus | null;
+  dietaryPreference?: string | null;
+  medicalCondition?: string | null;
+  roomSharingPreference?: GuestRoomSharingPreference | null;
+  roomSharingWith?: string | null;
+  frequentFlyerNumber?: string | null;
+}
+
+/** A row from the manageable Lead Source list (GET/POST/PATCH/DELETE /crm/lead-sources). */
+export interface LeadSourceItem {
+  id: string;
+  name: string;
+  /** True for (at most) one row — the source that defaults on the Lead form and reveals the Agent picker. */
+  isAgentSource: boolean;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Lead {
   id: string;
   leadNumber: string;
@@ -40,10 +101,36 @@ export interface Lead {
   phone: string | null;
   alternatePhone: string | null;
 
+  // ── Zoho-style primary contact fields ──────────────────────────────────
+  companyName: string | null;
+  nationality: string | null;
+  preferredLanguage: string | null;
+  preferredContactMethod: 'call' | 'email' | 'whatsapp' | null;
+  address: string | null;
+  city: string | null;
+  country: string | null;
+
+  /** One entry per guest/pax on the lead. */
+  guests?: LeadGuest[];
+
+  /** @deprecated — use sourceId/sourceName. Kept in sync server-side for old filters/badges. */
   source: LeadSource;
   status: LeadStatus;
   temperature: LeadTemperature;
 
+  // ── Dynamic lead source (Phase 5) ───────────────────────────────────────
+  /** ID of a row from GET /crm/lead-sources. Preferred over `source`. */
+  sourceId: string | null;
+  /** Denormalized snapshot of the source's name at the time it was set. */
+  sourceName: string | null;
+
+  /** ID of an inventory agent (GET /inventory/agents), set when sourceId points at the "Agent" source. */
+  agentId: string | null;
+  /** Denormalized snapshot of the agent's name at the time it was set. */
+  agentName: string | null;
+
+  // Denormalized snapshot of the linked itinerary (see `itineraryId`) —
+  // no longer directly editable on the lead form, kept in sync server-side.
   destination: string | null;
   packageInterest: string | null;
   travelDateFrom: string | null;
@@ -74,6 +161,23 @@ export interface Lead {
   createdAt: string;
   updatedAt: string;
 
+  // ── Linked itinerary ─────────────────────────────────────────────────────
+  // Replaces free-text destination/package/travel-date entry — the lead is
+  // linked to a real, user-created Itinerary instead (see ItineraryPicker).
+  itineraryId: string | null;
+  /** Lightweight summary of the linked itinerary, attached server-side by LeadsService — not a separate fetch. */
+    /** Lightweight summary of the linked itinerary, attached server-side by LeadsService — not a separate fetch. */
+  itinerary?: {
+    id: string;
+    title: string;
+    destination: string | null;
+    startDate: string | null;
+    endDate: string | null;
+    groupSize: number;
+    /** Matches ItineraryPicker's SelectedItinerary['status'] exactly — keep in sync. */
+    status: 'draft' | 'confirmed' | 'cancelled';
+  } | null;
+
   // Optional convenience field the frontend may attach after joining with
   // the users list — not returned by the API itself.
   assignedToName?: string | null;
@@ -85,11 +189,23 @@ export interface CreateLeadPayload {
   email?: string;
   phone?: string;
   alternatePhone?: string;
+  companyName?: string;
+  nationality?: string;
+  preferredLanguage?: string;
+  preferredContactMethod?: 'call' | 'email' | 'whatsapp';
+  address?: string;
+  city?: string;
+  country?: string;
+  /** One entry per guest/pax (adults + children + infants). Replaces any existing guests on update. */
+  guests?: LeadGuest[];
+  /** @deprecated — use sourceId instead. */
   source?: LeadSource;
-  destination?: string;
-  packageInterest?: string;
-  travelDateFrom?: string;
-  travelDateTo?: string;
+  /** ID of a row from GET /crm/lead-sources. Preferred over `source`. */
+  sourceId?: string;
+  /** ID of an inventory agent (GET /inventory/agents) — set when the selected source is "Agent". */
+  agentId?: string;
+  /** ID of an existing itinerary to link — destination/package/dates are derived from it server-side. */
+  itineraryId?: string;
   adultsCount?: number;
   childrenCount?: number;
   infantsCount?: number;
@@ -106,6 +222,8 @@ export interface UpdateLeadPayload extends Partial<CreateLeadPayload> {
   temperature?: LeadTemperature;
   assignedTo?: string;
   nextFollowUpDate?: string;
+  /** Clears the linked itinerary (and the denormalized destination/dates that came from it). */
+  unlinkItinerary?: boolean;
 }
 
 export interface LeadQuery {

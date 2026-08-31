@@ -29,6 +29,9 @@ export class Communication {
     @Column({ name: 'lead_id', type: 'uuid', nullable: true })
     leadId: string;
 
+    @Column({ name: 'agent_id', type: 'uuid', nullable: true })
+    agentId: string;
+
     @Column({ name: 'communication_type', type: 'enum', enum: CommunicationType })
     communicationType: CommunicationType;
 

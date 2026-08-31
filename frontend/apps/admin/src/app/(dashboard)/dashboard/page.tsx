@@ -30,6 +30,7 @@ import { serviceApi } from "@/lib/api/serviceApi";
 import { itineraryApi, type Itinerary } from "@/lib/api/itineraryApi";
 import { bookingApi, type Booking, type BookingStatus } from "@/lib/api/bookingApi";
 import { MyFollowUpsWidget } from "@/app/(dashboard)/crm/components/MyFollowUpsWidget";
+import { RemindersSummaryCard } from "@/app/(dashboard)/crm/components/RemindersSummaryCard";
 
 // ── Status style maps (kept in sync with the itinerary & bookings pages) ──────
 
@@ -219,7 +220,7 @@ function QuickAction({
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
-  const { user, isSuperAdmin, hasPermission } = useAuth();
+  const { user, isSuperAdmin, hasPermission, hasHydrated } = useAuth();
 
   // ── Core lists (scoped server-side to the logged-in user for non-admins) ──
   const canViewItineraries = hasPermission("itinerary.view") || isSuperAdmin;
@@ -353,10 +354,14 @@ export default function DashboardPage() {
       <div className="flex flex-col gap-5 border-b border-border/70 pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            {user ? `Welcome back, ${user.firstName}` : "Dashboard"}
+            {/* Render "Dashboard" until the client has rehydrated auth state —
+                server always renders this too, so the first client paint matches
+                and we avoid a hydration mismatch. Swaps to the personalized
+                greeting on the next render once hasHydrated flips to true. */}
+            {hasHydrated && user ? `Welcome back, ${user.firstName}` : "Dashboard"}
           </h1>
           <p className="mt-1.5 text-sm text-muted-foreground">
-            {isSuperAdmin
+            {hasHydrated && isSuperAdmin
               ? "Here's how the whole office is doing today."
               : "Here's what's on your plate today."}
           </p>
@@ -449,7 +454,7 @@ export default function DashboardPage() {
         <div className="lg:col-span-2">
           <Can permission="itinerary.view">
             <SectionCard
-              title={isSuperAdmin ? "Recent Itineraries" : "My Itineraries"}
+              title={hasHydrated && isSuperAdmin ? "Recent Itineraries" : "My Itineraries"}
               icon={Route}
               action={{ label: "View all", href: "/itinerary/all" }}
             >
@@ -547,8 +552,14 @@ export default function DashboardPage() {
       {/* My Follow-ups — due/overdue CRM tasks for the current user */}
       <MyFollowUpsWidget />
 
+      {/* Phase 5, item 4 — upcoming CRM reminders (follow-ups, expiring quotations, expiring documents) */}
+      <RemindersSummaryCard />
+
       {/* ── Super admin: office-wide leaderboards ───────────────────────────── */}
-      {isSuperAdmin && (
+      {/* hasHydrated guard: never render this on the server or the client's
+          first paint (both always see isSuperAdmin=false pre-hydration), so
+          the DOM tree matches until auth state is confirmed client-side. */}
+      {hasHydrated && isSuperAdmin && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <SectionCard title="Most Booked Itineraries" icon={Trophy}>
             {loadingAllBookings ? (

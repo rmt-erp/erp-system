@@ -1,7 +1,80 @@
-import { IsString, IsEmail, IsOptional, IsNumber, IsEnum, IsArray, IsDateString, IsUUID, Min } from 'class-validator';
+import { IsString, IsEmail, IsOptional, IsNumber, IsEnum, IsArray, IsDateString, IsUUID, Min, ValidateNested, IsIn } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { LeadSource, LeadStatus, LeadTemperature } from '../entities/lead.entity';
+import { GuestGender, GuestRelationship, GuestVisaStatus, GuestRoomSharingPreference } from '../entities/lead-guest.entity';
+
+/** One guest/pax attached to the lead — mirrors LeadGuest entity. */
+export class CreateLeadGuestDto {
+    @ApiProperty({ example: 'Jane Doe' })
+    @IsString()
+    fullName: string;
+
+    @ApiPropertyOptional({ example: '1990-05-14' })
+    @IsDateString()
+    @IsOptional()
+    dateOfBirth?: string;
+
+    @ApiPropertyOptional({ enum: GuestGender })
+    @IsEnum(GuestGender)
+    @IsOptional()
+    gender?: GuestGender;
+
+    @ApiPropertyOptional({ enum: GuestRelationship })
+    @IsEnum(GuestRelationship)
+    @IsOptional()
+    relationship?: GuestRelationship;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    nationality?: string;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    passportNumber?: string;
+
+    @ApiPropertyOptional({ example: '2030-01-01' })
+    @IsDateString()
+    @IsOptional()
+    passportExpiryDate?: string;
+
+    @ApiPropertyOptional({ description: 'URL returned by POST /crm/leads/upload/passport-scan' })
+    @IsString()
+    @IsOptional()
+    passportScanUrl?: string;
+
+    @ApiPropertyOptional({ enum: GuestVisaStatus })
+    @IsEnum(GuestVisaStatus)
+    @IsOptional()
+    visaStatus?: GuestVisaStatus;
+
+    @ApiPropertyOptional({ example: 'Vegetarian' })
+    @IsString()
+    @IsOptional()
+    dietaryPreference?: string;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    medicalCondition?: string;
+
+    @ApiPropertyOptional({ enum: GuestRoomSharingPreference })
+    @IsEnum(GuestRoomSharingPreference)
+    @IsOptional()
+    roomSharingPreference?: GuestRoomSharingPreference;
+
+    @ApiPropertyOptional({ description: 'Name of the other guest they are sharing a room with, if any.' })
+    @IsString()
+    @IsOptional()
+    roomSharingWith?: string;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    frequentFlyerNumber?: string;
+}
 
 export class CreateLeadDto {
     @ApiProperty({ example: 'John' })
@@ -23,30 +96,87 @@ export class CreateLeadDto {
     @IsOptional()
     phone?: string;
 
-    @ApiPropertyOptional({ enum: LeadSource })
+    @ApiPropertyOptional({ example: '+1234567890', description: 'Mobile / WhatsApp number, if different from phone.' })
+    @IsString()
+    @IsOptional()
+    alternatePhone?: string;
+
+    @ApiPropertyOptional({ example: 'Acme Corporate Travel', description: 'For B2B leads — travel agents, corporates.' })
+    @IsString()
+    @IsOptional()
+    companyName?: string;
+
+    @ApiPropertyOptional({ example: 'Nepali' })
+    @IsString()
+    @IsOptional()
+    nationality?: string;
+
+    @ApiPropertyOptional({ example: 'English' })
+    @IsString()
+    @IsOptional()
+    preferredLanguage?: string;
+
+    @ApiPropertyOptional({ enum: ['call', 'email', 'whatsapp'] })
+    @IsIn(['call', 'email', 'whatsapp'])
+    @IsOptional()
+    preferredContactMethod?: 'call' | 'email' | 'whatsapp';
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    address?: string;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    city?: string;
+
+    @ApiPropertyOptional()
+    @IsString()
+    @IsOptional()
+    country?: string;
+
+    @ApiPropertyOptional({
+        type: [CreateLeadGuestDto],
+        description: 'One entry per guest/pax (adults + children + infants). Replaces any existing guests on update.',
+    })
+    @IsArray()
+    @IsOptional()
+    @ValidateNested({ each: true })
+    @Type(() => CreateLeadGuestDto)
+    guests?: CreateLeadGuestDto[];
+
+    @ApiPropertyOptional({
+        enum: LeadSource,
+        description: '@deprecated — use sourceId instead. Kept for older API clients; ignored when sourceId is also sent.',
+    })
     @IsEnum(LeadSource)
     @IsOptional()
     source?: LeadSource;
 
-    @ApiPropertyOptional({ example: 'Thailand' })
-    @IsString()
+    @ApiPropertyOptional({
+        description: 'ID of a lead source from the manageable lead-sources list (GET /crm/lead-sources). Preferred over `source`.',
+    })
+    @IsUUID()
     @IsOptional()
-    destination?: string;
+    sourceId?: string;
 
-    @ApiPropertyOptional({ example: 'Beach Holiday Package' })
-    @IsString()
+    @ApiPropertyOptional({
+        description: 'ID of an inventory agent (GET /inventory/agents). Set when the selected lead source is the "Agent" source.',
+    })
+    @IsUUID()
     @IsOptional()
-    packageInterest?: string;
+    agentId?: string;
 
-    @ApiPropertyOptional({ example: '2024-06-01' })
-    @IsDateString()
+    @ApiPropertyOptional({
+        description:
+            'ID of an existing (user-created) Itinerary to link this lead to. When set, ' +
+            'destination/packageInterest/travelDateFrom/travelDateTo are derived from the ' +
+            'itinerary automatically — they are no longer accepted as free-text input here.',
+    })
+    @IsUUID()
     @IsOptional()
-    travelDateFrom?: string;
-
-    @ApiPropertyOptional({ example: '2024-06-10' })
-    @IsDateString()
-    @IsOptional()
-    travelDateTo?: string;
+    itineraryId?: string;
 
     @ApiPropertyOptional({ example: 2 })
     @IsNumber()
@@ -117,6 +247,10 @@ export class UpdateLeadDto extends PartialType(CreateLeadDto) {
     @IsDateString()
     @IsOptional()
     nextFollowUpDate?: string;
+
+    @ApiPropertyOptional({ description: 'Set true to unlink the currently-linked itinerary (clears destination/dates too).' })
+    @IsOptional()
+    unlinkItinerary?: boolean;
 }
 
 export class LeadFilterDto {

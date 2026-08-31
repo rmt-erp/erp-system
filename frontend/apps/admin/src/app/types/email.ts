@@ -31,6 +31,15 @@ export enum EmailLogStatus {
   FAILED = "failed",
 }
 
+/** B2B agent vs B2C customer/lead — see EmailLog entity doc comment on the backend. */
+export type EmailRecipientType = "b2c_customer" | "b2b_agent" | "other";
+
+export const RECIPIENT_TYPE_META: Record<EmailRecipientType, { label: string; text: string; bg: string; border: string }> = {
+  b2b_agent: { label: "B2B · Agent", text: "text-violet-700", bg: "bg-violet-50", border: "border-violet-200" },
+  b2c_customer: { label: "B2C · Customer", text: "text-emerald-700", bg: "bg-emerald-50", border: "border-emerald-200" },
+  other: { label: "Other", text: "text-slate-600", bg: "bg-slate-100", border: "border-slate-200" },
+};
+
 export interface EmailLog {
   id: string;
   sourceType: string;
@@ -50,6 +59,12 @@ export interface EmailLog {
   sentByUserId: string | null;
   sentByName: string | null;
   createdAt: string;
+  // ── Recipient party (Phase 3) ─────────────────────────────────────────────
+  recipientType: EmailRecipientType;
+  recipientName: string | null;
+  customerId: string | null;
+  leadId: string | null;
+  agentId: string | null;
 }
 
 export interface PaginatedEmailLogs {
@@ -66,6 +81,10 @@ export interface EmailLogFilters {
   status?: EmailLogStatus | "";
   search?: string;
   itineraryId?: string;
+  recipientType?: EmailRecipientType | "";
+  customerId?: string;
+  leadId?: string;
+  agentId?: string;
   dateFrom?: string;
   dateTo?: string;
 }
@@ -74,6 +93,9 @@ export interface EmailLogStats {
   total: number;
   sent: number;
   failed: number;
+  b2bAgent: number;
+  b2cCustomer: number;
+  other: number;
 }
 
 // ─── Itinerary "Send Email" compose flow ────────────────────────────────────

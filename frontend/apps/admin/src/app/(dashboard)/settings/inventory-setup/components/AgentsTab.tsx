@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, X, ChevronRight, CreditCard, Users, Building2 } from "lucide-react";
+import { Loader2, X, ChevronRight, CreditCard, Users, Building2, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Can } from "@/components/can";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,7 @@ interface AgentsTabProps {
 }
 
 export function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
+  const router = useRouter();
   const { data: agents = [], isLoading } = useInventoryAgents();
   const remove = useDeleteInventoryAgent();
 
@@ -109,6 +111,12 @@ export function AgentsTab({ onAdd, onEdit }: AgentsTabProps) {
 
                 {/* Actions */}
                 <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                  <button
+                    onClick={() => router.push(`/vendors/agents/${agent.id}`)}
+                    className="flex items-center gap-1 px-2.5 h-7 rounded-lg text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 transition-colors"
+                  >
+                    View 360 <ExternalLink className="w-3 h-3" />
+                  </button>
                   <Can permissions={["inventory.lookups.agents.manage", "settings.manage"]}>
                     <button
                       onClick={() => onEdit(agent)}

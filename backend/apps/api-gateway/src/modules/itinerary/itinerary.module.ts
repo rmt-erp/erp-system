@@ -12,6 +12,7 @@ import { ItineraryAiService } from './services/itinerary-ai.service';
 import { AiSettingsModule } from '../ai-settings/ai-settings.module';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { MailModule } from '../mail/mail.module';
+import { CrmModule } from '../crm/crm.module';
 
 @Module({
   // Vendor/Service/Activity are read-only lookups here — the PDF builder
@@ -46,7 +47,13 @@ import { MailModule } from '../mail/mail.module';
   // "QUOTES FOR LAND PACKAGE" PDF figures drift from the Pricing page's
   // QUOTE row whenever the office's configured exchange rate isn't exactly
   // that fallback value.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy, Currency, FiscalYear, ExchangeRate]), AiSettingsModule, MailModule],
+  // CrmModule is imported so ItineraryService#createFromQuotation can read
+  // the source Quotation (+ its linked Customer/Lead, for the denormalized
+  // customerName) when building an itinerary from the quotation detail
+  // page's "Build Itinerary from this Quotation" action — see Phase 1 of
+  // the CRM funnel work. CrmModule doesn't import ItineraryModule (or
+  // BookingsModule), so this doesn't create a circular dependency.
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy, Currency, FiscalYear, ExchangeRate]), AiSettingsModule, MailModule, CrmModule],
   controllers: [ItineraryController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],

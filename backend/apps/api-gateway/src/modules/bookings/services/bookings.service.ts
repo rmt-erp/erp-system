@@ -13,6 +13,8 @@ import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { QuotationsService } from '../../crm/services/quotations.service';
+import { CommunicationsService } from '../../crm/services/communications.service';
 
 @Injectable()
 export class BookingsService {
@@ -25,6 +27,8 @@ export class BookingsService {
     private readonly pdfService: BookingPdfService,
     private readonly mailService: MailService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly quotationsService: QuotationsService,
+    private readonly communicationsService: CommunicationsService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -47,17 +51,22 @@ export class BookingsService {
   // ── Listing / lookup ──────────────────────────────────────────────────────
 
   async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
-    const { status, customerId, fromDate, toDate, page = 1, limit = 10 } = filterDto;
+    const { status, customerId, leadId, agentId, fromDate, toDate, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
     // Scope to "my own" unless the caller is a super_admin (or this is an
-    // internal call made with no user context at all).
-    if (!this.canBypassOwnership(currentUser)) {
+    // internal call made with no user context at all) — OR unless this is
+    // an agentId lookup, same reasoning as ItineraryService.findAll: Agent
+    // 360 (Phase 4) needs every rep's bookings for that agent, not just the
+    // caller's own. Still gated by bookings.view at the controller.
+    if (!this.canBypassOwnership(currentUser) && !agentId) {
       qb.andWhere('booking.createdBy = :ownerId', { ownerId: currentUser!.id });
     }
 
     if (status) qb.andWhere('booking.status = :status', { status });
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
+    if (leadId) qb.andWhere('booking.leadId = :leadId', { leadId });
+    if (agentId) qb.andWhere('booking.agentId = :agentId', { agentId });
     if (fromDate) qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
     if (toDate) qb.andWhere('booking.departureDate <= :toDate', { toDate });
 
@@ -205,6 +214,14 @@ export class BookingsService {
         itinerarySnapshot: itinerary.days,
         itineraryTitle: itinerary.title,
         destination: itinerary.destination,
+        // CRM funnel link — copied straight across from the itinerary (set
+        // either via its "Link to CRM" picker or automatically when the
+        // itinerary was built from a quotation), so the booking stays
+        // traceable to the same Lead/Quotation without the office re-linking
+        // anything at booking time. See the convertToBooking call below for
+        // the other half of closing this loop.
+        leadId: itinerary.leadId ?? null,
+        quotationId: itinerary.quotationId ?? null,
         agentId: dto.agentId ?? null,
         agentName: dto.agentName ?? null,
         bookingFileName: dto.bookingFileName ?? null,
@@ -267,6 +284,20 @@ export class BookingsService {
         if (isDuplicateBookingNumber && attempt < MAX_ATTEMPTS) continue;
         throw err;
       }
+    }
+
+    // Close the CRM funnel loop automatically: if this booking's itinerary
+    // was linked to a quotation (either by hand via the itinerary's "Link
+    // to CRM" picker, or automatically via "Build Itinerary from this
+    // Quotation"), mark that quotation converted now — the office no
+    // longer has to flip a separate manual status flag on the quotation
+    // once its booking exists. Best-effort: a failure here (e.g. the
+    // quotation was deleted) shouldn't block the booking that was just
+    // created.
+    if (itinerary.quotationId) {
+      try {
+        await this.quotationsService.convertToBooking(itinerary.quotationId, saved!.id);
+      } catch { /* non-fatal — booking creation already succeeded */ }
     }
 
     // Render an initial PDF preview immediately so the office can review it.
@@ -479,6 +510,24 @@ export class BookingsService {
     booking.pdfSendCount = (booking.pdfSendCount ?? 0) + 1;
     if (booking.status === BookingStatus.DRAFT) booking.status = BookingStatus.TENTATIVE;
 
-    return this.bookingRepository.save(booking);
+    const saved = await this.bookingRepository.save(booking);
+
+    // Unified activity trail (CRM funnel Phase 2) — same treatment as
+    // ItineraryService#sendPlanEmail: log this send onto the linked
+    // lead/customer's timeline automatically. Best-effort/non-fatal since
+    // the email has already been sent and the booking already saved above.
+    if (booking.leadId || booking.customerId) {
+      try {
+        await this.communicationsService.logEmail({
+          customerId: booking.customerId ?? undefined,
+          leadId: booking.leadId ?? undefined,
+          subject,
+          message: `Itinerary PDF sent to ${dto.toEmails.join(', ')} (${booking.bookingNumber}).`,
+          sentBy: currentUser?.id ?? null,
+        });
+      } catch { /* CRM activity logging is best-effort */ }
+    }
+
+    return saved;
   }
 }

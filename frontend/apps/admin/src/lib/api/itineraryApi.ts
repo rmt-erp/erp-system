@@ -312,6 +312,15 @@ export interface Itinerary {
   id: string;
   title: string;
   destination: string | null;
+  // ── CRM funnel links ────────────────────────────────────────────────────
+  // Optional trail back to the Lead/Customer/Quotation this itinerary came
+  // from — set via the "Link to CRM" picker on this form, or automatically
+  // when the itinerary was built from a quotation's "Build Itinerary"
+  // action. Mirrors Booking's own leadId/quotationId/customerName.
+  leadId?: string | null;
+  customerId?: string | null;
+  quotationId?: string | null;
+  customerName?: string | null;
   numberOfDays: number;
   groupSize: number;
   hasGitFitPricing: boolean;
@@ -383,6 +392,11 @@ export interface WysiwygItineraryPdfDocument {
 export interface CreateItineraryPayload {
   title: string;
   destination?: string;
+  // ── CRM funnel links ────────────────────────────────────────────────────
+  leadId?: string;
+  customerId?: string;
+  quotationId?: string;
+  customerName?: string;
   numberOfDays: number;
   groupSize: number;
   hasGitFitPricing: boolean;
@@ -419,6 +433,10 @@ export interface ItineraryQuery {
   startDate?: string;
   endDate?: string;
   fiscalYearId?: string;
+  // Phase 4 — Agent 360 view. Backend does a jsonb-containment match
+  // against selectedAgentIds and bypasses per-user ownership scoping when
+  // this is set (see ItineraryService.findAll).
+  agentId?: string;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -435,6 +453,16 @@ export const itineraryApi = {
 
   create: (payload: CreateItineraryPayload) =>
     apiClient.post<Itinerary>('/itineraries', payload).then(r => r.data),
+
+  /**
+   * "Build Itinerary from this Quotation" — called from the quotation
+   * detail page. Creates a brand-new Itinerary pre-filled from the
+   * quotation (customer/lead link, day count, pax, line items placed as
+   * day-1 activities). Land the office on /itinerary/plan/[id] with the
+   * result to finish it in the normal itinerary editor.
+   */
+  createFromQuotation: (quotationId: string) =>
+    apiClient.post<Itinerary>(`/itineraries/from-quotation/${quotationId}`).then(r => r.data),
 
   update: (id: string, payload: UpdateItineraryPayload) =>
     apiClient.patch<Itinerary>(`/itineraries/${id}`, payload).then(r => r.data),

@@ -28,14 +28,15 @@ import { ConfirmDialog } from '@/components/confirm-model';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { leadsApi, usersApi } from '@/lib/api/leadsApi';
-import { Lead, LeadStatus, LeadTemperature, LEAD_STATUS_META } from '../../../types/lead';
+import { Lead, LeadStatus, LeadTemperature, LEAD_STATUS_META, leadFullName } from '../../../types/lead';
 import { LeadFilterSidebar } from './components/LeadFIlterSiderbar';
 import { LeadStatsCards } from './components/LeadStatsCard';
 import { LeadTable } from './components/LeadTable';
 import { LeadKanban } from './components/LeadKanBan';
-import { LeadFormSheet } from './components/LeadFormSheet';
-import { LeadDetailSheet } from './components/LeadDetailSheet';
 import { DEFAULT_LEAD_FILTERS, LeadFiltersState, toLeadQuery } from './components/filter-state';
+import { TaskFormDialog } from '../components/TaskFormDialog';
+import { QuickCommentDialog } from '../components/QuickCommentDialog';
+import { ActivityType } from '../../../types/crm-activity';
 
 type ViewMode = 'list' | 'kanban';
 
@@ -53,12 +54,14 @@ export default function LeadsPage() {
   const [sortOrder, setSortOrder] = useState<'ASC' | 'DESC'>('DESC');
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingLead, setEditingLead] = useState<Lead | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Lead | null>(null);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  // Row-level quick actions (Leads table "⋯" menu → comment / meeting / task
+  // without leaving the list view).
+  const [commentTarget, setCommentTarget] = useState<Lead | null>(null);
+  const [meetingTarget, setMeetingTarget] = useState<Lead | null>(null);
+  const [taskTarget, setTaskTarget] = useState<Lead | null>(null);
 
   // Debounce the sidebar search box so we don't refetch on every keystroke.
   useEffect(() => {
@@ -115,7 +118,13 @@ export default function LeadsPage() {
   const toggleSelectAll = () =>
     setSelectedIds((prev) => (prev.length === leads.length ? [] : leads.map((l) => l.id)));
 
-  const handleSort = (col: string) => {
+  const handleSort = (col: string, order?: 'ASC' | 'DESC') => {
+    if (order) {
+      setSortBy(col as any);
+      setSortOrder(order);
+      return;
+    }
+    // Fallback toggle behavior (e.g. if a caller doesn't pass an explicit order)
     if (sortBy === col) {
       setSortOrder((o) => (o === 'ASC' ? 'DESC' : 'ASC'));
     } else {
@@ -126,38 +135,22 @@ export default function LeadsPage() {
 
   // ── row actions ────────────────────────────────────────────────────────
   const openLead = (lead: Lead) => {
-    setActiveLead(lead);
-    setDetailOpen(true);
+    router.push(`/crm/leads/${lead.id}`);
   };
 
   // Deep-link support: /crm/leads?openLead=<id> (used by the dashboard's
-  // "My Follow-ups" widget) fetches that lead directly — independent of the
-  // current filters/pagination — and opens its detail sheet.
+  // "My Follow-ups" widget) now just forwards straight to the lead's page.
   useEffect(() => {
     const openLeadId = searchParams.get('openLead');
     if (!openLeadId) return;
-    leadsApi
-      .get(openLeadId)
-      .then((lead) => openLead(lead))
-      .catch(() => toast({ title: 'Could not find that lead', variant: 'destructive' }))
-      .finally(() => router.replace('/crm/leads'));
+    router.replace(`/crm/leads/${openLeadId}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
   const openCreate = () => {
-    setEditingLead(null);
-    setFormOpen(true);
+    router.push('/crm/leads/new');
   };
   const openEdit = (lead: Lead) => {
-    setEditingLead(lead);
-    setFormOpen(true);
-    setDetailOpen(false);
-  };
-
-  const handleSaved = () => refetchAll();
-
-  const handleDetailChanged = (updated: Lead) => {
-    setActiveLead(updated);
-    refetchAll();
+    router.push(`/crm/leads/${lead.id}/edit`);
   };
 
   const handleConvertFromTable = async (lead: Lead) => {
@@ -340,9 +333,14 @@ export default function LeadsPage() {
                   onEditLead={openEdit}
                   onDeleteLead={setDeleteTarget}
                   onConvertLead={handleConvertFromTable}
+                  onLogComment={setCommentTarget}
+                  onCreateMeeting={setMeetingTarget}
+                  onCreateTask={setTaskTarget}
                   sortBy={sortBy}
                   sortOrder={sortOrder}
                   onSort={handleSort}
+                  filters={filters}
+                  onFilterChange={(patch) => setFilters((f) => ({ ...f, ...patch }))}
                 />
 
                 {meta && meta.totalPages > 1 && (
@@ -378,15 +376,31 @@ export default function LeadsPage() {
         </div>
       </div>
 
-      <LeadFormSheet open={formOpen} onOpenChange={setFormOpen} lead={editingLead} onSaved={handleSaved} />
-
-      <LeadDetailSheet
-        open={detailOpen}
-        onOpenChange={setDetailOpen}
-        lead={activeLead}
-        users={users}
-        onEdit={openEdit}
-        onChanged={handleDetailChanged}
+      {/* Row-level quick actions from the table's "⋯" menu */}
+      <QuickCommentDialog
+        open={!!commentTarget}
+        onOpenChange={(o) => !o && setCommentTarget(null)}
+        entityType="lead"
+        entityId={commentTarget?.id ?? ''}
+        entityLabel={commentTarget ? leadFullName(commentTarget) : undefined}
+      />
+      <TaskFormDialog
+        open={!!meetingTarget}
+        onOpenChange={(o) => !o && setMeetingTarget(null)}
+        entityType="lead"
+        entityId={meetingTarget?.id ?? ''}
+        onAdded={() => setMeetingTarget(null)}
+        defaultType={ActivityType.MEETING}
+        lockType
+      />
+      <TaskFormDialog
+        open={!!taskTarget}
+        onOpenChange={(o) => !o && setTaskTarget(null)}
+        entityType="lead"
+        entityId={taskTarget?.id ?? ''}
+        onAdded={() => setTaskTarget(null)}
+        defaultType={ActivityType.TASK}
+        lockType
       />
 
       <ConfirmDialog

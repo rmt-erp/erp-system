@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { Header } from "@/components/layout/header/header";
+import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { AuthProvider } from "@/components/providers/auth-provider";
 import { DashboardErrorBoundary } from "@/components/error/DashboardErrorBoundary";
 
@@ -30,14 +30,9 @@ export default function DashboardLayout({
   return (
     <AuthProvider>
       <DashboardErrorBoundary>
-        <div className="min-h-screen bg-background">
-          <Header />
-          <main className="w-full max-w-full">
-            <Suspense fallback={<DashboardSkeleton />}>
-              {children}
-            </Suspense>
-          </main>
-        </div>
+        <DashboardShell>
+          <Suspense fallback={<DashboardSkeleton />}>{children}</Suspense>
+        </DashboardShell>
       </DashboardErrorBoundary>
     </AuthProvider>
   );

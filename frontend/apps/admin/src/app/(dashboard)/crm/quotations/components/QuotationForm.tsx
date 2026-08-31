@@ -11,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { PartyPicker, SelectedParty } from './PartyPicker';
+import { PartyPicker, SelectedParty } from '@/components/party-picker';
 import { LineItemsEditor } from './LineItemsEditor';
 import { CreateQuotationPayload, QuotationItem } from '../../../../types/quotation';
 
