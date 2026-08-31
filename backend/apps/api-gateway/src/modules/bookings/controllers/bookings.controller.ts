@@ -72,10 +72,15 @@ export class BookingsController {
   }
 
   @Get('next-number')
-  @ApiOperation({ summary: 'Preview the booking number that would be assigned right now (not reserved)' })
+  @ApiOperation({
+    summary:
+      'Preview the booking number that would be assigned right now (not reserved). ' +
+      'Pass ?travelDate=YYYY-MM-DD (the selected departure date) so the preview reflects ' +
+      'that year\'s prefix, e.g. a 2027 travel date previews 027QT####.',
+  })
   @RequirePermission('bookings.create')
-  previewNextBookingNumber() {
-    return this.bookingsService.previewNextBookingNumber();
+  previewNextBookingNumber(@Query('travelDate') travelDate?: string) {
+    return this.bookingsService.previewNextBookingNumber(travelDate);
   }
 
   @Get(':id')

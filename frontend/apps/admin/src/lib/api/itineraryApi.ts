@@ -437,6 +437,10 @@ export interface ItineraryQuery {
   // against selectedAgentIds and bypasses per-user ownership scoping when
   // this is set (see ItineraryService.findAll).
   agentId?: string;
+  // Only return itineraries with no lead_id/customer_id set yet — used by
+  // the Lead form's itinerary picker so a user can never pick one that's
+  // already the record of truth for someone else (see ItineraryPicker).
+  unlinked?: boolean;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────

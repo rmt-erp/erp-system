@@ -294,8 +294,14 @@ export const bookingApi = {
   previewCosting: (itineraryId: string, groupSize?: number) =>
     apiClient.get<ItineraryCostingPreview>(`/bookings/itinerary/${itineraryId}/costing`, { params: { groupSize } }).then((r) => r.data),
 
-  previewNextNumber: () =>
-    apiClient.get<{ bookingNumber: string }>('/bookings/next-number').then((r) => r.data.bookingNumber),
+  // travelDate (yyyy-MM-dd) is the selected departure date on the New
+  // Booking form — the backend uses its year to decide the ref number's
+  // year prefix (e.g. 026QT vs 027QT). Omit it to preview using the current
+  // calendar year (e.g. before any date has been picked yet).
+  previewNextNumber: (travelDate?: string) =>
+    apiClient
+      .get<{ bookingNumber: string }>('/bookings/next-number', { params: travelDate ? { travelDate } : undefined })
+      .then((r) => r.data.bookingNumber),
 
   createFromItinerary: (payload: CreateBookingFromItineraryPayload) =>
     apiClient.post<Booking>('/bookings/from-itinerary', payload).then((r) => r.data),

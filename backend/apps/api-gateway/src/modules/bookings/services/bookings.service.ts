@@ -129,18 +129,24 @@ export class BookingsService {
 
   /**
    * Booking numbers look like `026QT0001`:
-   *  - `026` — last 3 digits of the current year (2026 → "026", 2027 → "027")
+   *  - `026` — last 3 digits of the *travel/departure year* (2026 → "026", 2027 → "027")
    *  - `QT`  — fixed booking-file marker
    *  - `0001` — a 4-digit sequence that resets to 0001 every new year
    *
-   * The sequence is derived from the highest existing booking number for the
-   * current year's prefix rather than a separate counter table, so it stays
-   * correct even if rows are deleted. Because every number for a given year
-   * has the same fixed width, a plain string DESC sort reliably returns the
-   * highest one.
+   * The year used for the prefix is the booking's travel (departure) date, so
+   * e.g. a booking created today for a trip departing in 2027 gets a
+   * `027QT####` number rather than the current year's. When no travel date is
+   * available yet (e.g. the "New Booking" screen before a date is picked),
+   * this falls back to the current calendar year.
+   *
+   * The sequence is derived from the highest existing booking number for that
+   * year's prefix rather than a separate counter table, so it stays correct
+   * even if rows are deleted. Because every number for a given year has the
+   * same fixed width, a plain string DESC sort reliably returns the highest one.
    */
-  private async generateNextBookingNumber(): Promise<string> {
-    const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, '0');
+  private async generateNextBookingNumber(travelDate?: string | Date | null): Promise<string> {
+    const year = this.resolveBookingYear(travelDate);
+    const yearPrefix = String(year % 1000).padStart(3, '0');
     const prefix = `${yearPrefix}QT`;
 
     const last = await this.bookingRepository
@@ -158,15 +164,29 @@ export class BookingsService {
     return `${prefix}${String(nextSeq).padStart(4, '0')}`;
   }
 
+  /** Picks the calendar year to base the booking-number prefix on. Falls back
+   * to the current year if no valid travel date was supplied. */
+  private resolveBookingYear(travelDate?: string | Date | null): number {
+    if (travelDate) {
+      const parsed = travelDate instanceof Date ? travelDate : new Date(travelDate);
+      if (!Number.isNaN(parsed.getTime())) return parsed.getFullYear();
+    }
+    return new Date().getFullYear();
+  }
+
   /**
    * Read-only preview of the booking number that would be assigned right now
    * (e.g. for the "New Booking" screen to show before the office hits
    * Create). It's not reserved — if another booking is created first, the
    * previewed number may be taken by that booking instead, and this office's
    * booking gets the next one when they actually submit.
+   *
+   * Pass the currently-selected travel/departure date so the previewed
+   * number reflects that year's prefix (e.g. selecting a 2027 travel date
+   * previews `027QT####` instead of the current year's number).
    */
-  async previewNextBookingNumber(): Promise<{ bookingNumber: string }> {
-    return { bookingNumber: await this.generateNextBookingNumber() };
+  async previewNextBookingNumber(travelDate?: string): Promise<{ bookingNumber: string }> {
+    return { bookingNumber: await this.generateNextBookingNumber(travelDate) };
   }
 
   // ── Step 2: create the booking from the selected itinerary ────────────────
@@ -273,7 +293,7 @@ export class BookingsService {
     const MAX_ATTEMPTS = 5;
     let saved: Booking | undefined;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const bookingNumber = await this.generateNextBookingNumber();
+      const bookingNumber = await this.generateNextBookingNumber(dto.departureDate);
       try {
         saved = await this.bookingRepository.save(buildBooking(bookingNumber));
         break;
