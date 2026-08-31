@@ -267,6 +267,10 @@ export class ItineraryService {
       qb = qb.andWhere('it.end_date <= :ed', { ed: query.endDate });
     }
 
+    if (query.unlinked) {
+      qb = qb.andWhere('it.lead_id IS NULL').andWhere('it.customer_id IS NULL');
+    }
+
     const results = await qb.orderBy('it.created_at', 'DESC').getMany();
     return results.map((it) => this.normalizeTourLeaderFields(it));
   }
