@@ -3,8 +3,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Quotation, QuotationStatus } from '../entities/quotation.entity';
 import { QuotationItem } from '../entities/quotation-item.entity';
+import { Lead } from '../entities/lead.entity';
 import { CreateQuotationDto, UpdateQuotationDto } from '../dto/quotation.dto';
 import { generateSequenceNumber } from '@app/common';
+import { NotificationService } from '@app/notification';
 
 @Injectable()
 export class QuotationsService {
@@ -13,6 +15,11 @@ export class QuotationsService {
         private readonly quotationRepository: Repository<Quotation>,
         @InjectRepository(QuotationItem)
         private readonly itemRepository: Repository<QuotationItem>,
+        // Phase 3, item 2: "quotation viewed by customer" — resolves the
+        // rep to notify via the linked Lead, same as the expiry scheduler.
+        @InjectRepository(Lead)
+        private readonly leadRepository: Repository<Lead>,
+        private readonly notificationService: NotificationService,
     ) { }
 
     async create(createQuotationDto: CreateQuotationDto, userId?: string): Promise<Quotation> {
@@ -101,7 +108,26 @@ export class QuotationsService {
             quotation.viewedAt = new Date();
         }
 
-        return this.quotationRepository.save(quotation);
+        const saved = await this.quotationRepository.save(quotation);
+
+        if (status === QuotationStatus.VIEWED) {
+            await this.notifyViewed(saved);
+        }
+
+        return saved;
+    }
+
+    private async notifyViewed(quotation: Quotation): Promise<void> {
+        if (!quotation.leadId) return;
+        const lead = await this.leadRepository.findOne({ where: { id: quotation.leadId } });
+        if (!lead?.assignedTo) return;
+        await this.notificationService.notifyUser({
+            userId: lead.assignedTo,
+            type: 'quotation_viewed',
+            title: `Quotation ${quotation.quotationNumber} viewed by customer`,
+            message: `${quotation.currency} ${Number(quotation.totalAmount).toLocaleString()}`,
+            link: `/crm/quotations/${quotation.id}`,
+        });
     }
 
     async createNewVersion(id: string, userId?: string): Promise<Quotation> {

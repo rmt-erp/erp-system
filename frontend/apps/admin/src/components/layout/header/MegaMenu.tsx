@@ -44,7 +44,7 @@ export const MegaMenu = memo(function MegaMenu({
         {/* Left panel — fixed width */}
         <div className="flex w-[200px] shrink-0 flex-col gap-4 pr-5">
           <div className="flex items-center justify-center w-10 h-10 shadow-md rounded-xl bg-primary shadow-primary/20">
-            <RMTLogo collapsed />
+            <RMTLogo iconSize={28} collapsed />
           </div>
 
           <div>

@@ -13,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { DatePickerInput } from '@/components/ui/date-picker-input';
 import {
   Select,
   SelectContent,
@@ -22,14 +21,17 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import Link from 'next/link';
+import { Settings2 } from 'lucide-react';
 import {
   Lead,
-  LeadSource,
-  LEAD_SOURCE_META,
   CreateLeadPayload,
   UpdateLeadPayload,
 } from '../../../../types/lead';
 import { leadsApi } from '@/lib/api/leadsApi';
+import { useLeadSources } from '@/lib/api/leadSourcesApi';
+import { useInventoryAgents } from '@/lib/api/inventory';
+import { ItineraryPicker, type SelectedItinerary } from '@/components/itinerary-picker';
 
 const EMPTY_FORM: CreateLeadPayload = {
   firstName: '',
@@ -37,11 +39,9 @@ const EMPTY_FORM: CreateLeadPayload = {
   email: '',
   phone: '',
   alternatePhone: '' as any,
-  source: LeadSource.WEBSITE,
-  destination: '',
-  packageInterest: '',
-  travelDateFrom: '',
-  travelDateTo: '',
+  sourceId: undefined,
+  agentId: undefined,
+  itineraryId: undefined,
   adultsCount: 1,
   childrenCount: 0,
   infantsCount: 0,
@@ -66,7 +66,24 @@ export function LeadFormSheet({
 }) {
   const { toast } = useToast();
   const [form, setForm] = useState<CreateLeadPayload>(EMPTY_FORM);
+  const [itinerary, setItinerary] = useState<SelectedItinerary | null>(null);
+  const [itineraryTouched, setItineraryTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // ── Dynamic lead source + agent (Phase 5) ─────────────────────────────────
+  const { data: sources = [] } = useLeadSources();
+  const { data: agents = [] } = useInventoryAgents();
+  const agentSource = sources.find((s) => s.isAgentSource);
+  const selectedSource = sources.find((s) => s.id === form.sourceId);
+  const isAgentSourceSelected = !!selectedSource?.isAgentSource;
+
+  // Default a brand-new lead to the "Agent" source as soon as the sources
+  // list has loaded (it isn't known yet on the very first render).
+  useEffect(() => {
+    if (!open || lead || form.sourceId || !agentSource) return;
+    patch({ sourceId: agentSource.id });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, lead, agentSource, form.sourceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -77,11 +94,9 @@ export function LeadFormSheet({
         email: lead.email ?? '',
         phone: lead.phone ?? '',
         alternatePhone: lead.alternatePhone ?? '',
-        source: lead.source,
-        destination: lead.destination ?? '',
-        packageInterest: lead.packageInterest ?? '',
-        travelDateFrom: lead.travelDateFrom ?? '',
-        travelDateTo: lead.travelDateTo ?? '',
+        sourceId: lead.sourceId ?? undefined,
+        agentId: lead.agentId ?? undefined,
+        itineraryId: lead.itineraryId ?? undefined,
         adultsCount: lead.adultsCount ?? 1,
         childrenCount: lead.childrenCount ?? 0,
         infantsCount: lead.infantsCount ?? 0,
@@ -91,16 +106,41 @@ export function LeadFormSheet({
         specialRequirements: lead.specialRequirements ?? '',
         notes: lead.notes ?? '',
       });
+      setItinerary(
+        lead.itinerary
+          ? {
+              id: lead.itinerary.id,
+              title: lead.itinerary.title,
+              destination: lead.itinerary.destination,
+              startDate: lead.itinerary.startDate,
+              endDate: lead.itinerary.endDate,
+              groupSize: lead.itinerary.groupSize,
+              status: lead.itinerary.status,
+            }
+          : null,
+      );
     } else {
       setForm(EMPTY_FORM);
+      setItinerary(null);
     }
+    setItineraryTouched(false);
   }, [open, lead]);
 
   const patch = (p: Partial<CreateLeadPayload>) => setForm((f) => ({ ...f, ...p }));
 
+  const handleItineraryChange = (next: SelectedItinerary | null) => {
+    setItinerary(next);
+    setItineraryTouched(true);
+    patch({ itineraryId: next?.id });
+  };
+
   const handleSave = async () => {
     if (!form.firstName.trim()) {
       toast({ title: 'First name is required', variant: 'destructive' });
+      return;
+    }
+    if (isAgentSourceSelected && !form.agentId) {
+      toast({ title: 'Please select an agent', description: 'The "Agent" source requires an agent to be picked.', variant: 'destructive' });
       return;
     }
 
@@ -112,15 +152,21 @@ export function LeadFormSheet({
         phone: form.phone?.trim() || undefined,
         alternatePhone: (form as any).alternatePhone?.trim() || undefined,
         lastName: form.lastName?.trim() || undefined,
-        destination: form.destination?.trim() || undefined,
-        packageInterest: form.packageInterest?.trim() || undefined,
-        travelDateFrom: form.travelDateFrom || undefined,
-        travelDateTo: form.travelDateTo || undefined,
         specialRequirements: form.specialRequirements?.trim() || undefined,
         notes: form.notes?.trim() || undefined,
         budgetMin: form.budgetMin || undefined,
         budgetMax: form.budgetMax || undefined,
       };
+
+      // Only send an itinerary instruction when the user actually touched
+      // the picker this session — otherwise an untouched edit form would
+      // re-send the same itineraryId every save, which is harmless but
+      // needless, or (if the lead had no itinerary) send unlinkItinerary
+      // unnecessarily.
+      if (lead && itineraryTouched && !itinerary) {
+        (payload as UpdateLeadPayload).unlinkItinerary = true;
+        delete payload.itineraryId;
+      }
 
       const saved = lead
         ? await leadsApi.update(lead.id, payload)
@@ -174,54 +220,70 @@ export function LeadFormSheet({
                 <Input id="phone" value={form.phone} onChange={(e) => patch({ phone: e.target.value })} />
               </div>
             </div>
-            {/* <div className="space-y-1.5">
-              <Label htmlFor="altPhone">Alternate phone</Label>
-              <Input
-                id="altPhone"
-                value={(form as any).alternatePhone ?? ''}
-                onChange={(e) => patch({ alternatePhone: e.target.value } as any)}
-              />
-            </div> */}
           </div>
 
           {/* Classification */}
           <div className="space-y-3 border-t border-border/70 pt-4">
             <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Classification</p>
             <div className="space-y-1.5">
-              <Label>Lead source</Label>
-              <Select value={form.source} onValueChange={(v) => patch({ source: v as LeadSource })}>
-                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+              <div className="flex items-center justify-between">
+                <Label>Lead source</Label>
+                <Link
+                  href="/crm/leads/sources"
+                  target="_blank"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <Settings2 className="h-3 w-3" /> Manage sources
+                </Link>
+              </div>
+              <Select
+                value={form.sourceId}
+                onValueChange={(v) => patch({ sourceId: v, agentId: undefined })}
+              >
+                <SelectTrigger className="w-full"><SelectValue placeholder="Select a lead source" /></SelectTrigger>
                 <SelectContent>
-                  {Object.values(LeadSource).map((s) => (
-                    <SelectItem key={s} value={s}>{LEAD_SOURCE_META[s].label}</SelectItem>
+                  {sources.filter((s) => s.isActive).map((s) => (
+                    <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
+
+            {/* Agent picker — only shown when the selected source is the
+                "Agent" source, and pulls the full agent list from inventory. */}
+            {isAgentSourceSelected && (
+              <div className="space-y-1.5">
+                <Label>Agent</Label>
+                <Select
+                  value={form.agentId ?? ''}
+                  onValueChange={(v) => patch({ agentId: v || undefined })}
+                >
+                  <SelectTrigger className="w-full"><SelectValue placeholder="Select an agent" /></SelectTrigger>
+                  <SelectContent>
+                    {agents.filter((a) => a.isActive).map((a) => (
+                      <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  The agent this lead was sourced through, from your agent inventory.
+                </p>
+              </div>
+            )}
           </div>
 
-          {/* Travel inquiry */}
+          {/* Travel inquiry — now sourced from a linked itinerary instead of
+              free-text destination/package/travel-date fields. Pick an
+              existing (user-created) itinerary and its destination, dates,
+              and group size flow onto this lead automatically. */}
           <div className="space-y-3 border-t border-border/70 pt-4">
             <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Travel Inquiry</p>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="destination">Destination</Label>
-                <Input id="destination" value={form.destination} onChange={(e) => patch({ destination: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="package">Package interest</Label>
-                <Input id="package" value={form.packageInterest} onChange={(e) => patch({ packageInterest: e.target.value })} />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Travel from</Label>
-                <DatePickerInput value={form.travelDateFrom ?? ''} onChange={(v) => patch({ travelDateFrom: v })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Travel to</Label>
-                <DatePickerInput value={form.travelDateTo ?? ''} onChange={(v) => patch({ travelDateTo: v })} />
-              </div>
+            <div className="space-y-1.5">
+              <Label>Itinerary</Label>
+              <ItineraryPicker value={itinerary} onChange={handleItineraryChange} />
+              <p className="text-[11px] text-muted-foreground">
+                Destination, travel dates, and group size are pulled from the linked itinerary.
+              </p>
             </div>
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1.5">

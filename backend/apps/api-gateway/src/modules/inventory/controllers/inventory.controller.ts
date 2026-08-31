@@ -226,6 +226,11 @@ export class InventoryController {
     @Get('agents')    @RequirePermission('inventory.lookups.agents.view', 'settings.view')
     getAgents() { return this.svc.getAgents(); }
 
+    // Agent 360 view (Phase 4) — gated on vendors.view too since that's
+    // where the detail page lives, alongside the existing lookup permission.
+    @Get('agents/:id') @RequirePermission('inventory.lookups.agents.view', 'settings.view', 'vendors.view')
+    getAgent(@Param('id', UUID) id: string) { return this.svc.getAgent(id); }
+
     @Post('agents')   @RequirePermission('inventory.lookups.agents.manage', 'settings.manage')
     createAgent(@Body() dto: CreateAgentDto) { return this.svc.createAgent(dto); }
 

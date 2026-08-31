@@ -60,9 +60,66 @@ export class Lead {
     @Column({ name: 'alternate_phone', nullable: true })
     alternatePhone: string;
 
+    // ── Zoho-style primary contact fields ──────────────────────────────────
+    @Column({ name: 'company_name', type: 'varchar', nullable: true })
+    companyName: string | null;
+
+    @Column({ type: 'varchar', nullable: true })
+    nationality: string | null;
+
+    @Column({ name: 'preferred_language', type: 'varchar', nullable: true })
+    preferredLanguage: string | null;
+
+    /** Free-text: 'call' | 'email' | 'whatsapp' — kept as varchar, validated in the DTO. */
+    @Column({ name: 'preferred_contact_method', type: 'varchar', nullable: true })
+    preferredContactMethod: string | null;
+
+    @Column({ type: 'varchar', nullable: true })
+    address: string | null;
+
+    @Column({ type: 'varchar', nullable: true })
+    city: string | null;
+
+    @Column({ type: 'varchar', nullable: true })
+    country: string | null;
+
     // Lead classification
+    //
+    // @deprecated — kept only for backward compatibility with existing
+    // filters/badges/reports that still key off this fixed enum. New code
+    // should read/write sourceId + sourceName below. LeadsService keeps
+    // this in sync (best-effort name match, falling back to OTHER) whenever
+    // sourceId changes, so old filter dropdowns keep working unmodified.
     @Column({ type: 'enum', enum: LeadSource, default: LeadSource.WEBSITE })
     source: LeadSource;
+
+    // ── Dynamic lead source ──────────────────────────────────────────────────
+    // Replaces the fixed enum above as the source of truth. Points at a
+    // user-manageable crm_schema.lead_sources row (see LeadSourcesService /
+    // the "Manage Lead Sources" page). `sourceName` is a denormalized
+    // snapshot — same "survives the source changing name later" pattern
+    // already used for `destination` (see comment below) — so historical
+    // leads keep displaying the name they were created with even if the
+    // lead source is later renamed or deactivated.
+        @Column({ name: 'source_id', type: 'uuid', nullable: true })
+    sourceId: string | null;
+
+    // Explicit `type: 'varchar'` is required here — the column has no
+    // designated type and TypeORM falls back to reflect-metadata's
+    // `design:type`, which TypeScript reports as `Object` (not `String`)
+    // for any union type like `string | null`. Without this, migrations
+    // fail with "DataTypeNotSupportedError: Data type Object...".
+    @Column({ name: 'source_name', type: 'varchar', nullable: true })
+    sourceName: string | null;
+
+    // ── Agent (shown when the selected lead source is the "Agent" source) ──
+    @Column({ name: 'agent_id', type: 'uuid', nullable: true })
+    agentId: string | null;
+
+    // Same fix as `sourceName` above — explicit type avoids the
+    // reflect-metadata "Object" inference on a `string | null` field.
+    @Column({ name: 'agent_name', type: 'varchar', nullable: true })
+    agentName: string | null;
 
     @Column({ type: 'enum', enum: LeadStatus, default: LeadStatus.NEW })
     status: LeadStatus;
@@ -71,6 +128,15 @@ export class Lead {
     temperature: LeadTemperature;
 
     // Travel inquiry details
+    //
+    // These four columns are no longer directly editable from the Lead
+    // form — they're denormalized snapshots kept in sync from the linked
+    // Itinerary (see `itineraryId` below) by LeadsService#syncFromItinerary,
+    // the same "snapshot survives the source changing name later" pattern
+    // EmailLog uses for its recipient fields. They stay as real columns
+    // (rather than being computed on every read) so existing search/sort/
+    // filter/Kanban code — which all queries against lead.destination —
+    // keeps working unchanged.
     @Column({ nullable: true })
     destination: string;
 
@@ -82,6 +148,16 @@ export class Lead {
 
     @Column({ name: 'travel_date_to', type: 'date', nullable: true })
     travelDateTo: Date;
+
+    // ── Linked itinerary ─────────────────────────────────────────────────────
+    // Replaces free-text destination/package/travel-date entry on lead
+    // creation: the office now searches and links an existing (user-created)
+    // Itinerary instead, and the fields above are pulled from it. Mirrors
+    // the reverse link already on Itinerary (Itinerary.leadId) — both sides
+    // are kept in sync by LeadsService so either record can navigate to the
+    // other. Nullable — a lead never requires an itinerary to exist.
+    @Column({ name: 'itinerary_id', type: 'uuid', nullable: true })
+    itineraryId: string | null;
 
     @Column({ name: 'adults_count', default: 1 })
     adultsCount: number;

@@ -92,21 +92,23 @@ export class TimelineController {
     ) {}
 
     @Get(':type/:id')
-    @ApiOperation({ summary: 'Merged activity + communication timeline for a customer or lead' })
-    @RequirePermission('crm.activities.view', 'crm.communications.view')
+    @ApiOperation({ summary: 'Merged activity + communication timeline for a customer, lead, or agent' })
+    @RequirePermission('crm.activities.view', 'crm.communications.view', 'vendors.view')
     async getTimeline(
         @Param('type') type: string,
         @Param('id', ParseUUIDPipe) id: string,
     ) {
-        if (type !== 'customer' && type !== 'lead') {
-            throw new BadRequestException('type must be "customer" or "lead"');
+        if (type !== 'customer' && type !== 'lead' && type !== 'agent') {
+            throw new BadRequestException('type must be "customer", "lead", or "agent"');
         }
 
         const [activities, communicationsPage] = await Promise.all([
             this.activitiesService.getForEntity(type, id),
             type === 'customer'
                 ? this.communicationsService.findByCustomer(id, 1, 100)
-                : this.communicationsService.findByLead(id, 1, 100),
+                : type === 'lead'
+                    ? this.communicationsService.findByLead(id, 1, 100)
+                    : this.communicationsService.findByAgent(id, 1, 100),
         ]);
 
         const timelineActivities = activities.map((a) => ({

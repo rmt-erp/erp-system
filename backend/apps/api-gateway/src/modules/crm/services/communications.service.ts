@@ -43,9 +43,25 @@ export class CommunicationsService {
         };
     }
 
+    /** Phase 4, item 1 — same shape as findByCustomer/findByLead, for the Agent 360 timeline. */
+    async findByAgent(agentId: string, page = 1, limit = 20) {
+        const [data, total] = await this.communicationRepository.findAndCount({
+            where: { agentId },
+            order: { createdAt: 'DESC' },
+            skip: (page - 1) * limit,
+            take: limit,
+        });
+
+        return {
+            data,
+            meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+        };
+    }
+
     async logCall(data: {
         customerId?: string;
         leadId?: string;
+        agentId?: string;
         duration: number;
         outcome: string;
         notes?: string;
@@ -54,6 +70,7 @@ export class CommunicationsService {
         return this.create({
             customerId: data.customerId,
             leadId: data.leadId,
+            agentId: data.agentId,
             communicationType: CommunicationType.CALL,
             direction: CommunicationDirection.OUTBOUND,
             callDuration: data.duration,
@@ -67,20 +84,30 @@ export class CommunicationsService {
     async logEmail(data: {
         customerId?: string;
         leadId?: string;
+        agentId?: string;
         subject: string;
         message: string;
         templateId?: string;
-        sentBy: string;
+        // Optional/nullable — the itinerary Plan page and booking "Send Email"
+        // flows (see ItineraryService#sendPlanEmail, BookingsService#sendEmail)
+        // call this automatically whenever a PDF goes out, and their sender
+        // isn't always a known user (e.g. an unauthenticated/system call has
+        // no id to attribute the send to). The Communication row itself
+        // already stores sent_by as a nullable column, so this just relaxes
+        // the method signature to match — no behavior change for the existing
+        // manual "Log email" dialog, which always has a real user id.
+        sentBy?: string | null;
     }): Promise<Communication> {
         return this.create({
             customerId: data.customerId,
             leadId: data.leadId,
+            agentId: data.agentId,
             communicationType: CommunicationType.EMAIL,
             direction: CommunicationDirection.OUTBOUND,
             subject: data.subject,
             message: data.message,
             templateId: data.templateId,
-            sentBy: data.sentBy,
+            sentBy: data.sentBy ?? undefined,
             sentAt: new Date(),
         });
     }

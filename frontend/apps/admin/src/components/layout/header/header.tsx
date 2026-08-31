@@ -6,7 +6,6 @@ import dynamic from "next/dynamic";
 
 import { NavLinks } from "./NavLinks";
 import { RMTLogo } from "@/components/layout/header/Logo";
-import { SubHeaderTabs } from "./SubHeaderTabs";
 import { RightSection } from "./RightSection";
 import { MobileNav } from "./MobileNav";
 import { Separator } from "@/components/ui/separator";
@@ -47,17 +46,6 @@ export const Header = memo(function Header() {
   const showMegaMenu =
     megaMenuOpen && hoveredNav?.subLinks && hoveredNav.subLinks.length > 0;
 
-  const activeNav = useMemo(
-    () =>
-      filteredLinks.find((nav) => {
-        if (pathname === nav.href) return true;
-        if (nav.subLinks?.some((sub) => pathname.startsWith(sub.href)))
-          return true;
-        return pathname.startsWith(nav.href + "/");
-      }),
-    [pathname, filteredLinks],
-  );
-
   // ── Effects ────────────────────────────────────────────────────
   useEffect(() => {
     FREQUENT_ROUTES.forEach((route) => router.prefetch(route));
@@ -73,7 +61,7 @@ export const Header = memo(function Header() {
   // ── Handlers ───────────────────────────────────────────────────
   const handleNavEnter = useCallback(
     (id: string) => {
-      // Itinerary uses SubHeaderTabs for sub-navigation; skip hover MegaMenu for it.
+      // Itinerary uses the collapsible SectionSidebar for sub-navigation; skip hover MegaMenu for it.
       if (id === "itinerary") return;
       if (leaveTimeoutRef.current) clearTimeout(leaveTimeoutRef.current);
       setHoveredNavId(id);
@@ -96,7 +84,7 @@ export const Header = memo(function Header() {
       <div className="relative border-b border-border bg-sidebar text-sidebar-foreground shadow-lg shadow-black/10 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-full items-center gap-2 px-4 lg:px-6">
           {/* Logo */}
-          <RMTLogo iconSize={36} collapsed={false} />
+          <RMTLogo iconSize={68} collapsed={false} />
 
           <Separator
             orientation="vertical"
@@ -137,14 +125,6 @@ export const Header = memo(function Header() {
           </div>
         </div>
       </div>
-
-      {/* Sub-header tabs for active section */}
-      {activeNav?.subLinks && (
-        <SubHeaderTabs
-          subLinks={activeNav.subLinks ?? []}
-          pathname={pathname}
-        />
-      )}
 
       {/* Mega menu */}
       {showMegaMenu && hoveredNav && (

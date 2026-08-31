@@ -14,6 +14,23 @@ export class BookingFilterDto {
   @IsOptional()
   customerId?: string;
 
+  // Added for the CRM funnel Phase 2 timeline/pipeline work — Booking has
+  // carried a nullable leadId since Phase 1 (see itinerary/bookings entity
+  // migration), but findAll had no way to filter by it yet. Same pattern as
+  // customerId above.
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  leadId?: string;
+
+  // Phase 4 — Agent 360 view. Booking already carries agentId (see
+  // entities/booking.entity.ts), findAll just had no filter for it yet —
+  // same pattern as leadId above.
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  agentId?: string;
+
   @ApiPropertyOptional()
   @IsDateString()
   @IsOptional()

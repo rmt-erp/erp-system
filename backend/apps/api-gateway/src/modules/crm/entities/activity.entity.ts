@@ -17,6 +17,12 @@ export class Activity {
     @Column({ name: 'lead_id', type: 'uuid', nullable: true })
     leadId: string;
 
+    // Phase 4, item 1: agents (B2B partners) get the same nullable FK
+    // pattern as customerId/leadId above rather than a parallel activity
+    // system — see vendors/ Agent 360 view.
+    @Column({ name: 'agent_id', type: 'uuid', nullable: true })
+    agentId: string;
+
     @Column({ name: 'activity_type' })
     activityType: string;
 

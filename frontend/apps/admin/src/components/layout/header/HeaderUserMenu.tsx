@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
@@ -82,7 +81,6 @@ export function HeaderUserMenu() {
                 {userRole}
               </span>
             </div>
-            <ChevronDown className="h-3 w-3 text-sidebar-foreground/40" />
           </Button>
         </DropdownMenuTrigger>
 

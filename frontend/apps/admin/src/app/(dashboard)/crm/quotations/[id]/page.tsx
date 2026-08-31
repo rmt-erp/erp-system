@@ -13,6 +13,7 @@ import { formatDateForDisplay } from '@/lib/date-format';
 import { quotationsApi } from '@/lib/api/quotationsApi';
 import { customersApi } from '@/lib/api/customersApi';
 import { leadsApi } from '@/lib/api/leadsApi';
+import { itineraryApi } from '@/lib/api/itineraryApi';
 import { customerFullName } from '../../../../types/customer';
 import { leadFullName } from '../../../../types/lead';
 import { Quotation, QuotationStatus } from '../../../../types/quotation';
@@ -52,6 +53,7 @@ export default function QuotationDetailPage() {
   const [saving, setSaving] = useState(false);
   const [confirmAction, setConfirmAction] = useState<null | { type: 'status'; status: QuotationStatus } | { type: 'new-version' }>(null);
   const [acting, setActing] = useState(false);
+  const [buildingItinerary, setBuildingItinerary] = useState(false);
 
   const { data: quotation, isLoading } = useQuery({
     queryKey: ['quotation', id],
@@ -111,6 +113,23 @@ export default function QuotationDetailPage() {
     } finally {
       setActing(false);
       setConfirmAction(null);
+    }
+  };
+
+  // "Build Itinerary from this Quotation" — creates a new Itinerary
+  // pre-filled from this quotation (see ItineraryService#createFromQuotation)
+  // and hands the office straight to the itinerary plan editor to finish
+  // it. This is Phase 1's replacement for the old placeholder "Convert to
+  // booking" button, which didn't do anything real yet.
+  const runBuildItinerary = async () => {
+    setBuildingItinerary(true);
+    try {
+      const itinerary = await itineraryApi.createFromQuotation(id);
+      toast({ title: 'Itinerary created', description: 'Finish planning it in the itinerary editor.' });
+      router.push(`/itinerary/plan/${itinerary.id}`);
+    } catch (e: any) {
+      toast({ title: 'Failed to build itinerary', description: e?.response?.data?.message, variant: 'destructive' });
+      setBuildingItinerary(false);
     }
   };
 
@@ -213,8 +232,9 @@ export default function QuotationDetailPage() {
                 </Button>
               )}
               {quotation.status === QuotationStatus.ACCEPTED && (
-                <Button size="sm" variant="outline" onClick={() => toast({ title: 'Convert to booking', description: 'Hook this up to your Bookings create flow once ready.' })}>
-                  <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" /> Convert to booking
+                <Button size="sm" variant="outline" onClick={runBuildItinerary} disabled={buildingItinerary}>
+                  <ArrowRightLeft className="mr-1.5 h-3.5 w-3.5" />
+                  {buildingItinerary ? 'Building…' : 'Build itinerary from this quotation'}
                 </Button>
               )}
             </Can>

@@ -10,8 +10,13 @@ export class PaymentsService {
     private readonly paymentRepository: Repository<BookingPayment>,
   ) {}
 
-  async findAll() {
+  // Optional bookingId filter added for the CRM funnel Phase 2 timeline
+  // work (TimelineFeed needs a booking's payment history to merge "payment
+  // received" events in) — same small-extension pattern as the other
+  // findAll filters in this codebase, no new endpoint/service required.
+  async findAll(bookingId?: string) {
     return this.paymentRepository.find({
+      where: bookingId ? { bookingId } : {},
       order: { createdAt: 'DESC' },
     });
   }

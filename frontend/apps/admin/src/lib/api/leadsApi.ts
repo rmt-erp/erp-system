@@ -21,6 +21,17 @@ export const leadsApi = {
   create: (payload: CreateLeadPayload) =>
     apiClient.post<Lead>('/crm/leads', payload).then((r) => r.data),
 
+  /** Uploads a guest's passport/ID scan; returns a URL to store on that guest's `passportScanUrl`. */
+  uploadPassportScan: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiClient
+      .post<{ url: string }>('/crm/leads/upload/passport-scan', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      .then((r) => r.data.url);
+  },
+
   update: (id: string, payload: UpdateLeadPayload) =>
     apiClient.patch<Lead>(`/crm/leads/${id}`, payload).then((r) => r.data),
 
@@ -57,8 +68,9 @@ export const leadsApi = {
   logCall: (payload: { leadId: string; duration: number; outcome: string; notes?: string }) =>
     apiClient.post('/crm/communications/log-call', payload).then((r) => r.data),
 
-  logEmail: (payload: { leadId: string; subject: string; message: string }) =>
-    apiClient.post('/crm/communications/log-email', payload).then((r) => r.data),
+  // No logEmail here anymore — a lead's sent emails are pulled automatically
+  // from emailLogApi (see TImeLIneFeed.tsx's emailLogEvents()) instead of
+  // being manually logged.
 };
 
 // Full customers CRUD (list/get/update/family/loyalty/segment/stats) now lives in

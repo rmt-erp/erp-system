@@ -1,6 +1,5 @@
 "use client";
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
 import { NavLink as NavLinkType } from "@/app/types/types";
 import { cn } from "@/lib/utils";
 import { memo } from "react";
@@ -39,14 +38,11 @@ export const NavLinks = memo(function NavLinks({
             className={cn(
               "flex h-8 items-center rounded-lg px-3 text-[12.5px] font-medium transition-all duration-200",
               isNavActive(nav)
-                ? "bg-primary/80 text-primary-foreground shadow-sm"
-                : "text-foreground/75 hover:bg-primary/10 hover:text-primary",
+                ? "bg-orange-500 text-white shadow-sm"
+                : "text-foreground/75 hover:bg-orange/10 hover:text-orange",
             )}
           >
             {nav.name}
-            {nav.subLinks && nav.subLinks.length > 0 && (
-              <ChevronDown className="ml-1 h-4 w-4" />
-            )}
           </Link>
         </div>
       ))}

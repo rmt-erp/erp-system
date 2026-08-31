@@ -36,6 +36,11 @@ export class CreateActivityDto {
     @IsOptional()
     leadId?: string;
 
+    @ApiPropertyOptional({ description: 'Agent (B2B partner) this activity relates to' })
+    @IsUUID()
+    @IsOptional()
+    agentId?: string;
+
     @ApiProperty({ enum: ActivityType, example: ActivityType.FOLLOW_UP })
     @IsEnum(ActivityType)
     activityType: ActivityType;
@@ -114,6 +119,11 @@ export class ActivityFilterDto {
     @IsUUID()
     @IsOptional()
     leadId?: string;
+
+    @ApiPropertyOptional({ description: 'Agent (B2B partner) this activity relates to' })
+    @IsUUID()
+    @IsOptional()
+    agentId?: string;
 
     @ApiPropertyOptional()
     @IsUUID()

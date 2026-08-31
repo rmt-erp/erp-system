@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils';
 import { leadsApi } from '@/lib/api/leadsApi';
 import type { LeadStats } from '../../types/lead';
 import { LeadTemperature } from '../../types/lead';
+import { CrmAnalyticsPanels } from './components/CrmAnalyticsPanels';
+import { RemindersSummaryCard } from './components/RemindersSummaryCard';
 
 function statCount(stats: LeadStats | null, value: string) {
   if (!stats) return 0;
@@ -78,6 +80,12 @@ export default function CRMPage() {
           </div>
         ))}
       </div>
+
+      {/* Phase 5 — CRM analytics: pipeline by stage, revenue by lead source, quotation win-rate/time-to-close */}
+      <CrmAnalyticsPanels />
+
+      {/* Phase 5, item 4 — upcoming reminders (follow-ups, expiring quotations, expiring documents) */}
+      <RemindersSummaryCard />
 
       {/* Lead Management entry point */}
       <Link

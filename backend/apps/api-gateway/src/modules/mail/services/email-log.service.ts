@@ -21,6 +21,12 @@ export interface RecordEmailLogInput {
   errorMessage?: string | null;
   sentByUserId?: string | null;
   sentByName?: string | null;
+  /** B2B vs B2C recipient classification — see EmailLog entity doc comment. */
+  recipientType?: 'b2c_customer' | 'b2b_agent' | 'other';
+  recipientName?: string | null;
+  customerId?: string | null;
+  leadId?: string | null;
+  agentId?: string | null;
 }
 
 export interface PaginatedEmailLogs {
@@ -61,6 +67,11 @@ export class EmailLogService {
       errorMessage: input.errorMessage ?? null,
       sentByUserId: input.sentByUserId ?? null,
       sentByName: input.sentByName ?? null,
+      recipientType: input.recipientType ?? 'other',
+      recipientName: input.recipientName ?? null,
+      customerId: input.customerId ?? null,
+      leadId: input.leadId ?? null,
+      agentId: input.agentId ?? null,
     });
     return this.repo.save(log);
   }
@@ -77,6 +88,10 @@ export class EmailLogService {
 
     if (query.status) qb.andWhere('log.status = :status', { status: query.status });
     if (query.itineraryId) qb.andWhere('log.itineraryId = :itineraryId', { itineraryId: query.itineraryId });
+    if (query.recipientType) qb.andWhere('log.recipientType = :recipientType', { recipientType: query.recipientType });
+    if (query.customerId) qb.andWhere('log.customerId = :customerId', { customerId: query.customerId });
+    if (query.leadId) qb.andWhere('log.leadId = :leadId', { leadId: query.leadId });
+    if (query.agentId) qb.andWhere('log.agentId = :agentId', { agentId: query.agentId });
 
     if (query.search) {
       const term = `%${query.search}%`;
@@ -105,12 +120,15 @@ export class EmailLogService {
     return log;
   }
 
-  async stats(): Promise<{ total: number; sent: number; failed: number }> {
-    const [total, sent, failed] = await Promise.all([
+  async stats(): Promise<{ total: number; sent: number; failed: number; b2bAgent: number; b2cCustomer: number; other: number }> {
+    const [total, sent, failed, b2bAgent, b2cCustomer, other] = await Promise.all([
       this.repo.count(),
       this.repo.count({ where: { status: EmailLogStatus.SENT } }),
       this.repo.count({ where: { status: EmailLogStatus.FAILED } }),
+      this.repo.count({ where: { recipientType: 'b2b_agent' } }),
+      this.repo.count({ where: { recipientType: 'b2c_customer' } }),
+      this.repo.count({ where: { recipientType: 'other' } }),
     ]);
-    return { total, sent, failed };
+    return { total, sent, failed, b2bAgent, b2cCustomer, other };
   }
 }

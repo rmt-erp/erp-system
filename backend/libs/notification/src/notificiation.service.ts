@@ -1,6 +1,9 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { EMAIL_PROVIDER } from './notification.constants';
 import { IEmailProvider, NotificationPayload } from './interfaces/notification.interfaces';
+import { InAppNotification, InAppNotificationType } from './entities/in-app-notification.entity';
 
 @Injectable()
 export class NotificationService {
@@ -9,6 +12,9 @@ export class NotificationService {
   constructor(
     @Inject(EMAIL_PROVIDER)
     private readonly emailProvider: IEmailProvider,
+
+    @InjectRepository(InAppNotification)
+    private readonly inAppNotificationRepository: Repository<InAppNotification>,
   ) {}
 
   /**
@@ -43,5 +49,52 @@ export class NotificationService {
       type: 'email',
       email: { to, subject, html, text },
     });
+  }
+
+  // ── In-app feed (HeaderNotificationMenu) ─────────────────────────────────
+  //
+  // Second channel on the same service rather than a separate pipeline —
+  // schedulers and event hooks call this alongside (or instead of)
+  // sendEmail() so the bell icon and the inbox stay backed by the same
+  // source of truth.
+
+  /** Create a persisted in-app notification for one user. */
+  async notifyUser(data: {
+    userId: string;
+    type: InAppNotificationType;
+    title: string;
+    message?: string;
+    link?: string;
+  }): Promise<InAppNotification> {
+    const notification = this.inAppNotificationRepository.create({
+      userId: data.userId,
+      type: data.type,
+      title: data.title,
+      message: data.message ?? null,
+      link: data.link ?? null,
+    });
+    return this.inAppNotificationRepository.save(notification);
+  }
+
+  /** Most recent notifications for a user, newest first. */
+  async listForUser(userId: string, limit = 20): Promise<InAppNotification[]> {
+    return this.inAppNotificationRepository.find({
+      where: { userId },
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+  }
+
+  async unreadCount(userId: string): Promise<number> {
+    return this.inAppNotificationRepository.count({ where: { userId, isRead: false } });
+  }
+
+  /** Marks one notification read — scoped to userId so no user can mark another's. */
+  async markRead(id: string, userId: string): Promise<void> {
+    await this.inAppNotificationRepository.update({ id, userId }, { isRead: true });
+  }
+
+  async markAllRead(userId: string): Promise<void> {
+    await this.inAppNotificationRepository.update({ userId, isRead: false }, { isRead: true });
   }
 }

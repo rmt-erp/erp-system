@@ -26,6 +26,7 @@ import { BookingAmendment } from './entities/booking-amendment.entity';
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
 import { MailModule } from '../mail/mail.module';
+import { CrmModule } from '../crm/crm.module';
 
 @Module({
     imports: [
@@ -40,6 +41,13 @@ import { MailModule } from '../mail/mail.module';
         ]),
         ItineraryModule,
         MailModule,
+        // CrmModule is imported so BookingsService#createFromItinerary can
+        // automatically call QuotationsService#convertToBooking when the
+        // source itinerary carries a quotationId — closing the CRM funnel
+        // (Lead → Quotation → Itinerary → Booking) without the office
+        // having to flip a manual status flag. No circular dependency:
+        // CrmModule doesn't import BookingsModule.
+        CrmModule,
     ],
     controllers: [BookingsController, PaymentsController, BookingFulfillmentController],
     providers: [

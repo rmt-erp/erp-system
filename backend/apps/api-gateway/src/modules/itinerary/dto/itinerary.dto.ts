@@ -42,6 +42,27 @@ export class CreateItineraryDto {
   @IsUUID()
   fiscalYearId?: string;
 
+  // ── CRM funnel links ─────────────────────────────────────────────────────────
+  // Set by the "Link to CRM" picker (crm/quotations/components/PartyPicker,
+  // shared) on this form, or automatically by createFromQuotation when the
+  // itinerary is built from a quotation's "Build Itinerary" action.
+
+  @IsOptional()
+  @IsUUID()
+  leadId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  quotationId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
+
   @IsInt()
   @Min(1)
   numberOfDays: number;
@@ -169,4 +190,12 @@ export class ItineraryQueryDto {
   @IsOptional()
   @IsUUID()
   fiscalYearId?: string;
+
+  // Phase 4 — Agent 360 view filters itineraries linked via selectedAgentIds
+  // (a jsonb array, see entities/itinerary.entity.ts). Cross-user by design:
+  // an agent's book of business spans every rep who's ever quoted them, not
+  // just the caller — see the ownership-bypass note in findAll() below.
+  @IsOptional()
+  @IsUUID()
+  agentId?: string;
 }
