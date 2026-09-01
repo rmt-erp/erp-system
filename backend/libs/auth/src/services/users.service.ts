@@ -100,21 +100,36 @@ export class UsersService {
     }
 
     async update(id: string, dto: UpdateUserDto): Promise<User> {
-        const user = await this.findOne(id);
+        // Make sure the user exists (throws NotFoundException otherwise).
+        await this.findOne(id);
 
-        if (dto.firstName) user.firstName = dto.firstName;
-        if (dto.lastName) user.lastName = dto.lastName;
-        if (dto.phone !== undefined) user.phone = dto.phone;
-        if (dto.isActive !== undefined) user.isActive = dto.isActive;
-
-        if (dto.departmentId !== undefined) {
-            if (dto.departmentId) {
-                await this.assertDepartmentExists(dto.departmentId);
-            }
-            user.departmentId = dto.departmentId; // null clears the assignment
+        if (dto.departmentId) {
+            await this.assertDepartmentExists(dto.departmentId);
         }
 
-        await this.userRepository.save(user);
+        // IMPORTANT: use a targeted repository.update() with a plain object
+        // instead of loading the entity (with its `department` relation
+        // already populated) and calling `.save()`. `User` maps both a
+        // scalar `departmentId` column AND a `department` relation to the
+        // same `department_id` DB column. If the entity is fetched with the
+        // `department` relation eagerly loaded (as findOne() does) and you
+        // only mutate the scalar `departmentId` before calling save(),
+        // TypeORM recomputes the foreign key from the *stale* `department`
+        // relation object already attached to the entity and silently
+        // overwrites your change — so department updates were being
+        // dropped while plain columns (firstName/lastName/phone) saved
+        // fine. repository.update() issues a direct UPDATE with only the
+        // given columns, avoiding that relation-vs-scalar conflict.
+        const updatePayload: Partial<User> = {};
+        if (dto.firstName !== undefined) updatePayload.firstName = dto.firstName;
+        if (dto.lastName !== undefined) updatePayload.lastName = dto.lastName;
+        if (dto.phone !== undefined) updatePayload.phone = dto.phone;
+        if (dto.isActive !== undefined) updatePayload.isActive = dto.isActive;
+        if (dto.departmentId !== undefined) updatePayload.departmentId = dto.departmentId; // null clears the assignment
+
+        if (Object.keys(updatePayload).length > 0) {
+            await this.userRepository.update(id, updatePayload);
+        }
 
         // Update roles if provided
         if (dto.roleIds) {
