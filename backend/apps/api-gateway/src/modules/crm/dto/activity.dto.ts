@@ -25,6 +25,13 @@ export enum ActivityStatus {
     OVERDUE = 'overdue',
 }
 
+export enum ActivityPriority {
+    LOW = 'low',
+    MEDIUM = 'medium',
+    HIGH = 'high',
+    URGENT = 'urgent',
+}
+
 export class CreateActivityDto {
     @ApiPropertyOptional({ description: 'Customer this activity relates to' })
     @IsUUID()
@@ -63,6 +70,16 @@ export class CreateActivityDto {
     @IsUUID()
     @IsOptional()
     assignedTo?: string;
+
+    @ApiPropertyOptional({ enum: ActivityPriority, default: ActivityPriority.MEDIUM })
+    @IsEnum(ActivityPriority)
+    @IsOptional()
+    priority?: ActivityPriority;
+
+    @ApiPropertyOptional({ enum: ActivityStatus, description: 'Initial status; defaults to pending if omitted' })
+    @IsEnum(ActivityStatus)
+    @IsOptional()
+    status?: ActivityStatus;
 }
 
 export class UpdateActivityDto {
@@ -95,6 +112,11 @@ export class UpdateActivityDto {
     @IsUUID()
     @IsOptional()
     assignedTo?: string;
+
+    @ApiPropertyOptional({ enum: ActivityPriority })
+    @IsEnum(ActivityPriority)
+    @IsOptional()
+    priority?: ActivityPriority;
 
     @ApiPropertyOptional()
     @IsString()
@@ -134,6 +156,11 @@ export class ActivityFilterDto {
     @IsEnum(ActivityStatus)
     @IsOptional()
     status?: ActivityStatus;
+
+    @ApiPropertyOptional({ enum: ActivityPriority })
+    @IsEnum(ActivityPriority)
+    @IsOptional()
+    priority?: ActivityPriority;
 
     @ApiPropertyOptional({ enum: ActivityType })
     @IsEnum(ActivityType)

@@ -28,6 +28,7 @@ import { ServicesModule } from './modules/services/service.module';
 import { ItineraryModule } from './modules/itinerary/itinerary.module';
 import { AiSettingsModule } from './modules/ai-settings/ai-settings.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
+import { DepartmentDashboardModule } from './modules/department-dashboard/department-dashboard.module';
 import { NotificationsFeedModule } from './modules/notifications/notifications.module';
 
 @Module({
@@ -58,6 +59,7 @@ import { NotificationsFeedModule } from './modules/notifications/notifications.m
     ItineraryModule,
     AiSettingsModule,
     DepartmentsModule,
+    DepartmentDashboardModule,
     NotificationsFeedModule,
   ],
   controllers: [HealthController],

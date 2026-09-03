@@ -1,0 +1,642 @@
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { User } from '@app/auth';
+import { Department } from '../departments/entities/department.entity';
+import { Booking } from '../bookings/entities/booking.entity';
+import { Vendor } from '../vendors/entities/vendor.entity';
+import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
+import type { RequestUser } from '../itinerary/services/itinerary.service';
+import { MailService } from '../mail/services/mail.service';
+import { EmailLogService } from '../mail/services/email-log.service';
+import { EmailLogStatus } from '../mail/entities/email-log.entity';
+import { EmailTemplateService } from '../mail/services/email-template.service';
+import { UserGmailCredentialService } from '../mail/services/user-gmail-credential.service';
+import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../mail/utils/email-design.utils';
+import { SendVendorEmailDto } from './dto/send-vendor-email.dto';
+
+// ── Query shape ──────────────────────────────────────────────────────────────
+
+export interface DepartmentDashboardQuery {
+  /** Only honored for super_admin users — see canSwitchDepartment(). */
+  departmentCode?: string;
+  search?: string;
+  status?: string;
+  fromDate?: string;
+  toDate?: string;
+}
+
+// ── One flattened line item per department type ──────────────────────────────
+// Every row carries the same booking-context fields plus whatever's specific
+// to that selection type, so the frontend can render one table per
+// department without needing to know the underlying itinerary shape.
+
+interface BookingContext {
+  bookingId: string;
+  bookingNumber: string;
+  itineraryTitle: string | null;
+  destination: string | null;
+  customerName: string | null;
+  departureDate: string | null;
+  returnDate: string | null;
+  status: string;
+  dayNumber: number;
+}
+
+/** Vendor contact snapshot attached to any item that references a vendor, so the
+ *  dashboard can offer "email this vendor" without a second round-trip. */
+interface VendorContact {
+  vendorId: string | null;
+  vendorEmail: string | null;
+  /** Sales-desk address, when the vendor has one on file — preferred over the general inbox for booking correspondence. */
+  vendorSalesEmail: string | null;
+  vendorPhone: string | null;
+  vendorContactPerson: string | null;
+}
+
+export interface TransportDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  serviceName: string | null;
+  vehicleTypeName: string | null;
+  capacity: number | null;
+  isReserved: boolean;
+  totalPrice: number;
+  perPersonPrice: number | null;
+  currency: string;
+  notes: string | null;
+}
+
+export interface HotelRoomLineItem {
+  roomTypeName: string;
+  capacity: number;
+  nettPayable: number;
+  fitPrice: number;
+  gitPrice: number;
+}
+
+/** One meal plan / package line for the stay, e.g. "AP Package" with its validity window. */
+export interface HotelPackageLineItem {
+  name: string;
+  duration: string | null;
+}
+
+export interface HotelDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  checkIn: string | null;
+  checkOut: string | null;
+  rooms: HotelRoomLineItem[];
+  /**
+   * Meal plan / package selected for the stay (e.g. "AP Package"). Reads the
+   * current `packageLines` mechanism first and falls back to the legacy
+   * per-meal `mealLines` capture when a hotel selection predates packages —
+   * without this fallback, older/other bookings silently showed "Not set"
+   * even though a meal plan had in fact been chosen at itinerary time.
+   */
+  mealPackages: string[];
+  /** Same package selections as `mealPackages`, with duration for detail views. */
+  packages: HotelPackageLineItem[];
+  /** Additional products/add-ons booked alongside the room (e.g. airport transfer). */
+  addOns: string[];
+  currency: string;
+  notes: string | null;
+}
+
+export interface PermitDashboardItem extends BookingContext {
+  serviceName: string;
+  permitName: string | null;
+  totalNpr: number;
+  totalUsd: number;
+  currency: string;
+  notes: string | null;
+}
+
+export interface TicketingDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  sectorName: string | null;
+  flightNumber: string | null;
+  sellingPrice: number;
+  currency: string;
+  notes: string | null;
+}
+
+export type DashboardItem =
+  | TransportDashboardItem
+  | HotelDashboardItem
+  | PermitDashboardItem
+  | TicketingDashboardItem;
+
+/** Deduplicated vendor referenced by at least one item in the current result set — powers the "Email Vendors" picker without the frontend having to recompute it from `items`. */
+export interface DashboardVendorSummary {
+  id: string;
+  name: string;
+  email: string | null;
+  salesEmail: string | null;
+  phone: string | null;
+  contactPerson: string | null;
+  /** How many line items in the current result set reference this vendor. */
+  itemCount: number;
+}
+
+export interface DepartmentDashboardResponse {
+  department: { id: string; name: string; code: string; color: string | null } | null;
+  /** True for admin/super_admin/manager users — controls whether the frontend shows a department switcher. */
+  canSwitchDepartment: boolean;
+  availableDepartments: { id: string; name: string; code: string; color: string | null }[];
+  supported: boolean;
+  stats: {
+    totalBookings: number;
+    totalItems: number;
+    upcomingCount: number;
+    totalsByCurrency: Record<string, number>;
+  };
+  items: DashboardItem[];
+  /** Vendors behind the current items, for the "Email Vendors" feature. Empty for departments (e.g. Permit) with no vendor concept. */
+  vendors: DashboardVendorSummary[];
+}
+
+@Injectable()
+export class DepartmentDashboardService {
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(Department)
+    private readonly departmentRepo: Repository<Department>,
+    @InjectRepository(Booking)
+    private readonly bookingRepo: Repository<Booking>,
+    @InjectRepository(Vendor)
+    private readonly vendorRepo: Repository<Vendor>,
+    private readonly mailService: MailService,
+    private readonly emailLogService: EmailLogService,
+    private readonly emailTemplateService: EmailTemplateService,
+    private readonly gmailCredentialService: UserGmailCredentialService,
+  ) {}
+
+  // ── Access helpers ───────────────────────────────────────────────────────────
+  // Department dashboard access is strictly scoped: a super_admin can see
+  // every department (and switch between them via ?departmentCode=), while
+  // every other role — regardless of seniority (admin, *_manager, etc.) — is
+  // pinned to their own assigned department only (Transport user → Transport
+  // view, Hotel/Accommodation user → Hotel view, and so on). This is
+  // intentionally narrower than the old "admin or *_manager" convention used
+  // by itinerary.unlock — that concern is allowed to diverge from this one.
+  private canSwitchDepartment(currentUser?: RequestUser | null): boolean {
+    if (!currentUser) return true;
+    const roles = currentUser.roles ?? [];
+    return roles.includes('super_admin');
+  }
+
+  private async resolveOwnDepartment(currentUser?: RequestUser | null): Promise<Department | null> {
+    if (!currentUser) return null;
+    const user = await this.userRepo.findOne({
+      where: { id: currentUser.id },
+      relations: ['department'],
+    });
+    return user?.department ?? null;
+  }
+
+  // ── Selection-array key per department code ───────────────────────────────
+  private static readonly SUPPORTED_CODES = new Set(['TRANSPORT', 'HOTEL', 'PERMIT', 'TICKETING']);
+  /** Departments whose line items carry a vendor (Permit is service-based, not vendor-based). */
+  private static readonly VENDOR_BACKED_CODES = new Set(['TRANSPORT', 'HOTEL', 'TICKETING']);
+
+  async getSummary(query: DepartmentDashboardQuery, currentUser?: RequestUser): Promise<DepartmentDashboardResponse> {
+    const canSwitch = this.canSwitchDepartment(currentUser);
+    const ownDepartment = await this.resolveOwnDepartment(currentUser);
+
+    let targetDepartment: Department | null = ownDepartment;
+
+    if (query.departmentCode) {
+      const code = query.departmentCode.trim().toUpperCase();
+      if (!canSwitch && (!ownDepartment || ownDepartment.code !== code)) {
+        throw new ForbiddenException('You can only view your own department\'s dashboard');
+      }
+      const requested = await this.departmentRepo.findOne({ where: { code } });
+      if (!requested) throw new BadRequestException(`Unknown department code "${code}"`);
+      targetDepartment = requested;
+    }
+
+    if (!targetDepartment) {
+      if (canSwitch) {
+        // Admin/manager with no department of their own — default to the
+        // first active department so the page isn't just empty on first load.
+        targetDepartment = await this.departmentRepo.findOne({
+          where: { isActive: true },
+          order: { isDefault: 'DESC', name: 'ASC' },
+        });
+      }
+      if (!targetDepartment) {
+        return {
+          department: null,
+          canSwitchDepartment: canSwitch,
+          availableDepartments: canSwitch ? await this.listAvailableDepartments() : [],
+          supported: false,
+          stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {} },
+          items: [],
+          vendors: [],
+        };
+      }
+    }
+
+    const availableDepartments = canSwitch ? await this.listAvailableDepartments() : [];
+    const code = targetDepartment.code.toUpperCase();
+    const supported = DepartmentDashboardService.SUPPORTED_CODES.has(code);
+
+    const departmentSummary = {
+      id: targetDepartment.id,
+      name: targetDepartment.name,
+      code: targetDepartment.code,
+      color: targetDepartment.color,
+    };
+
+    if (!supported) {
+      return {
+        department: departmentSummary,
+        canSwitchDepartment: canSwitch,
+        availableDepartments,
+        supported: false,
+        stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {} },
+        items: [],
+        vendors: [],
+      };
+    }
+
+    const bookings = await this.queryBookings(query);
+    const { items, bookingIdsWithItems } = this.buildItems(code, bookings);
+
+    // ── Vendor contact enrichment ────────────────────────────────────────────
+    // Selections only carry vendorId/vendorName (frozen at booking time) —
+    // fetch the live Vendor rows in one bulk query so the dashboard can show
+    // (and email) up-to-date contact details instead of a second lookup per row.
+    const vendors = DepartmentDashboardService.VENDOR_BACKED_CODES.has(code)
+      ? await this.enrichWithVendorContacts(items as (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem)[])
+      : [];
+
+    const today = new Date().toISOString().slice(0, 10);
+    const totalsByCurrency: Record<string, number> = {};
+    let upcomingCount = 0;
+
+    for (const item of items) {
+      const currency = item.currency || 'NPR';
+      const value = this.itemValue(code, item);
+      totalsByCurrency[currency] = (totalsByCurrency[currency] ?? 0) + value;
+      if (item.departureDate && item.departureDate >= today) upcomingCount++;
+    }
+
+    return {
+      department: departmentSummary,
+      canSwitchDepartment: canSwitch,
+      availableDepartments,
+      supported: true,
+      stats: {
+        totalBookings: bookingIdsWithItems.size,
+        totalItems: items.length,
+        upcomingCount,
+        totalsByCurrency,
+      },
+      items,
+      vendors,
+    };
+  }
+
+  private async listAvailableDepartments() {
+    const departments = await this.departmentRepo.find({
+      where: { isActive: true },
+      order: { isDefault: 'DESC', name: 'ASC' },
+    });
+    return departments.map((d) => ({ id: d.id, name: d.name, code: d.code, color: d.color }));
+  }
+
+  private itemValue(code: string, item: DashboardItem): number {
+    switch (code) {
+      case 'TRANSPORT': return (item as TransportDashboardItem).totalPrice ?? 0;
+      case 'HOTEL': {
+        const rooms = (item as HotelDashboardItem).rooms ?? [];
+        return rooms.reduce((sum, r) => sum + (r.nettPayable || 0), 0);
+      }
+      case 'PERMIT': {
+        const permit = item as PermitDashboardItem;
+        return (permit.totalUsd || 0) + (permit.totalNpr || 0);
+      }
+      case 'TICKETING': return (item as TicketingDashboardItem).sellingPrice ?? 0;
+      default: return 0;
+    }
+  }
+
+  private async queryBookings(query: DepartmentDashboardQuery): Promise<Booking[]> {
+    let qb = this.bookingRepo.createQueryBuilder('b');
+
+    if (query.status) {
+      qb = qb.andWhere('b.status = :status', { status: query.status });
+    }
+    if (query.search) {
+      qb = qb.andWhere(
+        '(b.booking_number ILIKE :q OR b.customer_name ILIKE :q OR b.itinerary_title ILIKE :q)',
+        { q: `%${query.search}%` },
+      );
+    }
+    if (query.fromDate) {
+      qb = qb.andWhere('b.departure_date >= :fromDate', { fromDate: query.fromDate });
+    }
+    if (query.toDate) {
+      qb = qb.andWhere('b.departure_date <= :toDate', { toDate: query.toDate });
+    }
+
+    return qb.orderBy('b.departure_date', 'ASC').getMany();
+  }
+
+  private buildItems(code: string, bookings: Booking[]): { items: DashboardItem[]; bookingIdsWithItems: Set<string> } {
+    const items: DashboardItem[] = [];
+    const bookingIdsWithItems = new Set<string>();
+
+    for (const booking of bookings) {
+      // Bookings freeze the itinerary's `days` into `itinerarySnapshot` at
+      // creation time (see BookingsService#createFromItinerary) — that
+      // frozen copy, not the live itinerary, is the correct source here so
+      // a department's dashboard always matches what was actually quoted
+      // and confirmed for that booking, even if the master itinerary has
+      // since been edited. `days` used to also silently accept a
+      // non-array/undefined snapshot without normalizing it, which meant a
+      // booking created before a given selection type existed could throw
+      // instead of just contributing zero rows for it.
+      const rawDays = booking.itinerarySnapshot;
+      const days: ItineraryDay[] = Array.isArray(rawDays) ? rawDays : [];
+      const context: Omit<BookingContext, 'dayNumber'> = {
+        bookingId: booking.id,
+        bookingNumber: booking.bookingNumber,
+        itineraryTitle: booking.itineraryTitle,
+        destination: booking.destination,
+        customerName: booking.customerName,
+        departureDate: booking.departureDate ? this.toDateString(booking.departureDate) : null,
+        returnDate: booking.returnDate ? this.toDateString(booking.returnDate) : null,
+        status: booking.status,
+      };
+
+      for (const day of days) {
+        // `dayNumber` should always be set on a saved day, but fall back to
+        // the day's position in the array so a malformed/legacy record
+        // still renders instead of showing "Day undefined".
+        const dayNumber = day?.dayNumber ?? days.indexOf(day) + 1;
+
+        if (code === 'TRANSPORT') {
+          for (const sel of day.transportSelections ?? []) {
+            items.push({
+              ...context,
+              dayNumber,
+              vendorId: sel.vendorId ?? null,
+              vendorName: sel.vendorName,
+              vendorEmail: null,
+              vendorSalesEmail: null,
+              vendorPhone: null,
+              vendorContactPerson: null,
+              serviceName: sel.serviceName ?? null,
+              vehicleTypeName: sel.vehicleTypeName ?? null,
+              capacity: sel.capacity ?? null,
+              isReserved: !!sel.isReserved,
+              totalPrice: sel.totalPrice ?? 0,
+              perPersonPrice: sel.perPersonPrice ?? null,
+              currency: sel.currency ?? 'NPR',
+              notes: sel.notes ?? null,
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+
+        if (code === 'HOTEL') {
+          for (const sel of day.hotelSelections ?? []) {
+            // Meal plan / package: prefer the current `packageLines`
+            // mechanism, but fall back to the legacy per-meal `mealLines`
+            // capture so a stay priced before packages existed still shows
+            // its meal plan instead of "Not set". Both are surfaced —
+            // `mealPackages` for the compact table cell, `packages` with
+            // duration for anywhere that wants the full detail.
+            const packageLines = sel.packageLines ?? [];
+            const packages: HotelPackageLineItem[] = packageLines.length
+              ? packageLines
+                  .filter((p) => !!p?.name)
+                  .map((p) => ({ name: p.name, duration: p.duration ?? null }))
+              : (sel.mealLines ?? [])
+                  .filter((m) => !!m?.name)
+                  .map((m) => ({ name: m.name, duration: null }));
+            const addOns = (sel.productLines ?? [])
+              .map((p) => p?.name)
+              .filter(Boolean) as string[];
+
+            items.push({
+              ...context,
+              dayNumber,
+              vendorId: sel.vendorId ?? null,
+              vendorName: sel.vendorName,
+              vendorEmail: null,
+              vendorSalesEmail: null,
+              vendorPhone: null,
+              vendorContactPerson: null,
+              checkIn: sel.checkIn ?? null,
+              checkOut: sel.checkOut ?? null,
+              rooms: (sel.rooms ?? []).map((r) => ({
+                roomTypeName: r.roomTypeName,
+                capacity: r.capacity,
+                nettPayable: r.nettPayable,
+                fitPrice: r.fitPrice,
+                gitPrice: r.gitPrice,
+              })),
+              mealPackages: packages.map((p) => p.name),
+              packages,
+              addOns,
+              currency: sel.currency ?? 'NPR',
+              notes: sel.notes ?? null,
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+
+        if (code === 'PERMIT') {
+          for (const sel of day.permitSelections ?? []) {
+            items.push({
+              ...context,
+              dayNumber,
+              serviceName: sel.serviceName,
+              permitName: sel.permitName ?? null,
+              totalNpr: sel.totalNpr ?? 0,
+              totalUsd: sel.totalUsd ?? 0,
+              currency: sel.currency ?? 'NPR',
+              notes: sel.notes ?? null,
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+
+        if (code === 'TICKETING') {
+          for (const sel of day.airlineSelections ?? []) {
+            items.push({
+              ...context,
+              dayNumber,
+              vendorId: sel.vendorId ?? null,
+              vendorName: sel.vendorName,
+              vendorEmail: null,
+              vendorSalesEmail: null,
+              vendorPhone: null,
+              vendorContactPerson: null,
+              sectorName: sel.sectorName ?? null,
+              flightNumber: sel.flightNumber ?? null,
+              sellingPrice: sel.sellingPrice ?? 0,
+              currency: sel.currency ?? 'NPR',
+              notes: sel.notes ?? null,
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+      }
+    }
+
+    return { items, bookingIdsWithItems };
+  }
+
+  /**
+   * Mutates the vendor-backed items in place with live contact details, and
+   * returns a deduplicated vendor list for the "Email Vendors" picker.
+   * One bulk `IN (...)` query regardless of how many line items reference
+   * the same vendor across multiple bookings/days.
+   */
+  private async enrichWithVendorContacts(
+    items: (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem)[],
+  ): Promise<DashboardVendorSummary[]> {
+    const vendorIds = Array.from(new Set(items.map((i) => i.vendorId).filter((id): id is string => !!id)));
+    if (!vendorIds.length) return [];
+
+    const vendorRows = await this.vendorRepo.find({ where: { id: In(vendorIds) } });
+    const byId = new Map(vendorRows.map((v) => [v.id, v]));
+
+    const summaryById = new Map<string, DashboardVendorSummary>();
+
+    for (const item of items) {
+      if (!item.vendorId) continue;
+      const vendor = byId.get(item.vendorId);
+      item.vendorEmail = vendor?.email ?? null;
+      item.vendorSalesEmail = vendor?.salesEmail ?? null;
+      item.vendorPhone = vendor?.phone ?? null;
+      item.vendorContactPerson = vendor?.contactPerson ?? null;
+
+      const existing = summaryById.get(item.vendorId);
+      if (existing) {
+        existing.itemCount += 1;
+        continue;
+      }
+      summaryById.set(item.vendorId, {
+        id: item.vendorId,
+        name: vendor?.name ?? item.vendorName,
+        email: vendor?.email ?? null,
+        salesEmail: vendor?.salesEmail ?? null,
+        phone: vendor?.phone ?? null,
+        contactPerson: vendor?.contactPerson ?? null,
+        itemCount: 1,
+      });
+    }
+
+    return Array.from(summaryById.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private toDateString(d: unknown): string {
+    if (d instanceof Date) return d.toISOString().slice(0, 10);
+    return String(d).slice(0, 10);
+  }
+
+  // ── "Email Vendors" — department dashboard action ──────────────────────────
+  // Lets whoever's viewing a vendor-backed department dashboard (e.g. Hotel /
+  // Reservation staff looking at accommodation bookings) email one or more of
+  // the vendors behind the rows they're looking at — availability checks,
+  // rate confirmations, meal-plan confirmations, etc. — without leaving the
+  // dashboard or hunting down the vendor's contact details separately.
+  async sendVendorEmail(
+    dto: SendVendorEmailDto,
+    sentBy?: { id: string | null; name: string | null },
+  ): Promise<{ sentTo: string[]; skipped: { vendorId: string; reason: string }[] }> {
+    const vendorIds = Array.from(new Set(dto.vendorIds ?? []));
+    if (!vendorIds.length) {
+      throw new BadRequestException('Select at least one vendor to email.');
+    }
+
+    const vendors = await this.vendorRepo.find({ where: { id: In(vendorIds) } });
+    const byId = new Map(vendors.map((v) => [v.id, v]));
+
+    const skipped: { vendorId: string; reason: string }[] = [];
+    const recipients: { vendor: Vendor; email: string }[] = [];
+    for (const id of vendorIds) {
+      const vendor = byId.get(id);
+      if (!vendor) {
+        skipped.push({ vendorId: id, reason: 'Vendor not found' });
+        continue;
+      }
+      const email = vendor.salesEmail || vendor.email;
+      if (!email) {
+        skipped.push({ vendorId: id, reason: `${vendor.name} has no email on file` });
+        continue;
+      }
+      recipients.push({ vendor, email });
+    }
+
+    if (!recipients.length) {
+      throw new BadRequestException('None of the selected vendors have an email address on file.');
+    }
+
+    const ccEmails = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
+    const subject = dto.subject.trim();
+
+    // Template is purely informational at this point — the office may have
+    // edited the subject/body further in the compose dialog after picking
+    // it — but its `design` (visual shell) still applies, and its id/name
+    // get logged so the Sent Emails page shows which template a given send
+    // started from, same as the itinerary Send Email modal.
+    const template = dto.templateId ? await this.emailTemplateService.findOne(dto.templateId).catch(() => null) : null;
+    const design = template?.design ?? DEFAULT_EMAIL_DESIGN_KEY;
+
+    const designedHtml = renderDesignedEmailHtml({
+      design,
+      subjectLine: subject,
+      bodyHtml: dto.bodyHtml,
+    });
+
+    // Send as the office user who's on the dashboard, same convention as
+    // ItineraryService#sendPlanEmail — falls back to the shared SMTP_*
+    // mailbox when the caller has no Gmail sender connected/no user context.
+    const senderCredential = sentBy?.id ? await this.gmailCredentialService.getCredentialForSend(sentBy.id) : null;
+
+    const toEmails = recipients.map((r) => r.email);
+    const logBase = {
+      sourceType: 'department_vendor',
+      sourceTitle: recipients.map((r) => r.vendor.name).join(', '),
+      templateId: template?.id ?? null,
+      templateName: template?.name ?? null,
+      design,
+      to: toEmails,
+      cc: ccEmails,
+      subject,
+      bodyHtml: designedHtml,
+      sentByUserId: sentBy?.id ?? null,
+      sentByName: sentBy?.name ?? null,
+      recipientType: 'other' as const,
+    };
+
+    try {
+      await this.mailService.send({
+        to: toEmails,
+        cc: ccEmails.length ? ccEmails : undefined,
+        subject,
+        html: designedHtml,
+        senderOverride: senderCredential
+          ? { ...senderCredential, displayName: sentBy?.name ?? undefined }
+          : undefined,
+      });
+
+      await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });
+
+      return { sentTo: toEmails, skipped };
+    } catch (err: any) {
+      await this.emailLogService.record({
+        ...logBase,
+        status: EmailLogStatus.FAILED,
+        errorMessage: err?.message ?? 'Failed to send email',
+      });
+      throw err;
+    }
+  }
+}

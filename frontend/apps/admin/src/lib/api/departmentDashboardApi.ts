@@ -1,0 +1,163 @@
+// lib/api/departmentDashboardApi.ts
+import { apiClient } from './client';
+
+// Mirrors backend/apps/api-gateway/src/modules/department-dashboard/department-dashboard.service.ts
+// Keep these types in sync with that file if the response shape changes.
+
+export interface DepartmentSummary {
+  id: string;
+  name: string;
+  code: string;
+  color: string | null;
+}
+
+export interface BookingContext {
+  bookingId: string;
+  bookingNumber: string;
+  itineraryTitle: string | null;
+  destination: string | null;
+  customerName: string | null;
+  departureDate: string | null;
+  returnDate: string | null;
+  status: string;
+  dayNumber: number;
+}
+
+/** Vendor contact snapshot attached to any item that references a vendor. */
+export interface VendorContact {
+  vendorId: string | null;
+  vendorEmail: string | null;
+  /** Sales-desk address, when the vendor has one on file — preferred over the general inbox. */
+  vendorSalesEmail: string | null;
+  vendorPhone: string | null;
+  vendorContactPerson: string | null;
+}
+
+export interface TransportDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  serviceName: string | null;
+  vehicleTypeName: string | null;
+  capacity: number | null;
+  isReserved: boolean;
+  totalPrice: number;
+  perPersonPrice: number | null;
+  currency: string;
+  notes: string | null;
+}
+
+export interface HotelRoomLineItem {
+  roomTypeName: string;
+  capacity: number;
+  nettPayable: number;
+  fitPrice: number;
+  gitPrice: number;
+}
+
+/** One meal plan / package line for the stay, e.g. "AP Package" with its validity window. */
+export interface HotelPackageLineItem {
+  name: string;
+  duration: string | null;
+}
+
+export interface HotelDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  checkIn: string | null;
+  checkOut: string | null;
+  rooms: HotelRoomLineItem[];
+  /** Meal plan / package selected for the stay (e.g. "AP Package"), if any. */
+  mealPackages: string[];
+  /** Same package selections as `mealPackages`, with duration for detail views. */
+  packages: HotelPackageLineItem[];
+  /** Additional products/add-ons booked alongside the room (e.g. airport transfer). */
+  addOns: string[];
+  currency: string;
+  notes: string | null;
+}
+
+export interface PermitDashboardItem extends BookingContext {
+  serviceName: string;
+  permitName: string | null;
+  totalNpr: number;
+  totalUsd: number;
+  currency: string;
+  notes: string | null;
+}
+
+export interface TicketingDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  sectorName: string | null;
+  flightNumber: string | null;
+  sellingPrice: number;
+  currency: string;
+  notes: string | null;
+}
+
+export type DashboardItem =
+  | TransportDashboardItem
+  | HotelDashboardItem
+  | PermitDashboardItem
+  | TicketingDashboardItem;
+
+/** Deduplicated vendor referenced by at least one item in the current result set — powers the "Email Vendors" picker. */
+export interface DashboardVendorSummary {
+  id: string;
+  name: string;
+  email: string | null;
+  salesEmail: string | null;
+  phone: string | null;
+  contactPerson: string | null;
+  /** How many line items in the current result set reference this vendor. */
+  itemCount: number;
+}
+
+export interface DepartmentDashboardResponse {
+  department: DepartmentSummary | null;
+  /** True only for super_admin users — controls the department switcher. Everyone else is pinned to their own assigned department. */
+  canSwitchDepartment: boolean;
+  availableDepartments: DepartmentSummary[];
+  supported: boolean;
+  stats: {
+    totalBookings: number;
+    totalItems: number;
+    upcomingCount: number;
+    totalsByCurrency: Record<string, number>;
+  };
+  items: DashboardItem[];
+  /** Vendors behind the current items, for the "Email Vendors" feature. Empty for departments (e.g. Permit) with no vendor concept. */
+  vendors: DashboardVendorSummary[];
+}
+
+export interface DepartmentDashboardQuery {
+  departmentCode?: string;
+  search?: string;
+  status?: string;
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface SendVendorEmailPayload {
+  vendorIds: string[];
+  cc?: string[];
+  subject: string;
+  bodyHtml: string;
+  /** Id of the saved "vendor"-category Email Template picked in the compose dialog, if any — logged for the Sent Emails page. */
+  templateId?: string;
+}
+
+export interface SendVendorEmailResponse {
+  sentTo: string[];
+  skipped: { vendorId: string; reason: string }[];
+}
+
+export const departmentDashboardApi = {
+  getSummary: (query: DepartmentDashboardQuery = {}) =>
+    apiClient
+      .get<DepartmentDashboardResponse>('/department-dashboard/summary', { params: query })
+      .then((r) => r.data),
+
+  /** "Email Vendors" — send one message to the vendors behind the currently selected rows. */
+  sendVendorEmail: (payload: SendVendorEmailPayload) =>
+    apiClient
+      .post<SendVendorEmailResponse>('/department-dashboard/send-vendor-email', payload)
+      .then((r) => r.data),
+};

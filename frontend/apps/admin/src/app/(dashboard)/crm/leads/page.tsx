@@ -28,15 +28,15 @@ import { ConfirmDialog } from '@/components/confirm-model';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { leadsApi, usersApi } from '@/lib/api/leadsApi';
-import { Lead, LeadStatus, LeadTemperature, LEAD_STATUS_META, leadFullName } from '../../../types/lead';
+import { Lead, LeadStatus, LeadTemperature, LEAD_STATUS_META, LEAD_TEMPERATURE_META, leadFullName } from '../../../types/lead';
 import { LeadFilterSidebar } from './components/LeadFIlterSiderbar';
 import { LeadStatsCards } from './components/LeadStatsCard';
 import { LeadTable } from './components/LeadTable';
 import { LeadKanban } from './components/LeadKanBan';
 import { DEFAULT_LEAD_FILTERS, LeadFiltersState, toLeadQuery } from './components/filter-state';
-import { TaskFormDialog } from '../components/TaskFormDialog';
-import { QuickCommentDialog } from '../components/QuickCommentDialog';
-import { ActivityType } from '../../../types/crm-activity';
+import { LeadCommentsDrawer } from './components/LeadCommentsDrawer';
+import { MeetingDrawer } from '../components/MeetingDrawer';
+import { TaskDrawer } from '../components/TaskDrawer';
 
 type ViewMode = 'list' | 'kanban';
 
@@ -170,12 +170,27 @@ export default function LeadsPage() {
   };
 
   const handleChangeStage = async (lead: Lead, status: LeadStatus) => {
+    if (lead.status === status) return;
     try {
       await leadsApi.updateStatus(lead.id, status);
       toast({ title: `Moved to ${LEAD_STATUS_META[status].label}` });
       refetchAll();
     } catch (e: any) {
       toast({ title: 'Failed to move lead', description: e?.message, variant: 'destructive' });
+    }
+  };
+
+  // Inline "Temperature" update from the table's dropdown (see LeadTable's
+  // TemperatureCell). Reuses the generic lead update endpoint since there's
+  // no single-lead temperature route (only the bulk one used above).
+  const handleChangeTemperature = async (lead: Lead, temperature: LeadTemperature) => {
+    if (lead.temperature === temperature) return;
+    try {
+      await leadsApi.update(lead.id, { temperature });
+      toast({ title: `Marked as ${LEAD_TEMPERATURE_META[temperature].label}` });
+      refetchAll();
+    } catch (e: any) {
+      toast({ title: 'Failed to update temperature', description: e?.message, variant: 'destructive' });
     }
   };
 
@@ -336,6 +351,8 @@ export default function LeadsPage() {
                   onLogComment={setCommentTarget}
                   onCreateMeeting={setMeetingTarget}
                   onCreateTask={setTaskTarget}
+                  onUpdateTemperature={handleChangeTemperature}
+                  onUpdateStage={handleChangeStage}
                   sortBy={sortBy}
                   sortOrder={sortOrder}
                   onSort={handleSort}
@@ -377,30 +394,26 @@ export default function LeadsPage() {
       </div>
 
       {/* Row-level quick actions from the table's "⋯" menu */}
-      <QuickCommentDialog
+      <LeadCommentsDrawer
         open={!!commentTarget}
         onOpenChange={(o) => !o && setCommentTarget(null)}
-        entityType="lead"
-        entityId={commentTarget?.id ?? ''}
-        entityLabel={commentTarget ? leadFullName(commentTarget) : undefined}
+        leadId={commentTarget?.id ?? null}
+        leadLabel={commentTarget ? leadFullName(commentTarget) : undefined}
+        users={users}
       />
-      <TaskFormDialog
+      <MeetingDrawer
         open={!!meetingTarget}
         onOpenChange={(o) => !o && setMeetingTarget(null)}
-        entityType="lead"
-        entityId={meetingTarget?.id ?? ''}
-        onAdded={() => setMeetingTarget(null)}
-        defaultType={ActivityType.MEETING}
-        lockType
+        leadId={meetingTarget?.id ?? null}
+        leadLabel={meetingTarget ? leadFullName(meetingTarget) : undefined}
+        users={users}
       />
-      <TaskFormDialog
+      <TaskDrawer
         open={!!taskTarget}
         onOpenChange={(o) => !o && setTaskTarget(null)}
-        entityType="lead"
-        entityId={taskTarget?.id ?? ''}
-        onAdded={() => setTaskTarget(null)}
-        defaultType={ActivityType.TASK}
-        lockType
+        leadId={taskTarget?.id ?? null}
+        leadLabel={taskTarget ? leadFullName(taskTarget) : undefined}
+        users={users}
       />
 
       <ConfirmDialog

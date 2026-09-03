@@ -27,7 +27,13 @@ export class ActivitiesService {
         const activity = this.activityRepository.create({
             ...dto,
             scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : undefined,
-            status: ActivityStatus.PENDING,
+            // Respect an explicit initial status/priority from the form (the
+            // Lead detail page's inline Task composer lets the user pick
+            // both); default to pending/medium when omitted so every other
+            // caller (quick "New task"/"New meeting" dialogs) keeps working
+            // unchanged.
+            status: dto.status ?? ActivityStatus.PENDING,
+            priority: dto.priority ?? 'medium',
             createdBy: userId,
         });
         return this.activityRepository.save(activity);
@@ -40,6 +46,7 @@ export class ActivitiesService {
             agentId,
             assignedTo,
             status,
+            priority,
             activityType,
             dueOnly,
             myTasksOnly,
@@ -53,6 +60,7 @@ export class ActivitiesService {
         if (leadId) qb.andWhere('activity.leadId = :leadId', { leadId });
         if (agentId) qb.andWhere('activity.agentId = :agentId', { agentId });
         if (status) qb.andWhere('activity.status = :status', { status });
+        if (priority) qb.andWhere('activity.priority = :priority', { priority });
         if (activityType) qb.andWhere('activity.activityType = :activityType', { activityType });
 
         if (myTasksOnly && currentUserId) {

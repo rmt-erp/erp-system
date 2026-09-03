@@ -88,53 +88,53 @@ export const navLinks: NavLink[] = [
   },
 
   // ── CRM ───────────────────────────────────────────────────────────────────
-  {
-    id: "crm",
-    name: "CRM",
-    href: "/crm",
-    requiredPermission: "crm.leads.view",
-    subLinks: [
-      {
-        id: "crm-overview",
-        name: "Overview",
-        href: "/crm",
-        requiredPermission: "crm.leads.view",
-      },
-      {
-        id: "crm-leads",
-        name: "Leads",
-        href: "/crm/leads",
-        requiredPermission: "crm.leads.view",
-      },
-      {
-        id: "crm-lead-sources",
-        name: "Lead Sources",
-        href: "/crm/leads/sources",
-        requiredPermission: "crm.leadSources.view",
-      },
-      {
-        id: "crm-customers",
-        name: "Customers",
-        href: "/crm/customers",
-        requiredPermission: "crm.customers.view",
-      },
-      {
-        id: "crm-quotations",
-        name: "Quotations",
-        href: "/crm/quotations",
-        requiredPermission: "crm.quotations.view",
-      },
-      {
-        id: "crm-pipeline",
-        name: "Pipeline",
-        href: "/crm/pipeline",
-        // No dedicated crm.pipeline.view permission — gated the same as
-        // Leads since the board is built from leads + quotations and the
-        // quotations controller itself is ungated at the read level.
-        requiredPermission: "crm.leads.view",
-      },
-    ],
-  },
+  // {
+  //   id: "crm",
+  //   name: "CRM",
+  //   href: "/crm",
+  //   requiredPermission: "crm.leads.view",
+  //   subLinks: [
+  //     {
+  //       id: "crm-overview",
+  //       name: "Overview",
+  //       href: "/crm",
+  //       requiredPermission: "crm.leads.view",
+  //     },
+  //     {
+  //       id: "crm-leads",
+  //       name: "Leads",
+  //       href: "/crm/leads",
+  //       requiredPermission: "crm.leads.view",
+  //     },
+  //     {
+  //       id: "crm-lead-sources",
+  //       name: "Lead Sources",
+  //       href: "/crm/leads/sources",
+  //       requiredPermission: "crm.leadSources.view",
+  //     },
+  //     {
+  //       id: "crm-customers",
+  //       name: "Customers",
+  //       href: "/crm/customers",
+  //       requiredPermission: "crm.customers.view",
+  //     },
+  //     {
+  //       id: "crm-quotations",
+  //       name: "Quotations",
+  //       href: "/crm/quotations",
+  //       requiredPermission: "crm.quotations.view",
+  //     },
+  //     {
+  //       id: "crm-pipeline",
+  //       name: "Pipeline",
+  //       href: "/crm/pipeline",
+  //       // No dedicated crm.pipeline.view permission — gated the same as
+  //       // Leads since the board is built from leads + quotations and the
+  //       // quotations controller itself is ungated at the read level.
+  //       requiredPermission: "crm.leads.view",
+  //     },
+  //   ],
+  // },
 
   // ── BOOKINGS ─────────────────────────────────────────────────────────────
   {
@@ -143,6 +143,17 @@ export const navLinks: NavLink[] = [
     href: "/bookings",
     requiredPermission: "bookings.view",
     subLinks: [
+      // Department Dashboard used to be its own top-level navbar item
+      // ("My Department"). It's booked-itinerary data scoped to whichever
+      // department the signed-in user belongs to (Transport / Hotel /
+      // Ticketing / Permit), so it lives here in the Bookings section
+      // sidebar instead. No requiredPermission on purpose — open to any
+      // authenticated user, same as before (see DepartmentDashboardController).
+      {
+        id: "bookings-department-dashboard",
+        name: "Dashboard",
+        href: "/department-dashboard",
+      },
       {
         id: "all-bookings",
         name: "All Bookings",
