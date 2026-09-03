@@ -44,6 +44,7 @@ const CATEGORY_OPTIONS = [
   { value: "general", label: "General (shows everywhere)" },
   { value: "itinerary", label: "Itinerary" },
   { value: "booking", label: "Booking" },
+  { value: "vendor", label: "Vendor (Department Dashboard)" },
 ];
 
 // Simple free-text chip input for merge-field placeholders, e.g. "{{guestName}}".
@@ -241,11 +242,3 @@ export function TemplateFormDialog({ open, template, saving, onClose, onSave }: 
     </Dialog>
   );
 }
-
-
-
-
-
-
-
-

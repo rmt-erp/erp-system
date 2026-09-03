@@ -5,7 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import { Itinerary, ItineraryDay, ItineraryDayActivity } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
-import { Agent } from '../../inventory/entities/inventory.entity';
+import { Agent, SalesPerson } from '../../inventory/entities/inventory.entity';
 import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
@@ -29,7 +29,10 @@ import { CommunicationsService } from '../../crm/services/communications.service
 // scoped to "my own records only" (super_admin sees everything).
 export interface RequestUser {
   id: string;
+  email?: string;
   roles?: string[];
+  firstName?: string;
+  lastName?: string;
 }
 
 @Injectable()
@@ -41,6 +44,8 @@ export class ItineraryService {
     private readonly pdfImageRepo: Repository<ItineraryPdfImage>,
     @InjectRepository(Agent)
     private readonly agentRepo: Repository<Agent>,
+    @InjectRepository(SalesPerson)
+    private readonly salesPersonRepo: Repository<SalesPerson>,
     private readonly pdfService: ItineraryPdfService,
     private readonly aiService: ItineraryAiService,
     private readonly mailService: MailService,
@@ -63,11 +68,127 @@ export class ItineraryService {
     return (currentUser.roles ?? []).includes('super_admin');
   }
 
-  private assertOwner(itinerary: Itinerary, currentUser?: RequestUser | null): void {
+  /**
+   * Every Agent id whose Inventory record lists the current user as one of
+   * its sales reps (Agent.salesPersonIds/salesPersonId — the checkbox list
+   * of emails on the Agent's "Sales Persons" field) — i.e. every agent this
+   * user is a co-assigned rep for, alongside whoever else is on that
+   * account. Matched via email since SalesPerson rows (Inventory setup)
+   * and the logged-in User (auth_schema.users) are separate tables with no
+   * shared id — SalesPerson.email is expected to match the rep's login
+   * email. Returns an empty set (not an error) when the user has no
+   * SalesPerson record at all, or none is a co-assigned rep on any agent.
+   */
+  private async userAssignedAgentIds(currentUser?: RequestUser | null): Promise<Set<string>> {
+    if (!currentUser?.email) return new Set();
+    // Case/whitespace-insensitive match: the login email (auth_schema.users)
+    // and the travel-consultant email (inventory_schema.sales_persons) are
+    // entered independently by different people, at different times, so
+    // they frequently differ only in case (e.g. "Sales@RoyalMT.com.np" vs
+    // "sales@royalmt.com.np") — an exact `=` comparison would silently
+    // match nothing in that case.
+    const salesPerson = await this.salesPersonRepo
+      .createQueryBuilder('sp')
+      .where('LOWER(TRIM(sp.email)) = LOWER(TRIM(:email))', { email: currentUser.email })
+      .getOne();
+    if (!salesPerson) return new Set();
+    const agents = await this.agentRepo
+      .createQueryBuilder('a')
+      .where(':spId = ANY(a.sales_person_ids)', { spId: salesPerson.id })
+      .orWhere('a.sales_person_id = CAST(:spId AS uuid)', { spId: salesPerson.id })
+      .getMany();
+    return new Set(agents.map((a) => a.id));
+  }
+
+  /**
+   * An itinerary is accessible to: its creator, a super_admin, OR any sales
+   * rep who's assigned (alongside the creator) to an agent this itinerary
+   * is quoting for (itinerary.selectedAgentIds — the "AGENTS" field on the
+   * itinerary sidebar — intersected with userAssignedAgentIds() above).
+   * That's what lets every rep on e.g. "Riksja Netherland" view and keep
+   * building an itinerary one of their teammates started for that same
+   * agent, instead of only the original creator ever being able to open it.
+   * Itineraries with no agent selected yet are still creator-only.
+   */
+  private async assertOwner(itinerary: Itinerary, currentUser?: RequestUser | null): Promise<void> {
     if (this.canBypassOwnership(currentUser)) return;
-    if (itinerary.createdBy !== currentUser!.id) {
-      throw new ForbiddenException('You do not have access to this itinerary');
+    if (itinerary.createdBy === currentUser!.id) return;
+
+    const agentIds = itinerary.selectedAgentIds ?? [];
+    if (agentIds.length > 0) {
+      const myAgentIds = await this.userAssignedAgentIds(currentUser);
+      if (agentIds.some((id) => myAgentIds.has(id))) return;
     }
+
+    throw new ForbiddenException('You do not have access to this itinerary');
+  }
+
+  // ── Lock / Unlock ─────────────────────────────────────────────────────────────
+  // A locked itinerary is the "final version" — read-only for everyone
+  // except users who hold the itinerary.unlock permission. That permission
+  // check happens at the route level (@RequirePermission('itinerary.unlock')
+  // on the controller); here we only need a role-based check so this
+  // service can enforce the lock on every mutating method below without
+  // depending on the PermissionsGuard's DB-backed permission resolution.
+  // Kept in sync with who's granted itinerary.unlock in
+  // config/permissions.yml: super_admin (wildcard — always bypasses, see
+  // canBypassOwnership above), admin, and every *_manager role that also
+  // holds itinerary.edit.
+  private static readonly UNLOCK_ROLES = new Set(['super_admin', 'admin']);
+
+  private canUnlockItinerary(currentUser?: RequestUser | null): boolean {
+    if (!currentUser) return true; // internal/system calls with no user context
+    const roles = currentUser.roles ?? [];
+    if (roles.some((r) => ItineraryService.UNLOCK_ROLES.has(r))) return true;
+    // Any "*_manager" role (operations_manager, sales_manager,
+    // finance_manager, …) is treated as management for unlock purposes.
+    return roles.some((r) => r.endsWith('_manager'));
+  }
+
+  /** Throws if the itinerary is locked and the current user isn't allowed to unlock it. */
+  private assertNotLocked(itinerary: Itinerary, currentUser?: RequestUser | null): void {
+    if (!itinerary.isLocked) return;
+    if (this.canUnlockItinerary(currentUser)) return;
+    throw new ForbiddenException(
+      'This itinerary is locked as a final version and can no longer be edited. Ask an admin, manager or super admin to unlock it first.',
+    );
+  }
+
+  private displayName(currentUser?: RequestUser | null): string | null {
+    if (!currentUser) return null;
+    const name = [currentUser.firstName, currentUser.lastName].filter(Boolean).join(' ').trim();
+    return name || null;
+  }
+
+  async lockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
+    if (itinerary.isLocked) {
+      throw new BadRequestException('This itinerary is already locked');
+    }
+    itinerary.isLocked = true;
+    itinerary.lockedAt = new Date();
+    itinerary.lockedBy = currentUser?.id ?? null;
+    itinerary.lockedByName = this.displayName(currentUser);
+    const saved = await this.repo.save(itinerary);
+    return this.normalizeTourLeaderFields(saved);
+  }
+
+  async unlockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
+    if (!itinerary.isLocked) {
+      throw new BadRequestException('This itinerary is not locked');
+    }
+    if (!this.canUnlockItinerary(currentUser)) {
+      throw new ForbiddenException(
+        'Only an admin, manager or super admin can unlock a finalized itinerary',
+      );
+    }
+    itinerary.isLocked = false;
+    itinerary.unlockedAt = new Date();
+    itinerary.unlockedBy = currentUser?.id ?? null;
+    itinerary.unlockedByName = this.displayName(currentUser);
+    const saved = await this.repo.save(itinerary);
+    return this.normalizeTourLeaderFields(saved);
   }
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
@@ -231,8 +352,33 @@ export class ItineraryService {
     // aggregate: an agent's book of business spans every itinerary anyone
     // on the team has quoted them, so ownership scoping would silently hide
     // most of it. The endpoint is still gated by itinerary.view.
+    //
+    // "My own" also now includes any itinerary quoting an agent the current
+    // user is co-assigned to (see userAssignedAgentIds/assertOwner above) —
+    // otherwise a teammate sharing the same agent would never see the
+    // itinerary show up in their list at all, even though findOne() already
+    // lets them open it directly by id.
     if (!this.canBypassOwnership(currentUser) && !query.agentId) {
-      qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
+      const myAgentIds = await this.userAssignedAgentIds(currentUser);
+      if (myAgentIds.size > 0) {
+        // One `@>` (jsonb containment) clause per shared agent, OR'd
+        // together — same operator/parameter style already used a few
+        // lines below for `query.agentId`, rather than the `?|` "any of
+        // these array elements" operator, whose parameter typing is less
+        // predictable across TypeORM/pg-driver versions.
+        const sharedAgentParams: Record<string, string> = {};
+        const sharedAgentClauses = [...myAgentIds].map((agentId, i) => {
+          const key = `sharedAgent${i}`;
+          sharedAgentParams[key] = JSON.stringify([agentId]);
+          return `it.selected_agent_ids @> :${key}`;
+        });
+        qb = qb.andWhere(
+          `(it.created_by = :ownerId OR ${sharedAgentClauses.join(' OR ')})`,
+          { ownerId: currentUser!.id, ...sharedAgentParams },
+        );
+      } else {
+        qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
+      }
     }
 
     if (query.fiscalYearId) {
@@ -281,7 +427,7 @@ export class ItineraryService {
     // Every other method in this service (update, plan, PDF, images, email,
     // AI rephrase…) routes through findOne first, so enforcing ownership
     // here is what protects all of them in one place.
-    this.assertOwner(itinerary, currentUser);
+    await this.assertOwner(itinerary, currentUser);
     return this.normalizeTourLeaderFields(itinerary);
   }
 
@@ -301,6 +447,7 @@ export class ItineraryService {
 
   async update(id: string, dto: UpdateItineraryDto, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
+    this.assertNotLocked(itinerary, currentUser);
 
     if (dto.numberOfDays !== undefined && dto.numberOfDays !== itinerary.numberOfDays) {
       const existingDays = itinerary.days ?? [];
@@ -337,6 +484,7 @@ export class ItineraryService {
 
   async savePlan(id: string, days: any[], agentOverride?: any, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
+    this.assertNotLocked(itinerary, currentUser);
     itinerary.days = days;
     if (agentOverride !== undefined) {
       itinerary.agentOverride = agentOverride;
@@ -346,6 +494,7 @@ export class ItineraryService {
 
   async remove(id: string, currentUser?: RequestUser): Promise<void> {
     const itinerary = await this.findOne(id, currentUser);
+    this.assertNotLocked(itinerary, currentUser);
     await this.repo.softRemove(itinerary);
   }
 
@@ -453,6 +602,7 @@ export class ItineraryService {
 
   async updatePdfContent(id: string, dto: UpdateItineraryPdfDto, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
+    this.assertNotLocked(itinerary, currentUser);
 
     if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
@@ -548,7 +698,8 @@ export class ItineraryService {
     // for real per-day photos (dayNumber > 0), which don't use it.
     slotIndex?: number,
   ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
-    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
+    const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
+    this.assertNotLocked(itinerary, currentUser);
 
     // Cover image (dayNumber === null) — same system-managed SLOT semantics
     // as a per-day photo above: there is exactly one cover photo per
@@ -612,7 +763,8 @@ export class ItineraryService {
   }
 
   async removeImage(itineraryId: string, imageId: string, currentUser?: RequestUser): Promise<ItineraryPdfImage[]> {
-    await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
+    const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
+    this.assertNotLocked(itinerary, currentUser);
     const image = await this.pdfImageRepo.findOne({ where: { id: imageId, itineraryId } });
     if (!image) throw new NotFoundException('Image not found on this itinerary');
     await this.pdfImageRepo.remove(image);

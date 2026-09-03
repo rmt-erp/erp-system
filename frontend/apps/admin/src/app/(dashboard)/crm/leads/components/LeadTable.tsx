@@ -229,6 +229,79 @@ const SOURCE_OPTIONS = Object.values(LeadSource).map((s) => ({
   label: LEAD_SOURCE_META[s]?.label ?? s,
 }));
 
+// ── Inline-editable Temperature cell: click the badge to see all values and
+// update the lead's temperature directly from the table. ────────────────────
+function TemperatureCell({
+  lead,
+  onUpdate,
+}: {
+  lead: Lead;
+  onUpdate?: (lead: Lead, value: LeadTemperature) => void;
+}) {
+  return (
+    <div className="flex justify-center" onClick={(e) => e.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={!onUpdate}>
+          <TemperatureBadge temperature={lead.temperature} size="sm" onClick={onUpdate ? () => {} : undefined} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center" className="w-40">
+          <DropdownMenuLabel className="text-[10px] tracking-wide text-muted-foreground uppercase">
+            Set temperature
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {TEMPERATURE_OPTIONS.map((opt) => (
+            <DropdownMenuItem
+              key={opt.value}
+              onClick={() => onUpdate?.(lead, opt.value as LeadTemperature)}
+            >
+              <span className={cn('mr-2 h-2 w-2 rounded-full', opt.dot)} />
+              {opt.label}
+              {lead.temperature === opt.value && <Check className="ml-auto h-3.5 w-3.5" />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
+// ── Inline-editable Stage cell: click the badge to see all stages and move
+// the lead directly from the table. ──────────────────────────────────────────
+function StageCell({
+  lead,
+  onUpdate,
+}: {
+  lead: Lead;
+  onUpdate?: (lead: Lead, value: LeadStatus) => void;
+}) {
+  return (
+    <div onClick={(e) => e.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild disabled={!onUpdate}>
+          <StatusBadge status={lead.status} size="sm" onClick={onUpdate ? () => {} : undefined} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-44">
+          <DropdownMenuLabel className="text-[10px] tracking-wide text-muted-foreground uppercase">
+            Move to stage
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <div className="max-h-64 overflow-y-auto">
+            {STATUS_OPTIONS.map((opt) => (
+              <DropdownMenuItem
+                key={opt.value}
+                onClick={() => onUpdate?.(lead, opt.value as LeadStatus)}
+              >
+                {opt.label}
+                {lead.status === opt.value && <Check className="ml-auto h-3.5 w-3.5" />}
+              </DropdownMenuItem>
+            ))}
+          </div>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
+
 export function LeadTable({
   leads,
   loading,
@@ -243,6 +316,8 @@ export function LeadTable({
   onLogComment,
   onCreateMeeting,
   onCreateTask,
+  onUpdateTemperature,
+  onUpdateStage,
   sortBy,
   sortOrder,
   onSort,
@@ -262,6 +337,8 @@ export function LeadTable({
   onLogComment?: (lead: Lead) => void;
   onCreateMeeting?: (lead: Lead) => void;
   onCreateTask?: (lead: Lead) => void;
+  onUpdateTemperature?: (lead: Lead, value: LeadTemperature) => void;
+  onUpdateStage?: (lead: Lead, value: LeadStatus) => void;
   sortBy: string;
   sortOrder: 'ASC' | 'DESC';
   onSort: (col: string, order: 'ASC' | 'DESC') => void;
@@ -287,117 +364,129 @@ export function LeadTable({
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
-      <div className="overflow-x-auto">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-10">
-                <button
-                  onClick={onToggleSelectAll}
-                  className={cn(
-                    'flex h-4 w-4 items-center justify-center rounded border transition-all',
-                    allSelected ? 'border-primary bg-primary text-primary-foreground' : 'border-border',
-                  )}
-                >
-                  {allSelected && <Check className="h-3 w-3" />}
-                </button>
-              </TableHead>
+      {/* Table itself already scrolls horizontally (see components/ui/table.tsx).
+          A second overflow-x-auto wrapper used to sit here — it caused
+          nested/duplicate scrollbars and, more importantly, broke `sticky`
+          positioning for the Actions column below, since `sticky` anchors to
+          the *nearest* scrolling ancestor, which needs to be Table's own
+          container. */}
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className="w-10 bg-card">
+              <button
+                onClick={onToggleSelectAll}
+                className={cn(
+                  'flex h-4 w-4 items-center justify-center rounded border transition-all',
+                  allSelected ? 'border-primary bg-primary text-primary-foreground' : 'border-border',
+                )}
+              >
+                {allSelected && <Check className="h-3 w-3" />}
+              </button>
+            </TableHead>
 
-              <TableHead className="min-w-[150px]">
-                <ColumnHeaderMenu
-                  label="Follow-up"
-                  sortKey="nextFollowUpDate"
-                  sortBy={sortBy}
-                  sortOrder={sortOrder}
-                  onSort={onSort}
-                />
-              </TableHead>
+            <TableHead className="min-w-[150px] bg-card">
+              <ColumnHeaderMenu
+                label="Follow-up"
+                sortKey="nextFollowUpDate"
+                sortBy={sortBy}
+                sortOrder={sortOrder}
+                onSort={onSort}
+              />
+            </TableHead>
 
-              <TableHead className="min-w-[160px]">
-                <ColumnHeaderMenu label="Lead" sortKey="firstName" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
-              </TableHead>
+            <TableHead className="min-w-[160px] bg-card">
+              <ColumnHeaderMenu label="Lead" sortKey="firstName" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+            </TableHead>
 
-              <TableHead>Contact</TableHead>
-              <TableHead>Destination</TableHead>
+            <TableHead className="bg-card">Contact</TableHead>
+            <TableHead className="bg-card">Destination</TableHead>
 
-              <TableHead>
+            <TableHead className="bg-card text-center">
+              <div className="flex justify-center">
                 <ColumnHeaderMenu
                   label="Temperature"
                   filterOptions={TEMPERATURE_OPTIONS}
                   activeValues={filters?.temperatures}
                   onToggleFilter={toggleTemperature}
                 />
-              </TableHead>
+              </div>
+            </TableHead>
 
-              <TableHead>
-                <ColumnHeaderMenu
-                  label="Stage"
-                  filterOptions={STATUS_OPTIONS}
-                  activeValues={filters?.statuses}
-                  onToggleFilter={toggleStatus}
-                />
-              </TableHead>
+            <TableHead className="bg-card">
+              <ColumnHeaderMenu
+                label="Stage"
+                filterOptions={STATUS_OPTIONS}
+                activeValues={filters?.statuses}
+                onToggleFilter={toggleStatus}
+              />
+            </TableHead>
 
-              <TableHead>
-                <ColumnHeaderMenu
-                  label="Source"
-                  filterOptions={SOURCE_OPTIONS}
-                  activeValues={filters?.sources}
-                  onToggleFilter={toggleSource}
-                />
-              </TableHead>
+            <TableHead className="bg-card">
+              <ColumnHeaderMenu
+                label="Source"
+                filterOptions={SOURCE_OPTIONS}
+                activeValues={filters?.sources}
+                onToggleFilter={toggleSource}
+              />
+            </TableHead>
 
-              <TableHead>
-                <ColumnHeaderMenu
-                  label="Owner"
-                  filterOptions={ownerOptions}
-                  activeValues={filters?.assignedTo && ownerOptions.some((o) => o.value === filters.assignedTo) ? [filters.assignedTo] : []}
-                  onToggleFilter={toggleOwner}
-                />
-              </TableHead>
+            <TableHead className="bg-card">
+              <ColumnHeaderMenu
+                label="Owner"
+                filterOptions={ownerOptions}
+                activeValues={filters?.assignedTo && ownerOptions.some((o) => o.value === filters.assignedTo) ? [filters.assignedTo] : []}
+                onToggleFilter={toggleOwner}
+              />
+            </TableHead>
 
-              <TableHead>
-                <ColumnHeaderMenu label="Created" sortKey="createdAt" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
-              </TableHead>
+            <TableHead className="bg-card">
+              <ColumnHeaderMenu label="Created" sortKey="createdAt" sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+            </TableHead>
 
-              <TableHead className="w-10" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading &&
-              Array.from({ length: 6 }).map((_, i) => (
-                <TableRow key={i}>
-                  {Array.from({ length: 11 }).map((__, j) => (
-                    <TableCell key={j}>
-                      <div className="h-4 w-full max-w-24 animate-pulse rounded bg-muted" />
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))}
-
-            {!loading && leads.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={11} className="py-16 text-center text-sm text-muted-foreground">
-                  No leads match your filters.
-                </TableCell>
+            {/* Sticky Actions column — stays pinned to the right edge of the
+                table so the "⋯" menu is always reachable without scrolling
+                all the way across. */}
+            <TableHead className="sticky right-0 z-20 w-10 border-l border-border bg-card" />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {loading &&
+            Array.from({ length: 6 }).map((_, i) => (
+              <TableRow key={i}>
+                {Array.from({ length: 11 }).map((__, j) => (
+                  <TableCell key={j}>
+                    <div className="h-4 w-full max-w-24 animate-pulse rounded bg-muted" />
+                  </TableCell>
+                ))}
               </TableRow>
-            )}
+            ))}
 
-            {!loading &&
-              leads.map((lead) => (
+          {!loading && leads.length === 0 && (
+            <TableRow>
+              <TableCell colSpan={11} className="py-16 text-center text-sm text-muted-foreground">
+                No leads match your filters.
+              </TableCell>
+            </TableRow>
+          )}
+
+          {!loading &&
+            leads.map((lead) => {
+              const rowSelected = selectedIds.includes(lead.id);
+              return (
                 <TableRow
                   key={lead.id}
-                  className={cn('cursor-pointer', selectedIds.includes(lead.id) && 'bg-primary/5')}
+                  className={cn('group cursor-pointer', rowSelected && 'bg-primary/5')}
                 >
                   <TableCell onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => onToggleSelect(lead.id)}
                       className={cn(
                         'flex h-4 w-4 items-center justify-center rounded border transition-all',
-                        selectedIds.includes(lead.id) ? 'border-primary bg-primary text-primary-foreground' : 'border-border',
+                        rowSelected ? 'border-primary bg-primary text-primary-foreground' : 'border-border',
                       )}
                     >
-                      {selectedIds.includes(lead.id) && <Check className="h-3 w-3" />}
+                      {rowSelected && <Check className="h-3 w-3" />}
                     </button>
                   </TableCell>
 
@@ -432,11 +521,11 @@ export function LeadTable({
                       <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </TableCell>
-                  <TableCell onClick={() => onOpenLead(lead)}>
-                    <TemperatureBadge temperature={lead.temperature} size="sm" />
+                  <TableCell className="text-center">
+                    <TemperatureCell lead={lead} onUpdate={onUpdateTemperature} />
                   </TableCell>
-                  <TableCell onClick={() => onOpenLead(lead)}>
-                    <StatusBadge status={lead.status} size="sm" />
+                  <TableCell>
+                    <StageCell lead={lead} onUpdate={onUpdateStage} />
                   </TableCell>
                   <TableCell onClick={() => onOpenLead(lead)}>
                     <SourceBadge source={lead.source} />
@@ -447,7 +536,13 @@ export function LeadTable({
                   <TableCell onClick={() => onOpenLead(lead)} className="whitespace-nowrap text-xs text-muted-foreground">
                     {formatDateForDisplay(lead.createdAt)}
                   </TableCell>
-                  <TableCell onClick={(e) => e.stopPropagation()}>
+                  <TableCell
+                    onClick={(e) => e.stopPropagation()}
+                    className={cn(
+                      'sticky right-0 z-10 border-l border-border',
+                      rowSelected ? 'bg-primary/5' : 'bg-card group-hover:bg-muted/50',
+                    )}
+                  >
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon-sm">
@@ -459,7 +554,7 @@ export function LeadTable({
                         <DropdownMenuItem onClick={() => onEditLead(lead)}>Edit lead</DropdownMenuItem>
                         <DropdownMenuSeparator />
                         {onLogComment && (
-                          <DropdownMenuItem onClick={() => onLogComment(lead)}>Add comment</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onLogComment(lead)}>Comments</DropdownMenuItem>
                         )}
                         {onCreateMeeting && (
                           <DropdownMenuItem onClick={() => onCreateMeeting(lead)}>Create meeting</DropdownMenuItem>
@@ -477,10 +572,10 @@ export function LeadTable({
                     </DropdownMenu>
                   </TableCell>
                 </TableRow>
-              ))}
-          </TableBody>
-        </Table>
-      </div>
+              );
+            })}
+        </TableBody>
+      </Table>
     </div>
   );
 }

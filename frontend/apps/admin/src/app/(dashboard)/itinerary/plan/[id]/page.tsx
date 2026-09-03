@@ -9,6 +9,7 @@ import {
   Search, Calendar, FileEdit,
   MapPin, ArrowRight, UserCog,
   Mail, Send, AlertTriangle,
+  Lock, Unlock,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
@@ -79,6 +80,78 @@ function SaveBtn({ saving, isDirty, lastSaved, saveError, onSave }: {
         : lastSaved
         ? <><CheckCircle size={14} /> All Saved</>
         : <><Save size={14} /> Save</>}
+    </button>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LockedBanner — shown across the top of the workspace whenever the
+// itinerary is finalized/locked. `canUnlock` gates whether the Unlock
+// button renders at all (admin / *_manager / super_admin only — mirrors
+// the itinerary.unlock permission check on the backend).
+// ─────────────────────────────────────────────────────────────────────────────
+
+function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
+  itinerary: Itinerary; canUnlock: boolean; unlocking: boolean; onUnlock: () => void;
+}) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
+      padding: "10px 16px", background: "#FFFBEB", borderBottom: "1px solid #FDE68A", flexShrink: 0,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <Lock size={15} color="#B45309" />
+        <span style={{ fontSize: 12.5, fontWeight: 600, color: "#92400E" }}>
+          This itinerary is locked as the final version — editing is disabled.
+          {itinerary.lockedByName && (
+            <span style={{ fontWeight: 500 }}>
+              {" "}Locked by {itinerary.lockedByName}
+              {itinerary.lockedAt ? ` on ${new Date(itinerary.lockedAt).toLocaleDateString()}` : ""}.
+            </span>
+          )}
+        </span>
+      </div>
+      {canUnlock && (
+        <button
+          onClick={onUnlock}
+          disabled={unlocking}
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "1px solid #F59E0B", background: "#fff", color: "#B45309", fontSize: 12, fontWeight: 700, cursor: unlocking ? "not-allowed" : "pointer", flexShrink: 0 }}
+        >
+          {unlocking ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <Unlock size={13} />}
+          Unlock
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LockControlBtn — sits in the sidebar next to Save. Locking is available
+// to anyone who can edit (finalizing your own work); unlocking needs the
+// dedicated itinerary.unlock permission, enforced again server-side.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function LockControlBtn({ isLocked, canUnlock, busy, onLock, onUnlock }: {
+  isLocked: boolean; canUnlock: boolean; busy: boolean; onLock: () => void; onUnlock: () => void;
+}) {
+  if (isLocked && !canUnlock) return null; // locked + no permission → nothing to do here, banner covers messaging
+
+  return (
+    <button
+      onClick={isLocked ? onUnlock : onLock}
+      disabled={busy}
+      style={{
+        width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none",
+        background: isLocked ? "#FFFBEB" : "#F1F5F9",
+        color: isLocked ? "#B45309" : "#334155",
+        fontSize: 12, fontWeight: 700, cursor: busy ? "not-allowed" : "pointer",
+        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+      }}
+    >
+      {busy
+        ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} />
+        : isLocked ? <Unlock size={13} /> : <Lock size={13} />}
+      {isLocked ? "Unlock Itinerary" : "Lock as Final Version"}
     </button>
   );
 }
@@ -342,6 +415,10 @@ export default function PlanItineraryPage() {
   const [tourLeaderModalOpen, setTourLeaderModalOpen] = useState(false);
   const [sendEmailNotice, setSendEmailNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [sendEmailModalOpen, setSendEmailModalOpen] = useState(false);
+  const [lockBusy, setLockBusy] = useState(false);
+  const [lockError, setLockError] = useState<string | null>(null);
+
+  const canUnlock = usePermission("itinerary.unlock");
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -396,7 +473,7 @@ export default function PlanItineraryPage() {
 
   const saveNow = useCallback(async () => {
     const target = pendingRef.current ?? itinerary;
-    if (!target) return;
+    if (!target || target.isLocked) return;
     setSaving(true); setSaveError(null);
     try {
       const updated = await itineraryApi.savePlan(target.id, { days: target.days, agentOverride: target.agentOverride ?? undefined });
@@ -408,6 +485,32 @@ export default function PlanItineraryPage() {
       setSaveError(e?.message ?? "Save failed");
     } finally {
       setSaving(false);
+    }
+  }, [itinerary]);
+
+  const handleLock = useCallback(async () => {
+    if (!itinerary) return;
+    setLockBusy(true); setLockError(null);
+    try {
+      const updated = await itineraryApi.lock(itinerary.id);
+      setItinerary(prev => prev ? { ...prev, ...updated } : prev);
+    } catch (e: any) {
+      setLockError(e?.response?.data?.message ?? e?.message ?? "Failed to lock itinerary");
+    } finally {
+      setLockBusy(false);
+    }
+  }, [itinerary]);
+
+  const handleUnlock = useCallback(async () => {
+    if (!itinerary) return;
+    setLockBusy(true); setLockError(null);
+    try {
+      const updated = await itineraryApi.unlock(itinerary.id);
+      setItinerary(prev => prev ? { ...prev, ...updated } : prev);
+    } catch (e: any) {
+      setLockError(e?.response?.data?.message ?? e?.message ?? "Failed to unlock itinerary");
+    } finally {
+      setLockBusy(false);
     }
   }, [itinerary]);
 
@@ -426,7 +529,7 @@ export default function PlanItineraryPage() {
 
   const mutate = useCallback((updater: (prev: Itinerary) => Itinerary) => {
     setItinerary(prev => {
-      if (!prev) return prev;
+      if (!prev || prev.isLocked) return prev;
       const next = updater(prev);
       pendingRef.current = next;
       setIsDirty(true);
@@ -455,7 +558,7 @@ export default function PlanItineraryPage() {
 
   const mutateHeader = useCallback((patch: Partial<Itinerary>) => {
     setItinerary(prev => {
-      if (!prev) return prev;
+      if (!prev || prev.isLocked) return prev;
       const next = { ...prev, ...patch };
       pendingRef.current = next;
       setIsDirty(true);
@@ -530,8 +633,19 @@ export default function PlanItineraryPage() {
         </div>
       }
     >
-    <div style={{ display: "flex", height: "100vh", overflow: "hidden", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", background: "#F8FAFC", color: "#0F172A" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100vh", overflow: "hidden", fontFamily: "'DM Sans', 'Segoe UI', sans-serif", background: "#F8FAFC", color: "#0F172A" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
+
+      {itinerary.isLocked && (
+        <LockedBanner itinerary={itinerary} canUnlock={canUnlock} unlocking={lockBusy} onUnlock={handleUnlock} />
+      )}
+      {lockError && (
+        <div style={{ padding: "8px 16px", background: "#FEF2F2", borderBottom: "1px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
+          {lockError}
+        </div>
+      )}
+
+    <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
 
       {sendEmailNotice && (
         <div
@@ -578,15 +692,22 @@ export default function PlanItineraryPage() {
 
           {/* Info card */}
           <div style={{ background: "linear-gradient(135deg, #1a1a2e 0%, #16213e 60%, #0f3460 100%)", borderRadius: 14, padding: 14, color: "#fff", position: "relative" }}>
-            <button
-              onClick={() => setSidebarEditing(v => !v)}
-              style={{ position: "absolute", top: 10, right: 10, background: sidebarEditing ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.08)", border: "none", borderRadius: 7, cursor: "pointer", color: "#fff", width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", transition: "background 0.15s" }}
-              title={sidebarEditing ? "Done editing" : "Edit details"}
-            >
-              {sidebarEditing ? <Check size={12} /> : <Edit3 size={12} />}
-            </button>
+            {!itinerary.isLocked && (
+              <button
+                onClick={() => setSidebarEditing(v => !v)}
+                style={{ position: "absolute", top: 10, right: 10, background: sidebarEditing ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.08)", border: "none", borderRadius: 7, cursor: "pointer", color: "#fff", width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center", transition: "background 0.15s" }}
+                title={sidebarEditing ? "Done editing" : "Edit details"}
+              >
+                {sidebarEditing ? <Check size={12} /> : <Edit3 size={12} />}
+              </button>
+            )}
+            {itinerary.isLocked && (
+              <div style={{ position: "absolute", top: 10, right: 10, background: "rgba(255,255,255,0.1)", borderRadius: 7, width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center" }} title="Locked">
+                <Lock size={12} color="#FCD34D" />
+              </div>
+            )}
 
-            {!sidebarEditing ? (
+            {!sidebarEditing || itinerary.isLocked ? (
               <>
                 <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8, lineHeight: 1.3, wordBreak: "break-word", paddingRight: 28 }}>{itinerary.title}</div>
                 {itinerary.destination && (
@@ -699,6 +820,13 @@ export default function PlanItineraryPage() {
         {/* Save + Proceed */}
         <div style={{ padding: "12px 14px", borderTop: "1px solid #F1F5F9" }}>
           <SaveBtn saving={saving} isDirty={isDirty} lastSaved={lastSaved} saveError={saveError} onSave={saveNow} />
+          <LockControlBtn
+            isLocked={!!itinerary.isLocked}
+            canUnlock={canUnlock}
+            busy={lockBusy}
+            onLock={handleLock}
+            onUnlock={handleUnlock}
+          />
           <button
             onClick={() => router.push(`/itinerary/pricing/${itinerary.id}`)}
             style={{ width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none", background: "#EFF6FF", color: "#1D4ED8", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
@@ -749,7 +877,17 @@ export default function PlanItineraryPage() {
         </header>
 
         <div style={{ flex: 1, overflowY: "auto" }}>
-          <div style={{ maxWidth: 800, margin: "0 auto", padding: "28px 32px" }}>
+          <div
+            style={{
+              maxWidth: 800, margin: "0 auto", padding: "28px 32px",
+              // Locked itineraries are read-only in the UI as a visual/UX
+              // guard — the server still enforces this independently via
+              // assertNotLocked() on every mutating endpoint, so this is
+              // belt-and-suspenders rather than the actual security boundary.
+              pointerEvents: itinerary.isLocked ? "none" : "auto",
+              opacity: itinerary.isLocked ? 0.6 : 1,
+            }}
+          >
 
             {/* ── ITINERARY ── */}
             {section === "itinerary" && (
@@ -1037,6 +1175,7 @@ export default function PlanItineraryPage() {
           </div>
         </div>
       </div>
+    </div>
     </div>
     </Can>
   );

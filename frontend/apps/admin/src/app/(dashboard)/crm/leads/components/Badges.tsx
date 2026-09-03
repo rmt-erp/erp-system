@@ -47,20 +47,31 @@ export function TemperatureBadge({
   );
 }
 
-export function StatusBadge({ status, size = 'default' }: { status: LeadStatus; size?: 'sm' | 'default' }) {
+export function StatusBadge({
+  status,
+  size = 'default',
+  onClick,
+}: {
+  status: LeadStatus;
+  size?: 'sm' | 'default';
+  onClick?: () => void;
+}) {
   const meta = LEAD_STATUS_META[status];
+  const Comp = onClick ? 'button' : 'span';
   return (
-    <span
+    <Comp
+      onClick={onClick}
       className={cn(
         'inline-flex items-center rounded-full border font-medium whitespace-nowrap',
         meta.bg,
         meta.text,
         meta.border,
         size === 'sm' ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs',
+        onClick && 'cursor-pointer transition-transform hover:scale-105',
       )}
     >
       {meta.label}
-    </span>
+    </Comp>
   );
 }
 

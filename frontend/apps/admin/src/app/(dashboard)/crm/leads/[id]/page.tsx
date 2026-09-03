@@ -14,13 +14,21 @@ import { LeadInfoPanel } from './components/LeadInfoPanel';
 import { LeadNotesTab } from './components/LeadNotesTab';
 import { LeadDiscussionTab } from './components/LeadDiscussionTab';
 import { TimelineFeed } from '../../components/TImeLIneFeed';
+import { TasksPanel } from '../../components/TasksPanel';
+import { InlineActivityForm } from '../../components/InlineActivityForm';
+import { InlineLogCallForm } from '../../components/InlineLogCallForm';
+import { ActivityType } from '../../../../types/crm-activity';
 
-type TabKey = 'timeline' | 'discussion' | 'notes';
+type TabKey = 'timeline' | 'discussion' | 'notes' | 'tasks' | 'new_call' | 'new_meeting' | 'new_task';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'timeline', label: 'Timeline' },
   { key: 'discussion', label: 'Discussion' },
   { key: 'notes', label: 'Notes' },
+  { key: 'tasks', label: 'Tasks' },
+  { key: 'new_call', label: 'New Call' },
+  { key: 'new_meeting', label: 'New Meeting' },
+  { key: 'new_task', label: 'New Task' },
 ];
 
 export default function LeadDetailPage() {
@@ -49,6 +57,15 @@ export default function LeadDetailPage() {
     qc.setQueryData(['lead', leadId], updated);
     qc.invalidateQueries({ queryKey: ['leads'] });
     qc.invalidateQueries({ queryKey: ['leads-stats'] });
+  };
+
+  /** Re-fetch the Timeline tab's feed and the Tasks tab's lists after a
+   *  New Call / New Meeting / New Task composer saves — these query keys
+   *  match the ones TimelineFeed and TasksPanel use internally. */
+  const refreshActivityData = () => {
+    qc.invalidateQueries({ queryKey: ['lead-timeline', leadId] });
+    qc.invalidateQueries({ queryKey: ['lead-tasks', leadId] });
+    qc.invalidateQueries({ queryKey: ['lead-tasks-filtered', leadId] });
   };
 
   const handleTemperature = async (temperature: LeadTemperature) => {
@@ -167,11 +184,50 @@ export default function LeadDetailPage() {
 
                 {tab === 'timeline' && (
                   <div className="rounded-2xl border border-border/80 bg-card p-5 shadow-sm">
-                    <TimelineFeed entityType="lead" entityId={lead.id} />
+                    {/* New Call / New Meeting / New Task now live in their own tabs
+                        above (with inline, non-modal composers), so the quick-action
+                        buttons + popup dialogs this component normally renders are
+                        hidden here. */}
+                    <TimelineFeed entityType="lead" entityId={lead.id} showQuickActions={false} />
                   </div>
                 )}
                 {tab === 'discussion' && <LeadDiscussionTab leadId={lead.id} users={users} />}
                 {tab === 'notes' && <LeadNotesTab lead={lead} onChanged={applyUpdate} />}
+                {tab === 'tasks' && <TasksPanel entityType="lead" entityId={lead.id} users={users} />}
+                {tab === 'new_call' && (
+                  <InlineLogCallForm
+                    entityType="lead"
+                    entityId={lead.id}
+                    onLogged={() => {
+                      refreshActivityData();
+                      setTab('timeline');
+                    }}
+                  />
+                )}
+                {tab === 'new_meeting' && (
+                  <InlineActivityForm
+                    entityType="lead"
+                    entityId={lead.id}
+                    users={users}
+                    activityType={ActivityType.MEETING}
+                    onCreated={() => {
+                      refreshActivityData();
+                      setTab('timeline');
+                    }}
+                  />
+                )}
+                {tab === 'new_task' && (
+                  <InlineActivityForm
+                    entityType="lead"
+                    entityId={lead.id}
+                    users={users}
+                    activityType={ActivityType.TASK}
+                    onCreated={() => {
+                      refreshActivityData();
+                      setTab('tasks');
+                    }}
+                  />
+                )}
               </div>
             </div>
           </>

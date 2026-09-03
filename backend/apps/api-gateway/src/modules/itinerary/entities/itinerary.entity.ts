@@ -60,6 +60,42 @@ export interface ItineraryHotelRoomLine {
   agentPriceOverride?: number | null; // manually overridden agent price per room
 }
 
+// Meal/product/package add-ons attached to a hotel selection. `mealLines` is
+// the legacy per-meal capture (kept for backward-compat pricing — see
+// ItineraryService/resolve-pricing.util.ts callers); `packageLines` is the
+// current "meal plan / package" mechanism (e.g. "AP Package", "MAP
+// Package") the office picks per hotel — this is what the Reservation
+// department dashboard surfaces as the hotel's meal package.
+export interface ItineraryHotelMealLine {
+  name: string;
+  unit?: string | null;
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+  mandatory?: boolean;
+}
+
+export interface ItineraryHotelProductLine {
+  name: string;
+  unit?: string | null;
+  nettRate: number;
+  fitRate: number;
+  gitRate: number;
+}
+
+export interface ItineraryHotelPackagePricingRow {
+  label: string;
+  nett: number;
+  fit: number;
+  git: number;
+}
+
+export interface ItineraryHotelPackageLine {
+  name: string;
+  duration?: string | null;
+  pricing: ItineraryHotelPackagePricingRow[];
+}
+
 export interface ItineraryHotelSelection {
   vendorId: string;
   vendorName: string;
@@ -69,7 +105,16 @@ export interface ItineraryHotelSelection {
   agentId?: string | null;       // selected agent for agent pricing
   agentName?: string | null;
   currency?: string;
+  vendorCurrency?: string;
   notes?: string | null;
+  partnerGroupId?: string | null;
+  partnerGroupName?: string | null;
+  agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  /** Legacy per-meal pricing lines (backward compat). */
+  mealLines?: ItineraryHotelMealLine[] | null;
+  productLines?: ItineraryHotelProductLine[] | null;
+  /** Meal plan / package selected for the stay, e.g. "AP Package". */
+  packageLines?: ItineraryHotelPackageLine[] | null;
 }
 
 // ── Transport selection ───────────────────────────────────────────────────────
@@ -319,6 +364,34 @@ export class Itinerary {
 
   @Column({ type: 'varchar', length: 30, default: 'draft' })
   status: 'draft' | 'confirmed' | 'cancelled';
+
+  // ── Lock / Unlock (final version protection) ─────────────────────────────
+  // Once locked, the itinerary can no longer be edited (plan, PDF content,
+  // images, AI rephrase — see ItineraryService#assertNotLocked, called from
+  // every mutating method) by anyone who doesn't hold the `itinerary.unlock`
+  // permission (admin / super_admin / manager roles — see
+  // config/permissions.yml). Locking itself only needs `itinerary.edit`.
+
+  @Column({ name: 'is_locked', type: 'boolean', default: false })
+  isLocked: boolean;
+
+  @Column({ name: 'locked_at', type: 'timestamptz', nullable: true })
+  lockedAt: Date | null;
+
+  @Column({ name: 'locked_by', type: 'uuid', nullable: true })
+  lockedBy: string | null;
+
+  @Column({ name: 'locked_by_name', type: 'varchar', nullable: true })
+  lockedByName: string | null;
+
+  @Column({ name: 'unlocked_at', type: 'timestamptz', nullable: true })
+  unlockedAt: Date | null;
+
+  @Column({ name: 'unlocked_by', type: 'uuid', nullable: true })
+  unlockedBy: string | null;
+
+  @Column({ name: 'unlocked_by_name', type: 'varchar', nullable: true })
+  unlockedByName: string | null;
 
   // ── Structured plan content ──────────────────────────────────────────────────
 

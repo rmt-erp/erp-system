@@ -19,6 +19,13 @@ export enum ActivityStatus {
   OVERDUE = 'overdue',
 }
 
+export enum ActivityPriority {
+  LOW = 'low',
+  MEDIUM = 'medium',
+  HIGH = 'high',
+  URGENT = 'urgent',
+}
+
 export interface Activity {
   id: string;
   customerId: string | null;
@@ -30,6 +37,7 @@ export interface Activity {
   completedAt: string | null;
   assignedTo: string | null;
   status: ActivityStatus;
+  priority: ActivityPriority;
   outcome: string | null;
   createdBy: string | null;
   createdAt: string;
@@ -45,6 +53,9 @@ export interface CreateActivityPayload {
   description?: string;
   scheduledAt?: string;
   assignedTo?: string;
+  priority?: ActivityPriority;
+  /** Initial status; server defaults to `pending` when omitted. */
+  status?: ActivityStatus;
 }
 
 export interface UpdateActivityPayload {
@@ -54,6 +65,7 @@ export interface UpdateActivityPayload {
   activityType?: ActivityType;
   status?: ActivityStatus;
   assignedTo?: string;
+  priority?: ActivityPriority;
   outcome?: string;
 }
 
@@ -71,6 +83,7 @@ export interface ActivityQuery {
   agentId?: string;
   assignedTo?: string;
   status?: ActivityStatus;
+  priority?: ActivityPriority;
   activityType?: ActivityType;
   dueOnly?: boolean;
   myTasksOnly?: boolean;
@@ -197,4 +210,14 @@ export const ACTIVITY_STATUS_META: Record<
   [ActivityStatus.COMPLETED]: { label: 'Completed', bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
   [ActivityStatus.CANCELLED]: { label: 'Cancelled', bg: 'bg-gray-50', text: 'text-gray-500', border: 'border-gray-200' },
   [ActivityStatus.OVERDUE]: { label: 'Overdue', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
+};
+
+export const ACTIVITY_PRIORITY_META: Record<
+  ActivityPriority,
+  { label: string; bg: string; text: string; border: string }
+> = {
+  [ActivityPriority.LOW]: { label: 'Low', bg: 'bg-slate-50', text: 'text-slate-600', border: 'border-slate-200' },
+  [ActivityPriority.MEDIUM]: { label: 'Medium', bg: 'bg-sky-50', text: 'text-sky-700', border: 'border-sky-200' },
+  [ActivityPriority.HIGH]: { label: 'High', bg: 'bg-orange-50', text: 'text-orange-700', border: 'border-orange-200' },
+  [ActivityPriority.URGENT]: { label: 'Urgent', bg: 'bg-rose-50', text: 'text-rose-700', border: 'border-rose-200' },
 };
