@@ -361,6 +361,15 @@ export interface Itinerary {
   coverSubtitle?: string | null;
   pdfBodyHtml?: string | null;
   pdfGeneratedAt?: string | null;
+  // ── Lock / Unlock (final version protection) ─────────────────────────────
+  /** True once this itinerary has been finalized/locked — no further edits until unlocked. */
+  isLocked?: boolean;
+  lockedAt?: string | null;
+  lockedBy?: string | null;
+  lockedByName?: string | null;
+  unlockedAt?: string | null;
+  unlockedBy?: string | null;
+  unlockedByName?: string | null;
 }
 
 // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────────
@@ -480,6 +489,16 @@ export const itineraryApi = {
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),
+
+  // ── Lock / Unlock (final version protection) ────────────────────────────
+  // Locking marks this itinerary as the final version — no further edits
+  // until it's unlocked again by an admin, manager or super admin.
+
+  lock: (id: string) =>
+    apiClient.patch<Itinerary>(`/itineraries/${id}/lock`).then(r => r.data),
+
+  unlock: (id: string) =>
+    apiClient.patch<Itinerary>(`/itineraries/${id}/unlock`).then(r => r.data),
 
   // ── Editable PDF (WYSIWYG "Edit PDF" tab) ──────────────────────────────────
 

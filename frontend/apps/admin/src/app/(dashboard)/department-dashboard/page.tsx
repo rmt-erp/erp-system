@@ -1,0 +1,815 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import {
+  Loader2, Search, ChevronDown, Truck, Building2, Ticket, ShieldCheck,
+  Calendar, Users, RefreshCw, AlertTriangle, LayoutGrid, Mail, X, CheckCircle2,
+} from "lucide-react";
+import {
+  departmentDashboardApi,
+  DepartmentDashboardResponse,
+  DepartmentSummary,
+  DashboardItem,
+  DashboardVendorSummary,
+  TransportDashboardItem,
+  HotelDashboardItem,
+  PermitDashboardItem,
+  TicketingDashboardItem,
+} from "@/lib/api/departmentDashboardApi";
+import { emailTemplateApi } from "@/lib/api/emailApi";
+import type { EmailTemplate } from "@/app/types/email";
+
+// CKEditor touches `window` on mount — must be client-only, no SSR. This is
+// the same shared editor used by the itinerary Send Email modal and the
+// email template editor, so the grammar checker (red-underline mistakes +
+// one-click suggestions) and AI autocomplete already wired up there light
+// up here too instead of being rebuilt a second time.
+const RichTextEditor = dynamic(
+  () => import("@/app/(dashboard)/bookings/components/RichTextEditor").then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div style={{ minHeight: 200, display: "flex", alignItems: "center", justifyContent: "center", color: "#94A3B8", fontSize: 12, border: "1.5px solid #E2E8F0", borderRadius: 10 }}>
+        Loading editor…
+      </div>
+    ),
+  },
+);
+
+/** Templates saved as "vendor" (plus any "general" ones) — see EmailTemplateService#findAll. */
+const TEMPLATE_CATEGORY = "vendor";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Department visual metadata — falls back to a generic icon/color for any
+// department not in this list (dashboard still works, just looks generic).
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DEPT_META: Record<string, { icon: React.ElementType; color: string }> = {
+  TRANSPORT: { icon: Truck,       color: "#3B82F6" },
+  HOTEL:     { icon: Building2,   color: "#8B5CF6" },
+  TICKETING: { icon: Ticket,      color: "#F59E0B" },
+  PERMIT:    { icon: ShieldCheck, color: "#10B981" },
+};
+
+function deptMeta(code?: string | null) {
+  return (code && DEPT_META[code.toUpperCase()]) || { icon: LayoutGrid, color: "#64748B" };
+}
+
+// Departments whose line items carry a vendor — these are the ones that get
+// the select-and-email UI. Permit is service-based, not vendor-based.
+const VENDOR_BACKED_CODES = new Set(["TRANSPORT", "HOTEL", "TICKETING"]);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Small shared bits
+// ─────────────────────────────────────────────────────────────────────────────
+
+function StatCard({ label, value, Icon, color }: { label: string; value: string; Icon: React.ElementType; color: string }) {
+  return (
+    <div style={{ background: "#fff", borderRadius: 14, padding: "14px 16px", border: "1px solid #F1F5F9" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+        <span style={{ fontSize: 11, fontWeight: 600, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.05em" }}>{label}</span>
+        <div style={{ width: 28, height: 28, borderRadius: 8, background: `${color}18`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <Icon size={13} color={color} />
+        </div>
+      </div>
+      <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A" }}>{value}</div>
+    </div>
+  );
+}
+
+function Th({ children }: { children: React.ReactNode }) {
+  return (
+    <th style={{ textAlign: "left", padding: "8px 12px", fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: "1px solid #F1F5F9", whiteSpace: "nowrap" }}>
+      {children}
+    </th>
+  );
+}
+
+function Td({ children, bold }: { children: React.ReactNode; bold?: boolean }) {
+  return (
+    <td style={{ padding: "10px 12px", fontSize: 12.5, color: bold ? "#0F172A" : "#475569", fontWeight: bold ? 700 : 500, borderBottom: "1px solid #F8FAFC", verticalAlign: "top" }}>
+      {children}
+    </td>
+  );
+}
+
+function StatusChip({ status }: { status: string }) {
+  const map: Record<string, { bg: string; text: string }> = {
+    confirmed: { bg: "#F0FDF4", text: "#16A34A" },
+    pending:   { bg: "#FFFBEB", text: "#D97706" },
+    cancelled: { bg: "#FEF2F2", text: "#DC2626" },
+    draft:     { bg: "#F1F5F9", text: "#64748B" },
+  };
+  const m = map[status?.toLowerCase()] ?? { bg: "#F1F5F9", text: "#64748B" };
+  return (
+    <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: 20, background: m.bg, color: m.text, fontSize: 10.5, fontWeight: 700, textTransform: "capitalize" }}>
+      {status || "—"}
+    </span>
+  );
+}
+
+function formatMoney(v: number, currency: string) {
+  return `${currency} ${Number(v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Vendor name + contact line, shown under the vendor name in every vendor-backed table. */
+function VendorCell({
+  vendorName, vendorEmail, vendorSalesEmail, vendorPhone, extra,
+}: {
+  vendorName: string;
+  vendorEmail?: string | null;
+  vendorSalesEmail?: string | null;
+  vendorPhone?: string | null;
+  extra?: string;
+}) {
+  const email = vendorSalesEmail || vendorEmail;
+  return (
+    <div>
+      <div style={{ fontWeight: 700, color: "#0F172A" }}>{vendorName}{extra ? ` · ${extra}` : ""}</div>
+      {(email || vendorPhone) && (
+        <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
+          {email ?? "—"}{vendorPhone ? ` · ${vendorPhone}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Checkbox cell used to add/remove a row's vendor from the email-selection set. */
+function VendorSelectCell({
+  vendorId, selected, onToggle,
+}: {
+  vendorId: string | null;
+  selected: Set<string>;
+  onToggle: (vendorId: string) => void;
+}) {
+  if (!vendorId) return <Td>—</Td>;
+  return (
+    <Td>
+      <input
+        type="checkbox"
+        checked={selected.has(vendorId)}
+        onChange={() => onToggle(vendorId)}
+        style={{ width: 15, height: 15, cursor: "pointer" }}
+      />
+    </Td>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Per-department tables — one component per supported department code so
+// each renders exactly the fields relevant to that team, per the request
+// that (e.g.) Transport never sees hotel/meal data and vice versa.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function TransportTable({
+  items, selected, onToggle,
+}: { items: TransportDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <thead>
+        <tr>
+          <Th>Email</Th>
+          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
+          <Th>Vendor</Th><Th>Vehicle</Th><Th>Capacity</Th><Th>Reserved</Th>
+          <Th>Total Price</Th><Th>Status</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it, i) => (
+          <tr key={`${it.bookingId}-${i}`}>
+            <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
+            <Td bold>{it.bookingNumber}</Td>
+            <Td>{it.customerName ?? "—"}</Td>
+            <Td>{it.departureDate ?? "—"}</Td>
+            <Td>Day {it.dayNumber}</Td>
+            <Td>
+              <VendorCell
+                vendorName={it.vendorName}
+                vendorEmail={it.vendorEmail}
+                vendorSalesEmail={it.vendorSalesEmail}
+                vendorPhone={it.vendorPhone}
+                extra={it.serviceName ?? undefined}
+              />
+            </Td>
+            <Td>{it.vehicleTypeName ?? "—"}</Td>
+            <Td>{it.capacity ?? "—"}</Td>
+            <Td>{it.isReserved ? "Yes" : "No"}</Td>
+            <Td bold>{formatMoney(it.totalPrice, it.currency)}</Td>
+            <Td><StatusChip status={it.status} /></Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function HotelTable({
+  items, selected, onToggle,
+}: { items: HotelDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <thead>
+        <tr>
+          <Th>Email</Th>
+          <Th>Booking</Th><Th>Customer</Th><Th>Check-in</Th><Th>Check-out</Th>
+          <Th>Hotel / Lodge</Th><Th>Room Types</Th><Th>Meal Plan / Package</Th><Th>Add-ons</Th><Th>Nett Payable</Th><Th>Status</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it, i) => (
+          <tr key={`${it.bookingId}-${i}`}>
+            <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
+            <Td bold>{it.bookingNumber}</Td>
+            <Td>{it.customerName ?? "—"}</Td>
+            <Td>{it.checkIn ?? "—"}</Td>
+            <Td>{it.checkOut ?? "—"}</Td>
+            <Td>
+              <VendorCell
+                vendorName={it.vendorName}
+                vendorEmail={it.vendorEmail}
+                vendorSalesEmail={it.vendorSalesEmail}
+                vendorPhone={it.vendorPhone}
+              />
+            </Td>
+            <Td>
+              {it.rooms.length === 0 ? "—" : it.rooms.map((r, ri) => (
+                <div key={ri}>{r.roomTypeName} <span style={{ color: "#94A3B8" }}>(cap {r.capacity})</span></div>
+              ))}
+            </Td>
+            <Td>
+              {it.packages.length === 0
+                ? <span style={{ color: "#CBD5E1" }}>Not set</span>
+                : it.packages.map((p, pi) => (
+                    <div key={pi}>
+                      {p.name}
+                      {p.duration ? <span style={{ color: "#94A3B8" }}> ({p.duration})</span> : null}
+                    </div>
+                  ))}
+            </Td>
+            <Td>
+              {it.addOns.length === 0
+                ? <span style={{ color: "#CBD5E1" }}>—</span>
+                : it.addOns.join(", ")}
+            </Td>
+            <Td bold>{formatMoney(it.rooms.reduce((s, r) => s + (r.nettPayable || 0), 0), it.currency)}</Td>
+            <Td><StatusChip status={it.status} /></Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function PermitTable({ items }: { items: PermitDashboardItem[] }) {
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <thead>
+        <tr>
+          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
+          <Th>Service</Th><Th>Permit</Th><Th>Total (NPR)</Th><Th>Total (USD)</Th><Th>Status</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it, i) => (
+          <tr key={`${it.bookingId}-${i}`}>
+            <Td bold>{it.bookingNumber}</Td>
+            <Td>{it.customerName ?? "—"}</Td>
+            <Td>{it.departureDate ?? "—"}</Td>
+            <Td>Day {it.dayNumber}</Td>
+            <Td>{it.serviceName}</Td>
+            <Td>{it.permitName ?? "—"}</Td>
+            <Td>{it.totalNpr ? `NPR ${it.totalNpr.toLocaleString()}` : "—"}</Td>
+            <Td>{it.totalUsd ? `USD ${it.totalUsd.toLocaleString()}` : "—"}</Td>
+            <Td><StatusChip status={it.status} /></Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function TicketingTable({
+  items, selected, onToggle,
+}: { items: TicketingDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse" }}>
+      <thead>
+        <tr>
+          <Th>Email</Th>
+          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
+          <Th>Airline</Th><Th>Sector</Th><Th>Flight No.</Th><Th>Selling Price</Th><Th>Status</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((it, i) => (
+          <tr key={`${it.bookingId}-${i}`}>
+            <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
+            <Td bold>{it.bookingNumber}</Td>
+            <Td>{it.customerName ?? "—"}</Td>
+            <Td>{it.departureDate ?? "—"}</Td>
+            <Td>Day {it.dayNumber}</Td>
+            <Td>
+              <VendorCell
+                vendorName={it.vendorName}
+                vendorEmail={it.vendorEmail}
+                vendorSalesEmail={it.vendorSalesEmail}
+                vendorPhone={it.vendorPhone}
+              />
+            </Td>
+            <Td>{it.sectorName ?? "—"}</Td>
+            <Td>{it.flightNumber ?? "—"}</Td>
+            <Td bold>{formatMoney(it.sellingPrice, it.currency)}</Td>
+            <Td><StatusChip status={it.status} /></Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// "Email Vendors" compose dialog — sends one message to every currently
+// selected vendor via POST /department-dashboard/send-vendor-email.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function EmailVendorsDialog({
+  vendors, deptName, onClose, onSent,
+}: {
+  vendors: DashboardVendorSummary[];
+  deptName: string;
+  onClose: () => void;
+  onSent: () => void;
+}) {
+  const DEFAULT_SUBJECT = `${deptName} — Booking Update`;
+  const DEFAULT_BODY =
+    "<p>Dear Team,</p><p>We'd like to confirm the following booking(s) with you. Please review and get back to us at your earliest convenience.</p><p>Thank you.</p>";
+
+  const [subject, setSubject] = useState(DEFAULT_SUBJECT);
+  const [body, setBody] = useState(DEFAULT_BODY);
+  const [cc, setCc] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ sentTo: string[]; skipped: { vendorId: string; reason: string }[] } | null>(null);
+
+  // ── Templates — fetched from the shared Email Templates library, same
+  // source as the itinerary Send Email modal's "Template" dropdown (see
+  // /email-templates?category=vendor, which also returns any "general"
+  // template — see EmailTemplateService#findAll). ────────────────────────
+  const [templates, setTemplates] = useState<EmailTemplate[]>([]);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [templatesLoading, setTemplatesLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    emailTemplateApi
+      .list(TEMPLATE_CATEGORY)
+      .then((list) => {
+        if (cancelled) return;
+        setTemplates(list);
+        const preselect = list.find((t) => t.isDefault) ?? null;
+        if (preselect) {
+          setTemplateId(preselect.id);
+          setSubject(preselect.subject);
+          setBody(preselect.bodyHtml);
+        }
+      })
+      .catch(() => { /* template list is a convenience — compose still works without it */ })
+      .finally(() => { if (!cancelled) setTemplatesLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const applyTemplate = (id: string) => {
+    if (id === "__blank__") {
+      setTemplateId(null);
+      setSubject(DEFAULT_SUBJECT);
+      setBody(DEFAULT_BODY);
+      return;
+    }
+    const tpl = templates.find((t) => t.id === id);
+    if (!tpl) return;
+    setTemplateId(id);
+    setSubject(tpl.subject);
+    setBody(tpl.bodyHtml);
+  };
+
+  const recipientsPreview = vendors.map((v) => v.salesEmail || v.email).filter(Boolean) as string[];
+  const missingEmail = vendors.filter((v) => !v.salesEmail && !v.email);
+
+  const handleSend = async () => {
+    setSending(true);
+    setError(null);
+    try {
+      const ccList = cc.split(",").map((e) => e.trim()).filter(Boolean);
+      const res = await departmentDashboardApi.sendVendorEmail({
+        vendorIds: vendors.map((v) => v.id),
+        cc: ccList.length ? ccList : undefined,
+        subject: subject.trim(),
+        bodyHtml: body,
+        templateId: templateId ?? undefined,
+      });
+      setResult(res);
+      onSent();
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? e?.message ?? "Failed to send email");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div
+      style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 100, padding: 16 }}
+      onClick={onClose}
+    >
+      <div
+        style={{ background: "#fff", borderRadius: 16, width: 560, maxWidth: "100%", maxHeight: "88vh", overflowY: "auto", boxShadow: "0 20px 60px rgba(0,0,0,0.25)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 20px", borderBottom: "1px solid #F1F5F9" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Mail size={16} color="#3B82F6" />
+            <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0, color: "#0F172A" }}>Email Vendors</h2>
+          </div>
+          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", color: "#94A3B8" }}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {result ? (
+          <div style={{ padding: 24, textAlign: "center" }}>
+            <CheckCircle2 size={36} color="#16A34A" style={{ marginBottom: 10 }} />
+            <div style={{ fontSize: 14, fontWeight: 700, color: "#0F172A", marginBottom: 4 }}>Email sent</div>
+            <div style={{ fontSize: 12.5, color: "#64748B", marginBottom: 12 }}>
+              Sent to {result.sentTo.length} vendor{result.sentTo.length === 1 ? "" : "s"}: {result.sentTo.join(", ")}
+            </div>
+            {result.skipped.length > 0 && (
+              <div style={{ fontSize: 12, color: "#D97706", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 10, padding: "8px 12px", textAlign: "left", marginBottom: 12 }}>
+                Skipped: {result.skipped.map((s) => s.reason).join("; ")}
+              </div>
+            )}
+            <button
+              onClick={onClose}
+              style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: "#0F172A", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: "pointer" }}
+            >
+              Done
+            </button>
+          </div>
+        ) : (
+          <div style={{ padding: 20 }}>
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em" }}>To ({vendors.length} vendor{vendors.length === 1 ? "" : "s"})</label>
+              <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {vendors.map((v) => (
+                  <span key={v.id} style={{ fontSize: 11.5, padding: "4px 10px", borderRadius: 20, background: (v.salesEmail || v.email) ? "#EFF6FF" : "#FEF2F2", color: (v.salesEmail || v.email) ? "#1D4ED8" : "#DC2626", fontWeight: 600 }}>
+                    {v.name}{(v.salesEmail || v.email) ? "" : " (no email)"}
+                  </span>
+                ))}
+              </div>
+              {missingEmail.length > 0 && (
+                <div style={{ fontSize: 11.5, color: "#DC2626", marginTop: 6 }}>
+                  {missingEmail.length} vendor{missingEmail.length === 1 ? "" : "s"} have no email on file and will be skipped.
+                </div>
+              )}
+              {recipientsPreview.length > 0 && (
+                <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 4 }}>{recipientsPreview.join(", ")}</div>
+              )}
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em" }}>Template</label>
+              <select
+                value={templateId ?? "__blank__"}
+                onChange={(e) => applyTemplate(e.target.value)}
+                disabled={templatesLoading}
+                style={{ marginTop: 6, width: "100%", padding: "9px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", fontSize: 12.5, boxSizing: "border-box", background: "#fff", color: "#334155" }}
+              >
+                <option value="__blank__">{templatesLoading ? "Loading templates…" : "Blank message"}</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}{t.isDefault ? " (default)" : ""}
+                  </option>
+                ))}
+              </select>
+              {!templatesLoading && templates.length === 0 && (
+                <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 4 }}>
+                  No vendor templates saved yet — you can still write a message below, or add one under Itinerary → Email Templates.
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em" }}>CC (optional)</label>
+              <input
+                value={cc}
+                onChange={(e) => setCc(e.target.value)}
+                placeholder="reservations@yourcompany.com"
+                style={{ marginTop: 6, width: "100%", padding: "9px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", fontSize: 12.5, boxSizing: "border-box" }}
+              />
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em" }}>Subject</label>
+              <input
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                style={{ marginTop: 6, width: "100%", padding: "9px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", fontSize: 12.5, boxSizing: "border-box" }}
+              />
+            </div>
+
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em" }}>Message</label>
+              {/* Grammar checker (red-underline mistakes + one-click fixes) and AI
+                  autocomplete, same as the itinerary Send Email modal and the
+                  email template editor — all three share this one component. */}
+              <div style={{ marginTop: 6 }}>
+                <RichTextEditor value={body} onChange={setBody} placeholder="Write your message…" minHeight={200} compact />
+              </div>
+            </div>
+
+            {error && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", borderRadius: 10, background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", fontSize: 12, marginBottom: 12 }}>
+                <AlertTriangle size={14} /> {error}
+              </div>
+            )}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                onClick={onClose}
+                style={{ padding: "9px 16px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", color: "#334155", fontSize: 12.5, fontWeight: 600, cursor: "pointer" }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSend}
+                disabled={sending || !subject.trim() || !body.replace(/<[^>]*>/g, "").trim() || recipientsPreview.length === 0}
+                style={{ padding: "9px 18px", borderRadius: 10, border: "none", background: sending ? "#93C5FD" : "#3B82F6", color: "#fff", fontSize: 12.5, fontWeight: 700, cursor: sending ? "default" : "pointer", display: "flex", alignItems: "center", gap: 6 }}
+              >
+                {sending && <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} />}
+                {sending ? "Sending…" : "Send Email"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Main page
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function DepartmentDashboardPage() {
+  const [data, setData]       = useState<DepartmentDashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState<string | null>(null);
+
+  const [departmentCode, setDepartmentCode] = useState<string | undefined>(undefined);
+  const [search, setSearch]     = useState("");
+  const [status, setStatus]     = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate]     = useState("");
+  const [deptMenuOpen, setDeptMenuOpen] = useState(false);
+
+  // Vendor multi-select for the "Email Vendors" feature — keyed by vendorId,
+  // shared across every table on the page (a page only ever shows one
+  // department's items at a time, so there's no cross-department mix-up).
+  const [selectedVendorIds, setSelectedVendorIds] = useState<Set<string>>(new Set());
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true); setError(null);
+    departmentDashboardApi
+      .getSummary({
+        departmentCode,
+        search: search || undefined,
+        status: status || undefined,
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+      })
+      .then((res) => {
+        setData(res);
+        setSelectedVendorIds(new Set());
+        // Lock in whichever department the backend resolved (own department,
+        // or its default pick for an admin/manager with none of their own)
+        // so the switcher and future filter calls stay pinned to it.
+        if (!departmentCode && res.department) setDepartmentCode(res.department.code);
+      })
+      .catch((e) => setError(e?.response?.data?.message ?? e?.message ?? "Failed to load dashboard"))
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [departmentCode, search, status, fromDate, toDate]);
+
+  useEffect(() => { load(); }, [departmentCode, status, fromDate, toDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Debounce free-text search instead of firing on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(load, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  const dept: DepartmentSummary | null = data?.department ?? null;
+  const { icon: DeptIcon, color: deptColor } = deptMeta(dept?.code);
+  const code = dept?.code?.toUpperCase();
+  const isVendorBacked = !!code && VENDOR_BACKED_CODES.has(code);
+
+  const groupedItems = useMemo(() => data?.items ?? [], [data]);
+  const vendorsById = useMemo(() => new Map((data?.vendors ?? []).map((v) => [v.id, v])), [data]);
+
+  const toggleVendor = useCallback((vendorId: string) => {
+    setSelectedVendorIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(vendorId)) next.delete(vendorId); else next.add(vendorId);
+      return next;
+    });
+  }, []);
+
+  const selectAllVendors = useCallback(() => {
+    setSelectedVendorIds(new Set((data?.vendors ?? []).map((v) => v.id)));
+  }, [data]);
+
+  const clearSelection = useCallback(() => setSelectedVendorIds(new Set()), []);
+
+  const selectedVendors = useMemo(
+    () => Array.from(selectedVendorIds).map((id) => vendorsById.get(id)).filter(Boolean) as DashboardVendorSummary[],
+    [selectedVendorIds, vendorsById],
+  );
+
+  return (
+    <div style={{ fontFamily: "'DM Sans', 'Segoe UI', sans-serif", padding: "28px 32px", maxWidth: 1280, margin: "0 auto" }}>
+      <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
+
+      {/* ── Header ── */}
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 20, flexWrap: "wrap", gap: 12 }}>
+        <div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 10, background: `${deptColor}18`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <DeptIcon size={17} color={deptColor} />
+            </div>
+            <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0, color: "#0F172A" }}>
+              {dept ? `${dept.name} Dashboard` : "Department Dashboard"}
+            </h1>
+          </div>
+          <p style={{ color: "#64748B", fontSize: 13, margin: 0 }}>
+            Booked-itinerary data scoped to your department.
+          </p>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {data?.canSwitchDepartment && data.availableDepartments.length > 0 && (
+            <div style={{ position: "relative" }}>
+              <button
+                onClick={() => setDeptMenuOpen((v) => !v)}
+                style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", cursor: "pointer", fontSize: 12.5, fontWeight: 600, color: "#334155" }}
+              >
+                {dept?.name ?? "Select department"}
+                <ChevronDown size={13} style={{ transform: deptMenuOpen ? "rotate(180deg)" : "none", transition: "transform 0.15s" }} />
+              </button>
+              {deptMenuOpen && (
+                <div style={{ position: "absolute", right: 0, top: "calc(100% + 4px)", background: "#fff", border: "1px solid #E2E8F0", borderRadius: 10, boxShadow: "0 8px 24px rgba(0,0,0,0.1)", overflow: "hidden", zIndex: 20, minWidth: 180 }}>
+                  {data.availableDepartments.map((d) => (
+                    <button
+                      key={d.id}
+                      onClick={() => { setDepartmentCode(d.code); setDeptMenuOpen(false); }}
+                      style={{ display: "block", width: "100%", textAlign: "left", padding: "9px 14px", border: "none", background: d.code === dept?.code ? "#EFF6FF" : "#fff", color: d.code === dept?.code ? "#1D4ED8" : "#334155", fontSize: 12.5, fontWeight: d.code === dept?.code ? 700 : 500, cursor: "pointer" }}
+                    >
+                      {d.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            onClick={load}
+            title="Refresh"
+            style={{ width: 36, height: 36, borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
+          >
+            <RefreshCw size={14} color="#64748B" style={loading ? { animation: "spin 1s linear infinite" } : undefined} />
+          </button>
+        </div>
+      </div>
+
+      {/* ── Filters ── */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>
+        <div style={{ flex: "1 1 220px", display: "flex", alignItems: "center", gap: 8, padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff" }}>
+          <Search size={13} color="#94A3B8" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search booking #, customer, itinerary…"
+            style={{ flex: 1, border: "none", outline: "none", fontSize: 12.5, background: "none" }}
+          />
+        </div>
+        <select
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+          style={{ padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", fontSize: 12.5, color: "#334155" }}
+        >
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="pending">Pending</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff" }}>
+          <Calendar size={13} color="#94A3B8" />
+          <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={{ border: "none", outline: "none", fontSize: 12, background: "none", color: "#334155" }} />
+          <span style={{ color: "#CBD5E1" }}>–</span>
+          <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} style={{ border: "none", outline: "none", fontSize: 12, background: "none", color: "#334155" }} />
+        </div>
+      </div>
+
+      {/* ── Stats ── */}
+      {data && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 20 }}>
+          <StatCard label="Bookings" value={String(data.stats.totalBookings)} Icon={Users} color="#3B82F6" />
+          <StatCard label="Line Items" value={String(data.stats.totalItems)} Icon={LayoutGrid} color="#8B5CF6" />
+          <StatCard label="Upcoming" value={String(data.stats.upcomingCount)} Icon={Calendar} color="#10B981" />
+          {Object.entries(data.stats.totalsByCurrency).map(([currency, total]) => (
+            <StatCard key={currency} label={`Total (${currency})`} value={total.toLocaleString(undefined, { maximumFractionDigits: 0 })} Icon={ShieldCheck} color="#F59E0B" />
+          ))}
+        </div>
+      )}
+
+      {/* ── Vendor selection / Email Vendors bar ── */}
+      {isVendorBacked && (data?.vendors?.length ?? 0) > 0 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "10px 14px", marginBottom: 16 }}>
+          <div style={{ fontSize: 12.5, color: "#334155" }}>
+            <span style={{ fontWeight: 700 }}>{selectedVendorIds.size}</span> of {data?.vendors.length} vendor{data?.vendors.length === 1 ? "" : "s"} selected
+            {selectedVendorIds.size > 0 && (
+              <button onClick={clearSelection} style={{ marginLeft: 10, border: "none", background: "none", color: "#3B82F6", fontSize: 12, cursor: "pointer", fontWeight: 600 }}>
+                Clear
+              </button>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              onClick={selectAllVendors}
+              style={{ padding: "7px 12px", borderRadius: 8, border: "1.5px solid #E2E8F0", background: "#fff", color: "#334155", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+            >
+              Select all vendors
+            </button>
+            <button
+              onClick={() => setEmailDialogOpen(true)}
+              disabled={selectedVendorIds.size === 0}
+              style={{
+                display: "flex", alignItems: "center", gap: 6, padding: "7px 14px", borderRadius: 8, border: "none",
+                background: selectedVendorIds.size === 0 ? "#CBD5E1" : "#3B82F6", color: "#fff", fontSize: 12, fontWeight: 700,
+                cursor: selectedVendorIds.size === 0 ? "default" : "pointer",
+              }}
+            >
+              <Mail size={13} /> Email Vendors
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Body ── */}
+      {loading && !data ? (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "80px 0" }}>
+          <Loader2 size={26} color="#3B82F6" style={{ animation: "spin 1s linear infinite" }} />
+        </div>
+      ) : error ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 16, borderRadius: 12, background: "#FEF2F2", border: "1px solid #FECACA", color: "#991B1B", fontSize: 13 }}>
+          <AlertTriangle size={16} /> {error}
+        </div>
+      ) : !dept ? (
+        <div style={{ textAlign: "center", padding: "48px 0", color: "#94A3B8", border: "2px dashed #E2E8F0", borderRadius: 16 }}>
+          <LayoutGrid size={32} style={{ marginBottom: 10, opacity: 0.3 }} />
+          <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No department assigned</div>
+          <div style={{ fontSize: 12, marginTop: 4 }}>Ask an admin to assign you to a department to see this dashboard.</div>
+        </div>
+      ) : !data?.supported ? (
+        <div style={{ textAlign: "center", padding: "48px 0", color: "#94A3B8", border: "2px dashed #E2E8F0", borderRadius: 16 }}>
+          <LayoutGrid size={32} style={{ marginBottom: 10, opacity: 0.3 }} />
+          <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No dashboard view yet for {dept.name}</div>
+          <div style={{ fontSize: 12, marginTop: 4 }}>Transport, Reservation (Hotel), Ticketing and Permit are supported so far.</div>
+        </div>
+      ) : groupedItems.length === 0 ? (
+        <div style={{ textAlign: "center", padding: "48px 0", color: "#94A3B8", border: "2px dashed #E2E8F0", borderRadius: 16 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No booked items match these filters</div>
+        </div>
+      ) : (
+        <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #F1F5F9", overflow: "auto" }}>
+          {code === "TRANSPORT" && <TransportTable items={groupedItems as TransportDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
+          {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
+          {code === "PERMIT"    && <PermitTable items={groupedItems as PermitDashboardItem[]} />}
+          {code === "TICKETING" && <TicketingTable items={groupedItems as TicketingDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
+        </div>
+      )}
+
+      {emailDialogOpen && selectedVendors.length > 0 && (
+        <EmailVendorsDialog
+          vendors={selectedVendors}
+          deptName={dept?.name ?? "Department"}
+          onClose={() => setEmailDialogOpen(false)}
+          onSent={() => { clearSelection(); }}
+        />
+      )}
+    </div>
+  );
+}

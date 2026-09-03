@@ -94,6 +94,25 @@ export class ItineraryController {
   remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
     return this.itineraryService.remove(id, user ?? undefined);
   }
+
+  // ── Lock / Unlock (final version protection) ────────────────────────────
+  // Locking marks this itinerary as the final version — no further edits
+  // (plan, PDF content, images, AI rephrase) until it's unlocked again.
+  // Locking only needs itinerary.edit (anyone who can edit can finalize
+  // their own work); unlocking needs the dedicated itinerary.unlock
+  // permission, granted to admin/super_admin/manager roles only.
+
+  @Patch(':id/lock')
+  @RequirePermission('itinerary.edit')
+  lock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
+    return this.itineraryService.lockItinerary(id, user ?? undefined);
+  }
+
+  @Patch(':id/unlock')
+  @RequirePermission('itinerary.unlock')
+  unlock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
+    return this.itineraryService.unlockItinerary(id, user ?? undefined);
+  }
   
   /**
    * "Build Itinerary from this Quotation" — invoked from the quotation

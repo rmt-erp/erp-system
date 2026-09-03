@@ -341,11 +341,20 @@ export function TimelineFeed({
   entityType,
   entityId,
   compact = false,
+  showQuickActions = true,
 }: {
   entityType: TimelineEntityType;
   entityId: string;
   /** Tighter heading/spacing for use inside a sheet rather than a full tab. */
   compact?: boolean;
+  /**
+   * Hide the "Log call" / "New meeting" / "New task" buttons (and the
+   * modals they open). Set to false where those actions live elsewhere —
+   * e.g. the Lead detail page, which puts them in their own tabs with
+   * inline (non-modal) composers instead. Defaults to true so every other
+   * existing usage (Customer 360, Agent 360, compact sheets) is unchanged.
+   */
+  showQuickActions?: boolean;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -452,19 +461,21 @@ export function TimelineFeed({
             </p>
           )}
         </div>
-        <Can permission="crm.activities.manage">
-          <div className="flex flex-wrap gap-1.5">
-            <Button size="sm" variant="outline" onClick={() => setLogCallOpen(true)}>
-              <PhoneCall className="mr-1.5 h-3.5 w-3.5" /> Log call
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setMeetingDialogOpen(true)}>
-              <MeetingIcon className="mr-1.5 h-3.5 w-3.5" /> New meeting
-            </Button>
-            <Button size="sm" onClick={() => setTaskDialogOpen(true)}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" /> New task
-            </Button>
-          </div>
-        </Can>
+        {showQuickActions && (
+          <Can permission="crm.activities.manage">
+            <div className="flex flex-wrap gap-1.5">
+              <Button size="sm" variant="outline" onClick={() => setLogCallOpen(true)}>
+                <PhoneCall className="mr-1.5 h-3.5 w-3.5" /> Log call
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setMeetingDialogOpen(true)}>
+                <MeetingIcon className="mr-1.5 h-3.5 w-3.5" /> New meeting
+              </Button>
+              <Button size="sm" onClick={() => setTaskDialogOpen(true)}>
+                <Plus className="mr-1.5 h-3.5 w-3.5" /> New task
+              </Button>
+            </div>
+          </Can>
+        )}
       </div>
 
       {isLoading && (
@@ -491,31 +502,35 @@ export function TimelineFeed({
         </div>
       )}
 
-      <TaskFormDialog
-        open={meetingDialogOpen}
-        onOpenChange={setMeetingDialogOpen}
-        entityType={entityType}
-        entityId={entityId}
-        onAdded={() => refetch()}
-        defaultType={ActivityType.MEETING}
-        lockType
-      />
-      <TaskFormDialog
-        open={taskDialogOpen}
-        onOpenChange={setTaskDialogOpen}
-        entityType={entityType}
-        entityId={entityId}
-        onAdded={() => refetch()}
-        defaultType={ActivityType.TASK}
-        lockType
-      />
-      <LogCommunicationDialog
-        open={logCallOpen}
-        onOpenChange={setLogCallOpen}
-        entityType={entityType}
-        entityId={entityId}
-        onLogged={() => refetch()}
-      />
+      {showQuickActions && (
+        <>
+          <TaskFormDialog
+            open={meetingDialogOpen}
+            onOpenChange={setMeetingDialogOpen}
+            entityType={entityType}
+            entityId={entityId}
+            onAdded={() => refetch()}
+            defaultType={ActivityType.MEETING}
+            lockType
+          />
+          <TaskFormDialog
+            open={taskDialogOpen}
+            onOpenChange={setTaskDialogOpen}
+            entityType={entityType}
+            entityId={entityId}
+            onAdded={() => refetch()}
+            defaultType={ActivityType.TASK}
+            lockType
+          />
+          <LogCommunicationDialog
+            open={logCallOpen}
+            onOpenChange={setLogCallOpen}
+            entityType={entityType}
+            entityId={entityId}
+            onLogged={() => refetch()}
+          />
+        </>
+      )}
     </div>
   );
 }

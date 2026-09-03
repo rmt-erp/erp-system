@@ -44,6 +44,9 @@ export class Activity {
     @Column({ default: 'pending' })
     status: string;
 
+    @Column({ default: 'medium' })
+    priority: string;
+
     @Column({ type: 'text', nullable: true })
     outcome: string;
 

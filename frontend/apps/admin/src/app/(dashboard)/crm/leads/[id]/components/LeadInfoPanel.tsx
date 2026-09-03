@@ -27,6 +27,7 @@ import {
   LeadStatus,
   LeadTemperature,
   LEAD_STATUS_META,
+  LEAD_TEMPERATURE_META,
   LEAD_PIPELINE_STAGES,
 } from '../../../../../types/lead';
 import type { AppUser } from '@/lib/api/leadsApi';
@@ -86,21 +87,28 @@ export function LeadInfoPanel({
       <div className="space-y-2">
         <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">Temperature</p>
         <div className="flex gap-2">
-          {TEMP_OPTIONS.map((t) => (
-            <button
-              key={t.id}
-              disabled={busyField === 'temperature'}
-              onClick={() => onTemperature(t.id)}
-              className={cn(
-                'flex flex-1 items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-semibold transition-colors disabled:opacity-50',
-                lead.temperature === t.id
-                  ? 'border-primary bg-primary/10 text-primary'
-                  : 'border-border text-muted-foreground hover:bg-muted/40',
-              )}
-            >
-              <t.icon className="h-3.5 w-3.5" /> {t.label}
-            </button>
-          ))}
+          {TEMP_OPTIONS.map((t) => {
+            const meta = LEAD_TEMPERATURE_META[t.id];
+            const selected = lead.temperature === t.id;
+            return (
+              <button
+                key={t.id}
+                disabled={busyField === 'temperature'}
+                onClick={() => onTemperature(t.id)}
+                className={cn(
+                  'flex flex-1 items-center justify-center gap-1.5 rounded-lg border py-2 text-xs font-semibold transition-colors disabled:opacity-50',
+                  // Selected state takes on that temperature's own color
+                  // (hot = red, warm = amber, cold = sky) instead of a
+                  // single generic "primary" highlight for all three.
+                  selected
+                    ? cn(meta.bg, meta.text, meta.border)
+                    : 'border-border text-muted-foreground hover:bg-muted/40',
+                )}
+              >
+                <t.icon className="h-3.5 w-3.5" /> {t.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

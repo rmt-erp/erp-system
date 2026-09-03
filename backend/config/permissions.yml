@@ -169,6 +169,12 @@ permissions:
     displayName: Import Itineraries Across Fiscal Years
     module: itinerary
     action: import
+  # Reopen a locked ("final version") itinerary for editing. Locking itself
+  # only requires itinerary.edit — this gates unlocking specifically.
+  - name: itinerary.unlock
+    displayName: Unlock Finalized Itineraries
+    module: itinerary
+    action: unlock
 
   # ── Services (airline/product service pricing sheet) ──────────────────────────
   - name: services.view
@@ -746,6 +752,7 @@ roles:
       - itinerary.edit
       - itinerary.delete
       - itinerary.import
+      - itinerary.unlock
       # Services (full) — airline/product pricing sheet
       - services.view
       - services.create
@@ -1033,6 +1040,7 @@ roles:
       - itinerary.edit
       - itinerary.delete
       - itinerary.import
+      - itinerary.unlock
       - services.view
       - services.create
       - services.edit

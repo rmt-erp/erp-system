@@ -7,7 +7,7 @@ import { ItineraryService } from './services/itinerary.service';
 import { ItineraryPdfService } from './services/itinerary-pdf.service';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { Service } from '../services/entities/service.entity';
-import { Activity, Agent } from '../inventory/entities/inventory.entity';
+import { Activity, Agent, SalesPerson } from '../inventory/entities/inventory.entity';
 import { ItineraryAiService } from './services/itinerary-ai.service';
 import { AiSettingsModule } from '../ai-settings/ai-settings.module';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
@@ -31,7 +31,15 @@ import { CrmModule } from '../crm/crm.module';
   // itinerary.selectedAgentIds -> agent names for the "QUOTES FOR LAND
   // PACKAGE" section's agent-specific pricing (see resolveAgentNames() /
   // buildLandPackageQuotes()) — same table the Inventory Setup -> Agents tab
-  // and the Itinerary -> Pricing page already read from.
+  // and the Itinerary -> Pricing page already read from. It's also read by
+  // ItineraryService#userAssignedAgentIds to figure out which agents the
+  // current user is a co-assigned sales rep on, so every rep sharing an
+  // agent can view/edit each other's itineraries for that agent, not just
+  // whoever created them.
+  //
+  // SalesPerson is registered for that same lookup — matching the current
+  // user's login email against a SalesPerson row's email is how we find
+  // which agent(s) they're a rep on (see userAssignedAgentIds).
   //
   // FinancialPolicy is registered so ItineraryPdfService can read the
   // current Settings -> Financial Policy VAT rate and pass it into
@@ -53,7 +61,7 @@ import { CrmModule } from '../crm/crm.module';
   // page's "Build Itinerary from this Quotation" action — see Phase 1 of
   // the CRM funnel work. CrmModule doesn't import ItineraryModule (or
   // BookingsModule), so this doesn't create a circular dependency.
-  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, FinancialPolicy, Currency, FiscalYear, ExchangeRate]), AiSettingsModule, MailModule, CrmModule],
+  imports: [TypeOrmModule.forFeature([Itinerary, ItineraryPdfImage, Vendor, Service, Activity, Agent, SalesPerson, FinancialPolicy, Currency, FiscalYear, ExchangeRate]), AiSettingsModule, MailModule, CrmModule],
   controllers: [ItineraryController],
   providers:   [ItineraryService, ItineraryPdfService, ItineraryAiService],
   exports:     [ItineraryService],

@@ -140,6 +140,10 @@ export const PERMISSIONS = {
     UPDATE: "itinerary.edit",
     DELETE: "itinerary.delete",
     IMPORT: "itinerary.import",
+    // Reopen a locked ("final version") itinerary for editing. Locking
+    // itself only needs itinerary.edit — this gates unlocking, granted to
+    // admin/super_admin/manager roles. See config/permissions.yml.
+    UNLOCK: "itinerary.unlock",
   },
 
   // 🔹 Services — airline/product service pricing sheet

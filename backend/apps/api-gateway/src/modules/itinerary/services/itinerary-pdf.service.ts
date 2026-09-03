@@ -620,37 +620,78 @@ export class ItineraryPdfService {
         }
         if (accommodation) lines.push(`<p><strong>Accommodation: </strong>${linkedName(accommodation, vendorLink(accommodationVendorId))}</p>`);
 
+        // Per-item detail lines, ordered to match the order Sales actually
+        // built the day in (DayAccordion's drag-and-drop item list — see
+        // `day._itemOrder`, an array of item ids like "h-<instanceKey>",
+        // "t-<instanceKey>", "ac-<instanceKey>", ... written by
+        // DayAccordion.tsx every time an item is added or reordered there).
+        // This used to just concatenate one fixed block per selection TYPE
+        // (every hotel, then every transport, then every airline, ...)
+        // regardless of the order those items were actually added in the
+        // editor, so the PDF's per-day order never matched what Sales saw
+        // while building the itinerary — the hotel always came first, then
+        // transport, etc., no matter what. Building each selection into its
+        // own {id, html} block first and sorting the blocks by _itemOrder
+        // fixes that. Blocks with no matching id (itineraries saved before
+        // _itemOrder existed) keep this same type-grouped fallback order via
+        // a stable sort, so nothing regresses for older data.
+        type ItemBlock = { id: string; html: string };
+        const itemBlocks: ItemBlock[] = [];
+
         for (const h of day.hotelSelections ?? []) {
           const vendor = resolved.vendorById.get(h.vendorId);
-          for (const room of h.rooms ?? []) {
-            const desc = roomTypeDescription(vendor, room.roomTypeName);
-            if (desc) lines.push(`<p><em><strong>${linkedName(h.vendorName, vendorLink(h.vendorId))} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`);
-          }
+          // Only describe the room type(s) actually booked for this stay —
+          // `_assignedRoomTypes` / `_assignedRooms` (written by the Room
+          // Assignment editor in DayAccordion/DayItemRow) — NOT `h.rooms`,
+          // which is a flat row for EVERY room-type rate the vendor has on
+          // file, booked or not, so it used to print every room category's
+          // description instead of just the one the guest is staying in.
+          // Falls back to `h.rooms` only for legacy rows saved before
+          // assignment tracking existed (so nothing goes blank for old data).
+          const bookedRooms: Array<{ roomTypeName: string }> =
+            (h as any)._assignedRoomTypes ?? (h as any)._assignedRooms ?? h.rooms ?? [];
+          const roomLines = bookedRooms
+            .map((room) => {
+              const desc = roomTypeDescription(vendor, room.roomTypeName);
+              return desc
+                ? `<p><em><strong>${linkedName(h.vendorName, vendorLink(h.vendorId))} — ${escapeHtml(room.roomTypeName)}: </strong>${escapeHtml(desc)}</em></p>`
+                : '';
+            })
+            .join('');
+          itemBlocks.push({ id: `h-${(h as any)._instanceKey ?? h.vendorId}`, html: roomLines });
         }
         for (const t of day.transportSelections ?? []) {
           const service = t.serviceId ? resolved.serviceById.get(t.serviceId) : undefined;
           const desc = transportDescription(service, t.vehicleTypeId) ?? t.description ?? null;
-          lines.push(`<p><strong>Transport: </strong>${linkedName(t.vendorName, vendorLink(t.vendorId))}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Transport: </strong>${linkedName(t.vendorName, vendorLink(t.vendorId))}${t.vehicleTypeName ? ` (${escapeHtml(t.vehicleTypeName)})` : ''}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          itemBlocks.push({ id: `t-${(t as any)._instanceKey ?? t.vendorId}`, html });
         }
         for (const air of day.airlineSelections ?? []) {
           const vendor = resolved.vendorById.get(air.vendorId);
           const service = air.serviceId ? resolved.serviceById.get(air.serviceId) : undefined;
           const desc = airlineDescription(service, vendor);
-          lines.push(`<p><strong>Airline: </strong>${linkedName(air.vendorName, vendorLink(air.vendorId))}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Airline: </strong>${linkedName(air.vendorName, vendorLink(air.vendorId))}${air.sectorName ? ` — ${escapeHtml(air.sectorName)}` : ''}${air.flightNumber ? ` (${escapeHtml(air.flightNumber)})` : ''}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          itemBlocks.push({ id: `a-${(air as any)._instanceKey ?? air.vendorId}`, html });
         }
         for (const p of day.permitSelections ?? []) {
           const service = resolved.serviceById.get(p.serviceId);
           const desc = permitDescription(service, p.permitName ?? p.serviceName) ?? p.shortDescription ?? null;
-          lines.push(`<p><strong>Permit: </strong>${linkedName(p.permitName ?? p.serviceName, serviceLink(p.serviceId))}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Permit: </strong>${linkedName(p.permitName ?? p.serviceName, serviceLink(p.serviceId))}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          itemBlocks.push({ id: `p-${(p as any)._instanceKey ?? p.serviceId}`, html });
         }
         for (const g of day.guideSelections ?? []) {
           const service = resolved.serviceById.get(g.serviceId);
           const desc = guideDescription(service) ?? g.shortDescription ?? null;
-          lines.push(`<p><strong>Guide: </strong>${linkedName(g.serviceName, serviceLink(g.serviceId))}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Guide: </strong>${linkedName(g.serviceName, serviceLink(g.serviceId))}${g.roleName ? ` — ${escapeHtml(g.roleName)}` : ''}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          itemBlocks.push({ id: `g-${(g as any)._instanceKey ?? g.serviceId}`, html });
         }
         for (const a of day.activitySelections ?? []) {
           const activity = resolved.activityById.get(a.activityId);
@@ -658,14 +699,44 @@ export class ItineraryPdfService {
           // Not linked: an activity selection only references the shared
           // activity-type list (see linkedName's doc comment), which has no
           // dedicated edit page of its own to link to.
-          lines.push(`<p><strong>Activity: </strong>${escapeHtml(a.activityName)}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Activity: </strong>${escapeHtml(a.activityName)}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          itemBlocks.push({ id: `ac-${(a as any)._instanceKey ?? a.activityId}`, html });
         }
         for (const s of day.activitySupplierSelections ?? []) {
           const vendor = resolved.vendorById.get(s.vendorId);
           const desc = activitySupplierDescription(vendor, s.activityName);
-          lines.push(`<p><strong>Activity Supplier: </strong>${linkedName(s.vendorName, vendorLink(s.vendorId))}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>`);
-          if (desc) lines.push(`<p><em>${escapeHtml(desc)}</em></p>`);
+          const html =
+            `<p><strong>Activity Supplier: </strong>${linkedName(s.vendorName, vendorLink(s.vendorId))}${s.activityName ? ` — ${escapeHtml(s.activityName)}` : ''}</p>` +
+            (desc ? `<p><em>${escapeHtml(desc)}</em></p>` : '');
+          // Mirrors DayAccordion.tsx's id resolution exactly: _instanceKey
+          // first, else vendorId+_rateKey (multi-activity picker rows from
+          // the same vendor), else plain vendorId for legacy rows.
+          const supKey = (s as any)._instanceKey;
+          const rateKey = (s as any)._rateKey;
+          const id = supKey ? `as-${supKey}` : rateKey != null ? `as-${s.vendorId}-${rateKey}` : `as-${s.vendorId}`;
+          itemBlocks.push({ id, html });
+        }
+
+        // Sort by the saved editor order. `Array.prototype.sort` is a
+        // stable sort, so any block with no entry in `_itemOrder` (same
+        // 9999 key for all of them) simply keeps its original
+        // hotel/transport/airline/permit/guide/activity/supplier position
+        // relative to other unmatched blocks — this is the fallback order
+        // for itineraries saved before `_itemOrder` was introduced.
+        const savedOrder: string[] | null | undefined = (day as any)._itemOrder;
+        let orderedBlocks = itemBlocks;
+        if (savedOrder && savedOrder.length > 0) {
+          const orderIndex = new Map(savedOrder.map((id, idx) => [id, idx]));
+          orderedBlocks = [...itemBlocks].sort((x, y) => {
+            const xi = orderIndex.has(x.id) ? orderIndex.get(x.id)! : 9999;
+            const yi = orderIndex.has(y.id) ? orderIndex.get(y.id)! : 9999;
+            return xi - yi;
+          });
+        }
+        for (const block of orderedBlocks) {
+          if (block.html) lines.push(block.html);
         }
 
         // Auto per-day photo — see the doc comment above buildDayImageFigure.
