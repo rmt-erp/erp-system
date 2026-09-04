@@ -149,6 +149,22 @@ export interface SendVendorEmailResponse {
   skipped: { vendorId: string; reason: string }[];
 }
 
+/** Keep in sync with BookingStatus in backend/apps/api-gateway/src/modules/bookings/entities/booking.entity.ts */
+export type BookingStatusValue =
+  | 'draft'
+  | 'tentative'
+  | 'confirmed'
+  | 'partially_paid'
+  | 'fully_paid'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export interface UpdateBookingStatusResponse {
+  bookingId: string;
+  status: BookingStatusValue;
+}
+
 export const departmentDashboardApi = {
   getSummary: (query: DepartmentDashboardQuery = {}) =>
     apiClient
@@ -159,5 +175,11 @@ export const departmentDashboardApi = {
   sendVendorEmail: (payload: SendVendorEmailPayload) =>
     apiClient
       .post<SendVendorEmailResponse>('/department-dashboard/send-vendor-email', payload)
+      .then((r) => r.data),
+
+  /** Inline "Status" dropdown on the dashboard table — PATCH /department-dashboard/bookings/:bookingId/status */
+  updateBookingStatus: (bookingId: string, status: BookingStatusValue) =>
+    apiClient
+      .patch<UpdateBookingStatusResponse>(`/department-dashboard/bookings/${bookingId}/status`, { status })
       .then((r) => r.data),
 };

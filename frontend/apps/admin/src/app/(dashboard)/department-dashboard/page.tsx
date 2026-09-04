@@ -16,6 +16,7 @@ import {
   HotelDashboardItem,
   PermitDashboardItem,
   TicketingDashboardItem,
+  BookingStatusValue,
 } from "@/lib/api/departmentDashboardApi";
 import { emailTemplateApi } from "@/lib/api/emailApi";
 import type { EmailTemplate } from "@/app/types/email";
@@ -78,9 +79,23 @@ function StatCard({ label, value, Icon, color }: { label: string; value: string;
   );
 }
 
-function Th({ children }: { children: React.ReactNode }) {
+function Th({ children, colSpan, rowSpan, center }: { children: React.ReactNode; colSpan?: number; rowSpan?: number; center?: boolean }) {
   return (
-    <th style={{ textAlign: "left", padding: "8px 12px", fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: "1px solid #F1F5F9", whiteSpace: "nowrap" }}>
+    <th
+      colSpan={colSpan}
+      rowSpan={rowSpan}
+      style={{
+        textAlign: center ? "center" : "left",
+        padding: "8px 12px",
+        fontSize: 10,
+        fontWeight: 700,
+        color: "#94A3B8",
+        textTransform: "uppercase",
+        letterSpacing: "0.05em",
+        borderBottom: "1px solid #F1F5F9",
+        whiteSpace: "nowrap",
+      }}
+    >
       {children}
     </th>
   );
@@ -94,23 +109,133 @@ function Td({ children, bold }: { children: React.ReactNode; bold?: boolean }) {
   );
 }
 
+/** Colors shared by the read-only chip and the inline editable dropdown below. */
+const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
+  draft:          { bg: "#F1F5F9", text: "#64748B" },
+  tentative:      { bg: "#FFFBEB", text: "#D97706" },
+  pending:        { bg: "#FFFBEB", text: "#D97706" },
+  confirmed:      { bg: "#F0FDF4", text: "#16A34A" },
+  partially_paid: { bg: "#ECFEFF", text: "#0891B2" },
+  fully_paid:     { bg: "#EFF6FF", text: "#2563EB" },
+  in_progress:    { bg: "#FDF4FF", text: "#A21CAF" },
+  progress:       { bg: "#FDF4FF", text: "#A21CAF" },
+  completed:      { bg: "#EEF2FF", text: "#4F46E5" },
+  cancelled:      { bg: "#FEF2F2", text: "#DC2626" },
+};
+
+/** Keep option list/labels in sync with BookingStatus in booking.entity.ts. */
+const STATUS_OPTIONS: { value: BookingStatusValue; label: string }[] = [
+  { value: "draft", label: "Draft" },
+  { value: "tentative", label: "Tentative" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "partially_paid", label: "Partially Paid" },
+  { value: "fully_paid", label: "Fully Paid" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+function statusLabel(status: string) {
+  return STATUS_OPTIONS.find((o) => o.value === status?.toLowerCase())?.label ?? status ?? "—";
+}
+
 function StatusChip({ status }: { status: string }) {
-  const map: Record<string, { bg: string; text: string }> = {
-    confirmed: { bg: "#F0FDF4", text: "#16A34A" },
-    pending:   { bg: "#FFFBEB", text: "#D97706" },
-    cancelled: { bg: "#FEF2F2", text: "#DC2626" },
-    draft:     { bg: "#F1F5F9", text: "#64748B" },
-  };
-  const m = map[status?.toLowerCase()] ?? { bg: "#F1F5F9", text: "#64748B" };
+  const m = STATUS_STYLE[status?.toLowerCase()] ?? { bg: "#F1F5F9", text: "#64748B" };
   return (
-    <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: 20, background: m.bg, color: m.text, fontSize: 10.5, fontWeight: 700, textTransform: "capitalize" }}>
-      {status || "—"}
+    <span style={{ display: "inline-block", padding: "2px 8px", borderRadius: 20, background: m.bg, color: m.text, fontSize: 10.5, fontWeight: 700 }}>
+      {statusLabel(status) || "—"}
     </span>
+  );
+}
+
+/**
+ * Editable "Status" cell used in every department table — a colored select
+ * styled to look like the StatusChip above, but that PATCHes
+ * /department-dashboard/bookings/:bookingId/status on change. Optimistic:
+ * flips immediately, rolls back if the request fails.
+ */
+function StatusCell({
+  bookingId, status, onStatusChange,
+}: {
+  bookingId: string;
+  status: string;
+  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+}) {
+  const [localStatus, setLocalStatus] = useState(status);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { setLocalStatus(status); }, [status]);
+
+  const handleChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const next = e.target.value as BookingStatusValue;
+    const previous = localStatus;
+    setLocalStatus(next);
+    setSaving(true);
+    try {
+      await onStatusChange(bookingId, next);
+    } catch {
+      setLocalStatus(previous);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const m = STATUS_STYLE[localStatus?.toLowerCase()] ?? { bg: "#F1F5F9", text: "#64748B" };
+
+  return (
+    <Td>
+      <div style={{ position: "relative", display: "inline-flex", alignItems: "center" }}>
+        <select
+          value={localStatus}
+          onChange={handleChange}
+          disabled={saving}
+          title="Change booking status"
+          style={{
+            appearance: "none",
+            WebkitAppearance: "none",
+            padding: "3px 22px 3px 10px",
+            borderRadius: 20,
+            border: "none",
+            background: m.bg,
+            color: m.text,
+            fontSize: 10.5,
+            fontWeight: 700,
+            cursor: saving ? "wait" : "pointer",
+            outline: "none",
+            opacity: saving ? 0.7 : 1,
+          }}
+        >
+          {STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value} style={{ color: "#0F172A", background: "#fff", fontWeight: 500 }}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <ChevronDown size={11} color={m.text} style={{ position: "absolute", right: 6, pointerEvents: "none" }} />
+      </div>
+    </Td>
   );
 }
 
 function formatMoney(v: number, currency: string) {
   return `${currency} ${Number(v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatDate(d?: string | null) {
+  if (!d) return "—";
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return d;
+  return date.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+}
+
+/** The two "Travel Date" cells shared by every department table — arrival is the booking's travel start date, departure its end date. */
+function TravelDateCells({ arrival, departure }: { arrival?: string | null; departure?: string | null }) {
+  return (
+    <>
+      <Td>{formatDate(arrival)}</Td>
+      <Td>{formatDate(departure)}</Td>
+    </>
+  );
 }
 
 /** Vendor name + contact line, shown under the vendor name in every vendor-backed table. */
@@ -164,16 +289,27 @@ function VendorSelectCell({
 // ─────────────────────────────────────────────────────────────────────────────
 
 function TransportTable({
-  items, selected, onToggle,
-}: { items: TransportDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  items, selected, onToggle, onStatusChange,
+}: {
+  items: TransportDashboardItem[];
+  selected: Set<string>;
+  onToggle: (id: string) => void;
+  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+}) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th>Email</Th>
-          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
-          <Th>Vendor</Th><Th>Vehicle</Th><Th>Capacity</Th><Th>Reserved</Th>
-          <Th>Total Price</Th><Th>Status</Th>
+          <Th rowSpan={2}>Email</Th>
+          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
+          <Th colSpan={2} center>Travel Date</Th>
+          <Th rowSpan={2}>Day</Th>
+          <Th rowSpan={2}>Vendor</Th><Th rowSpan={2}>Vehicle</Th><Th rowSpan={2}>Capacity</Th><Th rowSpan={2}>Reserved</Th>
+          <Th rowSpan={2}>Total Price</Th><Th rowSpan={2}>Status</Th>
+        </tr>
+        <tr>
+          <Th>Arrival</Th>
+          <Th>Departure</Th>
         </tr>
       </thead>
       <tbody>
@@ -182,7 +318,7 @@ function TransportTable({
             <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
-            <Td>{it.departureDate ?? "—"}</Td>
+            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
             <Td>Day {it.dayNumber}</Td>
             <Td>
               <VendorCell
@@ -197,7 +333,7 @@ function TransportTable({
             <Td>{it.capacity ?? "—"}</Td>
             <Td>{it.isReserved ? "Yes" : "No"}</Td>
             <Td bold>{formatMoney(it.totalPrice, it.currency)}</Td>
-            <Td><StatusChip status={it.status} /></Td>
+            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -206,15 +342,26 @@ function TransportTable({
 }
 
 function HotelTable({
-  items, selected, onToggle,
-}: { items: HotelDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  items, selected, onToggle, onStatusChange,
+}: {
+  items: HotelDashboardItem[];
+  selected: Set<string>;
+  onToggle: (id: string) => void;
+  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+}) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th>Email</Th>
-          <Th>Booking</Th><Th>Customer</Th><Th>Check-in</Th><Th>Check-out</Th>
-          <Th>Hotel / Lodge</Th><Th>Room Types</Th><Th>Meal Plan / Package</Th><Th>Add-ons</Th><Th>Nett Payable</Th><Th>Status</Th>
+          <Th rowSpan={2}>Email</Th>
+          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
+          <Th colSpan={2} center>Travel Date</Th>
+          <Th rowSpan={2}>Check-in</Th><Th rowSpan={2}>Check-out</Th>
+          <Th rowSpan={2}>Hotel / Lodge</Th><Th rowSpan={2}>Room Types</Th><Th rowSpan={2}>Meal Plan / Package</Th><Th rowSpan={2}>Add-ons</Th><Th rowSpan={2}>Nett Payable</Th><Th rowSpan={2}>Status</Th>
+        </tr>
+        <tr>
+          <Th>Arrival</Th>
+          <Th>Departure</Th>
         </tr>
       </thead>
       <tbody>
@@ -223,6 +370,7 @@ function HotelTable({
             <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
+            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
             <Td>{it.checkIn ?? "—"}</Td>
             <Td>{it.checkOut ?? "—"}</Td>
             <Td>
@@ -254,7 +402,7 @@ function HotelTable({
                 : it.addOns.join(", ")}
             </Td>
             <Td bold>{formatMoney(it.rooms.reduce((s, r) => s + (r.nettPayable || 0), 0), it.currency)}</Td>
-            <Td><StatusChip status={it.status} /></Td>
+            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -262,13 +410,21 @@ function HotelTable({
   );
 }
 
-function PermitTable({ items }: { items: PermitDashboardItem[] }) {
+function PermitTable({
+  items, onStatusChange,
+}: { items: PermitDashboardItem[]; onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void> }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
-          <Th>Service</Th><Th>Permit</Th><Th>Total (NPR)</Th><Th>Total (USD)</Th><Th>Status</Th>
+          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
+          <Th colSpan={2} center>Travel Date</Th>
+          <Th rowSpan={2}>Day</Th>
+          <Th rowSpan={2}>Service</Th><Th rowSpan={2}>Permit</Th><Th rowSpan={2}>Total (NPR)</Th><Th rowSpan={2}>Total (USD)</Th><Th rowSpan={2}>Status</Th>
+        </tr>
+        <tr>
+          <Th>Arrival</Th>
+          <Th>Departure</Th>
         </tr>
       </thead>
       <tbody>
@@ -276,13 +432,13 @@ function PermitTable({ items }: { items: PermitDashboardItem[] }) {
           <tr key={`${it.bookingId}-${i}`}>
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
-            <Td>{it.departureDate ?? "—"}</Td>
+            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
             <Td>Day {it.dayNumber}</Td>
             <Td>{it.serviceName}</Td>
             <Td>{it.permitName ?? "—"}</Td>
             <Td>{it.totalNpr ? `NPR ${it.totalNpr.toLocaleString()}` : "—"}</Td>
             <Td>{it.totalUsd ? `USD ${it.totalUsd.toLocaleString()}` : "—"}</Td>
-            <Td><StatusChip status={it.status} /></Td>
+            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -291,15 +447,26 @@ function PermitTable({ items }: { items: PermitDashboardItem[] }) {
 }
 
 function TicketingTable({
-  items, selected, onToggle,
-}: { items: TicketingDashboardItem[]; selected: Set<string>; onToggle: (id: string) => void }) {
+  items, selected, onToggle, onStatusChange,
+}: {
+  items: TicketingDashboardItem[];
+  selected: Set<string>;
+  onToggle: (id: string) => void;
+  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+}) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th>Email</Th>
-          <Th>Booking</Th><Th>Customer</Th><Th>Departure</Th><Th>Day</Th>
-          <Th>Airline</Th><Th>Sector</Th><Th>Flight No.</Th><Th>Selling Price</Th><Th>Status</Th>
+          <Th rowSpan={2}>Email</Th>
+          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
+          <Th colSpan={2} center>Travel Date</Th>
+          <Th rowSpan={2}>Day</Th>
+          <Th rowSpan={2}>Airline</Th><Th rowSpan={2}>Sector</Th><Th rowSpan={2}>Flight No.</Th><Th rowSpan={2}>Selling Price</Th><Th rowSpan={2}>Status</Th>
+        </tr>
+        <tr>
+          <Th>Arrival</Th>
+          <Th>Departure</Th>
         </tr>
       </thead>
       <tbody>
@@ -308,7 +475,7 @@ function TicketingTable({
             <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
-            <Td>{it.departureDate ?? "—"}</Td>
+            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
             <Td>Day {it.dayNumber}</Td>
             <Td>
               <VendorCell
@@ -321,7 +488,7 @@ function TicketingTable({
             <Td>{it.sectorName ?? "—"}</Td>
             <Td>{it.flightNumber ?? "—"}</Td>
             <Td bold>{formatMoney(it.sellingPrice, it.currency)}</Td>
-            <Td><StatusChip status={it.status} /></Td>
+            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -633,6 +800,20 @@ export default function DepartmentDashboardPage() {
 
   const clearSelection = useCallback(() => setSelectedVendorIds(new Set()), []);
 
+  // Inline "Status" dropdown — PATCHes the booking, then patches every
+  // matching row (a booking can have several line items/rows) in local
+  // state so the table reflects it immediately without a full reload.
+  const updateStatus = useCallback(async (bookingId: string, next: BookingStatusValue) => {
+    await departmentDashboardApi.updateBookingStatus(bookingId, next);
+    setData((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        items: prev.items.map((it) => (it.bookingId === bookingId ? { ...it, status: next } : it)),
+      };
+    });
+  }, []);
+
   const selectedVendors = useMemo(
     () => Array.from(selectedVendorIds).map((id) => vendorsById.get(id)).filter(Boolean) as DashboardVendorSummary[],
     [selectedVendorIds, vendorsById],
@@ -795,10 +976,10 @@ export default function DepartmentDashboardPage() {
         </div>
       ) : (
         <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #F1F5F9", overflow: "auto" }}>
-          {code === "TRANSPORT" && <TransportTable items={groupedItems as TransportDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
-          {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
-          {code === "PERMIT"    && <PermitTable items={groupedItems as PermitDashboardItem[]} />}
-          {code === "TICKETING" && <TicketingTable items={groupedItems as TicketingDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} />}
+          {code === "TRANSPORT" && <TransportTable items={groupedItems as TransportDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} />}
+          {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} />}
+          {code === "PERMIT"    && <PermitTable items={groupedItems as PermitDashboardItem[]} onStatusChange={updateStatus} />}
+          {code === "TICKETING" && <TicketingTable items={groupedItems as TicketingDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} />}
         </div>
       )}
 

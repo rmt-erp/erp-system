@@ -251,6 +251,17 @@ export interface ItineraryTourLeaderRoom {
   quantity: number;
 }
 
+// ── Merge provenance ──────────────────────────────────────────────────────────
+// Snapshot (id + title, taken at merge time) of every itinerary that was
+// folded into a merged itinerary — see ItineraryService#mergeItineraries.
+// Purely informational (titles are frozen at merge time even if the source
+// itinerary is later renamed or deleted) so the merged result always shows
+// where it came from.
+export interface ItineraryMergeSource {
+  id: string;
+  title: string;
+}
+
 // ── Main entity ───────────────────────────────────────────────────────────────
 
 @Entity({ schema: 'auth_schema', name: 'itineraries' })
@@ -423,6 +434,16 @@ export class Itinerary {
 
   @Column({ name: 'created_by', type: 'varchar', length: 255, nullable: true })
   createdBy: string | null;
+
+  // ── Merge provenance ──────────────────────────────────────────────────────
+  // Set on an itinerary created by ItineraryService#mergeItineraries — the
+  // list of every source itinerary (id + title snapshot) that was combined
+  // to produce this one. Null on every ordinary itinerary. The source
+  // itineraries themselves are left untouched by a merge (merging is
+  // non-destructive/additive), so this is just a record of where the
+  // merged content came from.
+  @Column({ name: 'merged_from', type: 'jsonb', nullable: true })
+  mergedFrom: ItineraryMergeSource[] | null;
 
   // ── Editable itinerary PDF (WYSIWYG "Edit PDF" editor) ───────────────────
   // Mirrors the equivalent fields on Booking, but lives on the itinerary

@@ -570,6 +570,175 @@ export class ItineraryService {
     return { imported: copies.length };
   }
 
+  // ── Merge itineraries ──────────────────────────────────────────────────────
+  //
+  // Lets the office combine any two (or more) itineraries they can view —
+  // their own, or ones shared via a co-assigned agent (see assertOwner) —
+  // into one brand-new itinerary. The merge is non-destructive: every
+  // source itinerary is left exactly as it was, and the result is a fresh
+  // record (its own id, `createdBy` = whoever ran the merge, `mergedFrom`
+  // pointing back at the sources) rather than a mutation of any of them.
+  // That sidesteps needing edit access on every source — view access
+  // (already enforced by findOne/assertOwner below) is all a merge needs.
+  //
+  // Merge rules, source-by-source in the order the caller listed
+  // `itineraryIds`:
+  //   - days: concatenated in that order, dayNumber renumbered 1..N so the
+  //     merged plan reads as one continuous trip. Every id nested inside a
+  //     day (activities, images) is re-prefixed per source so two sources
+  //     can never collide on an id in the merged record.
+  //   - reservations / noteLists / untitledSections: concatenated the same
+  //     way (ids re-prefixed for the latter two, for the same reason).
+  //   - numberOfDays/totalDays/totalNights: recomputed from the merged day
+  //     count, not summed from the sources' own (possibly stale) fields.
+  //   - groupSize: the largest of the sources' group sizes — the merged
+  //     plan needs to accommodate whichever leg has the most pax.
+  //   - hasGitFitPricing / hasAgentPricing / hasTourLeader / hasMarkup:
+  //     true if ANY source has it on; the specific settings (gitFitType,
+  //     markupPercent, …) are taken from the first source that has the
+  //     flag on.
+  //   - selectedAgentIds: union across all sources.
+  //   - tourLeaderRooms: concatenated across sources that have a tour
+  //     leader; tourLeaderCount summed across them.
+  //   - startDate/endDate: earliest start / latest end across sources that
+  //     have dates set; null if none do.
+  //   - status is always reset to 'draft', and isLocked/agentOverride/
+  //     lead-customer-quotation links are NOT carried over — a merged
+  //     itinerary is a new draft, not a continuation of any one source's
+  //     CRM trail or lock state (each source might disagree on all of
+  //     these, so starting fresh avoids silently picking one arbitrarily).
+  //   - currency: taken from the first source; if the sources disagree on
+  //     currency, a note is appended flagging it so the office notices and
+  //     can reconcile pricing manually rather than the numbers silently
+  //     being treated as one currency.
+  async mergeItineraries(
+    itineraryIds: string[],
+    title: string | undefined,
+    destination: string | undefined,
+    currentUser?: RequestUser,
+  ): Promise<Itinerary> {
+    // findOne() enforces `itinerary.view` access per record (see
+    // assertOwner) and throws NotFoundException/ForbiddenException for any
+    // id the caller can't reach — so a merge attempt naming an itinerary
+    // the user doesn't have access to fails outright rather than silently
+    // dropping it. Array order is preserved by Promise.all regardless of
+    // which lookup resolves first.
+    const sources = await Promise.all(itineraryIds.map((id) => this.findOne(id, currentUser)));
+
+    const days: ItineraryDay[] = [];
+    const reservations: any[] = [];
+    const noteLists: any[] = [];
+    const untitledSections: any[] = [];
+    const tourLeaderRooms: any[] = [];
+    const selectedAgentIdSet = new Set<string>();
+    let dayCursor = 0;
+
+    sources.forEach((src, idx) => {
+      const prefix = `m${idx}`;
+
+      for (const day of src.days ?? []) {
+        dayCursor += 1;
+        days.push({
+          ...JSON.parse(JSON.stringify(day)),
+          dayNumber: dayCursor,
+          activities: (day.activities ?? []).map((a) => ({ ...a, id: `${prefix}-${a.id}` })),
+          images: (day.images ?? []).map((img) => ({ ...img, id: `${prefix}-${img.id}` })),
+        });
+      }
+
+      for (const r of src.reservations ?? []) reservations.push(JSON.parse(JSON.stringify(r)));
+
+      for (const nl of src.noteLists ?? []) {
+        noteLists.push({
+          ...nl,
+          id: `${prefix}-${nl.id}`,
+          items: (nl.items ?? []).map((it: any) => ({ ...it, id: `${prefix}-${it.id}` })),
+        });
+      }
+
+      for (const us of src.untitledSections ?? []) {
+        untitledSections.push({
+          ...us,
+          id: `${prefix}-${us.id}`,
+          lists: (us.lists ?? []).map((nl: any) => ({
+            ...nl,
+            id: `${prefix}-${nl.id}`,
+            items: (nl.items ?? []).map((it: any) => ({ ...it, id: `${prefix}-${it.id}` })),
+          })),
+        });
+      }
+
+      if (src.hasTourLeader) tourLeaderRooms.push(...(src.tourLeaderRooms ?? []));
+      for (const agentId of src.selectedAgentIds ?? []) selectedAgentIdSet.add(agentId);
+    });
+
+    const numberOfDays = days.length || 1;
+    const hasGitFitPricing = sources.some((s) => s.hasGitFitPricing);
+    const hasAgentPricing = sources.some((s) => s.hasAgentPricing);
+    const hasTourLeader = sources.some((s) => s.hasTourLeader);
+    const hasMarkup = sources.some((s) => s.hasMarkup);
+
+    const startDates = sources.map((s) => s.startDate).filter((d): d is string => !!d).sort();
+    const endDates = sources.map((s) => s.endDate).filter((d): d is string => !!d).sort();
+
+    const distinctCurrencies = Array.from(new Set(sources.map((s) => s.currency).filter(Boolean)));
+    const currencyNote = distinctCurrencies.length > 1
+      ? `Note: source itineraries used different currencies (${distinctCurrencies.join(', ')}) — pricing was not converted, review before quoting.`
+      : null;
+
+    const destinations = Array.from(
+      new Set(sources.map((s) => s.destination).filter((d): d is string => !!d)),
+    );
+
+    const mergedFrom = sources.map((s) => ({ id: s.id, title: s.title }));
+    const sourceNotesBlock = [
+      `Merged from: ${sources.map((s) => s.title).join(' + ')}.`,
+      currencyNote,
+    ].filter(Boolean).join('\n');
+
+    const itinerary = this.repo.create({
+      title: (title ?? '').trim() || `${sources.map((s) => s.title).join(' + ')} (Merged)`,
+      destination: (destination ?? '').trim() || (destinations.length ? destinations.join(' + ') : null),
+      fiscalYearId: sources[0].fiscalYearId ?? null,
+      // A merged itinerary spans whatever CRM record(s) the sources came
+      // from, which may differ — rather than arbitrarily picking one,
+      // it's left unlinked and the office can relink it manually if
+      // appropriate.
+      leadId: null,
+      customerId: null,
+      quotationId: null,
+      customerName: null,
+      numberOfDays,
+      groupSize: Math.max(1, ...sources.map((s) => s.groupSize || 1)),
+      hasGitFitPricing,
+      gitFitType: hasGitFitPricing ? (sources.find((s) => s.hasGitFitPricing)?.gitFitType ?? null) : null,
+      hasAgentPricing,
+      selectedAgentIds: Array.from(selectedAgentIdSet),
+      hasTourLeader,
+      tourLeaderCount: hasTourLeader ? sources.reduce((sum, s) => sum + (s.hasTourLeader ? (s.tourLeaderCount ?? 0) : 0), 0) : 0,
+      tourLeaderRooms,
+      hasMarkup,
+      markupPercent: hasMarkup ? (sources.find((s) => s.hasMarkup)?.markupPercent ?? null) : null,
+      startDate: startDates[0] ?? null,
+      endDate: endDates[endDates.length - 1] ?? null,
+      totalDays: numberOfDays,
+      totalNights: numberOfDays > 0 ? numberOfDays - 1 : 0,
+      status: 'draft',
+      isLocked: false,
+      days,
+      reservations,
+      noteLists,
+      untitledSections,
+      agentOverride: null,
+      currency: sources[0].currency ?? 'NPR',
+      notes: sourceNotesBlock,
+      mergedFrom,
+      createdBy: currentUser?.id ?? null,
+    });
+
+    return this.repo.save(itinerary);
+  }
+
   // ── WYSIWYG "Edit PDF" tab (CKEditor) ────────────────────────────────────
   // Lets the office author the itinerary document BEFORE a booking exists.
   // Mirrors BookingsService's equivalent methods, but reads live itinerary

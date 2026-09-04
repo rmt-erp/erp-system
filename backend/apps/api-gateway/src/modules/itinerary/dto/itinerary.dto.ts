@@ -1,7 +1,7 @@
 import {
   IsString, IsOptional, IsArray, IsIn, IsInt,
   IsDateString, IsBoolean, Min, IsObject, IsUUID,
-  IsNumber, ValidateNested,
+  IsNumber, ValidateNested, ArrayMinSize, ArrayUnique,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { PartialType } from '@nestjs/mapped-types';
@@ -210,4 +210,29 @@ export class ItineraryQueryDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   unlinked?: boolean;
+}
+
+// ── Merge ────────────────────────────────────────────────────────────────────
+// "Merge itineraries" — the office picks any two or more itineraries they
+// have view access to (their own, or ones shared via a co-assigned agent —
+// see ItineraryService#assertOwner) and combines them into one brand-new
+// itinerary. The sources are left untouched; see
+// ItineraryService#mergeItineraries for the merge rules.
+export class MergeItinerariesDto {
+  /** Ids of the itineraries to merge, in the order their days should appear. */
+  @IsArray()
+  @ArrayMinSize(2, { message: 'Select at least 2 itineraries to merge' })
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  itineraryIds: string[];
+
+  /** Optional title for the merged itinerary; auto-generated when omitted. */
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  /** Optional destination for the merged itinerary; auto-generated when omitted. */
+  @IsOptional()
+  @IsString()
+  destination?: string;
 }

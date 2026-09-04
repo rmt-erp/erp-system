@@ -1,9 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { User } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
-import { Booking } from '../bookings/entities/booking.entity';
+import { Booking, BookingStatus } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
@@ -298,6 +298,47 @@ export class DepartmentDashboardService {
     };
   }
 
+  // ── Update status (inline "Status" dropdown on the dashboard table) ───────
+  //
+  // A booking can show up as one or more line items across several
+  // department dashboards at once (e.g. the same booking has both
+  // transport and hotel selections, so it appears on both teams' tables).
+  // Changing status here updates the booking's status as a whole — the
+  // same field every other view (Bookings list, itinerary, etc.) reads —
+  // not some per-department sub-status, since BookingStatus doesn't have
+  // one to begin with.
+  //
+  // Access mirrors getSummary(): a super_admin can update any booking; any
+  // other user can only update a booking that actually shows up on their
+  // own department's dashboard (i.e. it has at least one line item for
+  // their department's code) — this stops, say, a Permit clerk from
+  // reaching into a booking they can't even see on their own dashboard via
+  // this endpoint.
+  async updateBookingStatus(
+    bookingId: string,
+    status: BookingStatus,
+    currentUser?: RequestUser,
+  ): Promise<{ bookingId: string; status: BookingStatus }> {
+    const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+    if (!booking) throw new NotFoundException(`Booking ${bookingId} not found`);
+
+    if (!this.canSwitchDepartment(currentUser)) {
+      const ownDepartment = await this.resolveOwnDepartment(currentUser);
+      const code = ownDepartment?.code?.toUpperCase();
+      if (!code || !DepartmentDashboardService.SUPPORTED_CODES.has(code)) {
+        throw new ForbiddenException('You do not have a department dashboard to update this booking from');
+      }
+      const { bookingIdsWithItems } = this.buildItems(code, [booking]);
+      if (!bookingIdsWithItems.has(booking.id)) {
+        throw new ForbiddenException('This booking is not part of your department\'s dashboard');
+      }
+    }
+
+    booking.status = status;
+    await this.bookingRepo.save(booking);
+    return { bookingId: booking.id, status: booking.status };
+  }
+
   private async listAvailableDepartments() {
     const departments = await this.departmentRepo.find({
       where: { isActive: true },
@@ -371,6 +412,21 @@ export class DepartmentDashboardService {
         status: booking.status,
       };
 
+      // Frozen "Nett Payable" per room, straight off the booking's own
+      // costing sheet (booking.costing — see BookingCostingSummary /
+      // calculateItineraryCosting) rather than the raw itinerarySnapshot
+      // room.nettPayable. The two can legitimately diverge — the costing
+      // sheet total reflects whatever was actually priced at booking time
+      // (FIT/GIT tier, agent markup, per-cell override, etc.), while
+      // room.nettPayable on the snapshot is only ever the base nett rate —
+      // so reading the snapshot directly under-priced (often to 0) any
+      // room that wasn't sold at plain nett. calculateItineraryCosting
+      // walks day.hotelSelections[].rooms[] in this exact same nested
+      // order, so the two line up 1:1 by position — no fragile matching
+      // by label/vendor name needed.
+      const hotelCostingLines = (booking.costing?.lines ?? []).filter((l) => l.category === 'hotel');
+      let hotelCostingIdx = 0;
+
       for (const day of days) {
         // `dayNumber` should always be set on a saved day, but fall back to
         // the day's position in the array so a malformed/legacy record
@@ -432,13 +488,21 @@ export class DepartmentDashboardService {
               vendorContactPerson: null,
               checkIn: sel.checkIn ?? null,
               checkOut: sel.checkOut ?? null,
-              rooms: (sel.rooms ?? []).map((r) => ({
-                roomTypeName: r.roomTypeName,
-                capacity: r.capacity,
-                nettPayable: r.nettPayable,
-                fitPrice: r.fitPrice,
-                gitPrice: r.gitPrice,
-              })),
+              rooms: (sel.rooms ?? []).map((r) => {
+                // Consume the next frozen hotel costing line, in the same
+                // order calculateItineraryCosting produced it — falls back
+                // to the raw snapshot nett rate only for bookings made
+                // before costing snapshots existed (booking.costing null).
+                const costLine = hotelCostingLines[hotelCostingIdx];
+                hotelCostingIdx += 1;
+                return {
+                  roomTypeName: r.roomTypeName,
+                  capacity: r.capacity,
+                  nettPayable: costLine ? costLine.total : (r.nettPayable ?? 0),
+                  fitPrice: r.fitPrice,
+                  gitPrice: r.gitPrice,
+                };
+              }),
               mealPackages: packages.map((p) => p.name),
               packages,
               addOns,

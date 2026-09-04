@@ -175,6 +175,14 @@ permissions:
     displayName: Unlock Finalized Itineraries
     module: itinerary
     action: unlock
+  # Combine two or more itineraries the caller can view into one new
+  # itinerary. Access to each individual source is still enforced by the
+  # normal itinerary.view ownership rules — this only gates the ability to
+  # create the merged result.
+  - name: itinerary.merge
+    displayName: Merge Itineraries
+    module: itinerary
+    action: merge
 
   # ── Services (airline/product service pricing sheet) ──────────────────────────
   - name: services.view
@@ -753,6 +761,7 @@ roles:
       - itinerary.delete
       - itinerary.import
       - itinerary.unlock
+      - itinerary.merge
       # Services (full) — airline/product pricing sheet
       - services.view
       - services.create
@@ -1041,6 +1050,7 @@ roles:
       - itinerary.delete
       - itinerary.import
       - itinerary.unlock
+      - itinerary.merge
       - services.view
       - services.create
       - services.edit

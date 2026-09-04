@@ -144,6 +144,9 @@ export const PERMISSIONS = {
     // itself only needs itinerary.edit — this gates unlocking, granted to
     // admin/super_admin/manager roles. See config/permissions.yml.
     UNLOCK: "itinerary.unlock",
+    // Combine two or more itineraries the caller can view into one new
+    // itinerary. See config/permissions.yml.
+    MERGE: "itinerary.merge",
   },
 
   // 🔹 Services — airline/product service pricing sheet

@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import type { Response, Request as ExpressRequest } from 'express';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { ItineraryService, RequestUser } from '../services/itinerary.service';
-import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto, MergeItinerariesDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { AiRephraseDto } from '../dto/ai-rephrase.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
@@ -130,6 +130,22 @@ export class ItineraryController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.itineraryService.createFromQuotation(quotationId, user ?? undefined);
+  }
+
+  /**
+   * "Merge itineraries" — combines two or more itineraries the caller has
+   * view access to (their own, or ones shared via a co-assigned agent)
+   * into one brand-new itinerary. Every source is left untouched; see
+   * ItineraryService#mergeItineraries for exactly how fields are combined.
+   * Gated by itinerary.merge (in addition to each source itinerary's own
+   * view access, enforced per-record inside the service) since this
+   * creates a new record.
+   */
+  @Post('merge')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('itinerary.merge')
+  merge(@Body() dto: MergeItinerariesDto, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.mergeItineraries(dto.itineraryIds, dto.title, dto.destination, user ?? undefined);
   }
 
   @Post('import')

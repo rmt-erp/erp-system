@@ -370,6 +370,11 @@ export interface Itinerary {
   unlockedAt?: string | null;
   unlockedBy?: string | null;
   unlockedByName?: string | null;
+  // ── Merge provenance ──────────────────────────────────────────────────────
+  // Set when this itinerary was produced by merging two or more other
+  // itineraries together (see itineraryApi.mergeItineraries) — a frozen
+  // snapshot of each source's id + title at merge time. Null otherwise.
+  mergedFrom?: { id: string; title: string }[] | null;
 }
 
 // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────────
@@ -452,6 +457,19 @@ export interface ItineraryQuery {
   unlinked?: boolean;
 }
 
+// ── Merge ────────────────────────────────────────────────────────────────────
+// Combine any two (or more) itineraries the caller can view into one
+// brand-new itinerary — see ItineraryService#mergeItineraries on the
+// backend for the exact merge rules. Sources are left untouched.
+export interface MergeItinerariesPayload {
+  /** Ids of the itineraries to merge, in the order their days should appear. */
+  itineraryIds: string[];
+  /** Optional title for the merged itinerary; auto-generated when omitted. */
+  title?: string;
+  /** Optional destination for the merged itinerary; auto-generated when omitted. */
+  destination?: string;
+}
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const itineraryApi = {
@@ -486,6 +504,16 @@ export const itineraryApi = {
 
   importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
     apiClient.post<{ imported: number }>('/itineraries/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
+
+  /**
+   * "Merge itineraries" — combines any two or more itineraries the caller
+   * has view access to into one brand-new itinerary. Every source is left
+   * untouched; the result is a fresh record with its own id, so land the
+   * office on /itinerary/plan/[id] with the returned itinerary's id to
+   * finish reviewing it.
+   */
+  mergeItineraries: (payload: MergeItinerariesPayload) =>
+    apiClient.post<Itinerary>('/itineraries/merge', payload).then(r => r.data),
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),
