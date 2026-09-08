@@ -2023,3 +2023,180 @@ export function computeTourLeaderItemsCosting(
 
   return lines;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Materialize pricing onto raw selection fields — backend mirror of
+// frontend/app/(dashboard)/itinerary/components/ResolvePricing.ts#materializeDaysPricing.
+//
+// Kept byte-for-byte equivalent to the frontend version so a backfill run
+// here produces EXACTLY the numbers the itinerary UI would have written on
+// save. Like the rest of this file, it reads pricing off fields already
+// present on each stored selection — `sel.hotelInventory`/`allVehicleRates`
+// for hotel/transport (self-contained, no external lookup needed), and the
+// cached `sel._pricing` snapshot (written once at "add item" time by
+// buildSelectionPricing on the frontend) for airline/guide/permit/activity
+// supplier — never a live re-fetch of vendor/service data, so this stays
+// safe to run against old data whose underlying vendor rates may since have
+// changed or been deleted.
+//
+// Used by the one-off backfill script (see
+// backend/apps/api-gateway/scripts/backfill-materialize-pricing.ts) to fix
+// Itinerary.days and Booking.itinerarySnapshot rows saved before
+// materialization existed, where totalPrice/sellingPrice/totalNpr+totalUsd/
+// room.nettPayable are still stuck at their placeholder 0.
+export function materializeDaysPricing(
+  days: any[],
+  groupSize: number,
+  nprPerUsd: number,
+  selectedAgentNames: string[] = [],
+): any[] {
+  const size = Math.max(1, groupSize || 1);
+  const gitFitType: GitFitType = size > 6 ? "git" : "fit";
+  const agentNames = selectedAgentNames ?? [];
+
+  const round2 = (v: number) => Math.round((v || 0) * 100) / 100;
+
+  return (days ?? []).map((day: any) => {
+    const newDay = { ...day };
+
+    // ── Transport ──────────────────────────────────────────────────────────
+    newDay.transportSelections = (day.transportSelections ?? []).map((t: any) => {
+      if (!t.vendorId) return t;
+      const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
+      const perPersonPrice = round2(costPerPax(pricing, t, size, gitFitType, agentNames));
+      const totalPrice = round2(perPersonPrice * size);
+      return { ...t, totalPrice, perPersonPrice };
+    });
+
+    // ── Airline ────────────────────────────────────────────────────────────
+    newDay.airlineSelections = (day.airlineSelections ?? []).map((a: any) => {
+      if (!a.vendorId) return a;
+      const pricing = a._pricing?.type === "airline" ? (a._pricing as Extract<SelectionPricing, { type: "airline" }>) : null;
+      if (!pricing) return a;
+      const sellingPrice = round2(pricing.pricePerPerson ?? 0);
+      return { ...a, sellingPrice };
+    });
+
+    // ── Hotel ──────────────────────────────────────────────────────────────
+    newDay.hotelSelections = (day.hotelSelections ?? []).map((h: any) => {
+      if (!h.vendorId) return h;
+      const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+      const isGit = gitFitType === "git";
+      const isFit = gitFitType === "fit";
+      const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null = h.agentPricing ?? null;
+      const agentMarkup: number | null = agentNames.length
+        ? (agentPricingArr?.find((ap) => agentNames.includes(ap.agent))?.markup ?? null)
+        : null;
+
+      const resolveRoomPrice = (line: RoomPriceLine | undefined): number => {
+        if (!line) return 0;
+        if (agentMarkup != null) return Math.ceil((line.nett || 0) * (1 + agentMarkup / 100));
+        return isGit && line.git > 0 ? line.git : isFit && line.fit > 0 ? line.fit : line.nett;
+      };
+
+      const rooms = (h.rooms ?? []).map((r: any) => {
+        const line = pricing.roomPrices[r.roomTypeName];
+        const resolved = resolveRoomPrice(line);
+        const nettPayable = resolved > 0 ? resolved : (r.nettPayable ?? 0);
+        return {
+          ...r,
+          nettPayable,
+          fitPrice: r.agentPriceOverride != null ? r.fitPrice : nettPayable,
+          gitPrice: r.agentPriceOverride != null ? r.gitPrice : nettPayable,
+        };
+      });
+
+      return { ...h, rooms };
+    });
+
+    // ── Guide ──────────────────────────────────────────────────────────────
+    newDay.guideSelections = (day.guideSelections ?? []).map((g: any) => {
+      if (!g.serviceId) return g;
+      const pricing = g._pricing?.type === "guide" ? (g._pricing as Extract<SelectionPricing, { type: "guide" }>) : null;
+      if (!pricing) return g;
+
+      let paxRates = pricing.paxRates ?? [];
+      let pricePerGuide = pricing.pricePerGuide;
+      if (agentNames.length) {
+        for (const name of agentNames) {
+          const agentRates = pricing.agentPaxRates?.[name];
+          const agentFlat = pricing.agentPricePerGuide?.[name];
+          if ((agentRates && agentRates.length > 0) || agentFlat != null) {
+            if (agentRates && agentRates.length > 0) paxRates = agentRates;
+            if (agentFlat != null) pricePerGuide = agentFlat;
+            break;
+          }
+        }
+      }
+
+      let totalPrice = 0;
+      if (paxRates.length > 0) {
+        const sorted = [...paxRates].sort((a, b) => a.pax - b.pax);
+        const exact = sorted.find((r) => r.pax === size);
+        if (exact) {
+          totalPrice = exact.totalUsd;
+        } else {
+          const covering = sorted.find((r) => r.pax >= size);
+          if (covering) {
+            totalPrice = covering.totalUsd;
+          } else {
+            const maxRow = sorted[sorted.length - 1];
+            const guidesNeeded = Math.ceil(size / maxRow.pax);
+            totalPrice = maxRow.totalUsd * guidesNeeded;
+          }
+        }
+      } else {
+        const maxCap: number | null = pricing.maxCapacity ?? g._guideRole?.maxCapacity ?? null;
+        const qty = g._guideQty ?? 1;
+        const guidesNeeded = maxCap ? Math.ceil(size / maxCap) : qty;
+        totalPrice = pricePerGuide * guidesNeeded;
+      }
+
+      totalPrice = round2(totalPrice);
+      const perPersonPrice = round2(totalPrice / size);
+      return { ...g, totalPrice, perPersonPrice };
+    });
+
+    // ── Permit ─────────────────────────────────────────────────────────────
+    newDay.permitSelections = (day.permitSelections ?? []).map((p: any) => {
+      if (!p.serviceId) return p;
+      const pricing = p._pricing?.type === "permit" ? (p._pricing as Extract<SelectionPricing, { type: "permit" }>) : null;
+      if (!pricing) return p;
+
+      let unit = pricing.pricePerPerson ?? 0;
+      if (agentNames.length && pricing.agentPrices) {
+        for (const name of agentNames) {
+          if (pricing.agentPrices[name] != null) { unit = pricing.agentPrices[name]; break; }
+        }
+      }
+      const totalUsd = round2(unit * size);
+      const totalNpr = Math.round(totalUsd * (nprPerUsd || 134));
+      return { ...p, totalUsd, totalNpr };
+    });
+
+    // ── Activity Supplier ────────────────────────────────────────────────────
+    newDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((sup: any) => {
+      if (!sup.vendorId) return sup;
+      const pricing = sup._pricing?.type === "activitySupplier"
+        ? (sup._pricing as Extract<SelectionPricing, { type: "activitySupplier" }>)
+        : null;
+      if (!pricing) return sup;
+
+      const agentPricingArr: Array<{ agent: string; currency: string; markup: number }> | null = sup.agentPricing ?? null;
+      const agentMatches = !!agentNames.length && !!agentPricingArr?.length &&
+        agentPricingArr.some((ap) => agentNames.includes(ap.agent));
+      let unit = agentMatches && pricing.agentPricePerPerson != null
+        ? pricing.agentPricePerPerson
+        : (pricing.pricePerPerson ?? 0);
+      if (agentNames.length && pricing.agentPrices) {
+        for (const name of agentNames) {
+          if (pricing.agentPrices[name] != null) { unit = pricing.agentPrices[name]; break; }
+        }
+      }
+      const totalUsd = round2(unit * size);
+      return { ...sup, totalUsd };
+    });
+
+    return newDay;
+  });
+}

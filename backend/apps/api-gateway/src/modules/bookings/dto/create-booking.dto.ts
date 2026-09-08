@@ -156,9 +156,29 @@ export class BookingRoomAssignmentDto {
 }
 
 export class CreateBookingFromItineraryDto {
-  @ApiProperty({ description: 'Itinerary UUID selected by the office', example: '550e8400-e29b-41d4-a716-446655440000' })
+  @ApiPropertyOptional({
+    description:
+      'Single itinerary UUID selected by the office. Deprecated in favour of itineraryIds — ' +
+      'still accepted (and treated as a one-package itineraryIds) for older clients.',
+    example: '550e8400-e29b-41d4-a716-446655440000',
+  })
   @IsUUID()
-  itineraryId: string;
+  @IsOptional()
+  itineraryId?: string;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'One or more itinerary (costing package) UUIDs selected by the office, in the order they ' +
+      'should appear in the combined booking — e.g. an "International Arrival Package", a ' +
+      '"Cooking Course" and an "Annapurna Poonhill Trek" package booked together. Every id must ' +
+      'reference an itinerary that has been Verified & Locked. Takes precedence over itineraryId ' +
+      'when both are sent; at least one of the two is required.',
+  })
+  @IsArray()
+  @IsUUID('4', { each: true })
+  @IsOptional()
+  itineraryIds?: string[];
 
   @ApiPropertyOptional({ description: 'Existing customer UUID, if known' })
   @IsUUID()

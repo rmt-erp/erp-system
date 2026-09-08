@@ -345,6 +345,171 @@ export function VehicleAssignmentEditor({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// LocalVehiclePricingEditor
+//
+// Local Transport group services (partnerType === "LOCAL_VEHICLE") aren't
+// priced by vehicle capacity like FLAT_RATE/RATE_WITH_KM/4WD — the vendor
+// sets up two flat totals for the same service: one for "per person" and
+// one for "per reservation". This lets the user pick which one applies to
+// this itinerary item; the costing engine (ResolvePricing.ts) uses whichever
+// is chosen to compute the price.
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface LocalVehiclePricingEditorProps {
+  /** The selected LOCAL_VEHICLE rate row (from sel.allVehicleRates) */
+  rate: {
+    serviceName?: string;
+    perPersonTotalUsd?: number | null;
+    perPersonVehicleDetail?: string | null;
+    reservationTotalUsd?: number | null;
+    reservationVehicleDetail?: string | null;
+  } | null | undefined;
+  mode: "per_person" | "reservation";
+  groupSize: number;
+  onUpdate: (mode: "per_person" | "reservation") => void;
+}
+
+export function LocalVehiclePricingEditor({
+  rate,
+  mode,
+  groupSize,
+  onUpdate,
+}: LocalVehiclePricingEditorProps) {
+  const pax = Math.max(groupSize, 1);
+
+  const perPersonPrice = rate?.perPersonTotalUsd ?? 0;
+  const reservationPrice = rate?.reservationTotalUsd ?? 0;
+
+  const options: Array<{
+    key: "per_person" | "reservation";
+    label: string;
+    detail: string | null;
+    unitPrice: number;
+    totalPrice: number;
+    caption: string;
+  }> = [
+    {
+      key: "per_person",
+      label: "Per Person",
+      detail: rate?.perPersonVehicleDetail ?? null,
+      unitPrice: perPersonPrice,
+      totalPrice: perPersonPrice * pax,
+      caption: `× ${pax} pax`,
+    },
+    {
+      key: "reservation",
+      label: "Per Reservation",
+      detail: rate?.reservationVehicleDetail ?? null,
+      unitPrice: reservationPrice,
+      totalPrice: reservationPrice,
+      caption: pax > 0 ? `= $${(reservationPrice / pax).toFixed(2)} / person` : "",
+    },
+  ];
+
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        padding: "10px 12px",
+        background: "#F8FAFC",
+        borderRadius: 10,
+        border: "1px solid #E2E8F0",
+      }}
+    >
+      <div
+        style={{
+          fontSize: 10,
+          fontWeight: 700,
+          color: "#94A3B8",
+          textTransform: "uppercase",
+          letterSpacing: "0.07em",
+          marginBottom: 8,
+        }}
+      >
+        Local Transport pricing — {groupSize} PAX
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+        {options.map((opt) => {
+          const isSel = mode === opt.key;
+          const hasPrice = opt.unitPrice > 0;
+          return (
+            <div
+              key={opt.key}
+              onClick={() => onUpdate(opt.key)}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "8px 10px",
+                borderRadius: 8,
+                border: isSel ? "1.5px solid #F97316" : "1px solid #E2E8F0",
+                background: isSel ? "#FFF7ED" : "#fff",
+                cursor: "pointer",
+              }}
+            >
+              <div
+                style={{
+                  width: 14,
+                  height: 14,
+                  borderRadius: 7,
+                  flexShrink: 0,
+                  border: isSel ? "none" : "2px solid #CBD5E1",
+                  background: isSel ? "#F97316" : "none",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {isSel && <Check size={9} color="#fff" />}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 12,
+                    fontWeight: isSel ? 700 : 500,
+                    color: isSel ? "#EA580C" : "#334155",
+                  }}
+                >
+                  {opt.label}
+                </div>
+                {opt.detail && (
+                  <div style={{ fontSize: 10, color: "#94A3B8", marginTop: 1 }}>
+                    {opt.detail}
+                  </div>
+                )}
+              </div>
+              <div style={{ textAlign: "right" }}>
+                {hasPrice ? (
+                  <>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: isSel ? "#EA580C" : "#334155",
+                      }}
+                    >
+                      ${opt.totalPrice.toFixed(2)}
+                    </div>
+                    <div style={{ fontSize: 10, color: "#94A3B8" }}>
+                      {opt.key === "per_person"
+                        ? `$${opt.unitPrice.toFixed(2)} ${opt.caption}`
+                        : opt.caption}
+                    </div>
+                  </>
+                ) : (
+                  <span style={{ fontSize: 10, color: "#CBD5E1" }}>No rate set</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // GuideAssignmentEditor
 // ─────────────────────────────────────────────────────────────────────────────
 

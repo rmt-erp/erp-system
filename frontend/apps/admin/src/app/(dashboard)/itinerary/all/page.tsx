@@ -8,7 +8,7 @@ import {
   Loader2, ChevronRight, Trash2, Compass,
   Mountain, TreePine, X, Users, Globe,
   DollarSign, ChevronDown, ChevronUp,
-  GitMerge, Check,
+  GitMerge, Check, Copy,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -929,6 +929,8 @@ function TripCard({
   onOpen,
   onDelete,
   deleting,
+  onClone,
+  cloning,
   onBreakdown,
   selectMode,
   selected,
@@ -938,6 +940,8 @@ function TripCard({
   onOpen: () => void;
   onDelete: (e: React.MouseEvent) => void;
   deleting: boolean;
+  onClone: (e: React.MouseEvent) => void;
+  cloning: boolean;
   onBreakdown: (e: React.MouseEvent) => void;
   selectMode?: boolean;
   selected?: boolean;
@@ -1009,21 +1013,37 @@ function TripCard({
             </div>
           </div>
         ) : (
-          /* Delete button */
-          <Can permission="itinerary.delete">
-            <button
-              onClick={onDelete}
-              disabled={deleting}
-              className="absolute top-3 left-3 z-10 w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
-              title="Delete trip"
-            >
-              {deleting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Trash2 className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </Can>
+          /* Delete + Clone buttons */
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
+            <Can permission="itinerary.delete">
+              <button
+                onClick={onDelete}
+                disabled={deleting}
+                className="w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
+                title="Delete trip"
+              >
+                {deleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Can>
+            <Can permission="itinerary.create">
+              <button
+                onClick={onClone}
+                disabled={cloning}
+                className="w-7 h-7 rounded-lg bg-black/20 hover:bg-blue-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
+                title="Clone trip"
+              >
+                {cloning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Can>
+          </div>
         )}
       </div>
 
@@ -1279,6 +1299,7 @@ export default function AllItinerariesPage() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [cloning, setCloning] = useState<string | null>(null);
   const [breakdownIt, setBreakdownIt] = useState<Itinerary | null>(null);
 
   // ── Merge trips ─────────────────────────────────────────────────────────────
@@ -1324,6 +1345,16 @@ export default function AllItinerariesPage() {
     await itineraryApi.remove(id).catch(() => null);
     setItems((prev) => prev.filter((i) => i.id !== id));
     setDeleting(null);
+  };
+
+  // "Clone this trip" — makes an independent copy (see
+  // ItineraryService#duplicateItinerary on the backend) and lands the
+  // office straight on the plan editor for the new copy, same as merge.
+  const handleClone = async (id: string) => {
+    setCloning(id);
+    const cloned = await itineraryApi.duplicate(id).catch(() => null);
+    setCloning(null);
+    if (cloned) router.push(`/itinerary/plan/${cloned.id}`);
   };
 
   const filtered = items.filter((it) => {
@@ -1520,6 +1551,8 @@ export default function AllItinerariesPage() {
                 onOpen={() => router.push(`/itinerary/plan/${it.id}`)}
                 onDelete={(e) => { e.stopPropagation(); handleDelete(it.id); }}
                 deleting={deleting === it.id}
+                onClone={(e) => { e.stopPropagation(); handleClone(it.id); }}
+                cloning={cloning === it.id}
                 onBreakdown={(e) => { e.stopPropagation(); setBreakdownIt(it); }}
                 selectMode={mergeMode}
                 selected={selectedIds.has(it.id)}

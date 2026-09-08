@@ -12,7 +12,7 @@ import {
 } from "./types";
 import { RoomAssignmentEditor } from "./RoomAssignmentEditor";
 import { PackageSelectionEditor } from "./PackageSelectionEditor";
-import { VehicleAssignmentEditor, GuideAssignmentEditor } from "./AssignmentEditors";
+import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
 import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
@@ -754,25 +754,51 @@ export function DayItemRow({
               )}
             </>
           )}
-          {item.type === "transport" && (
-            <VehicleAssignmentEditor
-              allRates={sel.allVehicleRates ?? []}
-              selectedVehicleTypeId={sel.vehicleTypeId ?? null}
-              selectedVehicleTypeIds={sel._selectedVehicleTypeIds ?? null}
-              vehicleQty={sel._vehicleQty ?? 1}
-              groupSize={groupSize}
-              tourLeaderCount={tourLeaderCount}
-              onUpdate={(vtId, vtName, qty, selectedIds) =>
-                onUpdateSelection({
-                  ...sel,
-                  vehicleTypeId: vtId,
-                  vehicleTypeName: vtName,
-                  _vehicleQty: qty,
-                  _selectedVehicleTypeIds: selectedIds,
-                })
-              }
-            />
-          )}
+          {item.type === "transport" && (() => {
+            // Local Transport group services (partnerType === "LOCAL_VEHICLE")
+            // are priced per person or per reservation, not by vehicle
+            // capacity — show the pricing-mode picker instead of the
+            // capacity/vehicle-type checklist used for everything else.
+            const allRates: any[] = sel.allVehicleRates ?? [];
+            const selectedRate = allRates.find((r: any) => r.vehicleTypeId === sel.vehicleTypeId) ?? allRates[0];
+            const isLocalVehicle = selectedRate?.partnerType === "LOCAL_VEHICLE";
+
+            if (isLocalVehicle) {
+              return (
+                <LocalVehiclePricingEditor
+                  rate={selectedRate}
+                  mode={sel.localPricingMode === "reservation" ? "reservation" : "per_person"}
+                  groupSize={groupSize}
+                  onUpdate={(mode) =>
+                    onUpdateSelection({
+                      ...sel,
+                      localPricingMode: mode,
+                    })
+                  }
+                />
+              );
+            }
+
+            return (
+              <VehicleAssignmentEditor
+                allRates={allRates}
+                selectedVehicleTypeId={sel.vehicleTypeId ?? null}
+                selectedVehicleTypeIds={sel._selectedVehicleTypeIds ?? null}
+                vehicleQty={sel._vehicleQty ?? 1}
+                groupSize={groupSize}
+                tourLeaderCount={tourLeaderCount}
+                onUpdate={(vtId, vtName, qty, selectedIds) =>
+                  onUpdateSelection({
+                    ...sel,
+                    vehicleTypeId: vtId,
+                    vehicleTypeName: vtName,
+                    _vehicleQty: qty,
+                    _selectedVehicleTypeIds: selectedIds,
+                  })
+                }
+              />
+            );
+          })()}
           {item.type === "guide" && (
             <GuideAssignmentEditor
               guideQty={sel._guideQty ?? 1}

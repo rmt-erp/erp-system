@@ -20,7 +20,7 @@ import React, { useState } from "react";
 import { addDays, format } from "date-fns";
 import {
   ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
-  FileText, Activity, MapPin, CalendarDays,
+  FileText, Activity, MapPin, CalendarDays, Package,
 } from "lucide-react";
 
 const DAY_COLORS = [
@@ -130,18 +130,38 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
     );
   }
 
+  // Days from a combined (2+ package) booking are tagged with
+  // _packageItineraryId/_packageTitle by combineItinerariesForBooking. When
+  // more than one distinct package is present, show a small group header
+  // above the first day of each package so the office can see at a glance
+  // which days belong to, e.g., "Cooking Course" vs "Annapurna Poonhill Trek".
+  const distinctPackageIds = new Set(sortedDays.map(d => d._packageItineraryId).filter(Boolean));
+  const showPackageHeaders = distinctPackageIds.size > 1;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      {sortedDays.map(day => {
+      {sortedDays.map((day, idx) => {
         const colors = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
         const items = getDayItems(day);
         const isOpen = !!openDays[day.dayNumber];
         const date = dateForDay(day.dayNumber);
         const isFirst = day.dayNumber === 1;
         const isLast = day.dayNumber === lastDayNumber;
+        const startsNewPackage = showPackageHeaders && day._packageItineraryId !== sortedDays[idx - 1]?._packageItineraryId;
 
         return (
-          <div key={day.dayNumber} style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
+          <React.Fragment key={day.dayNumber}>
+          {startsNewPackage && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: 6, marginTop: idx === 0 ? 0 : 8,
+              padding: "4px 2px", fontSize: 10.5, fontWeight: 800, color: "#64748B",
+              textTransform: "uppercase", letterSpacing: "0.05em",
+            }}>
+              <Package size={12} color="#94A3B8" />
+              {day._packageTitle || "Package"}
+            </div>
+          )}
+          <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
             <button
               type="button"
               onClick={() => toggle(day.dayNumber)}
@@ -231,6 +251,7 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
               </div>
             )}
           </div>
+          </React.Fragment>
         );
       })}
     </div>

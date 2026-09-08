@@ -13,7 +13,8 @@ import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientIt
 import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
-import { ConfirmBookingButton, SupplierStatusPanel, VouchersPanel, AmendmentsPanel } from '../components/BookingFulFillmentPanels';
+import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
+import { BookingCommentsPanel } from '../components/BookingCommentsPanel';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -34,7 +35,7 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
   cancelled:      { label: 'Cancelled',      icon: <Ban className="w-3 h-3" />,          className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };
 
-const TABS = ['Overview', 'Fulfilment', 'Cost Breakdown', 'Office Sheet', 'Client Sheet'] as const;
+const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet', 'Comments'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
@@ -61,10 +62,12 @@ export default function BookingDetailPage() {
 
   // Same two inputs the pricing sheet needs on the new-booking page — the
   // live USD conversion rate and the itinerary's selected agent names.
+  // The rate is also needed outside the Cost Breakdown tab now, to convert
+  // the Balance Due stat card into USD for bookings costed in NPR — so this
+  // one is fetched unconditionally rather than gated to that tab.
   const { data: nprPerUsd = 135 } = useQuery({
     queryKey: ['usd-rate-for-booking-pricing'],
     queryFn: () => inventoryApi.getUSDRate().then((r) => r ?? 135).catch(() => 135),
-    enabled: activeTab === 'Cost Breakdown',
   });
 
   const { data: agents = [] } = useQuery({
@@ -125,6 +128,14 @@ export default function BookingDetailPage() {
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <Can permission="bookings.edit">
+              <Link href={`/bookings/${booking.id}/edit`}>
+                <button className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors">
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit
+                </button>
+              </Link>
+            </Can>
             <ConfirmBookingButton booking={booking} />
             <SendItineraryPdfDialog booking={booking} />
           </div>
@@ -180,7 +191,13 @@ export default function BookingDetailPage() {
           <StatCard
             icon={<DollarSign className="w-4 h-4 text-slate-400" />}
             label="Balance Due"
-            value={`${booking.currency} ${Number(booking.balanceAmount).toLocaleString()}`}
+            // Always shown in USD regardless of the booking's own currency —
+            // NPR-costed bookings are converted using the live USD rate so
+            // this card never displays a raw NPR figure.
+            value={`USD ${(booking.currency === 'USD'
+              ? Number(booking.balanceAmount)
+              : Number(booking.balanceAmount) / nprPerUsd
+            ).toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
             valueClass={booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}
           />
         </div>
@@ -254,16 +271,6 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {activeTab === 'Fulfilment' && (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-            <SupplierStatusPanel bookingId={booking.id} />
-            <VouchersPanel bookingId={booking.id} />
-            <div className="xl:col-span-2">
-              <AmendmentsPanel booking={booking} />
-            </div>
-          </div>
-        )}
-
         {activeTab === 'Cost Breakdown' && (
           itineraryLoading || !liveItinerary ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
@@ -307,6 +314,14 @@ export default function BookingDetailPage() {
               <ClientItinerary itinerary={liveItinerary} />
             </div>
           )
+        )}
+
+        {activeTab === 'Comments' && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Comments</h1>
+            <p className="text-slate-500 text-sm mb-6">Full discussion history for this booking — everyone on the team can see and add to it.</p>
+            <BookingCommentsPanel bookingId={booking.id} />
+          </div>
         )}
       </div>
     </div>

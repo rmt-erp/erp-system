@@ -123,16 +123,20 @@ export class ItineraryService {
     throw new ForbiddenException('You do not have access to this itinerary');
   }
 
-  // ── Lock / Unlock ─────────────────────────────────────────────────────────────
-  // A locked itinerary is the "final version" — read-only for everyone
-  // except users who hold the itinerary.unlock permission. That permission
-  // check happens at the route level (@RequirePermission('itinerary.unlock')
-  // on the controller); here we only need a role-based check so this
-  // service can enforce the lock on every mutating method below without
-  // depending on the PermissionsGuard's DB-backed permission resolution.
-  // Kept in sync with who's granted itinerary.unlock in
-  // config/permissions.yml: super_admin (wildcard — always bypasses, see
-  // canBypassOwnership above), admin, and every *_manager role that also
+  // ── Verify & Lock / Unlock ────────────────────────────────────────────────────
+  // Approval workflow: Sales / the Travel Consultant prepares the itinerary
+  // and its costing, then a Super Admin, Admin or Sales Manager (Travel
+  // Consultant Manager) reviews it and "verifies & locks" it as the final
+  // version. Once locked, it's read-only for everyone except users who hold
+  // the itinerary.unlock permission — the same group of "HOD" roles that can
+  // also verify/lock it in the first place (see lockItinerary below). That
+  // permission check happens at the route level (@RequirePermission on the
+  // controller); here we only need a role-based check so this service can
+  // enforce the lock on every mutating method below without depending on
+  // the PermissionsGuard's DB-backed permission resolution. Kept in sync
+  // with who's granted itinerary.unlock in config/permissions.yml:
+  // super_admin (wildcard — always bypasses, see canBypassOwnership above),
+  // admin, and every *_manager role (including sales_manager) that also
   // holds itinerary.edit.
   private static readonly UNLOCK_ROLES = new Set(['super_admin', 'admin']);
 
@@ -141,7 +145,8 @@ export class ItineraryService {
     const roles = currentUser.roles ?? [];
     if (roles.some((r) => ItineraryService.UNLOCK_ROLES.has(r))) return true;
     // Any "*_manager" role (operations_manager, sales_manager,
-    // finance_manager, …) is treated as management for unlock purposes.
+    // finance_manager, …) is treated as management/HOD for verify+unlock
+    // purposes.
     return roles.some((r) => r.endsWith('_manager'));
   }
 
@@ -150,7 +155,7 @@ export class ItineraryService {
     if (!itinerary.isLocked) return;
     if (this.canUnlockItinerary(currentUser)) return;
     throw new ForbiddenException(
-      'This itinerary is locked as a final version and can no longer be edited. Ask an admin, manager or super admin to unlock it first.',
+      'This itinerary has been verified and locked as the final version, so Sales/Travel Consultant can no longer edit it. Ask an admin, sales manager or super admin (HOD) to unlock it first.',
     );
   }
 
@@ -160,10 +165,23 @@ export class ItineraryService {
     return name || null;
   }
 
+  /**
+   * "Verify & Lock" — called once Sales/the Travel Consultant has prepared
+   * the itinerary and its costing. Marks it as the checked, final version.
+   * Restricted (in addition to the route-level itinerary.unlock permission
+   * check) to the same HOD roles as unlockItinerary, so Sales can never
+   * finalize their own itinerary — it must be verified by a Super Admin,
+   * Admin or Sales Manager first.
+   */
   async lockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
     if (itinerary.isLocked) {
       throw new BadRequestException('This itinerary is already locked');
+    }
+    if (!this.canUnlockItinerary(currentUser)) {
+      throw new ForbiddenException(
+        'Only an admin, sales manager or super admin can verify and lock an itinerary',
+      );
     }
     itinerary.isLocked = true;
     itinerary.lockedAt = new Date();
@@ -173,6 +191,12 @@ export class ItineraryService {
     return this.normalizeTourLeaderFields(saved);
   }
 
+  /**
+   * Re-opens a verified/locked itinerary for editing. Only the HOD roles
+   * that can verify & lock (Super Admin, Admin, Sales Manager / other
+   * *_manager roles) can do this — Sales/the Travel Consultant must ask
+   * one of them to make any further changes.
+   */
   async unlockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
     if (!itinerary.isLocked) {
@@ -180,7 +204,7 @@ export class ItineraryService {
     }
     if (!this.canUnlockItinerary(currentUser)) {
       throw new ForbiddenException(
-        'Only an admin, manager or super admin can unlock a finalized itinerary',
+        'Only an admin, sales manager or super admin can unlock a finalized itinerary',
       );
     }
     itinerary.isLocked = false;
@@ -415,6 +439,10 @@ export class ItineraryService {
 
     if (query.unlinked) {
       qb = qb.andWhere('it.lead_id IS NULL').andWhere('it.customer_id IS NULL');
+    }
+
+    if (query.isLocked !== undefined) {
+      qb = qb.andWhere('it.is_locked = :isLocked', { isLocked: query.isLocked });
     }
 
     const results = await qb.orderBy('it.created_at', 'DESC').getMany();
@@ -733,6 +761,78 @@ export class ItineraryService {
       currency: sources[0].currency ?? 'NPR',
       notes: sourceNotesBlock,
       mergedFrom,
+      createdBy: currentUser?.id ?? null,
+    });
+
+    return this.repo.save(itinerary);
+  }
+
+  // ── Duplicate / Clone ────────────────────────────────────────────────────
+  // "Clone this trip" — from the itinerary/all list. Makes an exact,
+  // independent copy of a single itinerary the caller has view access to
+  // (findOne() enforces this — see assertOwner): same days, pricing,
+  // reservations, notes, agent/tour-leader/markup config, group size and
+  // dates. Only what makes it a NEW draft record differs:
+  //   - a fresh id, title suffixed " (Copy)" (or the caller's own title),
+  //   - status reset to 'draft' and isLocked reset to false — a clone is a
+  //     fresh starting point, never a locked "final version" of the source,
+  //   - CRM links (leadId/customerId/quotationId) and mergedFrom are NOT
+  //     copied — a clone is a standalone trip, not a continuation of the
+  //     source's CRM trail, mirroring mergeItineraries' same rule,
+  //   - createdBy is the caller who cloned it, not the original owner.
+  async duplicateItinerary(
+    id: string,
+    title: string | undefined,
+    currentUser?: RequestUser,
+  ): Promise<Itinerary> {
+    const source = await this.findOne(id, currentUser);
+
+    // Deep-clone days/reservations/noteLists/untitledSections so edits on
+    // the clone can never mutate the source's arrays/objects in place.
+    const days: ItineraryDay[] = JSON.parse(JSON.stringify(source.days ?? []));
+    const reservations = JSON.parse(JSON.stringify(source.reservations ?? []));
+    const noteLists = JSON.parse(JSON.stringify(source.noteLists ?? []));
+    const untitledSections = JSON.parse(JSON.stringify(source.untitledSections ?? []));
+    const tourLeaderRooms = JSON.parse(JSON.stringify(source.tourLeaderRooms ?? []));
+
+    const itinerary = this.repo.create({
+      title: (title ?? '').trim() || `${source.title} (Copy)`,
+      destination: source.destination ?? null,
+      fiscalYearId: source.fiscalYearId ?? null,
+      // A clone starts unlinked from any CRM record — same reasoning as
+      // mergeItineraries: the source's Lead/Customer/Quotation trail
+      // belongs to that specific booking process, not to every copy anyone
+      // makes of it going forward. The office can relink manually if this
+      // particular clone is meant to replace/extend that trail.
+      leadId: null,
+      customerId: null,
+      quotationId: null,
+      customerName: null,
+      numberOfDays: source.numberOfDays,
+      groupSize: source.groupSize,
+      hasGitFitPricing: source.hasGitFitPricing,
+      gitFitType: source.gitFitType ?? null,
+      hasAgentPricing: source.hasAgentPricing,
+      selectedAgentIds: source.selectedAgentIds ?? [],
+      hasTourLeader: source.hasTourLeader,
+      tourLeaderCount: source.tourLeaderCount ?? 0,
+      tourLeaderRooms,
+      hasMarkup: source.hasMarkup,
+      markupPercent: source.markupPercent ?? null,
+      startDate: source.startDate ?? null,
+      endDate: source.endDate ?? null,
+      totalDays: source.totalDays,
+      totalNights: source.totalNights,
+      status: 'draft',
+      isLocked: false,
+      days,
+      reservations,
+      noteLists,
+      untitledSections,
+      agentOverride: source.agentOverride ? JSON.parse(JSON.stringify(source.agentOverride)) : null,
+      currency: source.currency ?? 'NPR',
+      notes: source.notes ?? null,
+      mergedFrom: null,
       createdBy: currentUser?.id ?? null,
     });
 

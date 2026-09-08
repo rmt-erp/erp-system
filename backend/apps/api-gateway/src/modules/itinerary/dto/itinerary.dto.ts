@@ -210,6 +210,17 @@ export class ItineraryQueryDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   unlinked?: boolean;
+
+  // Used by the Bookings module's itinerary picker (bookings/new page) so
+  // it only ever offers itineraries that have been "Verified & Locked" by
+  // an HOD — a booking must never be started from a draft/unverified
+  // itinerary that could still change under it. Accepts the usual truthy
+  // query-string values ('true', '1') via class-transformer, same as
+  // `unlinked` above.
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  isLocked?: boolean;
 }
 
 // ── Merge ────────────────────────────────────────────────────────────────────
@@ -235,4 +246,14 @@ export class MergeItinerariesDto {
   @IsOptional()
   @IsString()
   destination?: string;
+}
+
+// Body for POST /itineraries/:id/duplicate — clones a single itinerary the
+// caller has view access to into a brand-new draft. See
+// ItineraryService#duplicateItinerary for exactly what is and isn't copied.
+export class DuplicateItineraryDto {
+  /** Optional title for the clone; defaults to "{source title} (Copy)" when omitted. */
+  @IsOptional()
+  @IsString()
+  title?: string;
 }

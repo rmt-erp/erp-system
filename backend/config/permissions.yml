@@ -169,10 +169,14 @@ permissions:
     displayName: Import Itineraries Across Fiscal Years
     module: itinerary
     action: import
-  # Reopen a locked ("final version") itinerary for editing. Locking itself
-  # only requires itinerary.edit — this gates unlocking specifically.
+  # Gates the approval workflow on itineraries: verifying & locking one as
+  # the checked final version (once Sales/the Travel Consultant has
+  # prepared the itinerary and its costing), and reopening a locked one for
+  # editing again. Granted to Super Admin, Admin and Sales Manager (Travel
+  # Consultant Manager) — the "HOD" roles — NOT to Sales/Travel Consultant
+  # themselves, so they can never finalize or amend their own locked work.
   - name: itinerary.unlock
-    displayName: Unlock Finalized Itineraries
+    displayName: Verify, Lock & Unlock Itineraries
     module: itinerary
     action: unlock
   # Combine two or more itineraries the caller can view into one new
@@ -901,8 +905,15 @@ roles:
       - packages.delete
       - packages.publish
       - packages.pricing
-      # Itinerary & Services (read) — needed to quote against live itineraries
+      # Itinerary & Services — Sales Manager reviews the itinerary/costing
+      # Sales prepares, then verifies & locks it as the final version
+      # (itinerary.unlock also gates the "Verify & Lock" action — see
+      # ItineraryController#lock / ItineraryService#lockItinerary). Also
+      # granted itinerary.edit so they can make corrections themselves after
+      # unlocking one.
       - itinerary.view
+      - itinerary.edit
+      - itinerary.unlock
       - services.view
       # Agent lookup — needed for the agent-pricing picker on the itinerary
       # form, and for the Agent picker on the Lead form when the selected
@@ -937,7 +948,13 @@ roles:
       - crm.communications.view
       - crm.communications.log
       - packages.view
+      # Sales/Travel Consultant prepares the itinerary and its costing.
+      # NOT granted itinerary.unlock — once a Super Admin, Admin or Sales
+      # Manager verifies & locks it, only they can unlock it again for
+      # further changes (see ItineraryService#assertNotLocked).
       - itinerary.view
+      - itinerary.create
+      - itinerary.edit
       # Agent lookup — needed for the agent-pricing picker on the itinerary
       # form, and for the Agent picker on the Lead form when the selected
       # lead source is "Agent"
