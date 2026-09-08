@@ -43,6 +43,8 @@ export interface TransportDashboardItem extends BookingContext, VendorContact {
   perPersonPrice: number | null;
   currency: string;
   notes: string | null;
+  /** Exact figure from the reviewed itinerary costing sheet, when unambiguously matched (see backend department-dashboard.service.ts). Falls back to totalPrice when null. */
+  exactNettPayable: number | null;
 }
 
 export interface HotelRoomLineItem {
@@ -72,6 +74,8 @@ export interface HotelDashboardItem extends BookingContext, VendorContact {
   addOns: string[];
   currency: string;
   notes: string | null;
+  /** Exact figure from the reviewed itinerary costing sheet, when unambiguously matched (see backend department-dashboard.service.ts). Falls back to the sum of rooms[].nettPayable when null. */
+  exactNettPayable: number | null;
 }
 
 export interface PermitDashboardItem extends BookingContext {
@@ -81,6 +85,10 @@ export interface PermitDashboardItem extends BookingContext {
   totalUsd: number;
   currency: string;
   notes: string | null;
+  /** Exact USD figure from the reviewed itinerary costing sheet, when unambiguously matched. Falls back to totalUsd when null. */
+  exactTotalUsd: number | null;
+  /** Exact NPR figure from the reviewed itinerary costing sheet, when unambiguously matched. Falls back to totalNpr when null. */
+  exactTotalNpr: number | null;
 }
 
 export interface TicketingDashboardItem extends BookingContext, VendorContact {
@@ -90,13 +98,39 @@ export interface TicketingDashboardItem extends BookingContext, VendorContact {
   sellingPrice: number;
   currency: string;
   notes: string | null;
+  /** Exact figure from the reviewed itinerary costing sheet, when unambiguously matched. Falls back to sellingPrice when null. */
+  exactNettPayable: number | null;
+}
+
+/** Guides are an internal service, not a vendor — no VendorContact here. */
+export interface GuideDashboardItem extends BookingContext {
+  serviceName: string;
+  roleName: string | null;
+  totalPrice: number;
+  perPersonPrice: number | null;
+  currency: string;
+  notes: string | null;
+  /** Exact figure from the reviewed itinerary costing sheet, when unambiguously matched. Falls back to totalPrice when null. */
+  exactNettPayable: number | null;
+}
+
+export interface ActivitySupplierDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  activityName: string | null;
+  totalUsd: number;
+  currency: string;
+  notes: string | null;
+  /** Exact figure from the reviewed itinerary costing sheet, when unambiguously matched. Falls back to totalUsd when null. */
+  exactNettPayable: number | null;
 }
 
 export type DashboardItem =
   | TransportDashboardItem
   | HotelDashboardItem
   | PermitDashboardItem
-  | TicketingDashboardItem;
+  | TicketingDashboardItem
+  | GuideDashboardItem
+  | ActivitySupplierDashboardItem;
 
 /** Deduplicated vendor referenced by at least one item in the current result set — powers the "Email Vendors" picker. */
 export interface DashboardVendorSummary {
@@ -149,6 +183,22 @@ export interface SendVendorEmailResponse {
   skipped: { vendorId: string; reason: string }[];
 }
 
+/** Keep in sync with BookingStatus in backend/apps/api-gateway/src/modules/bookings/entities/booking.entity.ts */
+export type BookingStatusValue =
+  | 'draft'
+  | 'tentative'
+  | 'confirmed'
+  | 'partially_paid'
+  | 'fully_paid'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+export interface UpdateBookingStatusResponse {
+  bookingId: string;
+  status: BookingStatusValue;
+}
+
 export const departmentDashboardApi = {
   getSummary: (query: DepartmentDashboardQuery = {}) =>
     apiClient
@@ -159,5 +209,11 @@ export const departmentDashboardApi = {
   sendVendorEmail: (payload: SendVendorEmailPayload) =>
     apiClient
       .post<SendVendorEmailResponse>('/department-dashboard/send-vendor-email', payload)
+      .then((r) => r.data),
+
+  /** Inline "Status" dropdown on the dashboard table — PATCH /department-dashboard/bookings/:bookingId/status */
+  updateBookingStatus: (bookingId: string, status: BookingStatusValue) =>
+    apiClient
+      .patch<UpdateBookingStatusResponse>(`/department-dashboard/bookings/${bookingId}/status`, { status })
       .then((r) => r.data),
 };

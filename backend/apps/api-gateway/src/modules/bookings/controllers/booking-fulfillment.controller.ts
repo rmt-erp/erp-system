@@ -6,9 +6,11 @@ import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingVoucherService } from '../services/booking-voucher.service';
 import { BookingAmendmentService } from '../services/booking-amendment.service';
+import { BookingCommentService } from '../services/booking-comment.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
+import { CreateCommentDto } from '../dto/create-comment.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -27,6 +29,7 @@ export class BookingFulfillmentController {
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly voucherService: BookingVoucherService,
     private readonly amendmentService: BookingAmendmentService,
+    private readonly commentService: BookingCommentService,
   ) {}
 
   // ── Supplier booking status tracking ────────────────────────────────────
@@ -178,5 +181,39 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.amendmentService.apply(booking, dto, user?.id);
+  }
+
+  // ── Comments (discussion thread on the booking detail page) ─────────────
+
+  @Get('comments')
+  @ApiOperation({ summary: 'Full comment history for this booking, oldest first' })
+  @RequirePermission('bookings.view')
+  async listComments(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.commentService.history(bookingId);
+  }
+
+  @Post('comments')
+  @ApiOperation({ summary: 'Post a new comment on this booking' })
+  @RequirePermission('bookings.edit')
+  async createComment(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: CreateCommentDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.commentService.create(bookingId, dto, user ?? undefined);
+  }
+
+  @Delete('comments/:id')
+  @ApiOperation({ summary: 'Delete a comment (author only)' })
+  @RequirePermission('bookings.edit')
+  async removeComment(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.commentService.remove(bookingId, id, user ?? undefined);
   }
 }

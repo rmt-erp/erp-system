@@ -177,7 +177,16 @@ export function DayAccordion({
       const qty = (t as any)._vehicleQty ?? 1;
       const vName = t.vehicleTypeName ?? "Vehicle";
       const tKey = (t as any)._instanceKey;
-      items.push({ id: tKey ? `t-${tKey}` : `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary: `${qty}× ${vName}`, selectionData: t });
+      // Local Transport group items are priced per person or per
+      // reservation, not by vehicle count — show the chosen mode instead of
+      // the generic "qty × vehicle" summary used for capacity-based rates.
+      const tRates: any[] = (t as any).allVehicleRates ?? [];
+      const tSelRate = tRates.find((r: any) => r.vehicleTypeId === (t as any).vehicleTypeId) ?? tRates[0];
+      const isLocalVehicle = tSelRate?.partnerType === "LOCAL_VEHICLE";
+      const summary = isLocalVehicle
+        ? ((t as any).localPricingMode === "reservation" ? "Per Reservation" : "Per Person")
+        : `${qty}× ${vName}`;
+      items.push({ id: tKey ? `t-${tKey}` : `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary, selectionData: t });
     }
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId) continue;
@@ -590,17 +599,36 @@ export function DayAccordion({
           );
           return { ...rate, _inventoryCap: invType?.maxCapacity ?? null };
         });
-        const closestInvType = findClosestVehicle(
-          rates
-            .map((r: any) => ({ ...r, maxCapacity: r._inventoryCap }))
-            .filter((r: any) => r.maxCapacity),
-          vehicleSelectionPax,
-        );
-        const bestRate = closestInvType
-          ? rates.find((r: any) => r._inventoryCap === closestInvType.maxCapacity) ?? rates[0]
-          : rates[0];
-        const cap = bestRate?._inventoryCap ?? null;
-        const qty = cap ? calcVehicleQty(cap, vehicleSelectionPax) : 1;
+
+        // Local Transport group services (LOCAL_VEHICLE partnerType) are
+        // priced per person or per reservation, not by vehicle capacity —
+        // always prefer that rate when the service has one, so the
+        // capacity-matching below (meant for FLAT_RATE/RATE_WITH_KM/4WD
+        // vehicles) never picks a different row for it.
+        const localRate = rates.find((r: any) => r.partnerType === "LOCAL_VEHICLE");
+
+        let bestRate: any;
+        let cap: number | null;
+        let qty: number;
+
+        if (localRate) {
+          bestRate = localRate;
+          cap = null;
+          qty = 1;
+        } else {
+          const closestInvType = findClosestVehicle(
+            rates
+              .map((r: any) => ({ ...r, maxCapacity: r._inventoryCap }))
+              .filter((r: any) => r.maxCapacity),
+            vehicleSelectionPax,
+          );
+          bestRate = closestInvType
+            ? rates.find((r: any) => r._inventoryCap === closestInvType.maxCapacity) ?? rates[0]
+            : rates[0];
+          cap = bestRate?._inventoryCap ?? null;
+          qty = cap ? calcVehicleQty(cap, vehicleSelectionPax) : 1;
+        }
+
         const transportSel: any = {
           vendorId: opt.id,
           vendorName: opt.label,
@@ -620,6 +648,11 @@ export function DayAccordion({
           _vehicleCap: cap,
           _nprPerUsd: nprPerUsd,
           agentPricing: res.data?.agentPricing ?? null,
+          // Local Transport group default: "Per Person" — matches the label
+          // shown in the vendor/service pricing setup ("Local Vehicle (Per
+          // Person)"). The user can switch to "Per Reservation" from the
+          // item's editor once it's added to the day.
+          localPricingMode: localRate ? "per_person" : undefined,
         };
         transportSel._pricing = buildSelectionPricing("transport", transportSel, res.data, nprPerUsd);
         updated.transportSelections = [...(day.transportSelections ?? []), transportSel];

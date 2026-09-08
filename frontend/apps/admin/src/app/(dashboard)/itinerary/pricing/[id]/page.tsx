@@ -2,12 +2,12 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Printer, Loader2, ClipboardCheck } from "lucide-react";
+import { ArrowLeft, Printer, Loader2, ClipboardCheck, Lock } from "lucide-react";
 import { apiClient } from "@/lib/api/client";
 import { inventoryApi } from "@/lib/api/vendorApi";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import { PricingSheet, LineItem } from "../../components/PricingSheet";
-import { TourLeaderHotelLine, TourLeaderItemLine } from "../../components/ResolvePricing";
+import { TourLeaderHotelLine, TourLeaderItemLine, materializeDaysPricing } from "../../components/ResolvePricing";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
@@ -23,6 +23,11 @@ export default function PricingPage() {
   const [agentNames, setAgentNames] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const canEdit = usePermission("itinerary.edit");
+  // Same "HOD" permission that gates verifying & unlocking on the plan page
+  // (see itinerary/plan/[id]/page.tsx) — once verified & locked, only these
+  // roles may still edit costing here; everyone else (Sales/Travel
+  // Consultant included) gets the read-only sheet.
+  const canUnlock = usePermission("itinerary.unlock");
 
   useEffect(() => {
     async function load() {
@@ -77,13 +82,20 @@ export default function PricingPage() {
       guide._pricingOverrides[paxIdx] = 0;
     }
 
+    // Materialize before persisting — same reasoning as the plan editor's
+    // saveNow (see ResolvePricing#materializeDaysPricing): this page can
+    // save `days` on its own, bypassing that step, which would otherwise
+    // leave totalPrice/sellingPrice/etc. at whatever was last written
+    // (often 0) instead of reflecting the override just applied here.
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+
     // Optimistic update
-    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
 
     // Persist to backend
     setSaving(true);
     try {
-      await itineraryApi.savePlan(id, { days: newDays });
+      await itineraryApi.savePlan(id, { days: materializedDays });
     } catch (e) {
       console.error("Failed to save pricing override", e);
       // Revert on failure
@@ -91,7 +103,7 @@ export default function PricingPage() {
     } finally {
       setSaving(false);
     }
-  }, [id, itinerary]);
+  }, [id, itinerary, nprPerUsd, agentNames]);
 
   // Zero out or remove a Tour Leader costing row.
   // "zero"   -> sets the underlying selection's `_tourLeaderZeroed` flag so the
@@ -128,13 +140,16 @@ export default function PricingPage() {
       target._tourLeaderExcluded = true;
     }
 
+    // Materialize before persisting — see handleDeleteGuideCell above.
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+
     // Optimistic update
-    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
 
     // Persist to backend
     setSaving(true);
     try {
-      await itineraryApi.savePlan(id, { days: newDays });
+      await itineraryApi.savePlan(id, { days: materializedDays });
     } catch (e) {
       console.error("Failed to save tour leader override", e);
       // Revert on failure
@@ -142,7 +157,7 @@ export default function PricingPage() {
     } finally {
       setSaving(false);
     }
-  }, [id, itinerary]);
+  }, [id, itinerary, nprPerUsd, agentNames]);
 
   // Zero out a single pax-column's value for one Tour Leader costing line.
   // Unlike handleDeleteTourLeaderLine's "remove" mode (which drops the row
@@ -178,13 +193,16 @@ export default function PricingPage() {
     }
     target._tourLeaderColumnOverrides[paxIdx] = 0;
 
+    // Materialize before persisting — see handleDeleteGuideCell above.
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+
     // Optimistic update
-    setItinerary((prev: any) => ({ ...prev, days: newDays }));
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
 
     // Persist to backend
     setSaving(true);
     try {
-      await itineraryApi.savePlan(id, { days: newDays });
+      await itineraryApi.savePlan(id, { days: materializedDays });
     } catch (e) {
       console.error("Failed to save tour leader column override", e);
       // Revert on failure
@@ -192,7 +210,7 @@ export default function PricingPage() {
     } finally {
       setSaving(false);
     }
-  }, [id, itinerary]);
+  }, [id, itinerary, nprPerUsd, agentNames]);
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#E8E8E8" }}>
@@ -250,7 +268,17 @@ export default function PricingPage() {
               <ArrowLeft size={14} /> Back
             </button>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 700 }}>{itinerary.title}</div>
+              <div style={{ fontSize: 15, fontWeight: 700, display: "flex", alignItems: "center", gap: 8 }}>
+                {itinerary.title}
+                {itinerary.isLocked && (
+                  <span
+                    title={itinerary.lockedByName ? `Verified by ${itinerary.lockedByName}` : "Verified & Locked"}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4, background: "rgba(255,255,255,0.15)", borderRadius: 20, padding: "2px 8px", fontSize: 10, fontWeight: 700 }}
+                  >
+                    <Lock size={10} /> Verified &amp; Locked
+                  </span>
+                )}
+              </div>
               <div style={{ fontSize: 11, opacity: 0.75 }}>
                 {itinerary.numberOfDays} days · {itinerary.groupSize} PAX · {(groupSize > 6 ? "GIT" : "FIT")} · Per-Person Pricing
               </div>
@@ -263,12 +291,27 @@ export default function PricingPage() {
                 Saving…
               </div>
             )}
+            {/* Same "Verified & Locked" gate as the plan page — a booking
+                must never be started from an itinerary that hasn't been
+                signed off by an HOD yet. Disabled (not hidden) with a
+                tooltip so it's clear why; BookingsService#createFromItinerary
+                also rejects the create call server-side. */}
             <Can permission="bookings.create">
               <button
-                onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
-                style={{ background: "#92D050", border: "1px solid #5BA03A", color: "#1A3300", borderRadius: 6, padding: "6px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
+                onClick={() => itinerary.isLocked && router.push(`/bookings/new/${itinerary.id}`)}
+                disabled={!itinerary.isLocked}
+                title={itinerary.isLocked ? undefined : "Ask an admin, sales manager or super admin to Verify & Lock this itinerary before proceeding to booking"}
+                style={{
+                  background: itinerary.isLocked ? "#92D050" : "rgba(255,255,255,0.12)",
+                  border: itinerary.isLocked ? "1px solid #5BA03A" : "1px solid rgba(255,255,255,0.25)",
+                  color: itinerary.isLocked ? "#1A3300" : "rgba(255,255,255,0.55)",
+                  borderRadius: 6, padding: "6px 14px",
+                  cursor: itinerary.isLocked ? "pointer" : "not-allowed",
+                  display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700,
+                }}
               >
-                <ClipboardCheck size={14} /> Proceed to Booking
+                {itinerary.isLocked ? <ClipboardCheck size={14} /> : <Lock size={12} />}
+                {itinerary.isLocked ? "Proceed to Booking" : "Verify & Lock to Book"}
               </button>
             </Can>
             <button
@@ -282,12 +325,14 @@ export default function PricingPage() {
 
         {/* ── SHEET (exact pricing sheet — shared component) ─────────────── */}
         {/* readOnly disables the zero/remove affordances for anyone without
-            itinerary.edit — they can still view and print the sheet. */}
+            itinerary.edit, and — once verified & locked — for anyone
+            without itinerary.unlock too (Sales/Travel Consultant can view
+            and print, but not touch costing on a locked itinerary). */}
         <PricingSheet
           itinerary={itinerary}
           nprPerUsd={nprPerUsd}
           agentNames={agentNames}
-          readOnly={!canEdit}
+          readOnly={!canEdit || (!!itinerary.isLocked && !canUnlock)}
           onDeleteGuideCell={handleDeleteGuideCell}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}

@@ -129,6 +129,10 @@ export interface ItineraryTransportSelection {
   perPersonPrice?: number | null;
   currency?: string;
   notes?: string | null;
+  // Local Transport group (LOCAL_VEHICLE partnerType) only — which of the
+  // rate's two totals (per-person vs per-reservation) this selection uses.
+  // Ignored for all other partner types.
+  localPricingMode?: "per_person" | "reservation" | null;
   allVehicleRates?: Array<{
     vehicleTypeId: string;
     vehicleTypeName: string;
@@ -136,6 +140,11 @@ export interface ItineraryTransportSelection {
     serviceName?: string;
     totalUsd: number;
     reservationTotalUsd?: number | null;
+    partnerType?: string | null;
+    // Local Transport group (LOCAL_VEHICLE) rate fields
+    perPersonTotalUsd?: number | null;
+    perPersonVehicleDetail?: string | null;
+    reservationVehicleDetail?: string | null;
     pricingType?: string | null;
     description?: string | null;
     _inventoryCap?: number | null;
@@ -370,6 +379,11 @@ export interface Itinerary {
   unlockedAt?: string | null;
   unlockedBy?: string | null;
   unlockedByName?: string | null;
+  // ── Merge provenance ──────────────────────────────────────────────────────
+  // Set when this itinerary was produced by merging two or more other
+  // itineraries together (see itineraryApi.mergeItineraries) — a frozen
+  // snapshot of each source's id + title at merge time. Null otherwise.
+  mergedFrom?: { id: string; title: string }[] | null;
 }
 
 // ── Editable PDF (WYSIWYG "Edit PDF" tab) ────────────────────────────────────
@@ -450,6 +464,23 @@ export interface ItineraryQuery {
   // the Lead form's itinerary picker so a user can never pick one that's
   // already the record of truth for someone else (see ItineraryPicker).
   unlinked?: boolean;
+  // Only return itineraries that have been "Verified & Locked". Used by the
+  // Bookings module's itinerary picker (bookings/new page) so a booking can
+  // never be started from an itinerary that's still a draft/unverified.
+  isLocked?: boolean;
+}
+
+// ── Merge ────────────────────────────────────────────────────────────────────
+// Combine any two (or more) itineraries the caller can view into one
+// brand-new itinerary — see ItineraryService#mergeItineraries on the
+// backend for the exact merge rules. Sources are left untouched.
+export interface MergeItinerariesPayload {
+  /** Ids of the itineraries to merge, in the order their days should appear. */
+  itineraryIds: string[];
+  /** Optional title for the merged itinerary; auto-generated when omitted. */
+  title?: string;
+  /** Optional destination for the merged itinerary; auto-generated when omitted. */
+  destination?: string;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -486,6 +517,26 @@ export const itineraryApi = {
 
   importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
     apiClient.post<{ imported: number }>('/itineraries/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
+
+  /**
+   * "Merge itineraries" — combines any two or more itineraries the caller
+   * has view access to into one brand-new itinerary. Every source is left
+   * untouched; the result is a fresh record with its own id, so land the
+   * office on /itinerary/plan/[id] with the returned itinerary's id to
+   * finish reviewing it.
+   */
+  mergeItineraries: (payload: MergeItinerariesPayload) =>
+    apiClient.post<Itinerary>('/itineraries/merge', payload).then(r => r.data),
+
+  /**
+   * "Clone this trip" — from the itinerary/all list. Makes an independent
+   * copy of a single itinerary (same days/pricing/config, reset to a fresh
+   * draft — see ItineraryService#duplicateItinerary on the backend for
+   * exactly what is and isn't copied). The result is a fresh record with
+   * its own id, so land the office on /itinerary/plan/[id] with it.
+   */
+  duplicate: (id: string, title?: string) =>
+    apiClient.post<Itinerary>(`/itineraries/${id}/duplicate`, { title }).then(r => r.data),
 
   remove: (id: string) =>
     apiClient.delete(`/itineraries/${id}`).then(() => undefined),

@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Booking, BookingStatus } from '../entities/booking.entity';
+import { Booking, BookingStatus, BookingPackageInfo } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
@@ -189,26 +189,91 @@ export class BookingsService {
     return { bookingNumber: await this.generateNextBookingNumber(travelDate) };
   }
 
-  // ── Step 2: create the booking from the selected itinerary ────────────────
+  // ── Step 2: create the booking from the selected itinerary costing package(s) ──
 
   async createFromItinerary(
     dto: CreateBookingFromItineraryDto,
     createdBy?: string,
     currentUser?: RequestUser,
   ): Promise<Booking> {
-    const itinerary = await this.itineraryService.findOne(dto.itineraryId, currentUser);
-    if (!itinerary) throw new NotFoundException(`Itinerary ${dto.itineraryId} not found`);
+    // A booking can be created from one costing package, or several picked
+    // together (e.g. "International Arrival Package" + "Cooking Course" +
+    // "Annapurna Poonhill Trek" combined into one complete booking). Accept
+    // either the legacy singular itineraryId or the new itineraryIds array —
+    // see CreateBookingFromItineraryDto's doc comments.
+    const itineraryIds = dto.itineraryIds?.length ? dto.itineraryIds : dto.itineraryId ? [dto.itineraryId] : [];
+    if (!itineraryIds.length) {
+      throw new BadRequestException('Select at least one itinerary costing package to create a booking from.');
+    }
+
+    const sources = await Promise.all(itineraryIds.map((id) => this.itineraryService.findOne(id, currentUser)));
+
+    // Every selected package must have been reviewed and "Verified & Locked"
+    // (see Itinerary.isLocked / ItineraryService#lockItinerary) by an HOD
+    // (admin/sales manager/super admin) — this is the server-side half of
+    // the guard; the frontend also hides/disables "Proceed to Booking" and
+    // filters the itinerary/package picker down to locked itineraries only
+    // (see bookings/new/page.tsx), but that's UI-only and must not be the
+    // only thing stopping a direct/older-client API call.
+    const unlocked = sources.filter((it) => !it.isLocked);
+    if (unlocked.length) {
+      const names = unlocked.map((it) => `"${it.title}"`).join(', ');
+      throw new BadRequestException(
+        unlocked.length === 1
+          ? `${names} has not been verified and locked yet. Ask an admin, sales manager or super admin to verify & lock it before creating a booking.`
+          : `${names} have not been verified and locked yet. Ask an admin, sales manager or super admin to verify & lock them before creating a booking.`,
+      );
+    }
+
+    // Combine every selected package's days into one continuous day
+    // sequence (Day 1..N), the same rule ItineraryService#mergeItineraries
+    // uses when combining trips — nested ids (activities/images) are
+    // re-prefixed per source so two packages can never collide on an id in
+    // the combined snapshot. Each day is tagged with which package it came
+    // from so the booking's day accordion / PDF can still show the office
+    // (and the customer) which costing package each leg belongs to.
+    const combinedDays: any[] = [];
+    const packages: BookingPackageInfo[] = [];
+    let dayCursor = 0;
+    sources.forEach((src, idx) => {
+      const prefix = `pkg${idx}`;
+      const dayOffset = dayCursor;
+      for (const day of (src as any).days ?? []) {
+        dayCursor += 1;
+        combinedDays.push({
+          ...JSON.parse(JSON.stringify(day)),
+          dayNumber: dayCursor,
+          packageItineraryId: src.id,
+          packageTitle: src.title,
+          activities: (day.activities ?? []).map((a: any) => ({ ...a, id: `${prefix}-${a.id}` })),
+          images: (day.images ?? []).map((img: any) => ({ ...img, id: `${prefix}-${img.id}` })),
+        });
+      }
+      packages.push({
+        itineraryId: src.id,
+        title: src.title,
+        destination: src.destination ?? null,
+        numberOfDays: (src as any).days?.length ?? src.numberOfDays ?? 0,
+        dayOffset,
+      });
+    });
+
+    const combinedTitle = sources.map((s) => s.title).join(' + ');
+    const destinations = Array.from(new Set(sources.map((s) => s.destination).filter((d): d is string => !!d)));
+    const combinedDestination = destinations.length ? destinations.join(', ') : null;
 
     const groupSize = (dto.adultsCount ?? 2) + (dto.childrenCount ?? 0);
-    const currency = dto.currency ?? itinerary.currency ?? 'USD';
+    const currency = dto.currency ?? sources[0].currency ?? 'USD';
 
     // Prefer the costing the office already reviewed on the "new costing
     // breakdown" (quote sheet) screen — it's computed with the full pricing
     // engine (agent nett pricing, package pricing, GIT/FIT scaling, tour
-    // leader costing, per-cell overrides) which this backend recalculation
-    // does not replicate. Falling back to the simplified itinerary-based
-    // calculation only when the client doesn't send one (e.g. older clients,
-    // direct API callers) keeps this endpoint backward compatible.
+    // leader costing, per-cell overrides), combined across every selected
+    // package client-side, which this backend recalculation does not
+    // replicate. Falling back to the simplified itinerary-based calculation
+    // — run over the same combined day sequence above — only when the
+    // client doesn't send one (e.g. older clients, direct API callers)
+    // keeps this endpoint backward compatible.
     const costing = dto.costing?.lines?.length
       ? {
           lines: dto.costing.lines,
@@ -221,27 +286,32 @@ export class BookingsService {
           groupSize: dto.costing.groupSize ?? groupSize,
           generatedAt: dto.costing.generatedAt ?? new Date().toISOString(),
         }
-      : calculateItineraryCosting(itinerary.days, groupSize, currency);
+      : calculateItineraryCosting(combinedDays, groupSize, currency);
     const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
 
-    // Pax size defaults to the itinerary's group size when the office doesn't override it.
-    const paxSize = dto.paxSize ?? itinerary.groupSize ?? dto.adultsCount ?? 2;
+    // Pax size defaults to the largest group size across the selected
+    // packages when the office doesn't override it (matches
+    // ItineraryService#mergeItineraries' own "biggest leg wins" rule).
+    const paxSize = dto.paxSize ?? Math.max(1, ...sources.map((s) => s.groupSize || 1)) ?? dto.adultsCount ?? 2;
 
     const buildBooking = (bookingNumber: string) =>
       this.bookingRepository.create({
         bookingNumber,
-        itineraryId: itinerary.id,
-        itinerarySnapshot: itinerary.days,
-        itineraryTitle: itinerary.title,
-        destination: itinerary.destination,
-        // CRM funnel link — copied straight across from the itinerary (set
-        // either via its "Link to CRM" picker or automatically when the
-        // itinerary was built from a quotation), so the booking stays
-        // traceable to the same Lead/Quotation without the office re-linking
-        // anything at booking time. See the convertToBooking call below for
-        // the other half of closing this loop.
-        leadId: itinerary.leadId ?? null,
-        quotationId: itinerary.quotationId ?? null,
+        itineraryId: sources[0].id,
+        itineraryIds,
+        packages,
+        itinerarySnapshot: combinedDays,
+        itineraryTitle: combinedTitle,
+        destination: combinedDestination,
+        // CRM funnel link — copied straight across from the *first* selected
+        // package (set either via its "Link to CRM" picker or automatically
+        // when the itinerary was built from a quotation), so the booking
+        // stays traceable to at least one Lead/Quotation without the office
+        // re-linking anything at booking time. See the convertToBooking
+        // loop below for the other half of closing this loop across every
+        // selected package that has one.
+        leadId: sources[0].leadId ?? null,
+        quotationId: sources[0].quotationId ?? null,
         agentId: dto.agentId ?? null,
         agentName: dto.agentName ?? null,
         bookingFileName: dto.bookingFileName ?? null,
@@ -277,7 +347,7 @@ export class BookingsService {
         balanceAmount: grandTotal,
         currency,
         status: BookingStatus.DRAFT,
-        pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your personalised itinerary for ${itinerary.destination ?? 'your trip'} below.`,
+        pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your personalised itinerary for ${combinedDestination ?? 'your trip'} below.`,
         pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
         pdfDayOverrides: {},
         showCostingInPdf: true,
@@ -306,17 +376,18 @@ export class BookingsService {
       }
     }
 
-    // Close the CRM funnel loop automatically: if this booking's itinerary
-    // was linked to a quotation (either by hand via the itinerary's "Link
-    // to CRM" picker, or automatically via "Build Itinerary from this
-    // Quotation"), mark that quotation converted now — the office no
-    // longer has to flip a separate manual status flag on the quotation
-    // once its booking exists. Best-effort: a failure here (e.g. the
-    // quotation was deleted) shouldn't block the booking that was just
-    // created.
-    if (itinerary.quotationId) {
+    // Close the CRM funnel loop automatically: if any of this booking's
+    // selected packages was linked to a quotation (either by hand via the
+    // itinerary's "Link to CRM" picker, or automatically via "Build
+    // Itinerary from this Quotation"), mark every one of those quotations
+    // converted now — the office no longer has to flip a separate manual
+    // status flag on each quotation once the combined booking exists.
+    // Best-effort per quotation: a failure on one (e.g. it was deleted)
+    // shouldn't block the others or the booking that was just created.
+    const quotationIds = Array.from(new Set(sources.map((s) => s.quotationId).filter((q): q is string => !!q)));
+    for (const quotationId of quotationIds) {
       try {
-        await this.quotationsService.convertToBooking(itinerary.quotationId, saved!.id);
+        await this.quotationsService.convertToBooking(quotationId, saved!.id);
       } catch { /* non-fatal — booking creation already succeeded */ }
     }
 
@@ -501,10 +572,15 @@ export class BookingsService {
       );
     }
 
-    // The PDF the office actually edits lives on the linked itinerary
-    // (WYSIWYG pdfBodyHtml), not on the booking's legacy fields — render
-    // from there so what's sent matches what's shown in the "Edit PDF" tab.
-    const pdfBuffer = await this.itineraryService.getPdfBuffer(booking.itineraryId, undefined, currentUser);
+    // Render the booking's own PDF (same pipeline as the "Download PDF"
+    // button — see getPdfBuffer above), not the primary itinerary's live
+    // PDF: a booking can be created from several combined costing packages
+    // (see createFromItinerary), so `booking.itineraryId` only ever points
+    // at the *first* one and would silently drop every other package from
+    // the emailed document. Rendering off the booking itself always matches
+    // exactly what the office reviewed/edited in the "Edit PDF" tab and what
+    // "Download PDF" produces, for both single- and multi-package bookings.
+    const pdfBuffer = await this.getPdfBuffer(bookingId, currentUser);
     const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
     const bodyHtml = `
       <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>

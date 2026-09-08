@@ -1,9 +1,9 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { User } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
-import { Booking } from '../bookings/entities/booking.entity';
+import { Booking, BookingStatus, BookingCostingLine, BookingCostingSummary } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
@@ -64,6 +64,16 @@ export interface TransportDashboardItem extends BookingContext, VendorContact {
   perPersonPrice: number | null;
   currency: string;
   notes: string | null;
+  /**
+   * The reviewed itinerary-costing-sheet figure for this vendor line, when
+   * it can be matched unambiguously (see resolveExactNettPayable). Null
+   * when there's no costing sheet on this booking, or the vendor/service
+   * appears more than once in the booking and the costing sheet merged
+   * those occurrences into one line — in that case `totalPrice` above
+   * (the itinerary-snapshot value) is the best available figure and the
+   * frontend should fall back to it.
+   */
+  exactNettPayable: number | null;
 }
 
 export interface HotelRoomLineItem {
@@ -99,6 +109,8 @@ export interface HotelDashboardItem extends BookingContext, VendorContact {
   addOns: string[];
   currency: string;
   notes: string | null;
+  /** Costing-sheet total for this whole hotel selection (all rooms), when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactNettPayable: number | null;
 }
 
 export interface PermitDashboardItem extends BookingContext {
@@ -108,6 +120,10 @@ export interface PermitDashboardItem extends BookingContext {
   totalUsd: number;
   currency: string;
   notes: string | null;
+  /** Costing-sheet USD total for this permit line, when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactTotalUsd: number | null;
+  /** Costing-sheet NPR total for this permit line, when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactTotalNpr: number | null;
 }
 
 export interface TicketingDashboardItem extends BookingContext, VendorContact {
@@ -117,13 +133,39 @@ export interface TicketingDashboardItem extends BookingContext, VendorContact {
   sellingPrice: number;
   currency: string;
   notes: string | null;
+  /** Costing-sheet total for this fare, when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactNettPayable: number | null;
+}
+
+/** Guides are an internal service, not a vendor — no VendorContact here. */
+export interface GuideDashboardItem extends BookingContext {
+  serviceName: string;
+  roleName: string | null;
+  totalPrice: number;
+  perPersonPrice: number | null;
+  currency: string;
+  notes: string | null;
+  /** Costing-sheet total for this guide line, when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactNettPayable: number | null;
+}
+
+export interface ActivitySupplierDashboardItem extends BookingContext, VendorContact {
+  vendorName: string;
+  activityName: string | null;
+  totalUsd: number;
+  currency: string;
+  notes: string | null;
+  /** Costing-sheet total for this activity line, when unambiguously matched. See TransportDashboardItem#exactNettPayable. */
+  exactNettPayable: number | null;
 }
 
 export type DashboardItem =
   | TransportDashboardItem
   | HotelDashboardItem
   | PermitDashboardItem
-  | TicketingDashboardItem;
+  | TicketingDashboardItem
+  | GuideDashboardItem
+  | ActivitySupplierDashboardItem;
 
 /** Deduplicated vendor referenced by at least one item in the current result set — powers the "Email Vendors" picker without the frontend having to recompute it from `items`. */
 export interface DashboardVendorSummary {
@@ -195,9 +237,9 @@ export class DepartmentDashboardService {
   }
 
   // ── Selection-array key per department code ───────────────────────────────
-  private static readonly SUPPORTED_CODES = new Set(['TRANSPORT', 'HOTEL', 'PERMIT', 'TICKETING']);
-  /** Departments whose line items carry a vendor (Permit is service-based, not vendor-based). */
-  private static readonly VENDOR_BACKED_CODES = new Set(['TRANSPORT', 'HOTEL', 'TICKETING']);
+  private static readonly SUPPORTED_CODES = new Set(['TRANSPORT', 'HOTEL', 'PERMIT', 'TICKETING', 'GUIDE', 'ACTIVITY_SUPPLIER']);
+  /** Departments whose line items carry a vendor (Permit is service-based; Guide is an internal service — neither is vendor-based). */
+  private static readonly VENDOR_BACKED_CODES = new Set(['TRANSPORT', 'HOTEL', 'TICKETING', 'ACTIVITY_SUPPLIER']);
 
   async getSummary(query: DepartmentDashboardQuery, currentUser?: RequestUser): Promise<DepartmentDashboardResponse> {
     const canSwitch = this.canSwitchDepartment(currentUser);
@@ -268,7 +310,7 @@ export class DepartmentDashboardService {
     // fetch the live Vendor rows in one bulk query so the dashboard can show
     // (and email) up-to-date contact details instead of a second lookup per row.
     const vendors = DepartmentDashboardService.VENDOR_BACKED_CODES.has(code)
-      ? await this.enrichWithVendorContacts(items as (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem)[])
+      ? await this.enrichWithVendorContacts(items as (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem | ActivitySupplierDashboardItem)[])
       : [];
 
     const today = new Date().toISOString().slice(0, 10);
@@ -298,6 +340,47 @@ export class DepartmentDashboardService {
     };
   }
 
+  // ── Update status (inline "Status" dropdown on the dashboard table) ───────
+  //
+  // A booking can show up as one or more line items across several
+  // department dashboards at once (e.g. the same booking has both
+  // transport and hotel selections, so it appears on both teams' tables).
+  // Changing status here updates the booking's status as a whole — the
+  // same field every other view (Bookings list, itinerary, etc.) reads —
+  // not some per-department sub-status, since BookingStatus doesn't have
+  // one to begin with.
+  //
+  // Access mirrors getSummary(): a super_admin can update any booking; any
+  // other user can only update a booking that actually shows up on their
+  // own department's dashboard (i.e. it has at least one line item for
+  // their department's code) — this stops, say, a Permit clerk from
+  // reaching into a booking they can't even see on their own dashboard via
+  // this endpoint.
+  async updateBookingStatus(
+    bookingId: string,
+    status: BookingStatus,
+    currentUser?: RequestUser,
+  ): Promise<{ bookingId: string; status: BookingStatus }> {
+    const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+    if (!booking) throw new NotFoundException(`Booking ${bookingId} not found`);
+
+    if (!this.canSwitchDepartment(currentUser)) {
+      const ownDepartment = await this.resolveOwnDepartment(currentUser);
+      const code = ownDepartment?.code?.toUpperCase();
+      if (!code || !DepartmentDashboardService.SUPPORTED_CODES.has(code)) {
+        throw new ForbiddenException('You do not have a department dashboard to update this booking from');
+      }
+      const { bookingIdsWithItems } = this.buildItems(code, [booking]);
+      if (!bookingIdsWithItems.has(booking.id)) {
+        throw new ForbiddenException('This booking is not part of your department\'s dashboard');
+      }
+    }
+
+    booking.status = status;
+    await this.bookingRepo.save(booking);
+    return { bookingId: booking.id, status: booking.status };
+  }
+
   private async listAvailableDepartments() {
     const departments = await this.departmentRepo.find({
       where: { isActive: true },
@@ -308,18 +391,150 @@ export class DepartmentDashboardService {
 
   private itemValue(code: string, item: DashboardItem): number {
     switch (code) {
-      case 'TRANSPORT': return (item as TransportDashboardItem).totalPrice ?? 0;
+      case 'TRANSPORT': {
+        const t = item as TransportDashboardItem;
+        return t.exactNettPayable ?? t.totalPrice ?? 0;
+      }
       case 'HOTEL': {
-        const rooms = (item as HotelDashboardItem).rooms ?? [];
+        const hotel = item as HotelDashboardItem;
+        if (hotel.exactNettPayable != null) return hotel.exactNettPayable;
+        const rooms = hotel.rooms ?? [];
         return rooms.reduce((sum, r) => sum + (r.nettPayable || 0), 0);
       }
       case 'PERMIT': {
         const permit = item as PermitDashboardItem;
-        return (permit.totalUsd || 0) + (permit.totalNpr || 0);
+        return (permit.exactTotalUsd ?? permit.totalUsd ?? 0) + (permit.exactTotalNpr ?? permit.totalNpr ?? 0);
       }
-      case 'TICKETING': return (item as TicketingDashboardItem).sellingPrice ?? 0;
+      case 'TICKETING': {
+        const t = item as TicketingDashboardItem;
+        return t.exactNettPayable ?? t.sellingPrice ?? 0;
+      }
+      case 'GUIDE': {
+        const g = item as GuideDashboardItem;
+        return g.exactNettPayable ?? g.totalPrice ?? 0;
+      }
+      case 'ACTIVITY_SUPPLIER': {
+        const a = item as ActivitySupplierDashboardItem;
+        return a.exactNettPayable ?? a.totalUsd ?? 0;
+      }
       default: return 0;
     }
+  }
+
+  // ── Costing-sheet lookup (the "exact" itinerary costing) ───────────────────
+  //
+  // `booking.costing` is the pricing-breakdown/quote sheet the office
+  // actually reviewed before creating the booking (see
+  // BookingsService#createFromItinerary) — it's computed by the full
+  // frontend pricing engine (agent nett pricing, package pricing, GIT/FIT
+  // scaling, manual per-cell overrides) and is the authoritative "itinerary
+  // costing" figure. It is NOT the same as the raw totalPrice/sellingPrice/
+  // totalUsd/totalNpr/nettPayable fields frozen onto `itinerarySnapshot`,
+  // which only reflect whatever was auto-computed on the selection itself
+  // and can lag behind (or sit at a placeholder 0) if a vendor/service had
+  // no rate configured, or a price was only fixed up on the quote sheet.
+  //
+  // booking.costing.lines is a FLAT, per-vendor/service list consolidated
+  // by PricingSheet#buildPricing (see itinerary/components/PricingSheet.tsx)
+  // — if the same vendor/service is selected more than once in a booking,
+  // those occurrences are merged into a single line with a summed total and
+  // `dayNumber` is not preserved. That means a line can only be attributed
+  // back to a single department-dashboard row when its label is *unique*
+  // within the booking for that department; when it isn't, we deliberately
+  // don't guess how to split the merged total and fall back to the
+  // itinerarySnapshot value instead.
+  private static readonly COSTING_CATEGORY_BY_CODE: Record<string, BookingCostingLine['category']> = {
+    TRANSPORT: 'transport',
+    HOTEL: 'hotel',
+    TICKETING: 'airline',
+    GUIDE: 'guide',
+    PERMIT: 'permit',
+    ACTIVITY_SUPPLIER: 'activity',
+  };
+
+  // Label formulas below intentionally mirror PricingSheet#buildPricing
+  // EXACTLY (not booking-costing.util.ts's calculateItineraryCosting, whose
+  // labels differ) — booking.costing is populated from PricingSheet's
+  // output whenever the office has reviewed a costing breakdown, which is
+  // the common case this fix targets.
+  private transportCostingLabel(t: any): string {
+    return t.vendorName;
+  }
+
+  private hotelCostingLabel(h: any): string {
+    if (h?._usePackagePricing && Array.isArray(h?._assignedPackages) && h._assignedPackages.length > 0) {
+      const pkgNames = (h._assignedPackages as Array<{ packageName: string }>).map((p) => p.packageName).join(', ');
+      return `${h.vendorName} – ${pkgNames}`;
+    }
+    return h.vendorName;
+  }
+
+  private airlineCostingLabel(a: any): string {
+    return `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ''}`;
+  }
+
+  private guideCostingLabel(g: any): string {
+    return `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ''}`;
+  }
+
+  private permitCostingLabel(p: any): string {
+    return p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName;
+  }
+
+  private activitySupplierCostingLabel(sup: any): string {
+    return sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName;
+  }
+
+  /** How many times each department-relevant label occurs across this booking's days — used to detect merged/ambiguous costing lines. */
+  private countCostingLabels(days: ItineraryDay[], code: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    const bump = (label: string) => counts.set(label, (counts.get(label) ?? 0) + 1);
+
+    for (const day of days) {
+      switch (code) {
+        case 'TRANSPORT':
+          for (const t of (day as any).transportSelections ?? []) bump(this.transportCostingLabel(t));
+          break;
+        case 'HOTEL':
+          for (const h of (day as any).hotelSelections ?? []) bump(this.hotelCostingLabel(h));
+          break;
+        case 'TICKETING':
+          for (const a of (day as any).airlineSelections ?? []) bump(this.airlineCostingLabel(a));
+          break;
+        case 'GUIDE':
+          for (const g of (day as any).guideSelections ?? []) bump(this.guideCostingLabel(g));
+          break;
+        case 'PERMIT':
+          for (const p of (day as any).permitSelections ?? []) bump(this.permitCostingLabel(p));
+          break;
+        case 'ACTIVITY_SUPPLIER':
+          for (const sup of (day as any).activitySupplierSelections ?? []) bump(this.activitySupplierCostingLabel(sup));
+          break;
+      }
+    }
+    return counts;
+  }
+
+  /** Index of costing-sheet lines for one category, keyed by label. */
+  private buildCostingIndex(costing: BookingCostingSummary | null | undefined, category: BookingCostingLine['category']): Map<string, number> {
+    const map = new Map<string, number>();
+    for (const line of costing?.lines ?? []) {
+      if (line.category !== category) continue;
+      map.set(line.label, Number(line.total) || 0);
+    }
+    return map;
+  }
+
+  /** Currency of the matched costing line for `label` in `category`, if any — used by PERMIT to decide which of its two currency columns to override. */
+  private findCostingLineCurrency(costing: BookingCostingSummary | null | undefined, category: BookingCostingLine['category'], label: string): string | null {
+    const line = (costing?.lines ?? []).find((l) => l.category === category && l.label === label);
+    return line ? (line.currency ?? null) : null;
+  }
+
+  /** Returns the costing-sheet figure for `label`, or null when unavailable/ambiguous (see class of comments above). */
+  private resolveExactAmount(label: string, labelCounts: Map<string, number>, costingIndex: Map<string, number>): number | null {
+    if ((labelCounts.get(label) ?? 0) !== 1) return null;
+    return costingIndex.has(label) ? (costingIndex.get(label) as number) : null;
   }
 
   private async queryBookings(query: DepartmentDashboardQuery): Promise<Booking[]> {
@@ -360,6 +575,14 @@ export class DepartmentDashboardService {
       // instead of just contributing zero rows for it.
       const rawDays = booking.itinerarySnapshot;
       const days: ItineraryDay[] = Array.isArray(rawDays) ? rawDays : [];
+
+      // Costing-sheet lookup for this booking/department — see the
+      // "Costing-sheet lookup" section above for why this is scoped per
+      // booking and keyed by label rather than day/index.
+      const costingLabelCounts = this.countCostingLabels(days, code);
+      const costingCategory = DepartmentDashboardService.COSTING_CATEGORY_BY_CODE[code];
+      const costingIndex = this.buildCostingIndex(booking.costing, costingCategory);
+
       const context: Omit<BookingContext, 'dayNumber'> = {
         bookingId: booking.id,
         bookingNumber: booking.bookingNumber,
@@ -379,6 +602,7 @@ export class DepartmentDashboardService {
 
         if (code === 'TRANSPORT') {
           for (const sel of day.transportSelections ?? []) {
+            const label = this.transportCostingLabel(sel);
             items.push({
               ...context,
               dayNumber,
@@ -396,6 +620,7 @@ export class DepartmentDashboardService {
               perPersonPrice: sel.perPersonPrice ?? null,
               currency: sel.currency ?? 'NPR',
               notes: sel.notes ?? null,
+              exactNettPayable: this.resolveExactAmount(label, costingLabelCounts, costingIndex),
             });
             bookingIdsWithItems.add(booking.id);
           }
@@ -421,6 +646,8 @@ export class DepartmentDashboardService {
               .map((p) => p?.name)
               .filter(Boolean) as string[];
 
+            const hotelLabel = this.hotelCostingLabel(sel);
+
             items.push({
               ...context,
               dayNumber,
@@ -432,18 +659,29 @@ export class DepartmentDashboardService {
               vendorContactPerson: null,
               checkIn: sel.checkIn ?? null,
               checkOut: sel.checkOut ?? null,
+              // `r.nettPayable`/`fitPrice`/`gitPrice` are written onto the
+              // room directly at itinerary-save time (see
+              // ResolvePricing#materializeDaysPricing on the frontend) so
+              // they're already the exact tier/agent-adjusted figure the
+              // itinerary costing engine computed — no need to re-derive or
+              // positionally match against booking.costing.lines here
+              // (that list is consolidated per-vendor, not per-room, so
+              // matching it 1:1 to `rooms` only happened to line up for
+              // single-room selections — the root cause of prices showing
+              // for some hotels and not others).
               rooms: (sel.rooms ?? []).map((r) => ({
                 roomTypeName: r.roomTypeName,
                 capacity: r.capacity,
-                nettPayable: r.nettPayable,
-                fitPrice: r.fitPrice,
-                gitPrice: r.gitPrice,
+                nettPayable: r.nettPayable ?? 0,
+                fitPrice: r.fitPrice ?? 0,
+                gitPrice: r.gitPrice ?? 0,
               })),
               mealPackages: packages.map((p) => p.name),
               packages,
               addOns,
               currency: sel.currency ?? 'NPR',
               notes: sel.notes ?? null,
+              exactNettPayable: this.resolveExactAmount(hotelLabel, costingLabelCounts, costingIndex),
             });
             bookingIdsWithItems.add(booking.id);
           }
@@ -451,6 +689,15 @@ export class DepartmentDashboardService {
 
         if (code === 'PERMIT') {
           for (const sel of day.permitSelections ?? []) {
+            const label = this.permitCostingLabel(sel);
+            const exact = this.resolveExactAmount(label, costingLabelCounts, costingIndex);
+            // The matched costing line carries its own currency (see
+            // calculateItineraryCosting / PricingSheet — permits are
+            // usually costed in USD); apply it to whichever of the two
+            // columns that currency corresponds to and leave the other
+            // as-is rather than guessing a conversion.
+            const matchedLine = exact != null ? costingIndex.get(label) : null;
+            const matchedCurrency = this.findCostingLineCurrency(booking.costing, 'permit', label);
             items.push({
               ...context,
               dayNumber,
@@ -460,6 +707,8 @@ export class DepartmentDashboardService {
               totalUsd: sel.totalUsd ?? 0,
               currency: sel.currency ?? 'NPR',
               notes: sel.notes ?? null,
+              exactTotalUsd: matchedLine != null && matchedCurrency !== 'NPR' ? matchedLine : null,
+              exactTotalNpr: matchedLine != null && matchedCurrency === 'NPR' ? matchedLine : null,
             });
             bookingIdsWithItems.add(booking.id);
           }
@@ -467,6 +716,7 @@ export class DepartmentDashboardService {
 
         if (code === 'TICKETING') {
           for (const sel of day.airlineSelections ?? []) {
+            const label = this.airlineCostingLabel(sel);
             items.push({
               ...context,
               dayNumber,
@@ -481,6 +731,47 @@ export class DepartmentDashboardService {
               sellingPrice: sel.sellingPrice ?? 0,
               currency: sel.currency ?? 'NPR',
               notes: sel.notes ?? null,
+              exactNettPayable: this.resolveExactAmount(label, costingLabelCounts, costingIndex),
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+
+        if (code === 'GUIDE') {
+          for (const sel of day.guideSelections ?? []) {
+            const label = this.guideCostingLabel(sel);
+            items.push({
+              ...context,
+              dayNumber,
+              serviceName: sel.serviceName,
+              roleName: sel.roleName ?? null,
+              totalPrice: sel.totalPrice ?? 0,
+              perPersonPrice: sel.perPersonPrice ?? null,
+              currency: sel.currency ?? 'USD',
+              notes: sel.notes ?? null,
+              exactNettPayable: this.resolveExactAmount(label, costingLabelCounts, costingIndex),
+            });
+            bookingIdsWithItems.add(booking.id);
+          }
+        }
+
+        if (code === 'ACTIVITY_SUPPLIER') {
+          for (const sel of day.activitySupplierSelections ?? []) {
+            const label = this.activitySupplierCostingLabel(sel);
+            items.push({
+              ...context,
+              dayNumber,
+              vendorId: sel.vendorId ?? null,
+              vendorName: sel.vendorName,
+              vendorEmail: null,
+              vendorSalesEmail: null,
+              vendorPhone: null,
+              vendorContactPerson: null,
+              activityName: sel.activityName ?? null,
+              totalUsd: sel.totalUsd ?? 0,
+              currency: sel.currency ?? 'USD',
+              notes: sel.notes ?? null,
+              exactNettPayable: this.resolveExactAmount(label, costingLabelCounts, costingIndex),
             });
             bookingIdsWithItems.add(booking.id);
           }
@@ -498,7 +789,7 @@ export class DepartmentDashboardService {
    * the same vendor across multiple bookings/days.
    */
   private async enrichWithVendorContacts(
-    items: (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem)[],
+    items: (TransportDashboardItem | HotelDashboardItem | TicketingDashboardItem | ActivitySupplierDashboardItem)[],
   ): Promise<DashboardVendorSummary[]> {
     const vendorIds = Array.from(new Set(items.map((i) => i.vendorId).filter((id): id is string => !!id)));
     if (!vendorIds.length) return [];

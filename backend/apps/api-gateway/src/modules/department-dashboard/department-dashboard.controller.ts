@@ -1,8 +1,9 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '@app/auth';
 import { DepartmentDashboardService } from './department-dashboard.service';
 import { SendVendorEmailDto } from './dto/send-vendor-email.dto';
+import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
 
 /**
@@ -35,6 +36,23 @@ export class DepartmentDashboardController {
       { departmentCode, search, status, fromDate, toDate },
       user ?? undefined,
     );
+  }
+
+  /**
+   * Inline "Status" dropdown on the dashboard table — lets whoever's
+   * looking at a department's bookings move one from draft → confirmed →
+   * in_progress → completed (or cancel it) without leaving the dashboard.
+   * Same "any authenticated user" access as the summary route; the service
+   * itself still enforces that a non-super_admin can only touch a booking
+   * that actually appears on their own department's dashboard.
+   */
+  @Patch('bookings/:bookingId/status')
+  updateBookingStatus(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: UpdateBookingStatusDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.service.updateBookingStatus(bookingId, dto.status, user ?? undefined);
   }
 
   /**

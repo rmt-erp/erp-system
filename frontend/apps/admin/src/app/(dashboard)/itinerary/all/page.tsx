@@ -8,6 +8,7 @@ import {
   Loader2, ChevronRight, Trash2, Compass,
   Mountain, TreePine, X, Users, Globe,
   DollarSign, ChevronDown, ChevronUp,
+  GitMerge, Check, Copy,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -928,13 +929,23 @@ function TripCard({
   onOpen,
   onDelete,
   deleting,
+  onClone,
+  cloning,
   onBreakdown,
+  selectMode,
+  selected,
+  onToggleSelect,
 }: {
   it: Itinerary;
   onOpen: () => void;
   onDelete: (e: React.MouseEvent) => void;
   deleting: boolean;
+  onClone: (e: React.MouseEvent) => void;
+  cloning: boolean;
   onBreakdown: (e: React.MouseEvent) => void;
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const palette = getPalette(it.title);
   const DestIcon = getDestinationIcon(it.destination ?? it.title);
@@ -944,8 +955,11 @@ function TripCard({
 
   return (
     <div
-      onClick={onOpen}
-      className="group relative rounded-2xl bg-white border border-slate-100 hover:border-slate-200 hover:shadow-xl hover:shadow-slate-200/60 transition-all duration-300 overflow-hidden cursor-pointer flex flex-col"
+      onClick={selectMode ? onToggleSelect : onOpen}
+      className={cn(
+        "group relative rounded-2xl bg-white border hover:shadow-xl hover:shadow-slate-200/60 transition-all duration-300 overflow-hidden cursor-pointer flex flex-col",
+        selected ? "border-blue-400 ring-2 ring-blue-200" : "border-slate-100 hover:border-slate-200"
+      )}
       style={{ minHeight: 260 }}
     >
       {/* Hero gradient banner */}
@@ -984,21 +998,53 @@ function TripCard({
           </span>
         </div>
 
-        {/* Delete button */}
-        <Can permission="itinerary.delete">
-          <button
-            onClick={onDelete}
-            disabled={deleting}
-            className="absolute top-3 left-3 z-10 w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
-            title="Delete trip"
-          >
-            {deleting ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Trash2 className="h-3.5 w-3.5" />
-            )}
-          </button>
-        </Can>
+        {/* Selection checkbox (merge mode) */}
+        {selectMode ? (
+          <div className="absolute top-3 left-3 z-10">
+            <div
+              className={cn(
+                "w-7 h-7 rounded-lg flex items-center justify-center border-2 transition-colors",
+                selected
+                  ? "bg-blue-600 border-blue-600 text-white"
+                  : "bg-white/20 border-white/60 text-transparent backdrop-blur-sm"
+              )}
+            >
+              <Check className="h-4 w-4" />
+            </div>
+          </div>
+        ) : (
+          /* Delete + Clone buttons */
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
+            <Can permission="itinerary.delete">
+              <button
+                onClick={onDelete}
+                disabled={deleting}
+                className="w-7 h-7 rounded-lg bg-black/20 hover:bg-red-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
+                title="Delete trip"
+              >
+                {deleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Can>
+            <Can permission="itinerary.create">
+              <button
+                onClick={onClone}
+                disabled={cloning}
+                className="w-7 h-7 rounded-lg bg-black/20 hover:bg-blue-500 text-white/60 hover:text-white opacity-0 group-hover:opacity-100 transition-all flex items-center justify-center"
+                title="Clone trip"
+              >
+                {cloning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </Can>
+          </div>
+        )}
       </div>
 
       {/* Body */}
@@ -1035,7 +1081,7 @@ function TripCard({
       {/* Footer */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 bg-slate-50/50">
         <button
-          onClick={onBreakdown}
+          onClick={(e) => { if (selectMode) { e.stopPropagation(); return; } onBreakdown(e); }}
           className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-blue-700 hover:bg-blue-50 px-2 py-1 rounded-lg transition-all"
           title="View pricing breakdown"
         >
@@ -1043,8 +1089,8 @@ function TripCard({
           Pricing
         </button>
         <div className="flex items-center gap-1 text-blue-600 opacity-0 group-hover:opacity-100 transition-opacity">
-          <span className="text-[11px] font-semibold">Open</span>
-          <ChevronRight className="h-3.5 w-3.5" />
+          <span className="text-[11px] font-semibold">{selectMode ? (selected ? "Selected" : "Select") : "Open"}</span>
+          {!selectMode && <ChevronRight className="h-3.5 w-3.5" />}
         </div>
       </div>
     </div>
@@ -1072,7 +1118,178 @@ function NewTripCard({ onClick }: { onClick: () => void }) {
   );
 }
 
-// ─── Main component ───────────────────────────────────────────────────────────
+// ─── Merge itineraries modal ─────────────────────────────────────────────────
+
+function MergeItinerariesModal({
+  selectedItems,
+  onClose,
+  onMerged,
+}: {
+  selectedItems: Itinerary[];
+  onClose: () => void;
+  onMerged: (merged: Itinerary) => void;
+}) {
+  const [order, setOrder] = useState<Itinerary[]>(selectedItems);
+  const [title, setTitle] = useState("");
+  const [destination, setDestination] = useState("");
+  const [merging, setMerging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const move = (index: number, dir: -1 | 1) => {
+    setOrder((prev) => {
+      const next = [...prev];
+      const target = index + dir;
+      if (target < 0 || target >= next.length) return prev;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  };
+
+  const totalDays = order.reduce((sum, it) => sum + (it.numberOfDays ?? it.totalDays ?? 0), 0);
+
+  const handleMerge = async () => {
+    setMerging(true);
+    setError(null);
+    try {
+      const merged = await itineraryApi.mergeItineraries({
+        itineraryIds: order.map((it) => it.id),
+        title: title.trim() || undefined,
+        destination: destination.trim() || undefined,
+      });
+      onMerged(merged);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || "Couldn't merge these itineraries. Please try again.");
+      setMerging(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        className="w-full max-w-lg bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-blue-50 flex items-center justify-center">
+              <GitMerge className="h-4 w-4 text-blue-600" />
+            </div>
+            <div>
+              <h3 className="text-[14px] font-bold text-slate-900">Merge trips</h3>
+              <p className="text-[11px] text-slate-400">
+                {order.length} trips · {totalDays} day{totalDays !== 1 ? "s" : ""} combined
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          <div>
+            <label className="text-[11px] font-semibold text-slate-500 mb-1 block">
+              Day order (drag isn't needed — use the arrows)
+            </label>
+            <div className="space-y-1.5">
+              {order.map((it, idx) => (
+                <div
+                  key={it.id}
+                  className="flex items-center gap-2 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2"
+                >
+                  <span className="flex-shrink-0 w-5 h-5 rounded-md bg-slate-200 text-slate-600 text-[10px] font-bold flex items-center justify-center">
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12px] font-semibold text-slate-800 truncate">{it.title}</p>
+                    <p className="text-[10px] text-slate-400">
+                      {it.numberOfDays ?? it.totalDays ?? 0} day{(it.numberOfDays ?? it.totalDays ?? 0) !== 1 ? "s" : ""}
+                      {it.destination ? ` · ${it.destination}` : ""}
+                    </p>
+                  </div>
+                  <div className="flex flex-col">
+                    <button
+                      onClick={() => move(idx, -1)}
+                      disabled={idx === 0}
+                      className="text-slate-400 hover:text-slate-700 disabled:opacity-25 disabled:cursor-not-allowed"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => move(idx, 1)}
+                      disabled={idx === order.length - 1}
+                      className="text-slate-400 hover:text-slate-700 disabled:opacity-25 disabled:cursor-not-allowed"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-slate-500 mb-1 block">
+              Title <span className="text-slate-300 font-normal">(optional — auto-generated if left blank)</span>
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={order.map((o) => o.title).join(" + ")}
+              className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
+            />
+          </div>
+
+          <div>
+            <label className="text-[11px] font-semibold text-slate-500 mb-1 block">
+              Destination <span className="text-slate-300 font-normal">(optional)</span>
+            </label>
+            <input
+              type="text"
+              value={destination}
+              onChange={(e) => setDestination(e.target.value)}
+              placeholder="Auto-generated from source trips"
+              className="w-full h-9 px-3 rounded-xl border border-slate-200 bg-slate-50 text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
+            />
+          </div>
+
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            This creates a brand-new draft trip with every selected trip's days combined in the order above.
+            None of the original trips are changed or deleted.
+          </p>
+
+          {error && (
+            <div className="rounded-xl bg-red-50 border border-red-100 text-[12px] text-red-600 px-3 py-2">
+              {error}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-100 bg-slate-50/50">
+          <button
+            onClick={onClose}
+            disabled={merging}
+            className="h-9 px-4 rounded-xl text-[13px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleMerge}
+            disabled={merging || order.length < 2}
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[13px] font-semibold transition-colors"
+          >
+            {merging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitMerge className="h-3.5 w-3.5" />}
+            Merge {order.length} trips
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function AllItinerariesPage() {
   const router = useRouter();
@@ -1082,7 +1299,34 @@ export default function AllItinerariesPage() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [cloning, setCloning] = useState<string | null>(null);
   const [breakdownIt, setBreakdownIt] = useState<Itinerary | null>(null);
+
+  // ── Merge trips ─────────────────────────────────────────────────────────────
+  const [mergeMode, setMergeMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [showMergeModal, setShowMergeModal] = useState(false);
+
+  const toggleMergeMode = () => {
+    setMergeMode((prev) => !prev);
+    setSelectedIds(new Set());
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleMerged = (merged: Itinerary) => {
+    setShowMergeModal(false);
+    setMergeMode(false);
+    setSelectedIds(new Set());
+    router.push(`/itinerary/plan/${merged.id}`);
+  };
 
   const load = async (q = "", s = "", fyId?: string | null) => {
     setLoading(true);
@@ -1103,6 +1347,16 @@ export default function AllItinerariesPage() {
     setDeleting(null);
   };
 
+  // "Clone this trip" — makes an independent copy (see
+  // ItineraryService#duplicateItinerary on the backend) and lands the
+  // office straight on the plan editor for the new copy, same as merge.
+  const handleClone = async (id: string) => {
+    setCloning(id);
+    const cloned = await itineraryApi.duplicate(id).catch(() => null);
+    setCloning(null);
+    if (cloned) router.push(`/itinerary/plan/${cloned.id}`);
+  };
+
   const filtered = items.filter((it) => {
     const matchQ =
       !search ||
@@ -1111,6 +1365,8 @@ export default function AllItinerariesPage() {
     const matchS = !status || it.status === status;
     return matchQ && matchS;
   });
+
+  const selectedItems = filtered.filter((it) => selectedIds.has(it.id));
 
   const STATUS_TABS = [
     { value: "", label: "All", count: items.length },
@@ -1137,6 +1393,8 @@ export default function AllItinerariesPage() {
                 <p className="text-[11px] text-slate-400 leading-tight">
                   {loading
                     ? "Loading…"
+                    : mergeMode
+                    ? `${selectedIds.size} selected`
                     : `${items.length} trip${items.length !== 1 ? "s" : ""} planned`}
                 </p>
               </div>
@@ -1163,15 +1421,32 @@ export default function AllItinerariesPage() {
                 )}
               </div>
 
-              <Can permission="itinerary.create">
+              <Can permission="itinerary.merge">
                 <button
-                  onClick={() => router.push("/itinerary")}
-                  className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
+                  onClick={toggleMergeMode}
+                  className={cn(
+                    "inline-flex items-center gap-2 h-9 px-4 rounded-xl text-[13px] font-semibold transition-colors",
+                    mergeMode
+                      ? "bg-slate-900 text-white hover:bg-slate-800"
+                      : "border border-slate-200 text-slate-600 hover:bg-slate-100"
+                  )}
                 >
-                  <Plus className="h-4 w-4" />
-                  New trip
+                  <GitMerge className="h-4 w-4" />
+                  {mergeMode ? "Cancel merge" : "Merge trips"}
                 </button>
               </Can>
+
+              {!mergeMode && (
+                <Can permission="itinerary.create">
+                  <button
+                    onClick={() => router.push("/itinerary")}
+                    className="inline-flex items-center gap-2 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-semibold transition-colors"
+                  >
+                    <Plus className="h-4 w-4" />
+                    New trip
+                  </button>
+                </Can>
+              )}
             </div>
           </div>
 
@@ -1204,6 +1479,26 @@ export default function AllItinerariesPage() {
           </div>
         </div>
       </div>
+
+      {/* ── Merge selection toolbar ── */}
+      {mergeMode && (
+        <div className="sticky top-[125px] z-10 bg-blue-600 text-white">
+          <div className="max-w-6xl mx-auto px-6 py-2.5 flex items-center justify-between gap-3">
+            <p className="text-[12px] font-medium">
+              Select 2 or more trips to merge into one new trip.
+              {selectedIds.size > 0 && ` ${selectedIds.size} selected.`}
+            </p>
+            <button
+              onClick={() => setShowMergeModal(true)}
+              disabled={selectedIds.size < 2}
+              className="inline-flex items-center gap-2 h-8 px-3.5 rounded-lg bg-white text-blue-700 disabled:bg-white/40 disabled:text-white/70 disabled:cursor-not-allowed text-[12px] font-bold transition-colors"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              Merge selected
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ── Content ── */}
       <div className="max-w-6xl mx-auto px-6 py-8">
@@ -1243,9 +1538,11 @@ export default function AllItinerariesPage() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {/* New trip card */}
-            <Can permission="itinerary.create">
-              <NewTripCard onClick={() => router.push("/itinerary")} />
-            </Can>
+            {!mergeMode && (
+              <Can permission="itinerary.create">
+                <NewTripCard onClick={() => router.push("/itinerary")} />
+              </Can>
+            )}
 
             {filtered.map((it) => (
               <TripCard
@@ -1254,7 +1551,12 @@ export default function AllItinerariesPage() {
                 onOpen={() => router.push(`/itinerary/plan/${it.id}`)}
                 onDelete={(e) => { e.stopPropagation(); handleDelete(it.id); }}
                 deleting={deleting === it.id}
+                onClone={(e) => { e.stopPropagation(); handleClone(it.id); }}
+                cloning={cloning === it.id}
                 onBreakdown={(e) => { e.stopPropagation(); setBreakdownIt(it); }}
+                selectMode={mergeMode}
+                selected={selectedIds.has(it.id)}
+                onToggleSelect={() => toggleSelected(it.id)}
               />
             ))}
           </div>
@@ -1266,6 +1568,14 @@ export default function AllItinerariesPage() {
           <PricingBreakdownDrawer
             itinerary={breakdownIt}
             onClose={() => setBreakdownIt(null)}
+          />
+        )}
+        {/* Merge trips modal */}
+        {showMergeModal && (
+          <MergeItinerariesModal
+            selectedItems={selectedItems}
+            onClose={() => setShowMergeModal(false)}
+            onMerged={handleMerged}
           />
         )}
       </div>
