@@ -1286,9 +1286,17 @@ export class ItineraryPdfService {
       .join('');
 
     const maxPax = Math.max(itinerary.groupSize || 1, 1);
+    // includeAdditionalCost: true — domestic flight fares are charged in
+    // USD on top of the land package and are never folded into its
+    // costing (see buildLandPackageQuotes/flightPerPax), so both the Short
+    // Version and the Detail/Full Version of the trip dossier must show
+    // them as their own "Additional Cost: Domestic Flight Fare" line
+    // rather than silently dropping them. The Detail/Full Version
+    // (buildDefaultBodyHtml below) already sets this to true — this was
+    // the one place it was still being suppressed.
     const landPackageHtml = this.buildLandPackageSectionHtml(itinerary, sortedDays, agentNames, vatRate, nprPerUsd, {
       heading: 'LAND PACKAGE QUOTES BASED ON:',
-      includeAdditionalCost: false,
+      includeAdditionalCost: true,
     });
 
     return `

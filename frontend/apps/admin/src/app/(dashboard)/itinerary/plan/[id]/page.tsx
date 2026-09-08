@@ -9,7 +9,7 @@ import {
   Search, Calendar, FileEdit,
   MapPin, ArrowRight, UserCog,
   Mail, Send, AlertTriangle,
-  Lock, Unlock,
+  Lock, Unlock, ShieldCheck,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
@@ -35,6 +35,7 @@ import {
   sidebarStepperWrap, sidebarStepBtn,
   DAY_COLORS,
 } from "./components/types";
+import { materializeDaysPricing } from "../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -87,8 +88,9 @@ function SaveBtn({ saving, isDirty, lastSaved, saveError, onSave }: {
 // ─────────────────────────────────────────────────────────────────────────────
 // LockedBanner — shown across the top of the workspace whenever the
 // itinerary is finalized/locked. `canUnlock` gates whether the Unlock
-// button renders at all (admin / *_manager / super_admin only — mirrors
-// the itinerary.unlock permission check on the backend).
+// button renders at all (admin / sales manager / super admin only — the
+// same "HOD" roles who verified & locked it — mirrors the itinerary.unlock
+// permission check on the backend).
 // ─────────────────────────────────────────────────────────────────────────────
 
 function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
@@ -102,12 +104,15 @@ function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Lock size={15} color="#B45309" />
         <span style={{ fontSize: 12.5, fontWeight: 600, color: "#92400E" }}>
-          This itinerary is locked as the final version — editing is disabled.
+          This itinerary has been verified & locked as the final version — Sales/Travel Consultant can no longer edit it.
           {itinerary.lockedByName && (
             <span style={{ fontWeight: 500 }}>
-              {" "}Locked by {itinerary.lockedByName}
+              {" "}Verified by {itinerary.lockedByName}
               {itinerary.lockedAt ? ` on ${new Date(itinerary.lockedAt).toLocaleDateString()}` : ""}.
             </span>
+          )}
+          {!canUnlock && (
+            <span style={{ fontWeight: 500 }}> Ask an admin, sales manager or super admin to unlock it for changes.</span>
           )}
         </span>
       </div>
@@ -118,7 +123,7 @@ function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
           style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "1px solid #F59E0B", background: "#fff", color: "#B45309", fontSize: 12, fontWeight: 700, cursor: unlocking ? "not-allowed" : "pointer", flexShrink: 0 }}
         >
           {unlocking ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <Unlock size={13} />}
-          Unlock
+          Unlock for Changes
         </button>
       )}
     </div>
@@ -126,32 +131,64 @@ function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LockControlBtn — sits in the sidebar next to Save. Locking is available
-// to anyone who can edit (finalizing your own work); unlocking needs the
-// dedicated itinerary.unlock permission, enforced again server-side.
+// LockControlBtn — sits in the sidebar next to Save. "Verify & Lock" is the
+// sign-off step (Super Admin / Admin / Sales Manager only — same
+// itinerary.unlock permission as unlocking), so Sales/the Travel
+// Consultant never sees an actionable button here, only a quiet status
+// note once their itinerary is ready to be reviewed. Unlocking a
+// previously-verified itinerary needs the same permission, enforced again
+// server-side.
 // ─────────────────────────────────────────────────────────────────────────────
 
 function LockControlBtn({ isLocked, canUnlock, busy, onLock, onUnlock }: {
   isLocked: boolean; canUnlock: boolean; busy: boolean; onLock: () => void; onUnlock: () => void;
 }) {
-  if (isLocked && !canUnlock) return null; // locked + no permission → nothing to do here, banner covers messaging
+  if (isLocked) {
+    if (!canUnlock) return null; // locked + no permission → nothing to do here, banner covers messaging
+    return (
+      <button
+        onClick={onUnlock}
+        disabled={busy}
+        style={{
+          width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none",
+          background: "#FFFBEB", color: "#B45309",
+          fontSize: 12, fontWeight: 700, cursor: busy ? "not-allowed" : "pointer",
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+        }}
+      >
+        {busy ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <Unlock size={13} />}
+        Unlock for Changes
+      </button>
+    );
+  }
+
+  if (!canUnlock) {
+    // Sales / Travel Consultant: no verify permission — just a quiet note
+    // that this is awaiting sign-off, not an actionable control.
+    return (
+      <div style={{
+        width: "100%", marginTop: 8, borderRadius: 10, border: "1px dashed #E2E8F0",
+        padding: "8px 10px", fontSize: 11, fontWeight: 600, color: "#94A3B8",
+        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+      }}>
+        <ShieldCheck size={13} /> Awaiting Verification
+      </div>
+    );
+  }
 
   return (
     <button
-      onClick={isLocked ? onUnlock : onLock}
+      onClick={onLock}
       disabled={busy}
       style={{
         width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none",
-        background: isLocked ? "#FFFBEB" : "#F1F5F9",
-        color: isLocked ? "#B45309" : "#334155",
+        background: "#F1F5F9", color: "#334155",
         fontSize: 12, fontWeight: 700, cursor: busy ? "not-allowed" : "pointer",
         display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
       }}
     >
-      {busy
-        ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} />
-        : isLocked ? <Unlock size={13} /> : <Lock size={13} />}
-      {isLocked ? "Unlock Itinerary" : "Lock as Final Version"}
+      {busy ? <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> : <Lock size={13} />}
+      Verify &amp; Lock
     </button>
   );
 }
@@ -476,7 +513,19 @@ export default function PlanItineraryPage() {
     if (!target || target.isLocked) return;
     setSaving(true); setSaveError(null);
     try {
-      const updated = await itineraryApi.savePlan(target.id, { days: target.days, agentOverride: target.agentOverride ?? undefined });
+      // Bake the ACTUAL computed price (same functions the on-screen pricing
+      // breakdown/sheet use) onto every selection before it's persisted —
+      // otherwise totalPrice/sellingPrice/totalNpr+totalUsd/room.nettPayable
+      // stay at their placeholder 0 (or a stale value) and every downstream
+      // consumer that reads them directly (Booking snapshot, Department
+      // Dashboard, PDF fallback) drifts from what this itinerary actually
+      // costs. See ResolvePricing#materializeDaysPricing.
+      const selectedAgentNames = agents
+        .filter(a => (target.selectedAgentIds ?? []).includes(a.id))
+        .map(a => a.name);
+      const materializedDays = materializeDaysPricing(target.days, target.groupSize, nprPerUsd, selectedAgentNames);
+
+      const updated = await itineraryApi.savePlan(target.id, { days: materializedDays, agentOverride: target.agentOverride ?? undefined });
       setItinerary(prev => prev ? { ...prev, days: updated.days } : prev);
       setIsDirty(false);
       setLastSaved(new Date());
@@ -486,20 +535,20 @@ export default function PlanItineraryPage() {
     } finally {
       setSaving(false);
     }
-  }, [itinerary]);
+  }, [itinerary, agents, nprPerUsd]);
 
   const handleLock = useCallback(async () => {
-    if (!itinerary) return;
+    if (!itinerary || !canUnlock) return;
     setLockBusy(true); setLockError(null);
     try {
       const updated = await itineraryApi.lock(itinerary.id);
       setItinerary(prev => prev ? { ...prev, ...updated } : prev);
     } catch (e: any) {
-      setLockError(e?.response?.data?.message ?? e?.message ?? "Failed to lock itinerary");
+      setLockError(e?.response?.data?.message ?? e?.message ?? "Failed to verify & lock itinerary");
     } finally {
       setLockBusy(false);
     }
-  }, [itinerary]);
+  }, [itinerary, canUnlock]);
 
   const handleUnlock = useCallback(async () => {
     if (!itinerary) return;
@@ -702,7 +751,7 @@ export default function PlanItineraryPage() {
               </button>
             )}
             {itinerary.isLocked && (
-              <div style={{ position: "absolute", top: 10, right: 10, background: "rgba(255,255,255,0.1)", borderRadius: 7, width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center" }} title="Locked">
+              <div style={{ position: "absolute", top: 10, right: 10, background: "rgba(255,255,255,0.1)", borderRadius: 7, width: 26, height: 26, display: "flex", alignItems: "center", justifyContent: "center" }} title="Verified & Locked">
                 <Lock size={12} color="#FCD34D" />
               </div>
             )}
@@ -835,14 +884,40 @@ export default function PlanItineraryPage() {
           >
             Proceed to Pricing <ArrowRight size={13} />
           </button>
+          {/* Proceed to Booking is only meaningful once an HOD has reviewed
+              and "Verified & Locked" this itinerary (itinerary.isLocked) —
+              a booking must never be started from a draft that could still
+              change under it. Disabled (not hidden) so it's clear the
+              action exists but isn't available yet, with a tooltip
+              explaining why; the backend also rejects the create call
+              server-side (see BookingsService#createFromItinerary) so this
+              is UI convenience, not the only guard. */}
           <button
-            onClick={() => router.push(`/bookings/new/${itinerary.id}`)}
-            style={{ width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none", background: "#16A34A", color: "#fff", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}
-            onMouseEnter={e => { e.currentTarget.style.background = "#15803D"; }}
-            onMouseLeave={e => { e.currentTarget.style.background = "#16A34A"; }}
+            onClick={() => itinerary.isLocked && router.push(`/bookings/new/${itinerary.id}`)}
+            disabled={!itinerary.isLocked}
+            title={itinerary.isLocked ? undefined : "Ask an admin, sales manager or super admin to Verify & Lock this itinerary before proceeding to booking"}
+            style={{
+              width: "100%", height: 38, marginTop: 8, borderRadius: 10, border: "none",
+              background: itinerary.isLocked ? "#16A34A" : "#F1F5F9",
+              color: itinerary.isLocked ? "#fff" : "#94A3B8",
+              fontSize: 12, fontWeight: 700,
+              cursor: itinerary.isLocked ? "pointer" : "not-allowed",
+              display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+            }}
+            onMouseEnter={e => { if (itinerary.isLocked) e.currentTarget.style.background = "#15803D"; }}
+            onMouseLeave={e => { if (itinerary.isLocked) e.currentTarget.style.background = "#16A34A"; }}
           >
-            Proceed to Booking <ArrowRight size={13} />
+            {itinerary.isLocked ? (
+              <>Proceed to Booking <ArrowRight size={13} /></>
+            ) : (
+              <><Lock size={12} /> Verify &amp; Lock to Book</>
+            )}
           </button>
+          {!itinerary.isLocked && (
+            <p style={{ fontSize: 10, color: "#94A3B8", textAlign: "center", marginTop: 6 }}>
+              Booking unlocks once this itinerary is Verified &amp; Locked
+            </p>
+          )}
           {saveError && <p style={{ fontSize: 11, color: "#EF4444", textAlign: "center", marginTop: 6 }}>{saveError}</p>}
           {isDirty && !saving && <p style={{ fontSize: 10, color: "#F59E0B", textAlign: "center", marginTop: 6, fontWeight: 600 }}>Unsaved changes · ⌘S</p>}
           {lastSaved && !isDirty && <p style={{ fontSize: 10, color: "#94A3B8", textAlign: "center", marginTop: 6 }}>Saved {lastSaved.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}

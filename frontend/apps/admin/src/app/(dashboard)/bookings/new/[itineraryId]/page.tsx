@@ -6,13 +6,14 @@ import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2, Pencil,
-  Building2, FileText, Users, BedDouble,
+  Building2, FileText, Users, BedDouble, Lock,
 } from "lucide-react";
-import { itineraryApi } from "@/lib/api/itineraryApi";
+import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
+import { combineItinerariesForBooking, CombinedPackageInfo } from "@/lib/booking-package-combine";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./components/PaxDetailsForm";
@@ -106,10 +107,32 @@ function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTML
 const COLUMN_HEIGHT = "620px";
 
 export default function NewBookingFromItineraryPage() {
-  const { itineraryId } = useParams<{ itineraryId: string }>();
+  const { itineraryId: itineraryIdParam } = useParams<{ itineraryId: string }>();
   const router = useRouter();
 
+  // One or more itinerary costing packages, comma-joined in the route by the
+  // picker page (see bookings/new/page.tsx) when Sales combines more than
+  // one — e.g. "International Arrival Package" + "Cooking Course" +
+  // "Annapurna Poonhill Trek" into one complete booking. A single id here
+  // behaves exactly as before.
+  const sourceIds = useMemo(
+    () => decodeURIComponent(itineraryIdParam ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    [itineraryIdParam],
+  );
+  const isCombined = sourceIds.length > 1;
+
+  // `itinerary` is either the single fetched itinerary (1 package) or a
+  // synthetic combined itinerary-shaped object built by
+  // combineItinerariesForBooking (2+ packages) — every existing component
+  // below (PricingSheet, BookingDayAccordion, buildCostingLinesFromPricing)
+  // only ever reads itinerary.days/groupSize/pricing flags, so neither cares
+  // which one it got.
   const [itinerary, setItinerary] = useState<any | null>(null);
+  // The real, unmodified source itineraries as fetched — used for the
+  // locked-check gate and for the actual create-booking request (which
+  // always sends the real ids, never the synthetic combined one).
+  const [sourceItineraries, setSourceItineraries] = useState<Itinerary[]>([]);
+  const [packages, setPackages] = useState<CombinedPackageInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
@@ -152,37 +175,57 @@ export default function NewBookingFromItineraryPage() {
 
   useEffect(() => {
     async function load() {
+      if (!sourceIds.length) {
+        setError("No itinerary costing package selected.");
+        setLoading(false);
+        setBookingNumberLoading(false);
+        return;
+      }
       try {
-        const [itData, usdRate, allAgents, allRoomTypes, nextNumber, financialPolicy] = await Promise.all([
-          itineraryApi.get(itineraryId),
+        const [rawSources, usdRate, allAgents, allRoomTypes, nextNumber, financialPolicy] = await Promise.all([
+          Promise.all(sourceIds.map((id) => itineraryApi.get(id))),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
           fetchNextBookingNumber(departureDate),
           apiClient.get('/settings/financial-policy').then(r => r.data).catch(() => null),
         ]);
-        setItinerary(itData);
+
+        setSourceItineraries(rawSources);
+
+        // 1 package: use it as-is (byte-for-byte the same object the page
+        // has always worked with). 2+: combine into one itinerary-shaped
+        // object (concatenated, renumbered days; pricing flags OR'd; biggest
+        // group size wins — see combineItinerariesForBooking's doc comment)
+        // so the pricing sheet, day accordion and costing builder below need
+        // no changes at all to handle either case.
+        const { itinerary: combined, packages: combinedPackages } = combineItinerariesForBooking(rawSources);
+        setItinerary(combined);
+        setPackages(combinedPackages);
+
         setNprPerUsd(usdRate ?? 135);
         if (financialPolicy?.vatRate) setVatRate(Number(financialPolicy.vatRate));
         setAgents(allAgents ?? []);
         setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
         if (nextNumber) setBookingNumberPreview(nextNumber);
 
-        const selectedIds: string[] = (itData as any)?.selectedAgentIds ?? [];
+        const selectedIds: string[] = (combined as any)?.selectedAgentIds ?? [];
         const names = (allAgents as any[])
           .filter((a: any) => selectedIds.includes(a.id))
           .map((a: any) => a.name);
         setAgentNames(names);
 
-        // Default the agent selector to the itinerary's chosen agent, if it has one:
-        // prefer the explicit agent override, otherwise the first selected agent id.
+        // Default the agent selector to the (single) itinerary's chosen
+        // agent, if it has one — a combined booking has no single
+        // agentOverride (each source may disagree), so it falls straight to
+        // the first selected agent id across every package.
         const defaultAgentId: string =
-          (itData as any)?.agentOverride?.agentId ?? selectedIds[0] ?? "";
+          (combined as any)?.agentOverride?.agentId ?? selectedIds[0] ?? "";
         setAgentId(defaultAgentId);
 
-        // Pax size is auto-derived from the itinerary's group size; the pax
+        // Pax size is auto-derived from the (combined) group size; the pax
         // details form is generated to match this count.
-        const size: number = (itData as any)?.groupSize ?? 1;
+        const size: number = (combined as any)?.groupSize ?? 1;
         setPaxSize(size);
         setPaxList(buildEmptyPaxList(size));
       } catch (e: any) {
@@ -193,7 +236,8 @@ export default function NewBookingFromItineraryPage() {
       }
     }
     load();
-  }, [itineraryId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itineraryIdParam]);
 
   // When departure is chosen and there's no return date yet, suggest one based
   // on the itinerary's day count — the user can still override it on the calendar.
@@ -367,7 +411,12 @@ export default function NewBookingFromItineraryPage() {
       });
 
       const booking = await bookingApi.createFromItinerary({
-        itineraryId: itinerary.id,
+        // Always send the real source package ids — never `itinerary.id`,
+        // which for a combined (2+ package) booking is a synthetic id on a
+        // client-only object built by combineItinerariesForBooking and
+        // doesn't exist as a row on the backend. A single-package booking
+        // still works the same as before since sourceIds is just [id].
+        itineraryIds: sourceIds,
         agentId: agentId || undefined,
         agentName: selectedAgent?.name,
         bookingFileName: bookingFileName.trim() || undefined,
@@ -412,6 +461,36 @@ export default function NewBookingFromItineraryPage() {
     </div>
   );
 
+  // A booking can only be created from an itinerary that's been reviewed
+  // and "Verified & Locked" by an HOD. The itinerary picker (bookings/new
+  // page) already filters these out, but this itinerary could still be
+  // opened directly by URL (bookmarked, shared, an older link, etc.), so
+  // block it here too — the backend also rejects the actual create call
+  // (see BookingsService#createFromItinerary) as the authoritative guard.
+  if (!itinerary.isLocked) return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", padding: 24 }}>
+      <div style={{ textAlign: "center", maxWidth: 420 }}>
+        <div style={{ width: 44, height: 44, borderRadius: 12, background: "#FFFBEB", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 14px" }}>
+          <Lock size={20} color="#B45309" />
+        </div>
+        <p style={{ color: "#0F172A", fontSize: 15, fontWeight: 700, marginBottom: 6 }}>Itinerary not yet verified &amp; locked</p>
+        <p style={{ color: "#64748B", fontSize: 13, marginBottom: 16 }}>
+          "{itinerary.title}" still needs to be reviewed and Verified &amp; Locked by an admin, sales manager or super admin before a booking can be created from it.
+        </p>
+        {/* itinerary.id is a comma-joined synthetic id for a combined (2+
+            package) booking — not a real itinerary to link to — so this
+            always points at the actual package that still needs locking
+            (the first one found unlocked among the real source itineraries). */}
+        <Link
+          href={`/itinerary/plan/${(sourceItineraries.find((s) => !s.isLocked) ?? sourceItineraries[0])?.id ?? sourceIds[0]}`}
+          style={{ color: "#1D4ED8", fontWeight: 600, fontSize: 13, textDecoration: "none" }}
+        >
+          ← Back to itinerary
+        </Link>
+      </div>
+    </div>
+  );
+
   return (
     <Can
       permission="bookings.create"
@@ -448,6 +527,11 @@ export default function NewBookingFromItineraryPage() {
             <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>New Booking — {itinerary.title}</div>
             <div style={{ fontSize: 11, color: "#94A3B8" }}>
               {itinerary.numberOfDays} days · {paxSize} PAX · {itinerary.destination ?? "—"}
+              {isCombined && (
+                <span style={{ marginLeft: 8, fontWeight: 700, color: "#1D4ED8" }}>
+                  · Combined from {packages.length} packages
+                </span>
+              )}
             </div>
           </div>
         </div>

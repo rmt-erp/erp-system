@@ -66,10 +66,33 @@ export interface BookingRoomAssignment {
   paxIds: string[];
 }
 
+/**
+ * One selected itinerary costing package folded into a multi-package
+ * booking — e.g. "International Arrival Package", "Cooking Course",
+ * "Annapurna Poonhill Trek" booked together as one complete booking. Purely
+ * informational: shows which packages made up this booking and where each
+ * one's days start in the combined itinerarySnapshot.
+ */
+export interface BookingPackageInfo {
+  itineraryId: string;
+  title: string;
+  destination: string | null;
+  /** Number of days this package contributed to the combined snapshot. */
+  numberOfDays: number;
+  /** How many combined days came before this package's first day (0-based). */
+  dayOffset: number;
+}
+
 export interface Booking {
   id: string;
   bookingNumber: string;
+  /** Primary (first-selected) itinerary id — kept for backward compatibility. See itineraryIds for every selected package. */
   itineraryId: string;
+  /** Every itinerary costing package folded into this booking, in the order they were selected. Just `[itineraryId]` for a single-package booking. */
+  itineraryIds: string[];
+  /** Display metadata for each selected package — see BookingPackageInfo. */
+  packages: BookingPackageInfo[];
+  /** Combined title across every selected package, e.g. "Cooking Course + Annapurna Poonhill Trek". */
   itineraryTitle: string;
   destination: string;
   agentId: string | null;
@@ -136,7 +159,17 @@ export interface ItineraryCostingPreview {
 }
 
 export interface CreateBookingFromItineraryPayload {
-  itineraryId: string;
+  /** Single itinerary id — deprecated in favour of itineraryIds, still accepted for a one-package booking. */
+  itineraryId?: string;
+  /**
+   * One or more itinerary (costing package) ids selected by the office, in
+   * the order they should appear in the combined booking — e.g. an
+   * "International Arrival Package", a "Cooking Course" and an "Annapurna
+   * Poonhill Trek" package booked together. Every id must reference an
+   * itinerary that has been Verified & Locked. Takes precedence over
+   * itineraryId when both are set.
+   */
+  itineraryIds?: string[];
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
@@ -280,6 +313,18 @@ export interface CreateAmendmentPayload {
   childrenCount?: number;
   infantsCount?: number;
   reason?: string;
+}
+
+/** One posted comment on a booking's detail page (see BookingComment entity). */
+export interface BookingComment {
+  id: string;
+  bookingId: string;
+  message: string;
+  authorId: string | null;
+  authorName: string | null;
+  authorEmail: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ── API calls ────────────────────────────────────────────────────────────────
@@ -449,4 +494,15 @@ export const bookingApi = {
 
   createAmendment: (bookingId: string, payload: CreateAmendmentPayload) =>
     apiClient.post<{ booking: Booking; amendment: BookingAmendment }>(`/bookings/${bookingId}/amendments`, payload).then((r) => r.data),
+
+  // ── Comments (discussion thread on the booking detail page) ────────────
+
+  listComments: (bookingId: string) =>
+    apiClient.get<BookingComment[]>(`/bookings/${bookingId}/comments`).then((r) => r.data),
+
+  createComment: (bookingId: string, message: string) =>
+    apiClient.post<BookingComment>(`/bookings/${bookingId}/comments`, { message }).then((r) => r.data),
+
+  removeComment: (bookingId: string, id: string) =>
+    apiClient.delete<{ success: true }>(`/bookings/${bookingId}/comments/${id}`).then((r) => r.data),
 };

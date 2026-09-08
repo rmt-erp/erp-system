@@ -60,6 +60,23 @@ export interface BookingRoomAssignment {
     paxIds: string[];
 }
 
+/**
+ * One selected itinerary costing package folded into a multi-package
+ * booking (see BookingsService#createFromItinerary). Purely informational —
+ * used to show which packages made up this booking (e.g. "International
+ * Arrival Package", "Cooking Course", "Annapurna Poonhill Trek") and where
+ * each one's days start in the combined itinerarySnapshot below.
+ */
+export interface BookingPackageInfo {
+    itineraryId: string;
+    title: string;
+    destination: string | null;
+    /** Number of days this package contributed to the combined snapshot. */
+    numberOfDays: number;
+    /** How many combined days came before this package's first day (0-based). */
+    dayOffset: number;
+}
+
 @Entity({ name: 'bookings', schema: 'booking_schema' })
 export class Booking {
     @PrimaryGeneratedColumn('uuid')
@@ -68,18 +85,41 @@ export class Booking {
     @Column({ name: 'booking_number', unique: true })
     bookingNumber: string;
 
-    // ── Source itinerary ─────────────────────────────────────────────────────
+    // ── Source itinerary / costing package(s) ────────────────────────────────
+    // A booking is created from one or more "costing packages" — locked,
+    // verified itineraries Sales has already priced out (e.g. "International
+    // Arrival Package", "Cooking Course", "Annapurna Poonhill Trek"). When
+    // more than one is selected, their days are concatenated into one
+    // continuous itinerarySnapshot (Day 1..N) and their costing lines are
+    // combined into a single quote — see BookingsService#createFromItinerary.
+    //
+    // itineraryId is kept as the *primary* (first-selected) package for
+    // backward compatibility with any code that still expects a single
+    // itinerary id (e.g. re-fetching the live itinerary as a PDF fallback).
+    // itineraryIds carries every selected package, in the order they were
+    // picked; for a single-package booking it's just `[itineraryId]`.
     @Column({ name: 'itinerary_id', type: 'uuid' })
     itineraryId: string;
+
+    @Column({ name: 'itinerary_ids', type: 'jsonb', default: [] })
+    itineraryIds: string[];
+
+    /** Metadata for every costing package folded into this booking (see BookingPackageInfo). */
+    @Column({ name: 'packages', type: 'jsonb', default: [] })
+    packages: BookingPackageInfo[];
 
     /**
      * Frozen copy of the itinerary's days/selections at the moment the booking
      * was created, so later edits to the master itinerary don't change a
-     * booking that's already been quoted/sent to a customer.
+     * booking that's already been quoted/sent to a customer. For a
+     * multi-package booking, this is every selected package's days
+     * concatenated in order and renumbered 1..N (see `packages` above for
+     * where each package's days start).
      */
     @Column({ name: 'itinerary_snapshot', type: 'jsonb', nullable: true })
     itinerarySnapshot: any;
 
+    /** Combined title, e.g. "International Arrival Package + Cooking Course + Annapurna Poonhill Trek" for multi-package bookings. */
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })
     itineraryTitle: string;
 

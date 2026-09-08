@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import type { Response, Request as ExpressRequest } from 'express';
 import { CurrentUser, RequirePermission } from '@app/auth';
 import { ItineraryService, RequestUser } from '../services/itinerary.service';
-import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto } from '../dto/itinerary.dto';
+import { CreateItineraryDto, UpdateItineraryDto, ItineraryQueryDto, MergeItinerariesDto, DuplicateItineraryDto } from '../dto/itinerary.dto';
 import { UpdateItineraryPdfDto } from '../dto/update-itinerary-pdf.dto';
 import { AiRephraseDto } from '../dto/ai-rephrase.dto';
 import { SendItineraryEmailDto } from '../dto/send-itinerary-email.dto';
@@ -95,15 +95,19 @@ export class ItineraryController {
     return this.itineraryService.remove(id, user ?? undefined);
   }
 
-  // ── Lock / Unlock (final version protection) ────────────────────────────
-  // Locking marks this itinerary as the final version — no further edits
-  // (plan, PDF content, images, AI rephrase) until it's unlocked again.
-  // Locking only needs itinerary.edit (anyone who can edit can finalize
-  // their own work); unlocking needs the dedicated itinerary.unlock
-  // permission, granted to admin/super_admin/manager roles only.
+  // ── Verify & Lock / Unlock (approval workflow) ───────────────────────────
+  // Sales / the Travel Consultant prepares the itinerary and its costing,
+  // but cannot finalize it themselves — locking now doubles as the
+  // "verified & checked" sign-off, so it requires the same itinerary.unlock
+  // permission as unlocking (granted to Super Admin, Admin and Sales
+  // Manager / other *_manager roles — see config/permissions.yml). Once
+  // locked, Sales/Travel Consultant can no longer edit the plan, PDF
+  // content, images, or run AI rephrase (see ItineraryService#assertNotLocked)
+  // — only the same verifying roles (the "HOD") can unlock it again to make
+  // corrections.
 
   @Patch(':id/lock')
-  @RequirePermission('itinerary.edit')
+  @RequirePermission('itinerary.unlock')
   lock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
     return this.itineraryService.lockItinerary(id, user ?? undefined);
   }
@@ -130,6 +134,40 @@ export class ItineraryController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.itineraryService.createFromQuotation(quotationId, user ?? undefined);
+  }
+
+  /**
+   * "Merge itineraries" — combines two or more itineraries the caller has
+   * view access to (their own, or ones shared via a co-assigned agent)
+   * into one brand-new itinerary. Every source is left untouched; see
+   * ItineraryService#mergeItineraries for exactly how fields are combined.
+   * Gated by itinerary.merge (in addition to each source itinerary's own
+   * view access, enforced per-record inside the service) since this
+   * creates a new record.
+   */
+  @Post('merge')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('itinerary.merge')
+  merge(@Body() dto: MergeItinerariesDto, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.mergeItineraries(dto.itineraryIds, dto.title, dto.destination, user ?? undefined);
+  }
+
+  /**
+   * "Clone this trip" — from the itinerary/all list. Makes an independent
+   * copy of a single itinerary the caller has view access to (enforced
+   * per-record inside the service). Gated by itinerary.create since this
+   * creates a new record, mirroring the merge endpoint's own reasoning.
+   * See ItineraryService#duplicateItinerary for exactly what is copied.
+   */
+  @Post(':id/duplicate')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('itinerary.create')
+  duplicate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DuplicateItineraryDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.duplicateItinerary(id, dto.title, user ?? undefined);
   }
 
   @Post('import')
