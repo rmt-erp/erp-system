@@ -117,6 +117,23 @@ export interface Booking {
   paxDetails: BookingPaxDetail[];
   roomAssignments: BookingRoomAssignment[];
   costing: BookingCostingSummary | null;
+  /**
+   * Frozen copy of `costing` exactly as it stood the first time this
+   * booking was ever saved, before any later edit added items on top of
+   * it. Used by the booking Edit page's Original vs Updated comparison —
+   * `costing` above is always the CURRENT numbers (including any added
+   * items), this is the fixed baseline to compare it against. Falls back
+   * to `costing` itself for a booking that's never been edited yet.
+   */
+  originalCosting: BookingCostingSummary | null;
+  /**
+   * Hotel/transport/airline/guide/permit/activity/activity-supplier items
+   * added to this booking after creation, keyed by day number (as a
+   * string key). Same per-type selection array shape as an ItineraryDay,
+   * holding only the newly added items for that day — see
+   * itinerarySnapshot for the original, untouched items.
+   */
+  addedItems: Record<string, ItineraryDay> | null;
   totalAmount: number;
   paidAmount: number;
   balanceAmount: number;
@@ -170,6 +187,18 @@ export interface CreateBookingFromItineraryPayload {
    * itineraryId when both are set.
    */
   itineraryIds?: string[];
+  /**
+   * Day-by-day items for a service-only booking (no source itinerary) — same
+   * shape as an itinerary's `days` array (ItineraryDay[]). Produced by the
+   * "Add Service/Vendor" step on /bookings/new, which reuses the exact same
+   * Add Item popup/logic as the itinerary Day Accordion. Required when
+   * itineraryId/itineraryIds are omitted; mutually exclusive with them.
+   */
+  customDays?: any[];
+  /** Display title for a service-only booking. Defaults to "Service Booking" server-side when omitted. */
+  bookingTitle?: string;
+  /** Destination for a service-only booking, if relevant. */
+  bookingDestination?: string;
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
@@ -195,6 +224,12 @@ export interface CreateBookingFromItineraryPayload {
    * identical to what was shown during booking creation.
    */
   costing?: BookingCostingSummary;
+  /**
+   * Items added to this booking after creation (booking Edit page only),
+   * keyed by day number. Same per-type selection array shape as an
+   * ItineraryDay, holding only the newly added items for that day.
+   */
+  addedItems?: Record<string, ItineraryDay>;
 }
 
 export interface UpdateBookingPdfPayload {

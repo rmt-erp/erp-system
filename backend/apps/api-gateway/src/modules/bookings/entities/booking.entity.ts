@@ -98,8 +98,13 @@ export class Booking {
     // itinerary id (e.g. re-fetching the live itinerary as a PDF fallback).
     // itineraryIds carries every selected package, in the order they were
     // picked; for a single-package booking it's just `[itineraryId]`.
-    @Column({ name: 'itinerary_id', type: 'uuid' })
-    itineraryId: string;
+    //
+    // Nullable: a "service-only" booking (created directly from selected
+    // vendors/services, no itinerary at all — see sourceType below) has no
+    // itineraryId to store. itineraryIds/packages stay `[]` for that case,
+    // same as their existing defaults.
+    @Column({ name: 'itinerary_id', type: 'uuid', nullable: true })
+    itineraryId: string | null;
 
     @Column({ name: 'itinerary_ids', type: 'jsonb', default: [] })
     itineraryIds: string[];
@@ -118,6 +123,17 @@ export class Booking {
      */
     @Column({ name: 'itinerary_snapshot', type: 'jsonb', nullable: true })
     itinerarySnapshot: any;
+
+    /**
+     * Which flow created this booking — 'itinerary' (the default: from one
+     * or more Verified & Locked costing packages) or 'service' (created
+     * directly from selected vendors/services, no itinerary at all — see
+     * BookingsService#createFromItinerary's service-only branch). Purely
+     * informational: drives whether the Bookings list/detail page shows a
+     * package list or a "Service Booking" badge.
+     */
+    @Column({ name: 'source_type', type: 'varchar', length: 20, default: 'itinerary' })
+    sourceType: 'itinerary' | 'service';
 
     /** Combined title, e.g. "International Arrival Package + Cooking Course + Annapurna Poonhill Trek" for multi-package bookings. */
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })
@@ -192,6 +208,34 @@ export class Booking {
     // ── Costing ───────────────────────────────────────────────────────────────
     @Column({ name: 'costing', type: 'jsonb', nullable: true })
     costing: BookingCostingSummary | null;
+
+    /**
+     * Frozen copy of `costing` exactly as it stood the first time this
+     * booking was ever saved (at creation, before any edit ever touched
+     * it). Never overwritten by BookingsService#update — see that method's
+     * "capture once" guard — so it stays the one fixed reference point the
+     * booking detail/edit pages compare the *current* costing (with any
+     * items added post-creation) against. Null only for the brief window
+     * before the very first save completes.
+     */
+    @Column({ name: 'original_costing', type: 'jsonb', nullable: true })
+    originalCosting: BookingCostingSummary | null;
+
+    /**
+     * Hotel/transport/airline/guide/permit/activity/activity-supplier items
+     * added to this booking AFTER creation, during a later edit — e.g. the
+     * office adding an extra transfer or activity once the trip is already
+     * booked. Keyed by day number (as a string, since jsonb object keys are
+     * always strings) with the same per-type selection arrays as an
+     * ItineraryDay, but holding ONLY the newly added items for that day —
+     * the original itinerarySnapshot day is never rewritten. Kept separate
+     * from itinerarySnapshot (rather than merged into it) specifically so
+     * the booking/edit page can always tell "what was originally booked"
+     * apart from "what got added later" for the Original vs Updated
+     * comparison view.
+     */
+    @Column({ name: 'added_items', type: 'jsonb', default: {} })
+    addedItems: Record<string, any>;
 
     @Column({ name: 'total_amount', type: 'decimal', precision: 12, scale: 2, default: 0 })
     totalAmount: number;

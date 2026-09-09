@@ -55,14 +55,14 @@ const ITEM_COLORS: Record<string, { bg: string; text: string; border: string }> 
   custom: { bg: "#F8FAFC", text: "#64748B", border: "#F1F5F9" },
 };
 
-interface DisplayItem {
+export interface DisplayItem {
   type: string;
   name: string;
   detail?: string;
 }
 
 /** Flatten a day's selections into a display list — mirrors the plan page's item types. */
-function getDayItems(day: any): DisplayItem[] {
+export function getDayItems(day: any): DisplayItem[] {
   const items: DisplayItem[] = [];
 
   for (const h of day?.hotelSelections ?? []) {

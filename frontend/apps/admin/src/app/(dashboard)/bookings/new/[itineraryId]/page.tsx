@@ -307,13 +307,11 @@ export default function NewBookingFromItineraryPage() {
   // preserves already-entered pax details for anyone still within the new
   // size, per resizePaxList's own contract.
   //
-  // When increased past the itinerary's own group size, the Cost Breakdown
-  // below can't just re-show the itinerary's original pricing columns —
-  // there's no priced column for pax 6, 7, 8, etc. yet, and the whole quote
-  // may need to flip from FIT to GIT pricing (>6 pax). `effectiveItinerary`
-  // (below) handles that by building a working copy with `groupSize` bumped
-  // to match, which regenerates every pricing column (1..paxSize) and
-  // re-derives the FIT/GIT tier from that new size — see its own comment.
+  // Whatever direction it moves, the Cost Breakdown below always reprices
+  // for this exact headcount — PricingSheet's `forcePax` prop rebuilds a
+  // single tiered GIT/FIT column for `paxSize` pax, re-deriving the FIT/GIT
+  // tier from that new size, instead of showing the itinerary's original
+  // multi-column quote sheet.
   function handlePaxSizeChange(raw: number) {
     if (!itinerary) return;
     const next = Math.max(1, Math.round(raw) || 1);
@@ -332,44 +330,17 @@ export default function NewBookingFromItineraryPage() {
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
   // ── Effective itinerary for pricing ─────────────────────────────────────
-  // The itinerary loaded from the API has a fixed `groupSize` (and, once set,
-  // an implicit FIT/GIT tier — see PricingSheet's `groupSize > 6 ? "git" :
-  // "fit"` rule) from whenever it was originally quoted. If the office bumps
-  // Pax Size here past that original group size, the quote sheet needs to be
-  // rebuilt for the new headcount: more pax columns, and — if crossing the
-  // 6-pax line — the whole sheet repriced under GIT instead of FIT, since
-  // that tier applies to the group as a whole, not per column (see the
-  // "Pricing Type" row in PricingSheet, which shows one tier for the entire
-  // sheet). Rather than duplicating that math, we hand PricingSheet /
-  // buildCostingLinesFromPricing a shallow copy of the itinerary with
-  // `groupSize` bumped to Pax Size — everything else (buildPricing's column
-  // count, gitFitType, room-sharing math, tour leader costing) is already
-  // driven off `itinerary.groupSize`, so it recomputes correctly on its own.
-  // Below the original group size, we pass the itinerary through unchanged
-  // so nothing about the itinerary's own quote is disturbed.
-  //
-  // An itinerary can also carry an explicit manual `gitFitType` override
-  // (e.g. forced to "nett", a flat negotiated rate that's independent of
-  // headcount — see ResolvePricing's comment on nett rates). That override
-  // is preserved; only an explicit "fit"/"git" override is cleared when
-  // growing past the original group size, so the >6 rule can re-decide the
-  // tier for the new, larger headcount.
-  const effectiveItinerary = useMemo(() => {
-    if (!itinerary) return itinerary;
-    const originalGroupSize = itinerary.groupSize ?? 1;
-    if (paxSize <= originalGroupSize) return itinerary;
-    const storedGitFit = (itinerary as any).gitFitType?.toLowerCase?.();
-    const preserveOverride = storedGitFit === "nett";
-    return {
-      ...itinerary,
-      groupSize: paxSize,
-      ...(preserveOverride ? {} : { gitFitType: undefined }),
-    };
-  }, [itinerary, paxSize]);
-
+  // Costing is now always computed for the booking's actual Pax Size, not
+  // the itinerary's original design capacity — PricingSheet's `forcePax`
+  // prop (and buildCostingLinesFromPricing's matching `forcePax` argument)
+  // renders a single tiered GIT/FIT column for exactly `paxSize` pax,
+  // instead of the itinerary's full 1..groupSize quote-sheet grid. This
+  // replaces the old "only bump groupSize up, never down" hack below, which
+  // left the Cost Breakdown showing the wrong per-pax tier (and the wrong
+  // number of columns) whenever Pax Size was lower than — or simply
+  // different from — the itinerary's original group size.
   const pricingTierChanged =
-    !!itinerary && paxSize > (itinerary.groupSize ?? 1) &&
-    (itinerary.groupSize ?? 1) <= 6 && paxSize > 6;
+    !!itinerary && (paxSize > 6) !== ((itinerary.groupSize ?? 1) > 6);
 
   const canSubmit = useMemo(() => {
     return !!departureDate && !!returnDate;
@@ -382,14 +353,10 @@ export default function NewBookingFromItineraryPage() {
     try {
       // Build the costing breakdown from the exact same numbers the office
       // just reviewed on the quote sheet above (same buildPricing() call),
-      // at the pax column matching whatever the office set Pax Size to
-      // above — not necessarily the itinerary's original group size —
-      // since that's the actual headcount this booking is being created
-      // for. Uses effectiveItinerary so a Pax Size increase past the
-      // itinerary's original group size (and any resulting FIT → GIT
-      // switch) is reflected in the stored costing too, not just on screen.
-      const paxIdx = Math.max(0, paxSize - 1);
-      const costingLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
+      // for the actual headcount this booking is being created for —
+      // whatever the office set Pax Size to above, not necessarily the
+      // itinerary's original group size.
+      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, 0, itinerary.currency ?? "USD", vatRate, paxSize);
       const costingCurrency = itinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
@@ -650,7 +617,7 @@ export default function NewBookingFromItineraryPage() {
                     {pricingTierChanged && (
                       <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
                         <Users size={11} />
-                        {paxSize} pax now prices as GIT (was FIT) — Cost Breakdown below is updated
+                        {paxSize} pax now prices as {paxSize > 6 ? "GIT (was FIT)" : "FIT (was GIT)"} — Cost Breakdown below is updated
                       </div>
                     )}
                   </div>
@@ -726,11 +693,11 @@ export default function NewBookingFromItineraryPage() {
             title="Cost Breakdown"
             subtitle={
               pricingTierChanged
-                ? `Repriced for ${paxSize} pax under GIT — exact pricing sheet logic from the itinerary pricing page`
-                : "Exact pricing sheet from the itinerary pricing page"
+                ? `Repriced as ${paxSize > 6 ? "GIT" : "FIT"} for ${paxSize} pax`
+                : `Priced for ${paxSize} pax (this booking's size)`
             }
           />
-          <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
+          <PricingSheet itinerary={itinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
         </div>
       </div>
 
