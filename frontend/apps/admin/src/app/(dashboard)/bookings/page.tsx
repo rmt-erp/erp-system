@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
+import { inventoryApi } from '@/lib/api/vendorApi';
 import { DeleteBookingDialog } from './components/DeleteBookingDailog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +12,7 @@ import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
-  MapPin, Calendar, Users, FileText, Send,
+  Calendar, Users, FileText, Send,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -24,6 +25,21 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }>
   completed:      { label: 'Completed',      className: 'bg-slate-100 text-slate-600' },
   cancelled:      { label: 'Cancelled',      className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };
+
+// Every booking amount is shown in USD only, regardless of the currency
+// (e.g. NPR) it was actually stored in — NPR amounts are converted using the
+// current NPR-per-USD rate (same rate/source used on the itinerary Pricing
+// Sheet and the new-booking flow: inventoryApi.getUSDRate()).
+// Amounts are always rounded UP to the next whole dollar (no decimals) —
+// e.g. 1.1 -> 2 and 1.9 -> 2 — never shown "in points".
+function toRoundedUsd(amount: number, currency: string | undefined, nprPerUsd: number): number {
+  const usd = (currency ?? 'USD').toUpperCase() === 'NPR' ? amount / nprPerUsd : amount;
+  return Math.ceil(usd);
+}
+
+function fmtUsd(amount: number, currency: string | undefined, nprPerUsd: number): string {
+  return `$${toRoundedUsd(amount, currency, nprPerUsd).toLocaleString()}`;
+}
 
 const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: '', label: 'All' },
@@ -51,11 +67,20 @@ export default function BookingsPage() {
     }),
   });
 
+  // Current NPR-per-USD rate, used to convert any NPR-denominated booking
+  // totals to USD for display. Falls back to 135 if the rate can't be
+  // fetched, matching the fallback used on the new-booking page.
+  const { data: nprPerUsd = 135 } = useQuery({
+    queryKey: ['usd-rate'],
+    queryFn: () => inventoryApi.getUSDRate().then((r) => r ?? 135).catch(() => 135),
+    staleTime: 5 * 60 * 1000,
+  });
+
   const filtered = search
     ? data?.data.filter((b) =>
         (b.customerName ?? '').toLowerCase().includes(search.toLowerCase()) ||
         b.bookingNumber.toLowerCase().includes(search.toLowerCase()) ||
-        b.itineraryTitle?.toLowerCase().includes(search.toLowerCase())
+        b.bookingFileName?.toLowerCase().includes(search.toLowerCase())
       )
     : data?.data;
 
@@ -141,7 +166,7 @@ export default function BookingsPage() {
                 <thead>
                   <tr className="border-b border-slate-100">
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-5 py-3">Booking</th>
-                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Itinerary</th>
+                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Booking File</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Dates</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Group</th>
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
@@ -171,8 +196,10 @@ export default function BookingsPage() {
                         </td>
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-1.5">
-                            <MapPin className="w-3 h-3 text-slate-300 shrink-0" />
-                            <p className="text-sm text-slate-700 truncate max-w-[160px]">{b.itineraryTitle}</p>
+                            <FileText className="w-3 h-3 text-slate-300 shrink-0" />
+                            <p className="text-sm text-slate-700 truncate max-w-[160px]">
+                              {b.bookingFileName || <span className="text-slate-400">—</span>}
+                            </p>
                           </div>
                           {b.destination && (
                             <p className="text-[11px] text-slate-400 ml-4.5 mt-0.5">{b.destination}</p>
@@ -196,11 +223,11 @@ export default function BookingsPage() {
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <p className="text-sm font-semibold text-slate-900">
-                            {b.currency} {Number(b.totalAmount).toLocaleString()}
+                            {fmtUsd(Number(b.totalAmount), b.currency, nprPerUsd)}
                           </p>
                           {b.paidAmount > 0 && (
                             <p className="text-[10px] text-slate-400">
-                              Paid: {Number(b.paidAmount).toLocaleString()}
+                              Paid: {fmtUsd(Number(b.paidAmount), b.currency, nprPerUsd)}
                             </p>
                           )}
                         </td>

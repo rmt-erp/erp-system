@@ -280,8 +280,8 @@ export default function BookingDetailPage() {
           ) : (
             <div>
               <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Pricing Sheet</h1>
-              <p className="text-slate-500 text-sm mb-6">Exact pricing sheet from the itinerary, same as shown when this booking was created.</p>
-              <PricingSheet itinerary={liveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
+              <p className="text-slate-500 text-sm mb-6">Priced for this booking's {booking.paxSize ?? booking.adultsCount} pax, same as shown when this booking was created.</p>
+              <PricingSheet itinerary={liveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={booking.paxSize ?? booking.adultsCount} />
             </div>
           )
         )}

@@ -173,12 +173,47 @@ export class CreateBookingFromItineraryDto {
       'should appear in the combined booking — e.g. an "International Arrival Package", a ' +
       '"Cooking Course" and an "Annapurna Poonhill Trek" package booked together. Every id must ' +
       'reference an itinerary that has been Verified & Locked. Takes precedence over itineraryId ' +
-      'when both are sent; at least one of the two is required.',
+      'when both are sent. Omit entirely (along with itineraryId) for a service-only booking — ' +
+      'see customDays below.',
   })
   @IsArray()
   @IsUUID('4', { each: true })
   @IsOptional()
   itineraryIds?: string[];
+
+  // ── Service-only booking (no source itinerary) ──────────────────────────
+  // The reversed /bookings/new flow lets the office either "Select
+  // Itinerary" (itineraryId/itineraryIds above) or "Add Service/Vendor" —
+  // picking hotel/transport/guide/permit/activity/activity-supplier/airline
+  // items directly via the same Add Item popup used on the itinerary Day
+  // Accordion, with no itinerary behind them at all. When itineraryId(s)
+  // are omitted, customDays is required instead; the two are mutually
+  // exclusive (see BookingsService#createFromItinerary).
+  //
+  // Shaped exactly like ItineraryDay[] (dayNumber + activities[], same as
+  // what DayAccordion's onUpdateDay already produces) so every downstream
+  // consumer (costing calculation, PricingSheet, the day-by-day PDF) needs
+  // no changes at all to handle either source — same convention as
+  // `days?: ItineraryDay[]` on itinerary.dto.ts, left loosely typed since
+  // day/activity shapes vary by item type.
+  @ApiPropertyOptional({
+    description:
+      'Day-by-day items for a service-only booking (no itinerary) — same shape as an itinerary\'s ' +
+      'days array. Required when itineraryId/itineraryIds are omitted.',
+  })
+  @IsArray()
+  @IsOptional()
+  customDays?: any[];
+
+  @ApiPropertyOptional({ description: 'Display title for a service-only booking, e.g. "Kathmandu Airport Transfer + City Guide". Defaults to "Service Booking" when omitted.' })
+  @IsString()
+  @IsOptional()
+  bookingTitle?: string;
+
+  @ApiPropertyOptional({ description: 'Destination for a service-only booking, if relevant.' })
+  @IsString()
+  @IsOptional()
+  bookingDestination?: string;
 
   @ApiPropertyOptional({ description: 'Existing customer UUID, if known' })
   @IsUUID()
@@ -279,6 +314,37 @@ export class CreateBookingFromItineraryDto {
   @Type(() => BookingCostingSummaryDto)
   @IsOptional()
   costing?: BookingCostingSummaryDto;
+
+  // ── Post-creation edits: items added on top of the original booking ─────
+  // Sent only from the booking Edit page, when the office adds extra
+  // hotel/transport/airline/guide/permit/activity/activity-supplier items
+  // to a day after the booking already exists. Keyed by day number (string
+  // keys — jsonb object keys are always strings), same per-type selection
+  // arrays as an ItineraryDay, holding ONLY the newly added items — never
+  // a rewrite of the original itinerarySnapshot day. Loosely typed (like
+  // customDays above) since the per-item shape varies by type and is only
+  // ever read back by the same frontend pricing engine that wrote it.
+  @ApiPropertyOptional({
+    description:
+      'Items added to this booking after creation, keyed by day number. Same per-type selection ' +
+      'array shape as an ItineraryDay, holding only the newly added items for that day.',
+  })
+  @IsOptional()
+  addedItems?: Record<string, any>;
+
+  /**
+   * The costing breakdown as it stood the very first time this booking was
+   * saved, before any post-creation edits. The frontend only ever reads
+   * this back (to render the Original vs Updated comparison) — it does not
+   * normally send it, since BookingsService#update captures it
+   * automatically the first time a booking with added items is saved.
+   * Accepted here too so a client can still set it explicitly if needed.
+   */
+  @ApiPropertyOptional({ type: BookingCostingSummaryDto })
+  @ValidateNested()
+  @Type(() => BookingCostingSummaryDto)
+  @IsOptional()
+  originalCosting?: BookingCostingSummaryDto;
 
   @ApiPropertyOptional()
   @IsString()

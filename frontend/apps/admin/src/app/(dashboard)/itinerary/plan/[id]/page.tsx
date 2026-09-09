@@ -12,6 +12,7 @@ import {
   Lock, Unlock, ShieldCheck,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "@/lib/api/itineraryApi";
+import { itineraryCommentApi } from "@/lib/api/itineraryCommentApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
 import { DayAccordion } from "./components/DayAccordion";
 import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
@@ -134,14 +135,20 @@ function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
 // LockControlBtn — sits in the sidebar next to Save. "Verify & Lock" is the
 // sign-off step (Super Admin / Admin / Sales Manager only — same
 // itinerary.unlock permission as unlocking), so Sales/the Travel
-// Consultant never sees an actionable button here, only a quiet status
-// note once their itinerary is ready to be reviewed. Unlocking a
-// previously-verified itinerary needs the same permission, enforced again
-// server-side.
+// Consultant never sees an actionable Lock button here. Instead they get
+// "Request Verify & Lock", which pings every Super Admin (in-app + email —
+// see ItineraryService#requestLock) to come review and lock it themselves.
+// Unlocking a previously-verified itinerary needs the same itinerary.unlock
+// permission, enforced again server-side.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function LockControlBtn({ isLocked, canUnlock, busy, onLock, onUnlock }: {
+function LockControlBtn({
+  isLocked, canUnlock, busy, onLock, onUnlock,
+  requestBusy, requested, onRequestLock,
+}: {
   isLocked: boolean; canUnlock: boolean; busy: boolean; onLock: () => void; onUnlock: () => void;
+  /** "Request Verify & Lock" — the button shown instead, to users without itinerary.unlock. */
+  requestBusy: boolean; requested: boolean; onRequestLock: () => void;
 }) {
   if (isLocked) {
     if (!canUnlock) return null; // locked + no permission → nothing to do here, banner covers messaging
@@ -163,16 +170,31 @@ function LockControlBtn({ isLocked, canUnlock, busy, onLock, onUnlock }: {
   }
 
   if (!canUnlock) {
-    // Sales / Travel Consultant: no verify permission — just a quiet note
-    // that this is awaiting sign-off, not an actionable control.
+    // Sales / Travel Consultant: no verify permission — instead of an
+    // inert status note, this actually notifies every Super Admin so one
+    // of them can come review and lock it.
     return (
-      <div style={{
-        width: "100%", marginTop: 8, borderRadius: 10, border: "1px dashed #E2E8F0",
-        padding: "8px 10px", fontSize: 11, fontWeight: 600, color: "#94A3B8",
-        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-      }}>
-        <ShieldCheck size={13} /> Awaiting Verification
-      </div>
+      <button
+        onClick={onRequestLock}
+        disabled={requestBusy || requested}
+        style={{
+          width: "100%", marginTop: 8, borderRadius: 10, border: "none",
+          background: requested ? "#F0FDF4" : "#EFF6FF",
+          color: requested ? "#16A34A" : "#1D4ED8",
+          padding: "8px 10px", fontSize: 12, fontWeight: 700,
+          cursor: requestBusy || requested ? "not-allowed" : "pointer",
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+        }}
+      >
+        {requestBusy ? (
+          <Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} />
+        ) : requested ? (
+          <CheckCircle size={13} />
+        ) : (
+          <ShieldCheck size={13} />
+        )}
+        {requestBusy ? "Sending request…" : requested ? "Verify & Lock Requested" : "Request Verify & Lock"}
+      </button>
     );
   }
 
@@ -454,6 +476,8 @@ export default function PlanItineraryPage() {
   const [sendEmailModalOpen, setSendEmailModalOpen] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
+  const [requestLockBusy, setRequestLockBusy] = useState(false);
+  const [lockRequested, setLockRequested] = useState(false);
 
   const canUnlock = usePermission("itinerary.unlock");
 
@@ -562,6 +586,36 @@ export default function PlanItineraryPage() {
       setLockBusy(false);
     }
   }, [itinerary]);
+
+  // "Request Verify & Lock" — the button Sales/the Travel Consultant sees
+  // instead of an actionable Lock button (see LockControlBtn). Notifies
+  // every Super Admin in-app + email; doesn't lock anything itself, so
+  // `lockRequested` is purely a local "request sent" flag for this page
+  // visit — it resets on reload since the backend doesn't persist it.
+  const handleRequestLock = useCallback(async () => {
+    if (!itinerary || canUnlock) return;
+    setRequestLockBusy(true); setLockError(null);
+    try {
+      const result = await itineraryCommentApi.requestLock(itinerary.id);
+      setLockRequested(true);
+      setSendEmailNotice({
+        type: "success",
+        text: result.openIssueCount > 0
+          ? `Verify & Lock requested — ${result.notifiedCount} Super Admin${result.notifiedCount === 1 ? "" : "s"} notified. Note: ${result.openIssueCount} unresolved comment${result.openIssueCount === 1 ? "" : "s"} must be resolved before it can be locked.`
+          : `Verify & Lock requested — ${result.notifiedCount} Super Admin${result.notifiedCount === 1 ? "" : "s"} notified.`,
+      });
+    } catch (e: any) {
+      setSendEmailNotice({ type: "error", text: e?.response?.data?.message ?? e?.message ?? "Failed to send Verify & Lock request" });
+    } finally {
+      setRequestLockBusy(false);
+    }
+  }, [itinerary, canUnlock]);
+
+  // Reset the transient "request sent" flag whenever we land on a
+  // different itinerary or it gets locked/unlocked from under us.
+  useEffect(() => {
+    setLockRequested(false);
+  }, [itinerary?.id, itinerary?.isLocked]);
 
   // Auto-dismiss the send-email notice after a few seconds so it doesn't
   // linger indefinitely, without needing a full toast system on this page.
@@ -875,6 +929,9 @@ export default function PlanItineraryPage() {
             busy={lockBusy}
             onLock={handleLock}
             onUnlock={handleUnlock}
+            requestBusy={requestLockBusy}
+            requested={lockRequested}
+            onRequestLock={handleRequestLock}
           />
           <button
             onClick={() => router.push(`/itinerary/pricing/${itinerary.id}`)}
