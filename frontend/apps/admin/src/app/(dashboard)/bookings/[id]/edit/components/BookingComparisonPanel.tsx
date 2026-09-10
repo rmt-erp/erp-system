@@ -43,8 +43,9 @@ const ITEM_ICONS: Record<string, React.ReactNode> = {
   custom: <FileText size={11} />,
 };
 
-function fmtMoney(n: number, currency: string) {
-  return `${currency} ${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function fmtUSD(n: number): string {
+  if (!n || isNaN(n)) return "$0.00";
+  return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function fmtDate(d: string | null) {
@@ -56,13 +57,19 @@ function fmtDate(d: string | null) {
   }
 }
 
-function allCurrencies(...maps: Record<string, number>[]): string[] {
-  const set = new Set<string>();
-  for (const m of maps) for (const k of Object.keys(m ?? {})) set.add(k);
-  return Array.from(set);
+// The underlying numbers throughout this app (PricingSheet, buildCostingLinesFromPricing,
+// etc.) are always computed in USD — `totalsByCurrency` is only ever multi-keyed because
+// whatever the itinerary's `currency` field happened to be at save time got attached as a
+// label, even though the dollar figure itself never changed. Summing every key together
+// (rather than displaying each key under its own currency code) gives the one correct USD
+// total instead of a mislabelled "NPR 931.00" that's actually a dollar amount.
+function totalUsd(side: ComparisonSide): number {
+  return Object.values(side.totalsByCurrency ?? {}).reduce((sum, v) => sum + (v ?? 0), 0);
 }
 
-function SideCard({ title, tone, side, currencies }: { title: string; tone: "muted" | "accent"; side: ComparisonSide; currencies: string[] }) {
+function SideCard({ title, tone, side }: { title: string; tone: "muted" | "accent"; side: ComparisonSide }) {
+  const total = totalUsd(side);
+  const hasCosting = Object.keys(side.totalsByCurrency ?? {}).length > 0;
   return (
     <div
       style={{
@@ -78,13 +85,12 @@ function SideCard({ title, tone, side, currencies }: { title: string; tone: "mut
         <div><strong>{side.paxSize}</strong> pax · <strong>{side.itemCount}</strong> item{side.itemCount !== 1 ? "s" : ""}</div>
         <div style={{ color: "#64748B" }}>{fmtDate(side.departureDate)} → {fmtDate(side.returnDate)}</div>
       </div>
-      <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px dashed ${tone === "accent" ? "#BFDBFE" : "#E2E8F0"}`, display: "flex", flexDirection: "column", gap: 3 }}>
-        {currencies.length === 0 && <div style={{ fontSize: 12, color: "#CBD5E1" }}>No costing yet</div>}
-        {currencies.map((cur) => (
-          <div key={cur} style={{ fontSize: 14, fontWeight: 800, color: "#0F172A" }}>
-            {fmtMoney(side.totalsByCurrency[cur] ?? 0, cur)}
-          </div>
-        ))}
+      <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px dashed ${tone === "accent" ? "#BFDBFE" : "#E2E8F0"}` }}>
+        {!hasCosting ? (
+          <div style={{ fontSize: 12, color: "#CBD5E1" }}>No costing yet</div>
+        ) : (
+          <div style={{ fontSize: 14, fontWeight: 800, color: "#0F172A" }}>{fmtUSD(total)}</div>
+        )}
       </div>
     </div>
   );
@@ -98,7 +104,9 @@ interface BookingComparisonPanelProps {
 
 export function BookingComparisonPanel({ original, updated, addedServices }: BookingComparisonPanelProps) {
   const [expanded, setExpanded] = useState(true);
-  const currencies = allCurrencies(original.totalsByCurrency, updated.totalsByCurrency);
+  const originalTotal = totalUsd(original);
+  const updatedTotal = totalUsd(updated);
+  const delta = updatedTotal - originalTotal;
 
   return (
     <div style={{ background: "#fff", border: "1px solid #F1F5F9", borderRadius: 16, padding: 20 }}>
@@ -126,32 +134,24 @@ export function BookingComparisonPanel({ original, updated, addedServices }: Boo
       {expanded && (
         <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 16 }}>
           <div style={{ display: "flex", alignItems: "stretch", gap: 12, flexWrap: "wrap" }}>
-            <SideCard title="Original Booking" tone="muted" side={original} currencies={currencies} />
+            <SideCard title="Original Booking" tone="muted" side={original} />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", color: "#CBD5E1", flexShrink: 0 }}>
               <ArrowRight size={18} />
             </div>
-            <SideCard title="Updated Booking" tone="accent" side={updated} currencies={currencies} />
+            <SideCard title="Updated Booking" tone="accent" side={updated} />
           </div>
 
-          {currencies.length > 0 && (
+          {!!delta && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-              {currencies.map((cur) => {
-                const delta = (updated.totalsByCurrency[cur] ?? 0) - (original.totalsByCurrency[cur] ?? 0);
-                if (!delta) return null;
-                const up = delta > 0;
-                return (
-                  <div
-                    key={cur}
-                    style={{
-                      fontSize: 11.5, fontWeight: 700, padding: "5px 10px", borderRadius: 8,
-                      background: up ? "#FEF2F2" : "#F0FDF4", color: up ? "#B91C1C" : "#15803D",
-                      border: `1px solid ${up ? "#FECACA" : "#DCFCE7"}`,
-                    }}
-                  >
-                    {up ? "+" : ""}{fmtMoney(delta, cur)} vs original
-                  </div>
-                );
-              })}
+              <div
+                style={{
+                  fontSize: 11.5, fontWeight: 700, padding: "5px 10px", borderRadius: 8,
+                  background: delta > 0 ? "#FEF2F2" : "#F0FDF4", color: delta > 0 ? "#B91C1C" : "#15803D",
+                  border: `1px solid ${delta > 0 ? "#FECACA" : "#DCFCE7"}`,
+                }}
+              >
+                {delta > 0 ? "+" : ""}{fmtUSD(delta)} vs original
+              </div>
             </div>
           )}
 

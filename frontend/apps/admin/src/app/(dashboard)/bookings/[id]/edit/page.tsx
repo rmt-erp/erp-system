@@ -6,7 +6,7 @@ import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
-  Building2, FileText, Users, BedDouble, PackagePlus,
+  Building2, FileText, Users, BedDouble, PackagePlus, Lock,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import type { ItineraryDay } from "@/lib/api/itineraryApi";
@@ -322,6 +322,28 @@ export default function EditBookingPage() {
     });
     return { ...itinerary, days, numberOfDays: Math.max(itinerary.numberOfDays ?? 0, dayNumbers.length) };
   }, [itinerary, addedDays, dayNumbers]);
+
+  // ── Original (locked) itinerary for the "Original Pricing Sheet" ────────
+  // Uses the booking's frozen itinerarySnapshot (exactly the day/selection
+  // data as it stood the moment this booking was created) instead of the
+  // live itinerary's `days` — so this sheet always matches what the
+  // customer was originally quoted, even if the master itinerary or its
+  // vendor rates have changed since. Everything else (group size flags,
+  // tour leader setup, markup, agent selection, currency) still comes from
+  // the live itinerary record, since those aren't tracked in the snapshot.
+  const originalItineraryForSheet = useMemo(() => {
+    if (!itinerary) return null;
+    return {
+      ...itinerary,
+      days: booking?.itinerarySnapshot ?? itinerary.days ?? [],
+    };
+  }, [itinerary, booking]);
+
+  // Pax size the booking was ORIGINALLY made for — falls back through
+  // originalCosting's stamped group size, then the booking's current pax
+  // size, so the Original sheet's column count never depends on whatever
+  // the office has typed into the Pax Size field on this Edit session.
+  const originalPaxSize = booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize;
 
   // ── Original vs Updated comparison ───────────────────────────────────────
   const originalItemCount = useMemo(
@@ -694,23 +716,54 @@ export default function EditBookingPage() {
           </div>
         )}
 
-        {/* Cost Breakdown: full width, below both columns — same as the New
-            Booking page, so the office reviews the same quote-sheet numbers
-            that will be saved back onto the booking. Priced off
-            `effectiveItinerary` so any items added above are included. */}
-        <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto", marginTop: 20 }}>
+        {/* Costing sheets: the Original (locked, exactly as first booked —
+            priced off the frozen itinerarySnapshot) side by side with the
+            Updated sheet (effectiveItinerary, including anything added on
+            this page). Both are always visible, not just when there's a
+            diff, so the original quote can always be pulled back up. */}
+        <div style={{ marginTop: 20 }}>
           <StepLabel
             icon={ReceiptText}
-            title="Cost Breakdown"
-            subtitle={
-              pricingTierChanged
-                ? `Repriced as ${paxSize > 6 ? "GIT" : "FIT"} for ${paxSize} pax`
-                : totalAddedCount > 0
-                ? `Priced for ${paxSize} pax, including ${totalAddedCount} added item${totalAddedCount === 1 ? "" : "s"}`
-                : `Priced for ${paxSize} pax (this booking's size)`
-            }
+            title="Costing Sheets"
+            subtitle="Original booking (locked) next to the current costing, so any change is easy to see"
           />
-          <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
+          <div style={{ display: "flex", gap: 16, alignItems: "flex-start", flexWrap: "wrap" }}>
+            <div style={{ ...cardStyle, flex: "1 1 480px", minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}>
+                <Lock size={13} color="#64748B" />
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: "#334155", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Original Pricing Sheet — Locked
+                </span>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                {originalItineraryForSheet && (
+                  <PricingSheet
+                    itinerary={originalItineraryForSheet}
+                    nprPerUsd={nprPerUsd}
+                    agentNames={agentNames}
+                    readOnly
+                    forcePax={originalPaxSize}
+                  />
+                )}
+              </div>
+            </div>
+            <div style={{ ...cardStyle, flex: "1 1 480px", minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}>
+                <ReceiptText size={13} color="#1D4ED8" />
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: "#1D4ED8", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Updated Pricing Sheet
+                  {pricingTierChanged
+                    ? ` — Repriced as ${paxSize > 6 ? "GIT" : "FIT"}`
+                    : totalAddedCount > 0
+                    ? ` — ${totalAddedCount} Item${totalAddedCount === 1 ? "" : "s"} Added`
+                    : ""}
+                </span>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
