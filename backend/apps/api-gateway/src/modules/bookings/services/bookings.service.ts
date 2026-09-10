@@ -32,13 +32,14 @@ export class BookingsService {
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
-  // Same convention as ItineraryService: super_admin sees/manages every
-  // booking, everyone else only their own (matches created_by, set on
-  // createFromItinerary and never trusted from client input).
+  // Bookings is a shared list: anyone who holds the `bookings.view` permission
+  // (Super Admin, Sales Agent, Sales Manager, Travel Consultant, etc. — see
+  // permissions.yml) sees every booking, not just the ones they created.
+  // Ownership is therefore no longer restrictive here; `currentUser` is kept
+  // on the signature for auditing/future use.
 
-  private canBypassOwnership(currentUser?: RequestUser | null): boolean {
-    if (!currentUser) return true; // internal/system calls with no user context
-    return (currentUser.roles ?? []).includes('super_admin');
+  private canBypassOwnership(_currentUser?: RequestUser | null): boolean {
+    return true;
   }
 
   private assertOwner(booking: Booking, currentUser?: RequestUser | null): void {
@@ -365,7 +366,13 @@ export class BookingsService {
         // the Edit page — the costing exactly as first created, before any
         // later edit ever adds items on top of it.
         originalCosting: costing,
-        addedItems: {},
+        // Days/items the office added on top of the selected itinerary(ies)
+        // right here on the New Booking page — e.g. an extra day, or an
+        // extra hotel/transport/activity item on an existing day — before
+        // the booking even existed yet. Same shape/convention as an edit
+        // made later on the booking Edit page (BookingAddedServicesAccordion),
+        // just captured at creation time instead of afterwards.
+        addedItems: dto.addedItems ?? {},
         totalAmount: grandTotal,
         balanceAmount: grandTotal,
         currency,
@@ -492,7 +499,10 @@ export class BookingsService {
         // the Edit page — the costing exactly as first created, before any
         // later edit ever adds items on top of it.
         originalCosting: costing,
-        addedItems: {},
+        // See the matching comment in createFromItineraryPackages above —
+        // same convention, captured at creation time for a service-only
+        // booking too.
+        addedItems: dto.addedItems ?? {},
         totalAmount: grandTotal,
         balanceAmount: grandTotal,
         currency,

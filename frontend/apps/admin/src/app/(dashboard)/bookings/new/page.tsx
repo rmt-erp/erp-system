@@ -7,11 +7,11 @@ import {
   ArrowLeft, ArrowRight, Loader2, CheckCircle2, Pencil, Building2, FileText,
   Users, BedDouble, CalendarRange, ClipboardList, ReceiptText, Search,
   MapPin, CalendarDays, Square, Layers, Wrench, Lock, ClipboardCheck,
-  ChevronUp, ChevronDown, GripVertical, X,
+  ChevronUp, ChevronDown, GripVertical, X, PackagePlus, History, CalendarClock,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
-import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
+import { bookingApi, Booking, BookingStatus, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../itinerary/components/PricingSheet";
 import { combineItinerariesForBooking, CombinedPackageInfo } from "@/lib/booking-package-combine";
@@ -20,6 +20,7 @@ import { BookingDayAccordion } from "./[itineraryId]/components/BookingDayAccord
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./[itineraryId]/components/PaxDetailsForm";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "./[itineraryId]/components/RoomAssignmentSection";
 import { ServiceItemsBuilder } from "./components/ServiceItemsBuilder";
+import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "../[id]/edit/components/BookingAddedServicesAccordion";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -49,6 +50,30 @@ const STATUS_BADGE: Record<Itinerary["status"], string> = {
   confirmed: "bg-emerald-50 text-emerald-600 border border-emerald-200",
   cancelled: "bg-rose-50 text-rose-500 border border-rose-200",
 };
+
+// Colors for the small status pill shown against each of an agent's past
+// bookings in the "Recent Bookings for This Agent" panel below.
+const BOOKING_STATUS_STYLE: Record<BookingStatus, { bg: string; color: string; border: string }> = {
+  draft: { bg: "#F1F5F9", color: "#64748B", border: "#E2E8F0" },
+  tentative: { bg: "#FEF9C3", color: "#A16207", border: "#FEF08A" },
+  confirmed: { bg: "#EFF6FF", color: "#1D4ED8", border: "#DBEAFE" },
+  partially_paid: { bg: "#FFF7ED", color: "#C2410C", border: "#FED7AA" },
+  fully_paid: { bg: "#F0FDF4", color: "#15803D", border: "#DCFCE7" },
+  in_progress: { bg: "#EEF2FF", color: "#4338CA", border: "#E0E7FF" },
+  completed: { bg: "#F0FDF4", color: "#15803D", border: "#DCFCE7" },
+  cancelled: { bg: "#FEF2F2", color: "#B91C1C", border: "#FECACA" },
+};
+
+function formatBookingStatusLabel(status: BookingStatus): string {
+  return status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatShortDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return "—";
+  const d = new Date(dateStr + (dateStr.length <= 10 ? "T00:00:00" : ""));
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" });
+}
 
 function generateBookingNumberPreview(): string {
   const yearPrefix = String(new Date().getFullYear() % 1000).padStart(3, "0");
@@ -164,11 +189,20 @@ export default function NewBookingPage() {
   const [rooms, setRooms] = useState<BookingRoomAssignment[]>([]);
   const [departureDate, setDepartureDate] = useState<string | null>(null);
   const [returnDate, setReturnDate] = useState<string | null>(null);
+  // Lets the office pick one travel day instead of a departure→return range
+  // (e.g. a single-day airport transfer or city tour). See DateRangeCalendar's
+  // singleDayMode, which sets departureDate === returnDate in one click.
+  const [singleDayBooking, setSingleDayBooking] = useState(false);
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [vatRate, setVatRate] = useState<number>(13);
   const [bookingNumberPreview, setBookingNumberPreview] = useState<string>(() => generateBookingNumberPreview());
   const [bookingNumberLoading, setBookingNumberLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(true);
+
+  // ── Agent's existing bookings — shown once an agent is chosen ──────────
+  const [agentBookings, setAgentBookings] = useState<Booking[]>([]);
+  const [agentBookingsLoading, setAgentBookingsLoading] = useState(false);
+  const [agentBookingsError, setAgentBookingsError] = useState<string | null>(null);
 
   // ── Add Items — "Select Itinerary" path ─────────────────────────────────
   const [itinerarySearch, setItinerarySearch] = useState("");
@@ -187,6 +221,17 @@ export default function NewBookingPage() {
   const [itineraryConfirmLoading, setItineraryConfirmLoading] = useState(false);
   const [itineraryConfirmError, setItineraryConfirmError] = useState<string | null>(null);
   const isCombined = sourceItineraries.length > 1;
+
+  // Extra days/items the office adds on top of the selected itinerary(ies),
+  // right here on the Review step, before the booking is even created —
+  // same mechanism (and component) as adding services to a booking later on
+  // the Edit page. Only used in the "Select Itinerary" path — the "Add
+  // Service/Vendor" path already lets the office add/edit anything freely
+  // via ServiceItemsBuilder in Step 2.
+  const [addedDays, setAddedDays] = useState<Record<number, ItineraryDay>>({});
+  // Whole extra days appended past the itinerary's own length (or past
+  // whatever the picked travel dates imply), via "+ Add Day" below.
+  const [manualExtraDays, setManualExtraDays] = useState(0);
 
   // ── Add Items — "Add Service/Vendor" path ───────────────────────────────
   const [customDays, setCustomDays] = useState<ItineraryDay[]>([]);
@@ -222,6 +267,35 @@ export default function NewBookingPage() {
     }
     load();
   }, []);
+
+  // Fetch this agent's existing bookings whenever the agent selector changes,
+  // so the office can see that agent's booking history right away while
+  // filling out a new one. Cleared out again for "No agent (direct booking)".
+  useEffect(() => {
+    if (!agentId) {
+      setAgentBookings([]);
+      setAgentBookingsError(null);
+      setAgentBookingsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setAgentBookingsLoading(true);
+    setAgentBookingsError(null);
+    bookingApi
+      .list({ agentId, limit: 8 })
+      .then((res) => {
+        if (cancelled) return;
+        setAgentBookings(res.data ?? []);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setAgentBookingsError(e?.message ?? "Failed to load this agent's bookings");
+      })
+      .finally(() => {
+        if (!cancelled) setAgentBookingsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [agentId]);
 
   // Debounced itinerary search — mirrors the original picker page.
   useEffect(() => {
@@ -296,6 +370,15 @@ export default function NewBookingPage() {
     });
   }
 
+  function handleSingleDayToggle(checked: boolean) {
+    setSingleDayBooking(checked);
+    // Collapse an already-picked range down to its departure day so the
+    // calendar and the "Continue" gate immediately reflect single-day mode.
+    if (checked && departureDate) {
+      setReturnDate(departureDate);
+    }
+  }
+
   function toggleItinerarySelection(it: Itinerary) {
     setSelectedItineraries((prev) => {
       if (prev.some((p) => p.id === it.id)) return prev.filter((p) => p.id !== it.id);
@@ -329,6 +412,12 @@ export default function NewBookingPage() {
       setSourceItineraries(rawSources);
       setItinerary(combined);
       setPackages(combinedPackages);
+      // A fresh confirm always starts additions clean — carrying over
+      // additions keyed to a previous itinerary's day numbers could land on
+      // the wrong day (or a day that no longer exists) once the selection
+      // changes.
+      setAddedDays({});
+      setManualExtraDays(0);
 
       const selectedIds: string[] = (combined as any)?.selectedAgentIds ?? [];
       // Only default the agent selector if the office hasn't already chosen
@@ -372,6 +461,105 @@ export default function NewBookingPage() {
     isLocked: false,
   }), [bookingTitle, bookingDestination, customDays, paxSize]);
 
+  // ── Added days/items (itinerary path only) ───────────────────────────────
+  // Same "original days" + "days added on top" split used on the booking
+  // Edit page: `itinerary.days` (the selected itinerary(ies), untouched)
+  // stays the read-only reference shown in "Itinerary Days" in the Review
+  // step, while anything added via BookingAddedServicesAccordion goes into
+  // `addedDays` and only ever gets merged into `effectiveItinerary` — used
+  // for the live Cost Breakdown, and sent through as `addedItems` on create
+  // so it's still there (and still editable) once the booking exists.
+  const originalDayNumbers = useMemo(
+    () => (itinerary?.days ?? []).map((d: ItineraryDay) => d.dayNumber),
+    [itinerary],
+  );
+  const originalMaxDay = originalDayNumbers.length ? Math.max(...originalDayNumbers) : 0;
+
+  // If the picked return date reaches past the itinerary's original length,
+  // the trip itself is now longer — so the extra calendar days should show
+  // up as addable days automatically, not just extra items on the last day.
+  const dateSpanDays = useMemo(() => {
+    if (!departureDate || !returnDate) return originalMaxDay;
+    const dep = new Date(departureDate + "T00:00:00");
+    const ret = new Date(returnDate + "T00:00:00");
+    const diff = Math.round((ret.getTime() - dep.getTime()) / 86400000) + 1;
+    return diff > 0 ? diff : originalMaxDay;
+  }, [departureDate, returnDate, originalMaxDay]);
+
+  const dayNumbers = useMemo(() => {
+    const impliedMax = Math.max(originalMaxDay, dateSpanDays) + manualExtraDays;
+    const nums = new Set<number>();
+    for (let n = 1; n <= impliedMax; n++) nums.add(n);
+    // Never hide a day that already has items added to it, even if the
+    // dates were later shortened back below it.
+    for (const k of Object.keys(addedDays)) nums.add(Number(k));
+    return Array.from(nums).sort((a, b) => a - b);
+  }, [originalMaxDay, dateSpanDays, manualExtraDays, addedDays]);
+
+  const maxDayNumber = dayNumbers.length ? dayNumbers[dayNumbers.length - 1] : originalMaxDay;
+  // Only a day that's purely a manual addition (beyond both the itinerary's
+  // own length and what the current dates already imply) can be removed —
+  // removing a date-implied day here would just leave it to silently
+  // reappear as soon as `dayNumbers` recomputes.
+  const canRemoveLastDay = manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays);
+
+  function handleAddDay() {
+    setManualExtraDays((n) => n + 1);
+  }
+
+  function handleRemoveLastDay() {
+    if (!canRemoveLastDay) return;
+    const removedDay = maxDayNumber;
+    setManualExtraDays((n) => Math.max(0, n - 1));
+    setAddedDays((prev) => {
+      if (!(removedDay in prev)) return prev;
+      const next = { ...prev };
+      delete next[removedDay];
+      return next;
+    });
+  }
+
+  function handleAddedDayChange(dayNumber: number, updated: ItineraryDay) {
+    setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
+  }
+
+  const totalAddedCount = useMemo(
+    () => Object.values(addedDays).reduce((sum, d) => sum + countAddedItems(d), 0),
+    [addedDays],
+  );
+
+  // Itinerary path only — the selected itinerary's days with each day's
+  // added-items selections concatenated on top (for days that already
+  // exist), plus any brand-new days past the itinerary's own length.
+  const effectiveItinerary = useMemo(() => {
+    if (itemMode !== "itinerary" || !itinerary) return itinerary;
+    const originalByNumber = new Map<number, ItineraryDay>(
+      (itinerary.days ?? []).map((d: ItineraryDay) => [d.dayNumber, d]),
+    );
+    const days = dayNumbers.map((dayNumber) => {
+      const original = originalByNumber.get(dayNumber);
+      const added = addedDays[dayNumber];
+      if (!original) {
+        // Entirely new day beyond the itinerary's own length — use whatever
+        // has been added as the day itself (or an empty placeholder day if
+        // dates were extended but nothing's been added to it yet).
+        return added ?? emptyAddedDay(dayNumber);
+      }
+      if (!added) return original;
+      return {
+        ...original,
+        hotelSelections: [...(original.hotelSelections ?? []), ...(added.hotelSelections ?? [])],
+        transportSelections: [...(original.transportSelections ?? []), ...(added.transportSelections ?? [])],
+        airlineSelections: [...(original.airlineSelections ?? []), ...(added.airlineSelections ?? [])],
+        guideSelections: [...(original.guideSelections ?? []), ...(added.guideSelections ?? [])],
+        permitSelections: [...(original.permitSelections ?? []), ...(added.permitSelections ?? [])],
+        activitySelections: [...(original.activitySelections ?? []), ...(added.activitySelections ?? [])],
+        activitySupplierSelections: [...(original.activitySupplierSelections ?? []), ...(added.activitySupplierSelections ?? [])],
+      };
+    });
+    return { ...itinerary, days, numberOfDays: Math.max(itinerary.numberOfDays ?? 0, dayNumbers.length) };
+  }, [itemMode, itinerary, addedDays, dayNumbers]);
+
   // Costing is now always computed for the booking's actual Pax Size, not
   // the itinerary's original design capacity — see PricingSheet's `forcePax`
   // (renders one tiered GIT/FIT column for exactly `paxSize` pax) and
@@ -380,7 +568,10 @@ export default function NewBookingPage() {
   // the Cost Breakdown showing the itinerary's own multi-column quote sheet
   // (and the wrong per-pax tier) whenever Pax Size was lower than — or just
   // different from — the itinerary's original group size.
-  const baseItinerary = itemMode === "service" ? serviceItinerary : itinerary;
+  // Itinerary path uses `effectiveItinerary` (original + anything added on
+  // this page) rather than the raw `itinerary`, so the Cost Breakdown and
+  // the create payload both reflect it.
+  const baseItinerary = itemMode === "service" ? serviceItinerary : effectiveItinerary;
 
   const originalGroupSize = baseItinerary?.groupSize ?? 1;
   const pricingTierChanged =
@@ -432,6 +623,10 @@ export default function NewBookingPage() {
               // Always the real source package ids — never the synthetic
               // combined itinerary's own id — same as before.
               itineraryIds: selectedItineraries.map((it) => it.id),
+              // Any days/items added on the Review step (beyond the
+              // selected itinerary's own content) — same shape/place they'd
+              // land in if added later on the booking Edit page instead.
+              addedItems: addedDays,
               ...commonPayload,
             })
           : await bookingApi.createFromItinerary({
@@ -530,6 +725,68 @@ export default function NewBookingPage() {
                       {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
                   </div>
+
+                  {agentId && (
+                    <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, padding: 12, background: "#F8FAFC" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                        <History size={13} color="#64748B" />
+                        <span style={{ fontSize: 11, fontWeight: 700, color: "#334155" }}>
+                          Bookings for {selectedAgent?.name ?? "this agent"}
+                        </span>
+                      </div>
+
+                      {agentBookingsLoading ? (
+                        <div style={{ display: "flex", justifyContent: "center", padding: 14 }}>
+                          <Loader2 size={16} className="animate-spin" color="#94A3B8" />
+                        </div>
+                      ) : agentBookingsError ? (
+                        <div style={{ fontSize: 11.5, color: "#EF4444" }}>{agentBookingsError}</div>
+                      ) : !agentBookings.length ? (
+                        <div style={{ fontSize: 11.5, color: "#94A3B8" }}>No bookings yet for this agent.</div>
+                      ) : (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 260, overflowY: "auto" }}>
+                          {agentBookings.map((b) => {
+                            const badge = BOOKING_STATUS_STYLE[b.status] ?? BOOKING_STATUS_STYLE.draft;
+                            return (
+                              <Link
+                                key={b.id}
+                                href={`/bookings/${b.id}`}
+                                target="_blank"
+                                style={{
+                                  display: "flex", flexDirection: "column", gap: 3, textDecoration: "none",
+                                  background: "#fff", border: "1px solid #F1F5F9", borderRadius: 9, padding: "8px 10px",
+                                }}
+                              >
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                                  <span style={{ fontSize: 11.5, fontWeight: 700, color: "#0F172A" }}>{b.bookingNumber}</span>
+                                  <span style={{
+                                    fontSize: 9, fontWeight: 700, padding: "2px 7px", borderRadius: 999,
+                                    background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`,
+                                  }}>
+                                    {formatBookingStatusLabel(b.status)}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: 11, color: "#64748B", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                  {b.itineraryTitle || "Service Booking"}
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 10, color: "#94A3B8" }}>
+                                  <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                                    <CalendarDays size={9} />
+                                    {formatShortDate(b.departureDate)}
+                                    {b.returnDate && b.returnDate !== b.departureDate ? ` – ${formatShortDate(b.returnDate)}` : ""}
+                                  </span>
+                                  <span style={{ display: "flex", alignItems: "center", gap: 3 }}>
+                                    <Users size={9} /> {b.paxSize} pax
+                                  </span>
+                                </div>
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div>
                     <label style={fieldLabelStyle}>Booking File Name</label>
                     <InputWithIcon icon={FileText} value={bookingFileName} onChange={(e) => setBookingFileName(e.target.value)} placeholder="e.g. Sharma Family - Oct 2026" />
@@ -558,8 +815,32 @@ export default function NewBookingPage() {
               </div>
 
               <div style={cardStyle}>
-                <StepLabel icon={CalendarRange} title="Travel Dates" subtitle="Click to set departure, click again to set return" />
-                <DateRangeCalendar departureDate={departureDate} returnDate={returnDate} onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }} />
+                <StepLabel
+                  icon={CalendarRange}
+                  title="Travel Dates"
+                  subtitle={singleDayBooking ? "Click a day to set the booking date" : "Click to set departure, click again to set return"}
+                />
+                <label style={{
+                  display: "flex", alignItems: "center", gap: 8, marginBottom: 12, padding: "8px 10px",
+                  border: "1px solid #F1F5F9", borderRadius: 9, background: "#F8FAFC", cursor: "pointer",
+                }}>
+                  <input
+                    type="checkbox"
+                    checked={singleDayBooking}
+                    onChange={(e) => handleSingleDayToggle(e.target.checked)}
+                    style={{ width: 14, height: 14, cursor: "pointer" }}
+                  />
+                  <CalendarClock size={13} color="#64748B" />
+                  <span style={{ fontSize: 11.5, fontWeight: 600, color: "#334155" }}>
+                    Single day booking (no return date needed)
+                  </span>
+                </label>
+                <DateRangeCalendar
+                  departureDate={departureDate}
+                  returnDate={returnDate}
+                  singleDayMode={singleDayBooking}
+                  onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }}
+                />
               </div>
             </div>
 
@@ -619,6 +900,8 @@ export default function NewBookingPage() {
                     setSourceItineraries([]);
                     setPackages([]);
                     setItineraryConfirmError(null);
+                    setAddedDays({});
+                    setManualExtraDays(0);
                   }}
                   style={{ alignSelf: "flex-start", background: "none", border: "none", color: "#64748B", fontSize: 12, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}
                 >
@@ -823,7 +1106,7 @@ export default function NewBookingPage() {
                 title={itemMode === "itinerary" ? itinerary.title : (bookingTitle.trim() || "Service Booking")}
                 subtitle={
                   itemMode === "itinerary"
-                    ? `${itinerary.numberOfDays} days · ${itinerary.destination ?? "—"}${isCombined ? ` · Combined from ${packages.length} packages` : ""}`
+                    ? `${effectiveItinerary?.numberOfDays ?? itinerary.numberOfDays} days · ${itinerary.destination ?? "—"}${isCombined ? ` · Combined from ${packages.length} packages` : ""}`
                     : `${customDays.length} day${customDays.length !== 1 ? "s" : ""} of services${bookingDestination.trim() ? ` · ${bookingDestination.trim()}` : ""}`
                 }
               />
@@ -834,11 +1117,54 @@ export default function NewBookingPage() {
               />
             </div>
 
+            {/* Itinerary path only — the "Add Service/Vendor" path already
+                lets the office add/edit anything freely via
+                ServiceItemsBuilder back in Step 2. */}
+            {itemMode === "itinerary" && (
+              <div style={cardStyle}>
+                <StepLabel
+                  icon={PackagePlus}
+                  title="Add Days / Items to This Booking"
+                  subtitle={
+                    totalAddedCount > 0
+                      ? `${totalAddedCount} item${totalAddedCount === 1 ? "" : "s"} added on top of the selected itinerary`
+                      : "Need something the itinerary doesn't cover? Add hotel, transport, guide, permit or activity items per day — or add a whole new day below"
+                  }
+                />
+                <BookingAddedServicesAccordion
+                  bookingId="new"
+                  dayNumbers={dayNumbers}
+                  originalMaxDay={originalMaxDay}
+                  departureDate={departureDate}
+                  returnDate={returnDate}
+                  addedDays={addedDays}
+                  onChange={handleAddedDayChange}
+                  onAddDay={handleAddDay}
+                  onRemoveLastDay={handleRemoveLastDay}
+                  canRemoveLastDay={canRemoveLastDay}
+                  groupSize={paxSize}
+                  hasTourLeader={!!itinerary.hasTourLeader}
+                  tourLeaderCount={itinerary.tourLeaderCount ?? 0}
+                  hasAgentPricing={!!itinerary.hasAgentPricing}
+                  selectedAgentIds={itinerary.selectedAgentIds ?? []}
+                  selectedAgentNames={agentNames}
+                  currency={itinerary.currency ?? "USD"}
+                  nprPerUsd={nprPerUsd}
+                />
+              </div>
+            )}
+
             <div style={{ ...cardStyle, overflowX: "auto" }}>
               <StepLabel
                 icon={ReceiptText}
                 title="Cost Breakdown"
-                subtitle={pricingTierChanged ? `Repriced as ${paxSize > 6 ? "GIT" : "FIT"} for ${paxSize} pax` : `Priced for ${paxSize} pax (this booking's size)`}
+                subtitle={
+                  pricingTierChanged
+                    ? `Repriced as ${paxSize > 6 ? "GIT" : "FIT"} for ${paxSize} pax`
+                    : totalAddedCount > 0
+                    ? `Priced for ${paxSize} pax, including ${totalAddedCount} added item${totalAddedCount === 1 ? "" : "s"}`
+                    : `Priced for ${paxSize} pax (this booking's size)`
+                }
               />
               <PricingSheet itinerary={baseItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
             </div>

@@ -34,11 +34,21 @@ interface DateRangeCalendarProps {
   onChange: (departureDate: string | null, returnDate: string | null) => void;
   /** Disallow picking dates before this (defaults to today) */
   minDate?: Date;
+  /**
+   * When true, a single click sets both departure and return to the same
+   * day (a one-day booking) instead of starting a two-click range. Clicking
+   * a day again just re-confirms that day — it does not clear the
+   * selection (offices are trained by the range picker's two-click flow,
+   * so a second click here must not silently wipe the date). Use the
+   * "Clear" link to remove the selection instead. Used for bookings that
+   * only span a single day rather than a date range.
+   */
+  singleDayMode?: boolean;
 }
 
 const toApiDate = (d: Date) => format(d, "yyyy-MM-dd");
 
-export function DateRangeCalendar({ departureDate, returnDate, onChange, minDate }: DateRangeCalendarProps) {
+export function DateRangeCalendar({ departureDate, returnDate, onChange, minDate, singleDayMode }: DateRangeCalendarProps) {
   const dep = departureDate ? new Date(departureDate + "T00:00:00") : null;
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
 
@@ -63,6 +73,18 @@ export function DateRangeCalendar({ departureDate, returnDate, onChange, minDate
 
   function handleDayClick(day: Date) {
     if (isBefore(day, floor)) return;
+
+    if (singleDayMode) {
+      // Every click just (re)selects that day as the single-day booking.
+      // Deliberately NOT a toggle: offices are trained by the range picker
+      // to click twice (once for departure, once to "confirm" the return
+      // date), and treating a second click on the same day as "clear"
+      // silently wiped the selection back to null — the booking date would
+      // vanish and "Continue" would just stay disabled with no visible
+      // error. Clearing is available explicitly via the "Clear" link below.
+      onChange(toApiDate(day), toApiDate(day));
+      return;
+    }
 
     if (!dep || (dep && ret)) {
       // Nothing selected yet, or a full range already exists → start a fresh range
@@ -96,6 +118,7 @@ export function DateRangeCalendar({ departureDate, returnDate, onChange, minDate
     return { isDeparture, isReturn: isReturn || isPreviewEnd, inRange };
   }
 
+  const isSingleDaySelection = !!(dep && ret && isSameDay(dep, ret));
   const nights = dep && ret ? Math.max(0, differenceInCalendarDays(ret, dep)) : null;
 
   return (
@@ -165,17 +188,36 @@ export function DateRangeCalendar({ departureDate, returnDate, onChange, minDate
 
       {/* Footer summary */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, paddingTop: 10, borderTop: "1px solid #F1F5F9" }}>
-        <div style={{ fontSize: 11, color: "#64748B" }}>
+        <div style={{ fontSize: 11, color: "#64748B", display: "flex", alignItems: "center", gap: 8 }}>
           {dep ? (
             <>
-              <strong style={{ color: "#0F172A" }}>{format(dep, "dd MMM yyyy")}</strong>
-              {ret ? <> → <strong style={{ color: "#0F172A" }}>{format(ret, "dd MMM yyyy")}</strong></> : <span style={{ color: "#94A3B8" }}> → select return date…</span>}
+              {isSingleDaySelection ? (
+                <strong style={{ color: "#0F172A" }}>{format(dep, "dd MMM yyyy")}</strong>
+              ) : (
+                <>
+                  <strong style={{ color: "#0F172A" }}>{format(dep, "dd MMM yyyy")}</strong>
+                  {ret ? <> → <strong style={{ color: "#0F172A" }}>{format(ret, "dd MMM yyyy")}</strong></> : <span style={{ color: "#94A3B8" }}> → select return date…</span>}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => onChange(null, null)}
+                style={{ background: "none", border: "none", padding: 0, color: "#94A3B8", fontSize: 10.5, fontWeight: 600, textDecoration: "underline", cursor: "pointer" }}
+              >
+                Clear
+              </button>
             </>
           ) : (
-            <span style={{ color: "#94A3B8" }}>Click a day to set departure date</span>
+            <span style={{ color: "#94A3B8" }}>
+              {singleDayMode ? "Click a day to set the booking date" : "Click a day to set departure date"}
+            </span>
           )}
         </div>
-        {nights !== null && (
+        {isSingleDaySelection ? (
+          <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDFA", color: "#0D9488", padding: "2px 8px", borderRadius: 20 }}>
+            Single day
+          </div>
+        ) : nights !== null && (
           <div style={{ fontSize: 10, fontWeight: 700, background: "#EFF6FF", color: "#1D4ED8", padding: "2px 8px", borderRadius: 20 }}>
             {nights} night{nights !== 1 ? "s" : ""}
           </div>
