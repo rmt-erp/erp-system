@@ -32,13 +32,14 @@ export class BookingsService {
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
-  // Same convention as ItineraryService: super_admin sees/manages every
-  // booking, everyone else only their own (matches created_by, set on
-  // createFromItinerary and never trusted from client input).
+  // Bookings is a shared list: anyone who holds the `bookings.view` permission
+  // (Super Admin, Sales Agent, Sales Manager, Travel Consultant, etc. — see
+  // permissions.yml) sees every booking, not just the ones they created.
+  // Ownership is therefore no longer restrictive here; `currentUser` is kept
+  // on the signature for auditing/future use.
 
-  private canBypassOwnership(currentUser?: RequestUser | null): boolean {
-    if (!currentUser) return true; // internal/system calls with no user context
-    return (currentUser.roles ?? []).includes('super_admin');
+  private canBypassOwnership(_currentUser?: RequestUser | null): boolean {
+    return true;
   }
 
   private assertOwner(booking: Booking, currentUser?: RequestUser | null): void {
@@ -202,10 +203,27 @@ export class BookingsService {
     // either the legacy singular itineraryId or the new itineraryIds array —
     // see CreateBookingFromItineraryDto's doc comments.
     const itineraryIds = dto.itineraryIds?.length ? dto.itineraryIds : dto.itineraryId ? [dto.itineraryId] : [];
-    if (!itineraryIds.length) {
-      throw new BadRequestException('Select at least one itinerary costing package to create a booking from.');
+
+    // Neither an itinerary nor service items were selected — nothing to book.
+    if (!itineraryIds.length && !dto.customDays?.length) {
+      throw new BadRequestException(
+        'Select at least one itinerary costing package, or add at least one service/vendor item, to create a booking.',
+      );
     }
 
+    return itineraryIds.length
+      ? this.createFromItineraryPackages(itineraryIds, dto, createdBy, currentUser)
+      : this.createFromServiceItems(dto, createdBy, currentUser);
+  }
+
+  // ── Path A: from one or more Verified & Locked itinerary costing packages ──
+
+  private async createFromItineraryPackages(
+    itineraryIds: string[],
+    dto: CreateBookingFromItineraryDto,
+    createdBy?: string,
+    currentUser?: RequestUser,
+  ): Promise<Booking> {
     const sources = await Promise.all(itineraryIds.map((id) => this.itineraryService.findOne(id, currentUser)));
 
     // Every selected package must have been reviewed and "Verified & Locked"
@@ -297,6 +315,7 @@ export class BookingsService {
     const buildBooking = (bookingNumber: string) =>
       this.bookingRepository.create({
         bookingNumber,
+        sourceType: 'itinerary',
         itineraryId: sources[0].id,
         itineraryIds,
         packages,
@@ -343,6 +362,17 @@ export class BookingsService {
         // here for backward compatibility with the existing jsonb column.
         roomAssignments: [],
         costing,
+        // Fixed reference point for the Original vs Updated comparison on
+        // the Edit page — the costing exactly as first created, before any
+        // later edit ever adds items on top of it.
+        originalCosting: costing,
+        // Days/items the office added on top of the selected itinerary(ies)
+        // right here on the New Booking page — e.g. an extra day, or an
+        // extra hotel/transport/activity item on an existing day — before
+        // the booking even existed yet. Same shape/convention as an edit
+        // made later on the booking Edit page (BookingAddedServicesAccordion),
+        // just captured at creation time instead of afterwards.
+        addedItems: dto.addedItems ?? {},
         totalAmount: grandTotal,
         balanceAmount: grandTotal,
         currency,
@@ -355,26 +385,7 @@ export class BookingsService {
         createdBy,
       });
 
-    // The booking number is derived from the current highest number for the
-    // year; under rare concurrent creates two requests can compute the same
-    // "next" number, which trips the unique constraint on booking_number and
-    // otherwise surfaces to the office as a confusing 409. Retry a few times
-    // with a freshly (re)computed number instead of failing the whole request.
-    const MAX_ATTEMPTS = 5;
-    let saved: Booking | undefined;
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const bookingNumber = await this.generateNextBookingNumber(dto.departureDate);
-      try {
-        saved = await this.bookingRepository.save(buildBooking(bookingNumber));
-        break;
-      } catch (err: any) {
-        const isDuplicateBookingNumber =
-          (err?.code === '23505' || err?.driverError?.code === '23505') &&
-          `${err?.detail ?? err?.driverError?.detail ?? ''}`.includes('booking_number');
-        if (isDuplicateBookingNumber && attempt < MAX_ATTEMPTS) continue;
-        throw err;
-      }
-    }
+    const saved = await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
 
     // Close the CRM funnel loop automatically: if any of this booking's
     // selected packages was linked to a quotation (either by hand via the
@@ -387,16 +398,171 @@ export class BookingsService {
     const quotationIds = Array.from(new Set(sources.map((s) => s.quotationId).filter((q): q is string => !!q)));
     for (const quotationId of quotationIds) {
       try {
-        await this.quotationsService.convertToBooking(quotationId, saved!.id);
+        await this.quotationsService.convertToBooking(quotationId, saved.id);
       } catch { /* non-fatal — booking creation already succeeded */ }
     }
 
     // Render an initial PDF preview immediately so the office can review it.
-    return this.regeneratePdfHtml(saved!.id, currentUser);
+    return this.regeneratePdfHtml(saved.id, currentUser);
+  }
+
+  // ── Path B: service-only booking — selected vendors/services directly, ──
+  // no itinerary at all. Reached when the office used "Add Service/Vendor"
+  // instead of "Select Itinerary" on the reversed /bookings/new flow (the
+  // same Add Item popup as the itinerary Day Accordion, just not attached
+  // to any itinerary). Mirrors createFromItineraryPackages above wherever
+  // the two paths overlap, but skips everything that only makes sense for
+  // a real itinerary: the isLocked review gate, package metadata, and the
+  // quotation-conversion loop (a service-only booking was never linked to
+  // a Lead/Quotation through an itinerary in the first place).
+  private async createFromServiceItems(
+    dto: CreateBookingFromItineraryDto,
+    createdBy?: string,
+    currentUser?: RequestUser,
+  ): Promise<Booking> {
+    // Renumber defensively — the office may have added/reordered/removed
+    // days on the client, so don't trust dayNumber to already be a clean
+    // 1..N sequence.
+    const combinedDays: any[] = (dto.customDays ?? []).map((day, i) => ({
+      ...day,
+      dayNumber: i + 1,
+    }));
+
+    const bookingTitle = dto.bookingTitle?.trim() || 'Service Booking';
+    const destination = dto.bookingDestination?.trim() || null;
+    const groupSize = dto.paxSize ?? (dto.adultsCount ?? 2) + (dto.childrenCount ?? 0);
+    const currency = dto.currency ?? 'USD';
+
+    // Same rule as the itinerary path: prefer the costing the office
+    // already reviewed on the Cost Breakdown screen; fall back to the
+    // simplified calculation over the submitted days only if the client
+    // didn't send one.
+    const costing = dto.costing?.lines?.length
+      ? {
+          lines: dto.costing.lines,
+          totalsByCurrency:
+            dto.costing.totalsByCurrency ??
+            dto.costing.lines.reduce<Record<string, number>>((acc: Record<string, number>, l: BookingCostingLineDto) => {
+              acc[l.currency] = (acc[l.currency] ?? 0) + Number(l.total || 0);
+              return acc;
+            }, {}),
+          groupSize: dto.costing.groupSize ?? groupSize,
+          generatedAt: dto.costing.generatedAt ?? new Date().toISOString(),
+        }
+      : calculateItineraryCosting(combinedDays, groupSize, currency);
+    const grandTotal = costing.totalsByCurrency[currency] ?? Object.values(costing.totalsByCurrency)[0] ?? 0;
+
+    const paxSize = dto.paxSize ?? groupSize;
+
+    const buildBooking = (bookingNumber: string) =>
+      this.bookingRepository.create({
+        bookingNumber,
+        sourceType: 'service',
+        itineraryId: null,
+        itineraryIds: [],
+        packages: [],
+        itinerarySnapshot: combinedDays,
+        itineraryTitle: bookingTitle,
+        destination,
+        leadId: null,
+        quotationId: null,
+        agentId: dto.agentId ?? null,
+        agentName: dto.agentName ?? null,
+        bookingFileName: dto.bookingFileName ?? null,
+        customerId: dto.customerId ?? null,
+        customerName: dto.customerName ?? null,
+        customerEmail: dto.customerEmail ?? null,
+        customerPhone: dto.customerPhone ?? null,
+        departureDate: new Date(dto.departureDate),
+        returnDate: new Date(dto.returnDate),
+        adultsCount: dto.adultsCount ?? 2,
+        childrenCount: dto.childrenCount ?? 0,
+        infantsCount: dto.infantsCount ?? 0,
+        paxSize,
+        paxDetails: (dto.paxDetails ?? []).map((p: BookingPaxDetailDto, i: number) => ({
+          id: p.id ?? `pax-${i + 1}`,
+          label: p.label ?? String(i + 1),
+          paxName: p.paxName,
+          email: p.email ?? null,
+          nationality: p.nationality ?? null,
+          gender: p.gender ?? '',
+          dob: p.dob ?? null,
+          passportNo: p.passportNo ?? null,
+          passportExpiry: p.passportExpiry ?? null,
+          dietaryRestriction: p.dietaryRestriction ?? null,
+          roomTypeId: p.roomTypeId ?? null,
+          roomTypeName: p.roomTypeName ?? null,
+        })),
+        roomAssignments: [],
+        costing,
+        // Fixed reference point for the Original vs Updated comparison on
+        // the Edit page — the costing exactly as first created, before any
+        // later edit ever adds items on top of it.
+        originalCosting: costing,
+        // See the matching comment in createFromItineraryPackages above —
+        // same convention, captured at creation time for a service-only
+        // booking too.
+        addedItems: dto.addedItems ?? {},
+        totalAmount: grandTotal,
+        balanceAmount: grandTotal,
+        currency,
+        status: BookingStatus.DRAFT,
+        pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your booking details for ${destination ?? 'your trip'} below.`,
+        pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
+        pdfDayOverrides: {},
+        showCostingInPdf: true,
+        notes: dto.notes ?? null,
+        createdBy,
+      });
+
+    const saved = await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
+
+    // Render an initial PDF preview immediately so the office can review it.
+    return this.regeneratePdfHtml(saved.id, currentUser);
+  }
+
+  // ── Shared: save with a fresh booking number, retrying on collision ────────
+  // The booking number is derived from the current highest number for the
+  // year; under rare concurrent creates two requests can compute the same
+  // "next" number, which trips the unique constraint on booking_number and
+  // otherwise surfaces to the office as a confusing 409. Retry a few times
+  // with a freshly (re)computed number instead of failing the whole request.
+  private async saveWithUniqueBookingNumber(
+    buildBooking: (bookingNumber: string) => Booking,
+    departureDate: string,
+  ): Promise<Booking> {
+    const MAX_ATTEMPTS = 5;
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const bookingNumber = await this.generateNextBookingNumber(departureDate);
+      try {
+        return await this.bookingRepository.save(buildBooking(bookingNumber));
+      } catch (err: any) {
+        const isDuplicateBookingNumber =
+          (err?.code === '23505' || err?.driverError?.code === '23505') &&
+          `${err?.detail ?? err?.driverError?.detail ?? ''}`.includes('booking_number');
+        if (isDuplicateBookingNumber && attempt < MAX_ATTEMPTS) continue;
+        throw err;
+      }
+    }
+    // Unreachable — the loop above always either returns or throws — but
+    // keeps TypeScript happy about a guaranteed return value.
+    throw new Error('Failed to generate a unique booking number');
   }
 
   async update(id: string, dto: UpdateBookingDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+
+    // Capture the pre-edit costing as `originalCosting` the FIRST time this
+    // booking is ever updated with a new costing snapshot — never again
+    // after that. This is what makes the Edit page's "Original vs Updated"
+    // comparison possible: originalCosting always stays the numbers as
+    // first created, no matter how many edits/added-items follow. Older
+    // bookings saved before this field existed are backfilled lazily here
+    // too, from whatever costing they already had going into this edit.
+    if (dto.costing && !booking.originalCosting) {
+      booking.originalCosting = booking.costing ?? null;
+    }
+
     Object.assign(booking, dto);
     return this.bookingRepository.save(booking);
   }
@@ -444,6 +610,13 @@ export class BookingsService {
   /** Days used to seed/back the editor: booking snapshot first, live itinerary as fallback. */
   private async getDaysForPdf(booking: Booking, currentUser?: RequestUser): Promise<any[]> {
     if (booking.itinerarySnapshot?.length) return booking.itinerarySnapshot;
+    // Service-only bookings (sourceType: 'service') have no itineraryId to
+    // fall back to at all — their days only ever live in itinerarySnapshot,
+    // which is always populated at create time (see
+    // BookingsService#createFromServiceItems), so this is effectively
+    // unreachable for them; guarded anyway rather than passing null through
+    // to itineraryService.findOne.
+    if (!booking.itineraryId) return [];
     const itinerary = await this.itineraryService.findOne(booking.itineraryId, currentUser);
     return (itinerary as any)?.days ?? [];
   }

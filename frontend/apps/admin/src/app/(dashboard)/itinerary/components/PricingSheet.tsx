@@ -26,10 +26,63 @@ import {
   TourLeaderItemLine,
   PackageBasisLite,
 } from "./ResolvePricing";
+import { CommentPopover } from "../components/CommentPopover";
+import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
 
 const LABEL_W = 280;
 const CELL_W = 70;
 const ROW_H = 21;
+
+// ── "Looks like a real spreadsheet" padding ─────────────────────────────────
+// A 1- or 2-pax booking only produces 1-2 pax columns and a handful of rows,
+// which reads as a broken/half-rendered table rather than a costing sheet.
+// To keep the sheet visually consistent regardless of pax size, we always
+// pad out to a minimum column count and always append a handful of blank
+// trailing rows — exactly like the unused cells you'd see scrolling past the
+// data in an actual Excel sheet. This is purely cosmetic: padded columns/rows
+// carry no data and are never counted in any total.
+const MIN_DISPLAY_COLS = 6;
+const FILLER_ROW_COUNT = 6;
+const FILLER_CELL = { bg: "#FFFFFF", border: "#D9D9D9" };
+
+/** Blank filler <td> cells appended after a row's real pax columns, purely for visual padding. */
+function FillerCells({ count, h = ROW_H, w = CELL_W }: { count: number; h?: number; w?: number }) {
+  if (count <= 0) return null;
+  return (
+    <>
+      {Array.from({ length: count }).map((_, i) => (
+        <td
+          key={`filler-cell-${i}`}
+          style={{
+            width: w, minWidth: w, height: h, minHeight: h,
+            border: `1px solid ${FILLER_CELL.border}`,
+            background: FILLER_CELL.bg,
+            boxSizing: "border-box",
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
+/** A fully blank row spanning every displayed column (label + pax + filler), for padding out short sheets. */
+function FillerRow({ totalCols }: { totalCols: number }) {
+  return (
+    <tr>
+      {Array.from({ length: totalCols }).map((_, i) => (
+        <td
+          key={i}
+          style={{
+            height: ROW_H, minHeight: ROW_H,
+            border: `1px solid ${FILLER_CELL.border}`,
+            background: FILLER_CELL.bg,
+            boxSizing: "border-box",
+          }}
+        />
+      ))}
+    </tr>
+  );
+}
 
 export interface LineItem {
   label: string;
@@ -59,6 +112,16 @@ export interface PricingData {
   activities: LineItem[];
   activitySuppliers: LineItem[];
   paxList: number[];
+}
+
+// Stable identity for a costing row's comment thread — must exactly match
+// costingItemCommentKey()'s expectations on the frontend comment API side.
+// Uses the same _mergeKey (falling back to label) that consolidateItems()
+// below already uses to decide what counts as "the same row", so a row's
+// comment thread survives re-renders/re-merges as long as the underlying
+// selection doesn't change.
+function buildCommentItemKey(item: LineItem): string {
+  return item._mergeKey ?? item.label;
 }
 
 // Merges items considered "the same" (by item._mergeKey when present, else
@@ -130,6 +193,39 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
   });
 }
 
+// ── Hotel label: which room type + agent vs selling price ──────────────────
+// The Cost Breakdown previously showed only the vendor (accommodation) name,
+// which left the office guessing which room type was actually charged and
+// whether the agent markup or the plain FIT/GIT/nett selling price applied.
+// Both are derived here using the exact same inputs hotelCostPerPax() uses,
+// so the label always matches what the row's numbers actually reflect.
+
+/** Which room type(s) are actually being charged for this hotel selection. */
+function hotelRoomTypeLabel(h: any, pricing: Extract<SelectionPricing, { type: "hotel" }>): string | null {
+  // _assignedRoomTypes / _assignedRooms is the authoritative "what did the
+  // office pick" list — same field hotelCostPerPax() reads from. An empty
+  // array means rooms were deliberately deselected (meals/extras-only), as
+  // opposed to undefined/null which means no assignment was ever made.
+  const explicit: Array<{ roomTypeName: string }> | null | undefined = h._assignedRoomTypes ?? h._assignedRooms;
+  if (Array.isArray(explicit)) {
+    if (explicit.length === 0) return null;
+    const names = Array.from(new Set(explicit.map((r) => r?.roomTypeName).filter(Boolean)));
+    return names.length ? names.join(", ") : null;
+  }
+  // Never explicitly assigned — hotelCostPerPax() still falls back to a
+  // default room line, so show that same default here rather than leaving
+  // the room type blank.
+  const fallbackNames = Object.keys(pricing.roomPrices ?? {});
+  return fallbackNames.length ? fallbackNames[0] : null;
+}
+
+/** Agent markup price vs plain FIT/GIT/nett selling price — same check as hotelCostPerPax(). */
+function hotelUsesAgentPrice(h: any, selectedAgentNames?: string[] | null): boolean {
+  if (!selectedAgentNames?.length) return false;
+  const agentPricingArr = h.agentPricing as Array<{ agent: string; markup: number }> | null | undefined;
+  return !!agentPricingArr?.some((ap) => selectedAgentNames.includes(ap.agent));
+}
+
 export function buildPricing(
   itinerary: any,
   nprPerUsd: number,
@@ -137,8 +233,16 @@ export function buildPricing(
   packageBases: PackageBasisLite[] = [],
   /** Guide/staff only — current VAT % from Settings → Financial Policy. */
   vatPercentage: number = 0,
+  /**
+   * When set, builds the sheet for pax 1 through this number — the full
+   * column range matches the booking's actual Pax Size (e.g. paxSize=10
+   * shows 10 columns, 1..10) instead of the itinerary's original design
+   * capacity. Used by the booking pages so the Cost Breakdown always spans
+   * exactly the booking's own headcount.
+   */
+  forcePax?: number,
 ): PricingData {
-  const groupSize = itinerary.groupSize ?? 1;
+  const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   const gitFitType = (groupSize > 6 ? "git" : "fit") as GitFitType;
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
@@ -199,7 +303,15 @@ export function buildPricing(
           .map(p => p.packageName)
           .join(", ");
         label = `${h.vendorName} – ${pkgNames}`;
+      } else {
+        const roomTypeLabel = hotelRoomTypeLabel(h, pricing as Extract<SelectionPricing, { type: "hotel" }>);
+        if (roomTypeLabel) label = `${h.vendorName} – ${roomTypeLabel}`;
       }
+      // Surface which price basis this row is actually charged at — agent
+      // markup, or the plain FIT/GIT/nett selling price — right next to the
+      // accommodation name, so it's visible on the sheet itself rather than
+      // only inferable from which agent is selected elsewhere on the page.
+      label = `${label} · ${hotelUsesAgentPrice(h, resolvedAgentNames) ? "Agent Price" : "Selling Price"}`;
       hotels.push({
         label,
         costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
@@ -330,6 +442,7 @@ function DataRow({
   label, costs, paxList, alt, indent,
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
+  comment, extraCols = 0,
 }: {
   label: string;
   costs: number[];
@@ -343,6 +456,18 @@ function DataRow({
   onRemoveRow?: () => void;
   rowHovered?: boolean;
   onRowHover?: (v: boolean) => void;
+  /** Number of blank cosmetic columns to pad out after the real pax columns (see MIN_DISPLAY_COLS). */
+  extraCols?: number;
+  /**
+   * Optional: shows the comment icon (red = unresolved issue, green = resolved) on this row's label cell.
+   * Note: whether the composer/resolve actions are actually usable is decided entirely by
+   * CommentPopover's own itinerary.edit permission check — NOT by this row's pricing `readOnly`
+   * state. Locking the *numbers* (booking pages always pass readOnly so costing can't be edited
+   * from a booking) must never lock out the *conversation* about those numbers, so this field is
+   * intentionally left unset by every call site below. `readOnly` here only exists as an explicit
+   * escape hatch for a future caller that really does want to hide the composer outright.
+   */
+  comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemKey: string; itemLabel: string; readOnly?: boolean };
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
 
@@ -362,25 +487,39 @@ function DataRow({
           display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6,
         }}
       >
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
-        {rowHovered && onRemoveRow && (
-          <button
-            onClick={() => { onRemoveRow(); onRowHover?.(false); }}
-            title="Remove this row (affects every column)"
-            style={{
-              background: "#EF4444", border: "none", borderRadius: 4, color: "#fff",
-              cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
-              padding: "2px 6px", fontSize: 9, fontWeight: 700, fontFamily: "Calibri, Arial, sans-serif",
-              flexShrink: 0,
-            }}
-          >
-            <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="3 6 5 6 21 6" />
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            </svg>
-            Remove row
-          </button>
-        )}
+        <span title={label} style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+          {comment && (
+            <CommentPopover
+              itineraryId={comment.itineraryId}
+              disabled={comment.readOnly}
+              target={{
+                targetType: "costing_item",
+                itemType: comment.itemType,
+                itemKey: comment.itemKey,
+                itemLabel: comment.itemLabel,
+              }}
+            />
+          )}
+          {rowHovered && onRemoveRow && (
+            <button
+              onClick={() => { onRemoveRow(); onRowHover?.(false); }}
+              title="Remove this row (affects every column)"
+              style={{
+                background: "#EF4444", border: "none", borderRadius: 4, color: "#fff",
+                cursor: "pointer", display: "flex", alignItems: "center", gap: 4,
+                padding: "2px 6px", fontSize: 9, fontWeight: 700, fontFamily: "Calibri, Arial, sans-serif",
+                flexShrink: 0,
+              }}
+            >
+              <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </svg>
+              Remove row
+            </button>
+          )}
+        </div>
       </td>
       {paxList.map((_, i) => (
         <td
@@ -441,11 +580,12 @@ function DataRow({
           )}
         </td>
       ))}
+      <FillerCells count={extraCols} />
     </tr>
   );
 }
 
-function TotalRow({ label, items, paxList }: { label: string; items: LineItem[]; paxList: number[] }) {
+function TotalRow({ label, items, paxList, extraCols = 0 }: { label: string; items: LineItem[]; paxList: number[]; extraCols?: number }) {
   const s = STYLE.cyan;
   return (
     <tr>
@@ -457,15 +597,17 @@ function TotalRow({ label, items, paxList }: { label: string; items: LineItem[];
           {fmtUSD(sectionTotal(items, i))}
         </XCell>
       ))}
+      {/* Filler columns stay plain/blank rather than cyan — they're unused space, not part of the total. */}
+      <FillerCells count={extraCols} />
     </tr>
   );
 }
 
-function SectionHeader({ label, colCount }: { label: string; colCount: number }) {
+function SectionHeader({ label, colCount, extraCols = 0 }: { label: string; colCount: number; extraCols?: number }) {
   return (
     <tr>
       <td
-        colSpan={colCount + 1}
+        colSpan={colCount + 1 + extraCols}
         style={{
           height: ROW_H + 2, padding: "0 8px",
           background: STYLE.section.bg, color: STYLE.section.text,
@@ -490,6 +632,14 @@ export interface PricingSheetProps {
   agentNames: string[];
   /** When false (default), guide cells can be hovered + zeroed out via onDeleteGuideCell. */
   readOnly?: boolean;
+  /**
+   * When set, renders columns for pax 1 through this number — tiered
+   * (GIT/FIT) exactly as if that many people booked — instead of the full
+   * 1..groupSize quote-sheet grid. Pass the booking's pax size on booking
+   * pages so the Cost Breakdown always spans exactly this booking's own
+   * headcount, not the itinerary's original design capacity.
+   */
+  forcePax?: number;
   onDeleteGuideCell?: (item: LineItem, paxIdx: number) => void;
   /**
    * Tour Leader rows (hotel + permit/airline/activity-supplier) are now
@@ -516,7 +666,7 @@ export interface PricingSheetProps {
   ) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell }: PricingSheetProps) {
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
   // Tour Leader rows now behave like every other cost row: hovering a single
   // column shows a "0" button that only zeroes that column (hoveredTourLeaderCell),
@@ -537,10 +687,14 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
       .catch(() => {});
   }, []);
 
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13);
-  const groupSize = itinerary.groupSize ?? 1;
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax);
+  const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   const { paxList } = pricing;
   const colCount = paxList.length;
+  // Cosmetic-only padding so a 1- or 2-pax booking still renders a full-looking
+  // spreadsheet grid — see MIN_DISPLAY_COLS/FILLER_ROW_COUNT above.
+  const extraCols = Math.max(0, MIN_DISPLAY_COLS - colCount);
+  const totalDisplayCols = 1 + colCount + extraCols; // label column + real pax columns + blank filler columns
   const year = new Date().getFullYear();
 
   const grandTotals = paxList.map((_, i) =>
@@ -557,7 +711,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const gitFitType: GitFitType =
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
       ? (storedGitFit as GitFitType)
-      : (itinerary.groupSize > 6 ? "git" : "fit");
+      : (groupSize > 6 ? "git" : "fit");
   const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
 
   // ── Markup → Selling Price ──────────────────────────────────────────────────
@@ -611,7 +765,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
         {/* Title bar */}
         <div style={{ background: STYLE.header.bg, color: STYLE.header.text, padding: "8px 14px", fontSize: 13, fontWeight: 700, letterSpacing: "0.04em" }}>
-          {itinerary.title.toUpperCase()} — PRICING QUOTE {year}
+          {itinerary.title.toUpperCase()} — PRICING QUOTE {year}{forcePax ? ` — UP TO ${forcePax} PAX` : ""}
         </div>
 
         <div style={{ overflowX: "auto" }}>
@@ -619,6 +773,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
             <colgroup>
               <col style={{ width: LABEL_W }} />
               {paxList.map(p => <col key={p} style={{ width: CELL_W }} />)}
+              {Array.from({ length: extraCols }).map((_, i) => <col key={`extra-col-${i}`} style={{ width: CELL_W }} />)}
             </colgroup>
 
             <thead>
@@ -631,6 +786,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     {pax}
                   </th>
                 ))}
+                {/* Blank cosmetic columns beyond the real pax count — same idea as the unused columns to the right of the data in a real spreadsheet. */}
+                <FillerCells count={extraCols} h={ROW_H + 4} />
               </tr>
               <tr>
                 <td style={{ height: ROW_H - 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, fontWeight: 600, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
@@ -641,13 +798,14 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     {pax}
                   </td>
                 ))}
+                <FillerCells count={extraCols} h={ROW_H - 2} />
               </tr>
             </thead>
 
             <tbody>
               {!hasAny && (
                 <tr>
-                  <td colSpan={colCount + 1} style={{ padding: "24px 16px", textAlign: "center", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 12 }}>
+                  <td colSpan={colCount + 1 + extraCols} style={{ padding: "24px 16px", textAlign: "center", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 12 }}>
                     No items with pricing data found. Make sure items were added after the pricing fix was deployed.
                   </td>
                 </tr>
@@ -655,37 +813,64 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasTransport && (
                 <>
-                  <SectionHeader label="Transportation" colCount={colCount} />
+                  <SectionHeader label="Transportation" colCount={colCount} extraCols={extraCols} />
                   {pricing.transport.map((item, i) => (
-                    <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "transport", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
                   ))}
-                  <TotalRow label="Total Transportation Charge – Per Person" items={pricing.transport} paxList={paxList} />
+                  <TotalRow label="Total Transportation Charge – Per Person" items={pricing.transport} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasAirlines && (
                 <>
-                  <SectionHeader label="Flights" colCount={colCount} />
+                  <SectionHeader label="Flights" colCount={colCount} extraCols={extraCols} />
                   {pricing.airlines.map((item, i) => (
-                    <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
                   ))}
-                  <TotalRow label="Total Flight Charge – Per Person" items={pricing.airlines} paxList={paxList} />
+                  <TotalRow label="Total Flight Charge – Per Person" items={pricing.airlines} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasHotels && (
                 <>
-                  <SectionHeader label="Accommodation" colCount={colCount} />
+                  <SectionHeader label="Accommodation" colCount={colCount} extraCols={extraCols} />
                   {pricing.hotels.map((item, i) => (
-                    <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "hotel", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
                   ))}
-                  <TotalRow label="Total Accommodation Charge – Per Person" items={pricing.hotels} paxList={paxList} />
+                  <TotalRow label="Total Accommodation Charge – Per Person" items={pricing.hotels} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasGuides && (
                 <>
-                  <SectionHeader label="Guide &amp; Staff" colCount={colCount} />
+                  <SectionHeader label="Guide &amp; Staff" colCount={colCount} extraCols={extraCols} />
                   {pricing.guides.map((item, i) => (
                     <DataRow
                       key={i}
@@ -694,38 +879,58 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
+                      extraCols={extraCols}
                       hoveredCellIdx={!readOnly && hoveredGuideCell?.[0] === i ? hoveredGuideCell[1] : null}
                       onHoverCell={readOnly ? undefined : (paxIdx) => setHoveredGuideCell(paxIdx === null ? null : [i, paxIdx])}
                       onDeleteCell={readOnly || !onDeleteGuideCell ? undefined : (paxIdx) => onDeleteGuideCell(item, paxIdx)}
+                      comment={{ itineraryId: itinerary.id, itemType: "guide", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                     />
                   ))}
-                  <TotalRow label="Total Staff Charge – Per Person" items={pricing.guides} paxList={paxList} />
+                  <TotalRow label="Total Staff Charge – Per Person" items={pricing.guides} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasPermits && (
                 <>
-                  <SectionHeader label="Permits &amp; Fees" colCount={colCount} />
+                  <SectionHeader label="Permits &amp; Fees" colCount={colCount} extraCols={extraCols} />
                   {pricing.permits.map((item, i) => (
-                    <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "permit", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
                   ))}
-                  <TotalRow label="Total Permits – Per Person" items={pricing.permits} paxList={paxList} />
+                  <TotalRow label="Total Permits – Per Person" items={pricing.permits} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasActivitySuppliers && (
                 <>
-                  <SectionHeader label="Activity Suppliers" colCount={colCount} />
+                  <SectionHeader label="Activity Suppliers" colCount={colCount} extraCols={extraCols} />
                   {pricing.activitySuppliers.map((item, i) => (
-                    <DataRow key={i} label={item.label} costs={item.costs} paxList={paxList} alt={i % 2 === 1} indent />
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "activity_supplier", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
                   ))}
-                  <TotalRow label="Total Activity Suppliers – Per Person" items={pricing.activitySuppliers} paxList={paxList} />
+                  <TotalRow label="Total Activity Suppliers – Per Person" items={pricing.activitySuppliers} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
 
               {hasAny && (
                 <tr style={{ height: 5 }}>
-                  <td colSpan={colCount + 1} style={{ background: "#EBEBEB", border: "none" }} />
+                  <td colSpan={colCount + 1 + extraCols} style={{ background: "#EBEBEB", border: "none" }} />
                 </tr>
               )}
 
@@ -739,6 +944,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       {fmtUSD(grandTotals[i])}
                     </td>
                   ))}
+                  <FillerCells count={extraCols} />
                 </tr>
               )}
 
@@ -746,7 +952,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0) && (
                 <>
                   <tr>
-                    <td colSpan={colCount + 1} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    <td colSpan={colCount + 1 + extraCols} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                       Tour Leader Costing — {itinerary.tourLeaderCount ?? 0} Leader{(itinerary.tourLeaderCount ?? 0) !== 1 ? "s" : ""} (Split Per Column)
                     </td>
                   </tr>
@@ -760,6 +966,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         paxList={paxList}
                         alt={i % 2 === 1}
                         indent
+                        extraCols={extraCols}
                         hoveredCellIdx={!readOnly && hoveredTourLeaderCell?.[0] === rowKey ? hoveredTourLeaderCell[1] : null}
                         onHoverCell={(paxIdx) => setHoveredTourLeaderCell(paxIdx === null ? null : [rowKey, paxIdx])}
                         onDeleteCell={readOnly || !onDeleteTourLeaderCell ? undefined : (paxIdx) => onDeleteTourLeaderCell("hotel", line, paxIdx)}
@@ -779,6 +986,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         paxList={paxList}
                         alt={(tourLeaderHotelLines.length + i) % 2 === 1}
                         indent
+                        extraCols={extraCols}
                         hoveredCellIdx={!readOnly && hoveredTourLeaderCell?.[0] === rowKey ? hoveredTourLeaderCell[1] : null}
                         onHoverCell={(paxIdx) => setHoveredTourLeaderCell(paxIdx === null ? null : [rowKey, paxIdx])}
                         onDeleteCell={readOnly || !onDeleteTourLeaderCell ? undefined : (paxIdx) => onDeleteTourLeaderCell("item", line, paxIdx)}
@@ -797,6 +1005,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         {fmtUSD(tourLeaderTotalPerPaxByCol[i])}
                       </td>
                     ))}
+                    <FillerCells count={extraCols} />
                   </tr>
                 </>
               )}
@@ -812,6 +1021,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       ${Math.round(grandTotals[i] + tourLeaderTotalPerPaxByCol[i])}
                     </td>
                   ))}
+                  <FillerCells count={extraCols} h={ROW_H + 2} />
                 </tr>
               )}
 
@@ -826,6 +1036,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         {markupPercent}%
                       </td>
                     ))}
+                    <FillerCells count={extraCols} />
                   </tr>
                   <tr>
                     <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, verticalAlign: "middle" }}>
@@ -836,9 +1047,31 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         ${Math.round((grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100))}
                       </td>
                     ))}
+                    <FillerCells count={extraCols} h={ROW_H + 2} />
                   </tr>
                 </>
               )}
+
+              {/* ── TRIP TOTAL PER COLUMN (booking pages only — shows what the whole group pays, not just per person) ── */}
+              {hasAny && forcePax && (
+                <tr>
+                  <td style={{ height: ROW_H + 2, padding: "0 8px", background: "#0F172A", color: "#fff", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #0F172A", verticalAlign: "middle" }}>
+                    Trip Total (All Pax)
+                  </td>
+                  {paxList.map((pax, i) => {
+                    const perPax = hasMarkup
+                      ? (grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100)
+                      : grandTotals[i] + tourLeaderTotalPerPaxByCol[i];
+                    return (
+                      <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: "#0F172A", color: "#fff", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #0F172A", textAlign: "right", verticalAlign: "middle" }}>
+                        ${Math.round(perPax * pax)}
+                      </td>
+                    );
+                  })}
+                  <FillerCells count={extraCols} h={ROW_H + 2} />
+                </tr>
+              )}
+
 
               <tr>
                 <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
@@ -847,9 +1080,14 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
                   ${singleSup.toFixed(2)}
                 </td>
-                <td colSpan={Math.max(colCount - 1, 1)} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
+                <td colSpan={Math.max(colCount - 1, 1) + extraCols} style={{ height: ROW_H, padding: "0 8px", background: "#F8F8F8", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
                 </td>
               </tr>
+
+              {/* Blank trailing rows so the sheet always fills out to a normal-looking spreadsheet, no matter how few cost lines this itinerary has. */}
+              {Array.from({ length: FILLER_ROW_COUNT }).map((_, i) => (
+                <FillerRow key={`filler-row-${i}`} totalCols={totalDisplayCols} />
+              ))}
             </tbody>
           </table>
         </div>
@@ -877,7 +1115,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               <tbody>
                 {[
                   ["Pricing Type", groupSize > 6 ? "GIT" : "FIT"],
-                  ["Group Size", `${itinerary.groupSize} PAX`],
+                  ["Group Size", `${groupSize} PAX`],
                   ["Duration", `${itinerary.numberOfDays} day${itinerary.numberOfDays !== 1 ? "s" : ""}`],
                   ["Single Supplement", `$${singleSup.toFixed(2)}`],
                   ...(hasTourLeader || hasTourLeaderCount
@@ -906,26 +1144,36 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 }
 
 /** Grand total (all sections + tour leader cost, split across group size) for a given pax index — handy for summary cards. */
-export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: string[], paxIdx: number, vatPercentage: number = 0): number {
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage);
+export function grandTotalForPax(
+  itinerary: any,
+  nprPerUsd: number,
+  agentNames: string[],
+  paxIdx: number,
+  vatPercentage: number = 0,
+  /** See buildCostingLinesFromPricing's forcePax doc — same meaning here. */
+  forcePax?: number,
+): number {
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage, forcePax);
+  const effectivePaxIdx = forcePax ? 0 : paxIdx;
   const subTotal =
-    sectionTotal(pricing.transport, paxIdx) +
-    sectionTotal(pricing.airlines, paxIdx) +
-    sectionTotal(pricing.hotels, paxIdx) +
-    sectionTotal(pricing.guides, paxIdx) +
-    sectionTotal(pricing.permits, paxIdx) +
-    sectionTotal(pricing.activities, paxIdx) +
-    sectionTotal(pricing.activitySuppliers, paxIdx);
+    sectionTotal(pricing.transport, effectivePaxIdx) +
+    sectionTotal(pricing.airlines, effectivePaxIdx) +
+    sectionTotal(pricing.hotels, effectivePaxIdx) +
+    sectionTotal(pricing.guides, effectivePaxIdx) +
+    sectionTotal(pricing.permits, effectivePaxIdx) +
+    sectionTotal(pricing.activities, effectivePaxIdx) +
+    sectionTotal(pricing.activitySuppliers, effectivePaxIdx);
 
   const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
   const gitFitType: GitFitType =
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
       ? (storedGitFit as GitFitType)
-      : (itinerary.groupSize > 6 ? "git" : "fit");
+      : ((forcePax ?? itinerary.groupSize) > 6 ? "git" : "fit");
 
-  // paxList is [1, 2, 3, ... groupSize], so column paxIdx represents a
-  // (paxIdx + 1)-pax scenario — pass the same paxList used by PricingSheet
-  // so per-column overrides/exclusions on Tour Leader lines are respected.
+  // paxList is [1, 2, 3, ... groupSize] (or just [forcePax] when forcing a
+  // single column), so column effectivePaxIdx represents the right pax-size
+  // scenario — pass the same paxList used by PricingSheet so per-column
+  // overrides/exclusions on Tour Leader lines are respected.
   const paxListForTL = pricing.paxList;
 
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
@@ -939,8 +1187,8 @@ export function grandTotalForPax(itinerary: any, nprPerUsd: number, agentNames: 
     : [];
 
   const tourLeaderTotalPerPax =
-    tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[paxIdx] ?? 0), 0) +
-    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[paxIdx] ?? 0), 0);
+    tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0) +
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0);
 
   return subTotal + tourLeaderTotalPerPax;
 }
@@ -976,13 +1224,21 @@ export function buildCostingLinesFromPricing(
   currency = 'USD',
   /** Guide/staff only — current VAT % from Settings → Financial Policy. */
   vatPercentage: number = 0,
+  /**
+   * When set, costing is computed for exactly this many pax — a single
+   * tiered (GIT/FIT) column, matching the actual booking pax size — and
+   * `paxIdx` is ignored (the single column is always used). Pass the
+   * booking's pax size here at booking create/edit time.
+   */
+  forcePax?: number,
 ): FlatCostingLine[] {
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage);
+  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage, forcePax);
+  const effectivePaxIdx = forcePax ? 0 : paxIdx;
   const lines: FlatCostingLine[] = [];
 
   const addSection = (items: LineItem[], category: FlatCostingLine['category']) => {
     for (const item of items) {
-      const total = item.costs[paxIdx] ?? 0;
+      const total = item.costs[effectivePaxIdx] ?? 0;
       if (!total) continue;
       lines.push({ category, label: item.label, currency, unitPrice: total, quantity: 1, total });
     }
@@ -1003,7 +1259,7 @@ export function buildCostingLinesFromPricing(
   const gitFitType: GitFitType =
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
       ? (storedGitFit as GitFitType)
-      : (itinerary.groupSize > 6 ? "git" : "fit");
+      : ((forcePax ?? itinerary.groupSize) > 6 ? "git" : "fit");
   const paxListForTL = pricing.paxList;
 
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
@@ -1017,12 +1273,12 @@ export function buildCostingLinesFromPricing(
     : [];
 
   for (const l of tourLeaderHotelLines) {
-    const total = l.costs[paxIdx] ?? 0;
+    const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
     lines.push({ category: 'custom', label: `Tour Leader — ${l.vendorName}`, currency, unitPrice: total, quantity: 1, total });
   }
   for (const l of tourLeaderItemLines) {
-    const total = l.costs[paxIdx] ?? 0;
+    const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
     lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total });
   }

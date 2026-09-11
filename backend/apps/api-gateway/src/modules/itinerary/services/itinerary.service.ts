@@ -21,6 +21,10 @@ import { QuotationsService } from '../../crm/services/quotations.service';
 import { CustomersService } from '../../crm/services/customers.service';
 import { LeadsService } from '../../crm/services/leads.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
+import { User, Role, UserRole } from '@app/auth';
+import { NotificationService } from '@app/notification';
+import { ItineraryCommentService } from './itinerary-comment.service';
+import { lockRequestHtml, lockRequestText } from '../itinerary-verification.templates';
 
 // ── Ownership scoping ─────────────────────────────────────────────────────────
 // Minimal shape of the authenticated user, as attached to the request by
@@ -44,8 +48,14 @@ export class ItineraryService {
     private readonly pdfImageRepo: Repository<ItineraryPdfImage>,
     @InjectRepository(Agent)
     private readonly agentRepo: Repository<Agent>,
-    @InjectRepository(SalesPerson)
+        @InjectRepository(SalesPerson)
     private readonly salesPersonRepo: Repository<SalesPerson>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(UserRole)
+    private readonly userRoleRepo: Repository<UserRole>,
+    @InjectRepository(Role)
+    private readonly roleRepo: Repository<Role>,
     private readonly pdfService: ItineraryPdfService,
     private readonly aiService: ItineraryAiService,
     private readonly mailService: MailService,
@@ -56,16 +66,22 @@ export class ItineraryService {
     private readonly customersService: CustomersService,
     private readonly leadsService: LeadsService,
     private readonly communicationsService: CommunicationsService,
+    private readonly commentService: ItineraryCommentService,
+    private readonly notificationService: NotificationService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
-  // super_admin can see/manage every record; everyone else only their own
-  // (matches PermissionsGuard's existing "super_admin bypasses everything"
-  // convention — see libs/auth/src/guards/permissions.guard.ts).
+  // super_admin and admin can see/manage every record; everyone else only
+  // their own (matches PermissionsGuard's existing "super_admin bypasses
+  // everything" convention — see libs/auth/src/guards/permissions.guard.ts —
+  // extended here to also cover the admin role, which holds the same
+  // itinerary.* permissions as super_admin in config/permissions.yml and is
+  // expected to have the same full visibility).
+  private static readonly OWNERSHIP_BYPASS_ROLES = new Set(['super_admin', 'admin']);
 
   private canBypassOwnership(currentUser?: RequestUser | null): boolean {
     if (!currentUser) return true; // internal/system calls with no user context
-    return (currentUser.roles ?? []).includes('super_admin');
+    return (currentUser.roles ?? []).some((r) => ItineraryService.OWNERSHIP_BYPASS_ROLES.has(r));
   }
 
   /**
@@ -173,7 +189,7 @@ export class ItineraryService {
    * finalize their own itinerary — it must be verified by a Super Admin,
    * Admin or Sales Manager first.
    */
-  async lockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
+    async lockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
     if (itinerary.isLocked) {
       throw new BadRequestException('This itinerary is already locked');
@@ -181,6 +197,18 @@ export class ItineraryService {
     if (!this.canUnlockItinerary(currentUser)) {
       throw new ForbiddenException(
         'Only an admin, sales manager or super admin can verify and lock an itinerary',
+      );
+    }
+    // Every comment/issue thread (day accordion + costing rows — see
+    // ItineraryCommentService) must be resolved before the itinerary can be
+    // verified & locked. This is the enforcement half of the "resolve the
+    // issue, otherwise no permission to lock" requirement — the reviewer
+    // can still see/resolve issues on a not-yet-locked itinerary, but can't
+    // finalize it while any are left open.
+    const openIssues = await this.commentService.countUnresolved(id);
+    if (openIssues > 0) {
+      throw new BadRequestException(
+        `This itinerary has ${openIssues} unresolved comment${openIssues === 1 ? '' : 's'}. Resolve every issue before verifying & locking.`,
       );
     }
     itinerary.isLocked = true;
@@ -207,12 +235,88 @@ export class ItineraryService {
         'Only an admin, sales manager or super admin can unlock a finalized itinerary',
       );
     }
-    itinerary.isLocked = false;
+        itinerary.isLocked = false;
     itinerary.unlockedAt = new Date();
     itinerary.unlockedBy = currentUser?.id ?? null;
     itinerary.unlockedByName = this.displayName(currentUser);
     const saved = await this.repo.save(itinerary);
     return this.normalizeTourLeaderFields(saved);
+  }
+
+  /**
+   * Every active Super Admin — the audience for "Request Verify & Lock"
+   * notifications. Joins users -> user_roles -> roles rather than reading
+   * currentUser.roles (that's only ever the caller's own JWT claims), since
+   * this needs the whole set of people who hold the role right now.
+   */
+  private async findSuperAdmins(): Promise<User[]> {
+    const superAdminRole = await this.roleRepo.findOne({ where: { name: 'super_admin' } });
+    if (!superAdminRole) return [];
+    const userRoles = await this.userRoleRepo.find({ where: { roleId: superAdminRole.id } });
+    const userIds = [...new Set(userRoles.map((ur) => ur.userId))];
+    if (userIds.length === 0) return [];
+    return this.userRepo.find({ where: { id: In(userIds), isActive: true } });
+  }
+
+  /**
+   * "Request Verify & Lock" — the button Sales/the Travel Consultant sees
+   * instead of an actionable Lock button (they hold itinerary.edit but not
+   * itinerary.unlock, so they have no permission to lock the itinerary
+   * themselves). Notifies every Super Admin both in-app (bell icon) and by
+   * email so one of them can review the itinerary, resolve/confirm any
+   * open comment threads, and lock it — see lockItinerary above for the
+   * actual gate.
+   */
+  async requestLock(id: string, currentUser?: RequestUser): Promise<{ requested: true; notifiedCount: number; openIssueCount: number }> {
+    const itinerary = await this.findOne(id, currentUser);
+    if (itinerary.isLocked) {
+      throw new BadRequestException('This itinerary is already verified & locked');
+    }
+
+    const openIssueCount = await this.commentService.countUnresolved(id);
+    const superAdmins = await this.findSuperAdmins();
+    const requestedByName = this.displayName(currentUser) ?? 'A team member';
+    const itineraryUrl = `${process.env.APP_BASE_URL ?? ''}/itinerary/plan/${itinerary.id}`;
+
+    // Best-effort per admin — one bad email address or transport hiccup
+    // shouldn't stop the rest of the Super Admin team from being notified,
+    // nor make the whole "request" action fail from the caller's view.
+    await Promise.all(superAdmins.map(async (admin) => {
+      try {
+        await this.notificationService.notifyUser({
+          userId: admin.id,
+          type: 'itinerary_lock_requested',
+          title: `${requestedByName} requested Verify & Lock: ${itinerary.title}`,
+          message: openIssueCount > 0
+            ? `${openIssueCount} unresolved comment${openIssueCount === 1 ? '' : 's'} — review before locking.`
+            : `${itinerary.numberOfDays} days · ${itinerary.groupSize} PAX`,
+          link: `/itinerary/plan/${itinerary.id}`,
+        });
+      } catch { /* in-app feed is best-effort; email attempt below is independent */ }
+
+      if (admin.email) {
+        try {
+          const params = {
+            recipientName: admin.fullName || admin.firstName,
+            requestedByName,
+            itineraryTitle: itinerary.title,
+            destination: itinerary.destination,
+            groupSize: itinerary.groupSize,
+            numberOfDays: itinerary.numberOfDays,
+            openIssueCount,
+            itineraryUrl,
+          };
+          await this.notificationService.sendEmail(
+            admin.email,
+            `Verify & Lock requested: ${itinerary.title}`,
+            lockRequestHtml(params),
+            lockRequestText(params),
+          );
+        } catch { /* best-effort — other admins still get notified */ }
+      }
+    }));
+
+    return { requested: true, notifiedCount: superAdmins.length, openIssueCount };
   }
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────

@@ -6,17 +6,20 @@ import Link from "next/link";
 import {
   ArrowLeft, Loader2, Printer,
   CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
-  Building2, FileText, Users, BedDouble,
+  Building2, FileText, Users, BedDouble, PackagePlus, Lock,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
+import type { ItineraryDay } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "../../new/[itineraryId]/components/DateRangeCalendar";
-import { BookingDayAccordion } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import { BookingDayAccordion, getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
+import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "./components/BookingAddedServicesAccordion";
+import { BookingComparisonPanel, ComparisonSide, AddedServiceEntry } from "./components/BookingComparisonPanel";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 
@@ -116,6 +119,12 @@ export default function EditBookingPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
+  // Items added to this booking AFTER it was created (this session or a
+  // previous edit), keyed by day number — see BookingAddedServicesAccordion.
+  // Kept separate from `itinerary.days` (the original, frozen items) so the
+  // Original vs Updated comparison below can always tell them apart.
+  const [addedDays, setAddedDays] = useState<Record<number, ItineraryDay>>({});
+
   useEffect(() => {
     async function load() {
       try {
@@ -152,6 +161,15 @@ export default function EditBookingPage() {
 
         setDepartureDate(bk.departureDate ?? null);
         setReturnDate(bk.returnDate ?? null);
+
+        // Restore any items added in a previous edit session.
+        const rawAdded = (bk as any).addedItems ?? {};
+        const parsedAdded: Record<number, ItineraryDay> = {};
+        for (const [k, v] of Object.entries(rawAdded)) {
+          const n = Number(k);
+          if (!Number.isNaN(n) && v) parsedAdded[n] = v as ItineraryDay;
+        }
+        setAddedDays(parsedAdded);
       } catch (e: any) {
         setError(e?.response?.data?.message ?? e?.message ?? "Failed to load booking");
       } finally {
@@ -188,30 +206,189 @@ export default function EditBookingPage() {
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
   // ── Effective itinerary for pricing ─────────────────────────────────────
-  // Same logic as the New Booking page: if Pax Size here is bumped past the
-  // itinerary's original group size, the quote sheet is rebuilt for the new
-  // headcount (more pax columns, and a FIT → GIT switch past 6 pax where
-  // applicable) rather than disturbing the itinerary's own original quote.
-  const effectiveItinerary = useMemo(() => {
-    if (!itinerary) return itinerary;
-    const originalGroupSize = itinerary.groupSize ?? 1;
-    if (paxSize <= originalGroupSize) return itinerary;
-    const storedGitFit = (itinerary as any).gitFitType?.toLowerCase?.();
-    const preserveOverride = storedGitFit === "nett";
-    return {
-      ...itinerary,
-      groupSize: paxSize,
-      ...(preserveOverride ? {} : { gitFitType: undefined }),
-    };
-  }, [itinerary, paxSize]);
-
+  // Same logic as the New Booking page: the Cost Breakdown is always priced
+  // for this booking's actual Pax Size — PricingSheet's `forcePax` prop
+  // renders a single tiered GIT/FIT column for exactly `paxSize` pax —
+  // instead of the itinerary's own original multi-column quote sheet.
   const pricingTierChanged =
-    !!itinerary && paxSize > (itinerary.groupSize ?? 1) &&
-    (itinerary.groupSize ?? 1) <= 6 && paxSize > 6;
+    !!itinerary && (paxSize > 6) !== ((itinerary.groupSize ?? 1) > 6);
 
   const canSubmit = useMemo(() => {
     return !!departureDate && !!returnDate;
   }, [departureDate, returnDate]);
+
+  // ── Added services (post-creation additions) ────────────────────────────
+  // `itinerary.days` never changes here — it's the booking's frozen,
+  // originally-booked itinerary. Anything the office adds via
+  // BookingAddedServicesAccordion goes into `addedDays` instead, and the
+  // two are only ever merged together (in `effectiveItinerary` below) for
+  // pricing/display purposes, never persisted back onto the itinerary.
+  const originalDayNumbers = useMemo(
+    () => (itinerary?.days ?? []).map((d: ItineraryDay) => d.dayNumber),
+    [itinerary],
+  );
+  const originalMaxDay = originalDayNumbers.length ? Math.max(...originalDayNumbers) : 0;
+
+  // If the office pushes the return date out past the itinerary's original
+  // length, the trip itself is now longer — so the extra calendar days
+  // should show up as addable days automatically, not just extra items on
+  // the last existing day.
+  const dateSpanDays = useMemo(() => {
+    if (!departureDate || !returnDate) return originalMaxDay;
+    const dep = new Date(departureDate + "T00:00:00");
+    const ret = new Date(returnDate + "T00:00:00");
+    const diff = Math.round((ret.getTime() - dep.getTime()) / 86400000) + 1;
+    return diff > 0 ? diff : originalMaxDay;
+  }, [departureDate, returnDate, originalMaxDay]);
+
+  // On top of whatever the dates already imply, the office can also add (or
+  // remove) whole extra days explicitly with the "+ Add Day" control below —
+  // e.g. to plan a new day before the dates are finalised.
+  const [manualExtraDays, setManualExtraDays] = useState(0);
+
+  const dayNumbers = useMemo(() => {
+    const impliedMax = Math.max(originalMaxDay, dateSpanDays) + manualExtraDays;
+    const nums = new Set<number>();
+    for (let n = 1; n <= impliedMax; n++) nums.add(n);
+    // Never hide a day that already has items added to it, even if the
+    // dates were later shortened back below it.
+    for (const k of Object.keys(addedDays)) nums.add(Number(k));
+    return Array.from(nums).sort((a, b) => a - b);
+  }, [originalMaxDay, dateSpanDays, manualExtraDays, addedDays]);
+
+  const maxDayNumber = dayNumbers.length ? dayNumbers[dayNumbers.length - 1] : originalMaxDay;
+  // Only a day that's purely a manual addition (beyond both the original
+  // itinerary and what the current dates already imply) can be removed —
+  // removing a date-implied day here would just leave it to silently
+  // reappear as soon as `dayNumbers` recomputes.
+  const canRemoveLastDay = manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays);
+
+  function handleAddDay() {
+    setManualExtraDays((n) => n + 1);
+  }
+
+  function handleRemoveLastDay() {
+    if (!canRemoveLastDay) return;
+    const removedDay = maxDayNumber;
+    setManualExtraDays((n) => Math.max(0, n - 1));
+    setAddedDays((prev) => {
+      if (!(removedDay in prev)) return prev;
+      const next = { ...prev };
+      delete next[removedDay];
+      return next;
+    });
+  }
+
+  function handleAddedDayChange(dayNumber: number, updated: ItineraryDay) {
+    setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
+  }
+
+  const totalAddedCount = useMemo(
+    () => Object.values(addedDays).reduce((sum, d) => sum + countAddedItems(d), 0),
+    [addedDays],
+  );
+
+  // Itinerary used for the Cost Breakdown + save payload — original days
+  // with each day's added-items selections concatenated on top (for days
+  // that already existed), plus any brand-new days added past the
+  // original itinerary's length, so pricing reflects everything the
+  // office has added in this (or a previous) edit — including whole
+  // extra days of travel.
+  const effectiveItinerary = useMemo(() => {
+    if (!itinerary) return itinerary;
+    const originalByNumber = new Map<number, ItineraryDay>(
+      (itinerary.days ?? []).map((d: ItineraryDay) => [d.dayNumber, d]),
+    );
+    const days = dayNumbers.map((dayNumber) => {
+      const original = originalByNumber.get(dayNumber);
+      const added = addedDays[dayNumber];
+      if (!original) {
+        // Entirely new day beyond the original itinerary — use whatever's
+        // been added as the day itself (or an empty placeholder day if
+        // dates were extended but nothing's been added to it yet).
+        return added ?? emptyAddedDay(dayNumber);
+      }
+      if (!added) return original;
+      return {
+        ...original,
+        hotelSelections: [...(original.hotelSelections ?? []), ...(added.hotelSelections ?? [])],
+        transportSelections: [...(original.transportSelections ?? []), ...(added.transportSelections ?? [])],
+        airlineSelections: [...(original.airlineSelections ?? []), ...(added.airlineSelections ?? [])],
+        guideSelections: [...(original.guideSelections ?? []), ...(added.guideSelections ?? [])],
+        permitSelections: [...(original.permitSelections ?? []), ...(added.permitSelections ?? [])],
+        activitySelections: [...(original.activitySelections ?? []), ...(added.activitySelections ?? [])],
+        activitySupplierSelections: [...(original.activitySupplierSelections ?? []), ...(added.activitySupplierSelections ?? [])],
+      };
+    });
+    return { ...itinerary, days, numberOfDays: Math.max(itinerary.numberOfDays ?? 0, dayNumbers.length) };
+  }, [itinerary, addedDays, dayNumbers]);
+
+  // ── Original (locked) itinerary for the "Original Pricing Sheet" ────────
+  // Uses the booking's frozen itinerarySnapshot (exactly the day/selection
+  // data as it stood the moment this booking was created) instead of the
+  // live itinerary's `days` — so this sheet always matches what the
+  // customer was originally quoted, even if the master itinerary or its
+  // vendor rates have changed since. Everything else (group size flags,
+  // tour leader setup, markup, agent selection, currency) still comes from
+  // the live itinerary record, since those aren't tracked in the snapshot.
+  const originalItineraryForSheet = useMemo(() => {
+    if (!itinerary) return null;
+    return {
+      ...itinerary,
+      days: booking?.itinerarySnapshot ?? itinerary.days ?? [],
+    };
+  }, [itinerary, booking]);
+
+  // Pax size the booking was ORIGINALLY made for — falls back through
+  // originalCosting's stamped group size, then the booking's current pax
+  // size, so the Original sheet's column count never depends on whatever
+  // the office has typed into the Pax Size field on this Edit session.
+  const originalPaxSize = booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize;
+
+  // ── Original vs Updated comparison ───────────────────────────────────────
+  const originalItemCount = useMemo(
+    () => (itinerary?.days ?? []).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
+    [itinerary],
+  );
+
+  const updatedCostingLines = useMemo(() => {
+    if (!effectiveItinerary) return [];
+    return buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+  }, [effectiveItinerary, nprPerUsd, agentNames, vatRate, paxSize]);
+
+  const updatedTotalsByCurrency = useMemo(
+    () => updatedCostingLines.reduce<Record<string, number>>((acc, l) => { acc[l.currency] = (acc[l.currency] ?? 0) + l.total; return acc; }, {}),
+    [updatedCostingLines],
+  );
+
+  const addedServices: AddedServiceEntry[] = useMemo(() => {
+    const entries: AddedServiceEntry[] = [];
+    for (const dayNumber of dayNumbers) {
+      const items = getDayItems(addedDays[dayNumber]);
+      for (const it of items) entries.push({ dayNumber, type: it.type, name: it.name, detail: it.detail });
+    }
+    return entries;
+  }, [dayNumbers, addedDays]);
+
+  const originalSide: ComparisonSide = {
+    totalsByCurrency: booking?.originalCosting?.totalsByCurrency ?? {},
+    paxSize: booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize,
+    departureDate: booking?.departureDate ?? departureDate,
+    returnDate: booking?.returnDate ?? returnDate,
+    itemCount: originalItemCount,
+  };
+
+  const updatedSide: ComparisonSide = {
+    totalsByCurrency: updatedTotalsByCurrency,
+    paxSize,
+    departureDate,
+    returnDate,
+    itemCount: originalItemCount + totalAddedCount,
+  };
+
+  const originalTotalsFlat = Object.entries(originalSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
+  const updatedTotalsFlat = Object.entries(updatedSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
+  const showComparison = !!booking?.originalCosting && (totalAddedCount > 0 || originalTotalsFlat !== updatedTotalsFlat);
 
   async function handleSubmit() {
     if (!canSubmit || !itinerary || !booking) return;
@@ -219,11 +396,11 @@ export default function EditBookingPage() {
     setSubmitError(null);
     try {
       // Same costing rebuild as the New Booking page — the exact numbers the
-      // office just reviewed on the quote sheet above, at the pax column
-      // matching the (possibly-changed) Pax Size.
-      const paxIdx = Math.max(0, paxSize - 1);
-      const costingLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, paxIdx, itinerary.currency ?? "USD", vatRate);
-      const costingCurrency = itinerary.currency ?? "USD";
+      // office just reviewed on the quote sheet above, for the (possibly
+      // changed) Pax Size — but priced off `effectiveItinerary` so any
+      // services added on this Edit page are included in what's saved.
+      const costingLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+      const costingCurrency = effectiveItinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
         return acc;
@@ -257,6 +434,12 @@ export default function EditBookingPage() {
           groupSize: paxSize,
           generatedAt: new Date().toISOString(),
         },
+        // Everything added on this Edit page, keyed by day number — kept
+        // separate from the frozen itinerary so Original vs Updated always
+        // has something to diff against. The backend only stamps
+        // `originalCosting` the first time a booking is edited, so it never
+        // moves after that no matter how many more items get added later.
+        addedItems: addedDays,
       });
       setSaved(true);
     } catch (e: any) {
@@ -320,7 +503,7 @@ export default function EditBookingPage() {
           <div>
             <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>Edit Booking — {itinerary.title}</div>
             <div style={{ fontSize: 11, color: "#94A3B8" }}>
-              {itinerary.numberOfDays} days · {paxSize} PAX · {itinerary.destination ?? "—"}
+              {dayNumbers.length} days · {paxSize} PAX · {itinerary.destination ?? "—"}
             </div>
           </div>
         </div>
@@ -426,7 +609,7 @@ export default function EditBookingPage() {
                     {pricingTierChanged && (
                       <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
                         <Users size={11} />
-                        {paxSize} pax now prices as GIT (was FIT) — Cost Breakdown below is updated
+                        {paxSize} pax now prices as {paxSize > 6 ? "GIT (was FIT)" : "FIT (was GIT)"} — Cost Breakdown below is updated
                       </div>
                     )}
                   </div>
@@ -489,23 +672,98 @@ export default function EditBookingPage() {
               />
               <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
             </div>
+
+            <div style={cardStyle}>
+              <StepLabel
+                icon={PackagePlus}
+                title="Add Services to This Booking"
+                subtitle={
+                  totalAddedCount > 0
+                    ? `${totalAddedCount} item${totalAddedCount === 1 ? "" : "s"} added since this booking was created`
+                    : "Customer asked for something extra? Add hotel, transport, guide, permit or activity items per day — or add a whole new day below"
+                }
+              />
+              <BookingAddedServicesAccordion
+                bookingId={booking.id}
+                dayNumbers={dayNumbers}
+                originalMaxDay={originalMaxDay}
+                departureDate={departureDate}
+                returnDate={returnDate}
+                addedDays={addedDays}
+                onChange={handleAddedDayChange}
+                onAddDay={handleAddDay}
+                onRemoveLastDay={handleRemoveLastDay}
+                canRemoveLastDay={canRemoveLastDay}
+                groupSize={paxSize}
+                hasTourLeader={!!itinerary.hasTourLeader}
+                tourLeaderCount={itinerary.tourLeaderCount ?? 0}
+                hasAgentPricing={!!itinerary.hasAgentPricing}
+                selectedAgentIds={itinerary.selectedAgentIds ?? []}
+                selectedAgentNames={agentNames}
+                currency={itinerary.currency ?? "USD"}
+                nprPerUsd={nprPerUsd}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Cost Breakdown: full width, below both columns — same as the New
-            Booking page, so the office reviews the same quote-sheet numbers
-            that will be saved back onto the booking. */}
-        <div style={{ ...cardStyle, minWidth: 0, overflowX: "auto", marginTop: 20 }}>
+        {/* Original vs Updated — only shown once there's actually something
+            to compare (items added this session, a previous edit's added
+            items, or the costing has otherwise moved since creation). */}
+        {showComparison && (
+          <div style={{ marginTop: 20 }}>
+            <BookingComparisonPanel original={originalSide} updated={updatedSide} addedServices={addedServices} />
+          </div>
+        )}
+
+        {/* Costing sheets: the Original (locked, exactly as first booked —
+            priced off the frozen itinerarySnapshot) side by side with the
+            Updated sheet (effectiveItinerary, including anything added on
+            this page). Both are always visible, not just when there's a
+            diff, so the original quote can always be pulled back up. */}
+        <div style={{ marginTop: 20 }}>
           <StepLabel
             icon={ReceiptText}
-            title="Cost Breakdown"
-            subtitle={
-              pricingTierChanged
-                ? `Repriced for ${paxSize} pax under GIT — exact pricing sheet logic from the itinerary pricing page`
-                : "Exact pricing sheet from the itinerary pricing page"
-            }
+            title="Costing Sheets"
+            subtitle="Original booking (locked) next to the current costing, so any change is easy to see"
           />
-          <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly />
+          <div style={{ display: "flex", gap: 16, alignItems: "flex-start", flexWrap: "wrap" }}>
+            <div style={{ ...cardStyle, flex: "1 1 480px", minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}>
+                <Lock size={13} color="#64748B" />
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: "#334155", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Original Pricing Sheet — Locked
+                </span>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                {originalItineraryForSheet && (
+                  <PricingSheet
+                    itinerary={originalItineraryForSheet}
+                    nprPerUsd={nprPerUsd}
+                    agentNames={agentNames}
+                    readOnly
+                    forcePax={originalPaxSize}
+                  />
+                )}
+              </div>
+            </div>
+            <div style={{ ...cardStyle, flex: "1 1 480px", minWidth: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 12 }}>
+                <ReceiptText size={13} color="#1D4ED8" />
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: "#1D4ED8", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Updated Pricing Sheet
+                  {pricingTierChanged
+                    ? ` — Repriced as ${paxSize > 6 ? "GIT" : "FIT"}`
+                    : totalAddedCount > 0
+                    ? ` — ${totalAddedCount} Item${totalAddedCount === 1 ? "" : "s"} Added`
+                    : ""}
+                </span>
+              </div>
+              <div style={{ overflowX: "auto" }}>
+                <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

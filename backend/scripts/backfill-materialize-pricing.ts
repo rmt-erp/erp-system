@@ -121,11 +121,25 @@ async function main() {
     const snapshot = booking.itinerarySnapshot;
     if (!Array.isArray(snapshot) || snapshot.length === 0) continue;
 
-    let agentNames = agentNamesByItineraryId.get(booking.itineraryId);
-    if (agentNames === undefined) {
-      const sourceItinerary = await itineraryRepo.findOne({ where: { id: booking.itineraryId } });
-      agentNames = await resolveAgentNames(AppDataSource, sourceItinerary?.selectedAgentIds);
-      agentNamesByItineraryId.set(booking.itineraryId, agentNames);
+    // Service-only bookings (see the AllowServiceOnlyBookings migration)
+    // are created directly from selected vendors/services with no source
+    // itinerary at all, so `itineraryId` is null for them. There's no
+    // itinerary to pull agent names from in that case — just fall back to
+    // whatever agent names are already on the booking/snapshot itself by
+    // passing an empty list, same as resolveAgentNames does for any
+    // itinerary with no selected agents.
+    let agentNames: string[];
+    if (!booking.itineraryId) {
+      agentNames = [];
+    } else {
+      const cached = agentNamesByItineraryId.get(booking.itineraryId);
+      if (cached !== undefined) {
+        agentNames = cached;
+      } else {
+        const sourceItinerary = await itineraryRepo.findOne({ where: { id: booking.itineraryId } });
+        agentNames = await resolveAgentNames(AppDataSource, sourceItinerary?.selectedAgentIds);
+        agentNamesByItineraryId.set(booking.itineraryId, agentNames);
+      }
     }
 
     const materialized = materializeDaysPricing(snapshot, booking.paxSize || 1, nprPerUsd, agentNames);

@@ -997,7 +997,10 @@ function hotelCostPerPax(
   // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
   const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
   const effectiveLines = lines.length ? lines : allLines;
-  if (!effectiveLines.length) return 0;
+  // No room-price rows at all (hotel added with only meals/extras selected,
+  // no room pricing configured) — still charge the selected meal/extra cost
+  // instead of silently returning 0 and dropping it from the costing sheet.
+  if (!effectiveLines.length) return extraMealCostPerPerson;
 
   function findLineForCap(targetCap: number): RoomPriceLine {
     // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
@@ -1837,7 +1840,12 @@ export function computeTourLeaderHotelCosting(
       // Last-resort fallback: if the chosen source ended up empty but the
       // other one has data, use that instead.
       const finalLines: RoomPriceLine[] = allLines.length ? allLines : Object.values(recomputed.roomPrices);
-      if (!finalLines.length) return;
+      // NOTE: intentionally NOT bailing out here even when finalLines is
+      // empty (hotel has no room-price rows at all) — findTourLeaderLineForCap
+      // safely returns null for an empty line list, and the "if (!line)"
+      // branch below already charges the selected meals/extras cost for
+      // each tour-leader tier in that case. Returning early here used to
+      // skip that branch entirely and silently drop the meal cost.
 
       const effectiveLines = finalLines.filter(r => !isExtraBed(r.roomTypeName));
       const usable = effectiveLines.length ? effectiveLines : finalLines;

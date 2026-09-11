@@ -117,6 +117,19 @@ export class ItineraryController {
   unlock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
     return this.itineraryService.unlockItinerary(id, user ?? undefined);
   }
+
+  /**
+   * "Request Verify & Lock" — the button Sales/the Travel Consultant sees
+   * in place of the Lock button itself (they hold itinerary.edit but not
+   * itinerary.unlock). Notifies every Super Admin in-app and by email;
+   * does not lock anything itself. See ItineraryService#requestLock.
+   */
+  @Post(':id/request-lock')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('itinerary.edit')
+  requestLock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
+    return this.itineraryService.requestLock(id, user ?? undefined);
+  }
   
   /**
    * "Build Itinerary from this Quotation" — invoked from the quotation

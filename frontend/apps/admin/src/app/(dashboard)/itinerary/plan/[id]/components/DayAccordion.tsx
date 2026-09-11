@@ -34,6 +34,19 @@ import {
 } from "./planHelpers";
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
 import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
+import { CommentPopover } from "../../../components/CommentPopover";
+
+// Comment threads are backend rows keyed by a real Itinerary UUID.
+// DayAccordion is also reused against client-only "synthetic" itineraries
+// that never round-trip through the backend (see ServiceItemsBuilder and
+// BookingAddedServicesAccordion — both use plain string ids like
+// "service-only" or "booking-added-<bookingId>" instead of a UUID). Firing
+// the comments fetch for one of those ids 400s on the backend's UUID
+// validation, so it's gated here rather than in every caller.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isRealItineraryId(id: string | null | undefined): boolean {
+  return !!id && UUID_RE.test(id);
+}
 
 // Generates a short unique key used to distinguish multiple instances of the
 // SAME vendor/service added to the same day (e.g. two rooms of the same
@@ -1033,6 +1046,19 @@ export function DayAccordion({
               {dayImages.length > 0 && ` · ${dayImages.length} photo${dayImages.length !== 1 ? "s" : ""}`}
             </div>
           </div>
+
+          {/* Comment / issue thread for this day — red dot while unresolved,
+              green once every issue on it is marked resolved. Locking the
+              itinerary is blocked while any day (or costing row) thread is
+              still open — see ItineraryService#lockItinerary. Only shown for
+              a real, saved itinerary — synthetic/client-only itineraries
+              (see isRealItineraryId above) have no comment threads at all. */}
+          {isRealItineraryId(itinerary.id) && (
+            <CommentPopover
+              itineraryId={itinerary.id}
+              target={{ targetType: "day", dayNumber: day.dayNumber }}
+            />
+          )}
 
           <div
             style={{
