@@ -71,13 +71,17 @@ export class ItineraryService {
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
-  // super_admin can see/manage every record; everyone else only their own
-  // (matches PermissionsGuard's existing "super_admin bypasses everything"
-  // convention — see libs/auth/src/guards/permissions.guard.ts).
+  // super_admin and admin can see/manage every record; everyone else only
+  // their own (matches PermissionsGuard's existing "super_admin bypasses
+  // everything" convention — see libs/auth/src/guards/permissions.guard.ts —
+  // extended here to also cover the admin role, which holds the same
+  // itinerary.* permissions as super_admin in config/permissions.yml and is
+  // expected to have the same full visibility).
+  private static readonly OWNERSHIP_BYPASS_ROLES = new Set(['super_admin', 'admin']);
 
   private canBypassOwnership(currentUser?: RequestUser | null): boolean {
     if (!currentUser) return true; // internal/system calls with no user context
-    return (currentUser.roles ?? []).includes('super_admin');
+    return (currentUser.roles ?? []).some((r) => ItineraryService.OWNERSHIP_BYPASS_ROLES.has(r));
   }
 
   /**
