@@ -23,8 +23,31 @@ import { LeadsService } from '../../crm/services/leads.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
 import { User, Role, UserRole } from '@app/auth';
 import { NotificationService } from '@app/notification';
+import { buildFrontendUrl } from '@app/common';
 import { ItineraryCommentService } from './itinerary-comment.service';
-import { lockRequestHtml, lockRequestText } from '../itinerary-verification.templates';
+import {
+  lockRequestHtml, lockRequestText, lockApprovedHtml, lockApprovedText,
+  lockDeclinedHtml, lockDeclinedText,
+} from '../itinerary-verification.templates';
+
+// ── Dashboard "Verify & Lock Requests" feed ────────────────────────────────────
+// Lightweight projection of an Itinerary for the dashboard widget — see
+// ItineraryService#listLockRequests. Deliberately not the full Itinerary
+// shape; the widget only ever needs enough to render a row + status badge
+// and deep-link into the real itinerary page.
+export interface LockRequestSummary {
+  id: string;
+  title: string;
+  destination: string | null;
+  numberOfDays: number;
+  groupSize: number;
+  status: 'pending' | 'approved' | 'declined';
+  requestedAt: Date;
+  requestedByName: string | null;
+  decidedAt: Date | null;
+  decidedByName: string | null;
+  declineReason: string | null;
+}
 
 // ── Ownership scoping ─────────────────────────────────────────────────────────
 // Minimal shape of the authenticated user, as attached to the request by
@@ -141,20 +164,21 @@ export class ItineraryService {
 
   // ── Verify & Lock / Unlock ────────────────────────────────────────────────────
   // Approval workflow: Sales / the Travel Consultant prepares the itinerary
-  // and its costing, then a Super Admin, Admin or Sales Manager (Travel
-  // Consultant Manager) reviews it and "verifies & locks" it as the final
-  // version. Once locked, it's read-only for everyone except users who hold
-  // the itinerary.unlock permission — the same group of "HOD" roles that can
-  // also verify/lock it in the first place (see lockItinerary below). That
-  // permission check happens at the route level (@RequirePermission on the
-  // controller); here we only need a role-based check so this service can
-  // enforce the lock on every mutating method below without depending on
-  // the PermissionsGuard's DB-backed permission resolution. Kept in sync
-  // with who's granted itinerary.unlock in config/permissions.yml:
-  // super_admin (wildcard — always bypasses, see canBypassOwnership above),
-  // admin, and every *_manager role (including sales_manager) that also
-  // holds itinerary.edit.
-  private static readonly UNLOCK_ROLES = new Set(['super_admin', 'admin']);
+  // and its costing, then a Super Admin, Admin, Sales Manager (Travel
+  // Consultant Manager) or the Sales/Travel Consultant themselves can review
+  // it and "verify & lock" it as the final version. Once locked, it's
+  // read-only for everyone except users who hold the itinerary.unlock
+  // permission — the same group of roles that can also verify/lock it in
+  // the first place (see lockItinerary below). That permission check
+  // happens at the route level (@RequirePermission on the controller);
+  // here we only need a role-based check so this service can enforce the
+  // lock on every mutating method below without depending on the
+  // PermissionsGuard's DB-backed permission resolution. Kept in sync with
+  // who's granted itinerary.unlock in config/permissions.yml: super_admin
+  // (wildcard — always bypasses, see canBypassOwnership above), admin,
+  // sales_agent (Sales/Travel Consultant), and every *_manager role
+  // (including sales_manager) that also holds itinerary.edit.
+  private static readonly UNLOCK_ROLES = new Set(['super_admin', 'admin', 'sales_agent']);
 
   private canUnlockItinerary(currentUser?: RequestUser | null): boolean {
     if (!currentUser) return true; // internal/system calls with no user context
@@ -171,7 +195,7 @@ export class ItineraryService {
     if (!itinerary.isLocked) return;
     if (this.canUnlockItinerary(currentUser)) return;
     throw new ForbiddenException(
-      'This itinerary has been verified and locked as the final version, so Sales/Travel Consultant can no longer edit it. Ask an admin, sales manager or super admin (HOD) to unlock it first.',
+      'This itinerary has been verified and locked as the final version, so it can no longer be edited. Ask an admin, super admin, sales manager or sales/travel consultant to unlock it first.',
     );
   }
 
@@ -196,7 +220,7 @@ export class ItineraryService {
     }
     if (!this.canUnlockItinerary(currentUser)) {
       throw new ForbiddenException(
-        'Only an admin, sales manager or super admin can verify and lock an itinerary',
+        'Only an admin, super admin, sales manager or sales/travel consultant can verify and lock an itinerary',
       );
     }
     // Every comment/issue thread (day accordion + costing rows — see
@@ -216,14 +240,22 @@ export class ItineraryService {
     itinerary.lockedBy = currentUser?.id ?? null;
     itinerary.lockedByName = this.displayName(currentUser);
     const saved = await this.repo.save(itinerary);
+
+    // If this lock fulfills a pending "Request Verify & Lock", let the
+    // original requester know it was approved — same best-effort pattern
+    // as requestLock() itself (a notification hiccup shouldn't fail the
+    // lock action that already succeeded).
+    if (saved.lockRequestedBy) {
+      await this.notifyLockDecision(saved, 'approved', currentUser);
+    }
+
     return this.normalizeTourLeaderFields(saved);
   }
 
   /**
-   * Re-opens a verified/locked itinerary for editing. Only the HOD roles
-   * that can verify & lock (Super Admin, Admin, Sales Manager / other
-   * *_manager roles) can do this — Sales/the Travel Consultant must ask
-   * one of them to make any further changes.
+   * Re-opens a verified/locked itinerary for editing. Only the roles that
+   * can verify & lock (Super Admin, Admin, Sales Manager / other
+   * *_manager roles, and Sales/Travel Consultant) can do this.
    */
   async unlockItinerary(id: string, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
@@ -232,7 +264,7 @@ export class ItineraryService {
     }
     if (!this.canUnlockItinerary(currentUser)) {
       throw new ForbiddenException(
-        'Only an admin, sales manager or super admin can unlock a finalized itinerary',
+        'Only an admin, super admin, sales manager or sales/travel consultant can unlock a finalized itinerary',
       );
     }
         itinerary.isLocked = false;
@@ -241,6 +273,150 @@ export class ItineraryService {
     itinerary.unlockedByName = this.displayName(currentUser);
     const saved = await this.repo.save(itinerary);
     return this.normalizeTourLeaderFields(saved);
+  }
+
+  /**
+   * Declines a pending "Request Verify & Lock" instead of locking it — e.g.
+   * the reviewer spotted something that needs fixing first. Same audience
+   * as lockItinerary (Super Admin/Admin/Sales Manager/Sales-Travel
+   * Consultant), but doesn't touch isLocked at all; it just closes out the
+   * request and tells the requester why, in-app and by email.
+   */
+  async declineLockRequest(
+    id: string,
+    reason: string | undefined,
+    currentUser?: RequestUser,
+  ): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
+    if (!this.canUnlockItinerary(currentUser)) {
+      throw new ForbiddenException(
+        'Only an admin, super admin, sales manager or sales/travel consultant can decline a Verify & Lock request',
+      );
+    }
+    if (!itinerary.lockRequestedAt || itinerary.lockRequestDeclinedAt) {
+      throw new BadRequestException('This itinerary has no pending Verify & Lock request');
+    }
+
+    itinerary.lockRequestDeclinedAt = new Date();
+    itinerary.lockRequestDeclinedBy = currentUser?.id ?? null;
+    itinerary.lockRequestDeclinedByName = this.displayName(currentUser);
+    itinerary.lockRequestDeclineReason = reason?.trim() || null;
+    const saved = await this.repo.save(itinerary);
+
+    await this.notifyLockDecision(saved, 'declined', currentUser);
+
+    return this.normalizeTourLeaderFields(saved);
+  }
+
+  /**
+   * Shared notify step for both outcomes of a "Request Verify & Lock" —
+   * tells whoever originally requested it (lockRequestedBy/ByName) that a
+   * reviewer approved (locked) or declined it. Mirrors requestLock()'s
+   * best-effort pattern: in-app and email are independent, and neither
+   * failing should surface as an error to the reviewer who just took the
+   * action.
+   */
+  private async notifyLockDecision(
+    itinerary: Itinerary,
+    decision: 'approved' | 'declined',
+    decidedBy?: RequestUser,
+  ): Promise<void> {
+    if (!itinerary.lockRequestedBy) return;
+    const decidedByName = this.displayName(decidedBy) ?? 'A reviewer';
+    const itineraryUrl = buildFrontendUrl(`/itinerary/plan/${itinerary.id}`);
+
+    try {
+      await this.notificationService.notifyUser({
+        userId: itinerary.lockRequestedBy,
+        type: decision === 'approved' ? 'itinerary_lock_approved' : 'itinerary_lock_declined',
+        title: decision === 'approved'
+          ? `${decidedByName} verified & locked: ${itinerary.title}`
+          : `${decidedByName} declined Verify & Lock: ${itinerary.title}`,
+        message: decision === 'declined' && itinerary.lockRequestDeclineReason
+          ? itinerary.lockRequestDeclineReason
+          : undefined,
+        link: `/itinerary/plan/${itinerary.id}`,
+      });
+    } catch { /* in-app feed is best-effort */ }
+
+    const requester = await this.userRepo.findOne({ where: { id: itinerary.lockRequestedBy } });
+    if (!requester?.email) return;
+
+    try {
+      const params = {
+        recipientName: requester.fullName || requester.firstName || 'there',
+        decidedByName,
+        itineraryTitle: itinerary.title,
+        destination: itinerary.destination,
+        itineraryUrl,
+        reason: itinerary.lockRequestDeclineReason,
+      };
+      if (decision === 'approved') {
+        await this.notificationService.sendEmail(
+          requester.email,
+          `Verify & Lock approved: ${itinerary.title}`,
+          lockApprovedHtml(params),
+          lockApprovedText(params),
+        );
+      } else {
+        await this.notificationService.sendEmail(
+          requester.email,
+          `Verify & Lock declined: ${itinerary.title}`,
+          lockDeclinedHtml(params),
+          lockDeclinedText(params),
+        );
+      }
+    } catch { /* best-effort */ }
+  }
+
+  /**
+   * Feed for the dashboard "Verify & Lock Requests" widget. Reviewers
+   * (anyone who can unlock — Super Admin/Admin/*_manager) see every
+   * itinerary that currently has or has had a request; everyone else only
+   * sees the requests they personally made, newest first.
+   */
+  async listLockRequests(currentUser?: RequestUser, limit = 20): Promise<LockRequestSummary[]> {
+    const qb = this.repo.createQueryBuilder('it')
+      .where('it.deleted_at IS NULL')
+      .andWhere('it.lock_requested_at IS NOT NULL');
+
+    if (!this.canUnlockItinerary(currentUser)) {
+      if (!currentUser?.id) return [];
+      qb.andWhere('it.lock_requested_by = :userId', { userId: currentUser.id });
+    }
+
+    const rows = await qb
+      .orderBy('it.lock_requested_at', 'DESC')
+      .take(limit)
+      .getMany();
+
+    return rows.map((it) => this.toLockRequestSummary(it));
+  }
+
+  private toLockRequestSummary(it: Itinerary): LockRequestSummary {
+    let status: LockRequestSummary['status'] = 'pending';
+    if (it.isLocked && it.lockedAt && it.lockRequestedAt && it.lockedAt >= it.lockRequestedAt) {
+      status = 'approved';
+    } else if (
+      it.lockRequestDeclinedAt
+      && it.lockRequestedAt
+      && it.lockRequestDeclinedAt >= it.lockRequestedAt
+    ) {
+      status = 'declined';
+    }
+    return {
+      id: it.id,
+      title: it.title,
+      destination: it.destination,
+      numberOfDays: it.numberOfDays,
+      groupSize: it.groupSize,
+      status,
+      requestedAt: it.lockRequestedAt as Date,
+      requestedByName: it.lockRequestedByName,
+      decidedAt: status === 'approved' ? it.lockedAt : status === 'declined' ? it.lockRequestDeclinedAt : null,
+      decidedByName: status === 'approved' ? it.lockedByName : status === 'declined' ? it.lockRequestDeclinedByName : null,
+      declineReason: status === 'declined' ? it.lockRequestDeclineReason : null,
+    };
   }
 
   /**
@@ -276,7 +452,21 @@ export class ItineraryService {
     const openIssueCount = await this.commentService.countUnresolved(id);
     const superAdmins = await this.findSuperAdmins();
     const requestedByName = this.displayName(currentUser) ?? 'A team member';
-    const itineraryUrl = `${process.env.APP_BASE_URL ?? ''}/itinerary/plan/${itinerary.id}`;
+    const itineraryUrl = buildFrontendUrl(`/itinerary/plan/${itinerary.id}`);
+
+    // Persist the request itself — this is what the dashboard "Verify &
+    // Lock Requests" widget reads (see listLockRequests below); the
+    // notifications sent below are a best-effort side channel on top of it,
+    // not the source of truth. A fresh request clears any earlier decline
+    // so the item goes back to "pending".
+    itinerary.lockRequestedAt = new Date();
+    itinerary.lockRequestedBy = currentUser?.id ?? null;
+    itinerary.lockRequestedByName = requestedByName;
+    itinerary.lockRequestDeclinedAt = null;
+    itinerary.lockRequestDeclinedBy = null;
+    itinerary.lockRequestDeclinedByName = null;
+    itinerary.lockRequestDeclineReason = null;
+    await this.repo.save(itinerary);
 
     // Best-effort per admin — one bad email address or transport hiccup
     // shouldn't stop the rest of the Super Admin team from being notified,

@@ -16,18 +16,12 @@ import {
 import { cn } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { notificationsApi } from "@/lib/api/notificationsApi";
-
-// Dot color per event type — same families as the CRM pipeline/badge
-// colors elsewhere (amber for "needs attention soon", red for overdue,
-// blue for informational).
-const TYPE_DOT: Record<string, string> = {
-  lead_followup_due: "bg-amber-500",
-  lead_followup_overdue: "bg-red-500",
-  quotation_expiring: "bg-amber-500",
-  document_expiring: "bg-amber-500",
-  lead_assigned: "bg-blue-500",
-  quotation_viewed: "bg-emerald-500",
-};
+import {
+  NOTIFICATION_CATEGORIES,
+  NOTIFICATION_TYPE_DOT,
+  categoryForType,
+  type NotificationCategoryKey,
+} from "@/lib/notifications/categories";
 
 function timeAgo(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
@@ -42,17 +36,25 @@ function timeAgo(iso: string): string {
 /**
  * Header bell — backed by GET /notifications instead of MOCK_NOTIFICATIONS.
  * Fed by the Phase 3 schedulers (lead follow-up, quotation expiry, document
- * expiry) plus the "lead assigned" / "quotation viewed" event hooks — see
- * NotificationService#notifyUser call sites.
+ * expiry), the "lead assigned" / "quotation viewed" event hooks, itinerary
+ * Verify & Lock requests/decisions, and itinerary/booking comment threads —
+ * see NotificationService#notifyUser call sites.
+ *
+ * Pulls a slightly larger page (30) than it displays so the category pills
+ * below have something to filter — the underlying list is still "recent
+ * first," just grouped. Counts on each pill are scoped to this same page,
+ * not the user's entire history (that's what the "View all" page's
+ * pagination is for).
  */
 export function HeaderNotifications() {
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
+  const [category, setCategory] = useState<NotificationCategoryKey>("all");
   const qc = useQueryClient();
 
   const { data: notifications = [] } = useQuery({
-    queryKey: ["notifications"],
-    queryFn: () => notificationsApi.list(10),
+    queryKey: ["notifications", "bell"],
+    queryFn: () => notificationsApi.list(30),
     enabled: mounted,
     refetchInterval: 60_000,
   });
@@ -87,12 +89,15 @@ export function HeaderNotifications() {
     }
   };
 
+  const visible =
+    category === "all" ? notifications : notifications.filter((n) => categoryForType(n.type) === category);
+
   if (!mounted)
     return (
       <div className="h-8 w-8 rounded-md bg-sidebar-accent/30 animate-pulse" />
     );
   return (
-    <DropdownMenu onOpenChange={(open) => open && refetch()}>
+    <DropdownMenu onOpenChange={(open) => { if (open) { setCategory("all"); refetch(); } }}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -108,7 +113,7 @@ export function HeaderNotifications() {
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="end" className="w-80">
+      <DropdownMenuContent align="end" className="w-96">
         <div className="flex items-center justify-between px-2">
           <DropdownMenuLabel className="text-xs font-semibold p-0">
             Notifications
@@ -122,40 +127,76 @@ export function HeaderNotifications() {
             </button>
           )}
         </div>
+
+        {/* Category pills — grouping recent/approved/pending-style events so
+            requests, comments, and system alerts don't get lost in one long
+            feed. "All" always shows everything in original recent-first order. */}
+        <div className="flex gap-1 px-2 pt-2 pb-1 flex-wrap">
+          {[{ key: "all" as const, label: "All" }, ...NOTIFICATION_CATEGORIES].map((c) => {
+            const count =
+              c.key === "all"
+                ? notifications.length
+                : notifications.filter((n) => categoryForType(n.type) === c.key).length;
+            return (
+              <button
+                key={c.key}
+                onClick={() => setCategory(c.key)}
+                className={cn(
+                  "px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors",
+                  category === c.key
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                )}
+              >
+                {c.label}
+                {count > 0 && <span className="ml-1 opacity-70">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
         <DropdownMenuSeparator />
 
-        {notifications.length === 0 && (
-          <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-            You're all caught up.
-          </div>
-        )}
+        <div className="max-h-96 overflow-y-auto">
+          {visible.length === 0 && (
+            <div className="px-2 py-6 text-center text-xs text-muted-foreground">
+              You're all caught up.
+            </div>
+          )}
 
-        {notifications.map((n) => (
-          <DropdownMenuItem key={n.id} asChild className="cursor-pointer">
-            <Link
-              href={n.link ?? "#"}
-              onClick={() => handleOpenNotification(n.id)}
-              className="flex items-start gap-2.5 py-2.5"
-            >
-              <span
-                className={cn(
-                  "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
-                  TYPE_DOT[n.type] ?? "bg-slate-400",
-                  n.isRead && "opacity-40"
-                )}
-              />
-              <div className="min-w-0">
-                <p className={cn("text-xs", n.isRead ? "font-normal text-muted-foreground" : "font-medium")}>
-                  {n.title}
-                </p>
-                {n.message && (
-                  <p className="text-[11px] text-muted-foreground truncate">{n.message}</p>
-                )}
-                <p className="text-[11px] text-muted-foreground">{timeAgo(n.createdAt)}</p>
-              </div>
-            </Link>
-          </DropdownMenuItem>
-        ))}
+          {visible.map((n) => (
+            <DropdownMenuItem key={n.id} asChild className="cursor-pointer">
+              <Link
+                href={n.link ?? "#"}
+                onClick={() => handleOpenNotification(n.id)}
+                className="flex items-start gap-2.5 py-2.5"
+              >
+                <span
+                  className={cn(
+                    "mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full",
+                    NOTIFICATION_TYPE_DOT[n.type] ?? "bg-slate-400",
+                    n.isRead && "opacity-40"
+                  )}
+                />
+                <div className="min-w-0">
+                  <p className={cn("text-xs", n.isRead ? "font-normal text-muted-foreground" : "font-medium")}>
+                    {n.title}
+                  </p>
+                  {n.message && (
+                    <p className="text-[11px] text-muted-foreground truncate">{n.message}</p>
+                  )}
+                  <p className="text-[11px] text-muted-foreground">{timeAgo(n.createdAt)}</p>
+                </div>
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </div>
+
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild className="cursor-pointer justify-center">
+          <Link href="/notifications" className="text-xs font-medium text-primary py-1.5">
+            View all notifications
+          </Link>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -255,6 +255,14 @@ export class Vendor {
   @Column({ name: 'check_out_time', type: 'varchar', length: 10, nullable: true })
   checkOutTime: string | null;
 
+  // Hotel/accommodation vendors only. When true, this accommodation is a
+  // trekking lodge/teahouse and is excluded from single-supplement costing
+  // on the itinerary costing sheet (single supplement doesn't apply to
+  // trekking lodges — they don't price single vs. double occupancy the way
+  // hotels do). Defaults to false; toggled from the vendor detail page.
+  @Column({ name: 'is_trekking_lodge', type: 'boolean', default: false })
+  isTrekkingLodge: boolean;
+
   @Column({ name: 'payment_conditions', type: 'jsonb', nullable: true })
   paymentConditions: { event: string; daysAfterInvoice: number; daysBeforeCheckIn: number; daysBeforeCheckOut: number; note?: string }[] | null;
 

@@ -62,6 +62,18 @@ export class ItineraryController {
     return this.itineraryService.stats(fiscalYearId, user ?? undefined);
   }
 
+  /**
+   * Feed behind the dashboard "Verify & Lock Requests" widget. Declared
+   * above the `:id` routes below so Nest doesn't try to parse "requests" as
+   * a UUID. Scoping (all requests vs. "my requests only") happens inside
+   * ItineraryService#listLockRequests based on the caller's roles.
+   */
+  @Get('requests/verify-lock')
+  @RequirePermission('itinerary.view')
+  listLockRequests(@Query('limit') limit: string | undefined, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.listLockRequests(user ?? undefined, limit ? Number(limit) : undefined);
+  }
+
   @Get(':id')
   @RequirePermission('itinerary.view')
   findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
@@ -129,6 +141,22 @@ export class ItineraryController {
   @RequirePermission('itinerary.edit')
   requestLock(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null) {
     return this.itineraryService.requestLock(id, user ?? undefined);
+  }
+
+  /**
+   * Declines a pending "Request Verify & Lock" — the reviewer's other
+   * option besides locking it (see ItineraryController#lock). Notifies the
+   * original requester in-app + email with the reason, if given.
+   */
+  @Post(':id/decline-lock-request')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission('itinerary.unlock')
+  declineLockRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { reason?: string },
+    @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null,
+  ) {
+    return this.itineraryService.declineLockRequest(id, body?.reason, user ?? undefined);
   }
   
   /**

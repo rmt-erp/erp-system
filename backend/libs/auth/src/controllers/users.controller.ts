@@ -42,6 +42,21 @@ export class UsersController {
         return this.usersService.findOne(userId);
     }
 
+    /**
+     * Backs @mention autocomplete in comment composers (itinerary day
+     * accordion, costing sheet, booking discussion thread). No
+     * @RequirePermission on purpose — every authenticated user needs to be
+     * able to tag a colleague even without `users.view`; the service layer
+     * only returns name/email/avatar, nothing sensitive. Registered ahead
+     * of the `:id` route below so "mentionable" isn't swallowed as a uuid
+     * param.
+     */
+    @Get('mentionable')
+    @ApiOperation({ summary: 'Lightweight active-user directory for @mention pickers' })
+    findMentionable() {
+        return this.usersService.findMentionable();
+    }
+
     @Get(':id')
     @ApiOperation({ summary: 'Get user by ID' })
     @RequirePermission('users.view')

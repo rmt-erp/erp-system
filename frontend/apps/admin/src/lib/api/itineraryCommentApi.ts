@@ -70,6 +70,21 @@ export interface RequestLockResult {
   openIssueCount: number;
 }
 
+/** One row in the dashboard "Verify & Lock Requests" widget. Mirrors ItineraryService#LockRequestSummary. */
+export interface LockRequestSummary {
+  id: string;
+  title: string;
+  destination: string | null;
+  numberOfDays: number;
+  groupSize: number;
+  status: 'pending' | 'approved' | 'declined';
+  requestedAt: string;
+  requestedByName: string | null;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  declineReason: string | null;
+}
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const itineraryCommentApi = {
@@ -101,6 +116,22 @@ export const itineraryCommentApi = {
    */
   requestLock: (itineraryId: string) =>
     apiClient.post<RequestLockResult>(`/itineraries/${itineraryId}/request-lock`).then((r) => r.data),
+
+  /**
+   * Feed for the dashboard "Verify & Lock Requests" widget. Reviewers see
+   * every request; everyone else only sees the ones they made themselves —
+   * scoping happens server-side (see ItineraryService#listLockRequests).
+   */
+  listLockRequests: (limit?: number) =>
+    apiClient
+      .get<LockRequestSummary[]>('/itineraries/requests/verify-lock', { params: limit ? { limit } : undefined })
+      .then((r) => r.data),
+
+  /** Declines a pending request instead of locking it — reviewer-only. */
+  declineLockRequest: (itineraryId: string, reason?: string) =>
+    apiClient
+      .post<void>(`/itineraries/${itineraryId}/decline-lock-request`, { reason })
+      .then((r) => r.data),
 };
 
 // ── Helpers shared by DayAccordion + PricingSheet ───────────────────────────

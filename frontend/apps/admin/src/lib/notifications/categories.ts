@@ -1,0 +1,73 @@
+// Shared between HeaderNotificationMenu (bell dropdown) and the /notifications
+// page so both group and color notification types identically. Notification
+// `type` is a free-form string (see InAppNotificationType), so this is the
+// single place that decides which category a given type string belongs to —
+// add new types here once and both surfaces pick it up.
+
+export type NotificationCategoryKey = 'all' | 'requests' | 'comments' | 'system';
+
+export interface NotificationCategory {
+  key: NotificationCategoryKey;
+  label: string;
+  /** Types belonging to this category. Unlisted here means it never falls under a non-'all' category. */
+  types: string[];
+}
+
+export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
+  {
+    key: 'requests',
+    label: 'Requests',
+    types: ['itinerary_lock_requested', 'itinerary_lock_approved', 'itinerary_lock_declined'],
+  },
+  {
+    key: 'comments',
+    label: 'Comments',
+    types: [
+      'itinerary_comment_commented',
+      'itinerary_comment_resolved',
+      'itinerary_comment_reopened',
+      'itinerary_comment_mentioned',
+      'booking_comment_commented',
+    ],
+  },
+  {
+    key: 'system',
+    label: 'System',
+    types: [
+      'lead_followup_due',
+      'lead_followup_overdue',
+      'quotation_expiring',
+      'document_expiring',
+      'lead_assigned',
+      'quotation_viewed',
+    ],
+  },
+];
+
+/** Falls back to 'system' for any type not explicitly categorized above (new scheduler/event types etc). */
+export function categoryForType(type: string): NotificationCategoryKey {
+  for (const category of NOTIFICATION_CATEGORIES) {
+    if (category.types.includes(type)) return category.key;
+  }
+  return 'system';
+}
+
+// Dot color per event type — same families as the CRM pipeline/badge colors
+// elsewhere (amber for "needs attention soon", red for overdue, blue for
+// informational, emerald for a positive outcome).
+export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
+  lead_followup_due: 'bg-amber-500',
+  lead_followup_overdue: 'bg-red-500',
+  quotation_expiring: 'bg-amber-500',
+  document_expiring: 'bg-amber-500',
+  lead_assigned: 'bg-blue-500',
+  quotation_viewed: 'bg-emerald-500',
+  itinerary_lock_requested: 'bg-amber-500',
+  itinerary_lock_approved: 'bg-emerald-500',
+  itinerary_lock_declined: 'bg-rose-500',
+  itinerary_comment_commented: 'bg-blue-500',
+  itinerary_comment_resolved: 'bg-emerald-500',
+  itinerary_comment_reopened: 'bg-amber-500',
+  itinerary_comment_mentioned: 'bg-violet-500',
+  booking_comment_commented: 'bg-blue-500',
+};

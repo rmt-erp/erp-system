@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import {
   Plus, X, Trash2, Info,
   BedDouble, CalendarRange, Utensils, Package, Users, ChevronRight, ChevronDown, Check,
-  Clock,
+  Clock, Mountain,
   AlertTriangle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -854,6 +854,8 @@ export function Step4Hotel({
   checkOutTime = '',
   onCheckInChange,
   onCheckOutChange,
+  isTrekkingLodge = false,
+  onTrekkingLodgeChange,
 }: {
   data: S4Hotel; onChange: (k: keyof S4Hotel, v: any) => void;
   inventoryRoomTypes: RoomTypeInventory[]; hotelRooms?: HotelRoomInventory[];
@@ -866,6 +868,8 @@ export function Step4Hotel({
   checkOutTime?: string;
   onCheckInChange?: (v: string) => void;
   onCheckOutChange?: (v: string) => void;
+  isTrekkingLodge?: boolean;
+  onTrekkingLodgeChange?: (v: boolean) => void;
 }) {
   const [expandedRoom, setExpandedRoom] = useState<string | null>(null);
   const [customMealName, setCustomMealName] = useState('');
@@ -1037,6 +1041,36 @@ export function Step4Hotel({
             </div>
             <p className="text-[10px] text-stone-400 mt-1.5">Standard hotel check-out (e.g. 12:00)</p>
           </div>
+        </div>
+      </Sec>
+      {/* Trekking Lodge classification */}
+      <Sec
+        title="Accommodation Type"
+        subtitle="Trekking lodges/teahouses are excluded from single-supplement costing on the itinerary sheet"
+        icon={<Mountain className="w-4 h-4" />}
+      >
+        <div className="flex items-center justify-between gap-4 p-3.5 bg-stone-50 rounded-xl border border-stone-200">
+          <div>
+            <p className="text-sm font-semibold text-stone-800">This is a trekking lodge / teahouse</p>
+            <p className="text-xs text-stone-400 mt-0.5">
+              {isTrekkingLodge
+                ? 'Single supplement will NOT be calculated for this property.'
+                : 'Off by default — toggle on for lodges/teahouses along trekking routes.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onTrekkingLodgeChange?.(!isTrekkingLodge)}
+            className={cn(
+              'relative inline-flex h-6 w-11 rounded-full transition-colors duration-200 shrink-0',
+              isTrekkingLodge ? 'bg-emerald-500' : 'bg-stone-300',
+            )}
+          >
+            <span className={cn(
+              'inline-block h-5 w-5 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200',
+              isTrekkingLodge ? 'translate-x-5' : 'translate-x-0.5',
+            )} />
+          </button>
         </div>
       </Sec>
       {/* Room Types */}
