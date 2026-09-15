@@ -6,7 +6,7 @@ import React, { useState } from 'react';
 import {
   Hotel, BedDouble, Utensils, Tag, Package, Clock,
   Check, Calendar, Mail,
-  AlertTriangle,
+  AlertTriangle, Mountain,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Vendor } from '../../../../types/vendor';
@@ -24,8 +24,9 @@ import type { InventoryRoomTypeItem } from '@/lib/api/vendorApi';
 export function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
   const rooms      = ((vendor as any).hotelRooms ?? []) as any[];
   const salesEmail = (vendor as any).salesEmail as string | undefined;
+  const isTrekkingLodge = !!(vendor as any).isTrekkingLodge;
 
-  if (rooms.length === 0 && !salesEmail) {
+  if (rooms.length === 0 && !salesEmail && !isTrekkingLodge) {
     return <EmptyState icon={<Hotel className="w-8 h-8" />} text="No hotel inventory defined yet." />;
   }
 
@@ -38,6 +39,15 @@ export function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
             {salesEmail && <KV label="Sales Email" value={salesEmail} />}
           </div>
         </SectionCard>
+      )}
+
+      {(vendor as any).isTrekkingLodge && (
+        <div className="flex items-center gap-2 p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+          <Mountain className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <p className="text-xs font-semibold text-emerald-700">
+            Trekking Lodge / Teahouse — excluded from single-supplement costing
+          </p>
+        </div>
       )}
 
       {((vendor as any).checkInTime || (vendor as any).checkOutTime) && (

@@ -47,6 +47,9 @@ export class CreateVendorDto {
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) marketPricing?: any[]; // @deprecated alias
   @ApiPropertyOptional() @IsOptional() @IsString() checkInTime?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() checkOutTime?: string;
+  // Hotel/accommodation vendors only — marks this property as a trekking
+  // lodge/teahouse so it's excluded from single-supplement costing.
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isTrekkingLodge?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) customRoomTypes?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) rateSeasons?: any[];
   @ApiPropertyOptional() @IsOptional() @IsArray() @Type(() => Object) paymentConditions?: any[];

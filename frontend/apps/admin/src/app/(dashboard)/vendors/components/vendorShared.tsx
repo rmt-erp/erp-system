@@ -83,6 +83,10 @@ export interface S2 {
   starRating: number; hotelRooms: HotelRoomInventory[];
   checkInTime: string;
   checkOutTime: string;
+  // Hotel/accommodation vendors only — true for trekking lodges/teahouses,
+  // which are excluded from single-supplement costing on the itinerary
+  // costing sheet. Defaults to false.
+  isTrekkingLodge: boolean;
 }
 export interface S3 {
   vatPan: string; tdsApplicable: boolean; tdsRateOverride: number;
@@ -231,6 +235,7 @@ export const EMPTY_S2: S2 = {
   starRating: 0, hotelRooms: [],
   checkInTime: '',
   checkOutTime: '',
+  isTrekkingLodge: false,
 };
 export const EMPTY_S3: S3 = {
   vatPan: '', tdsApplicable: false, tdsRateOverride: 0, tdsFromPolicy: 0,
@@ -1512,6 +1517,7 @@ export function buildVendorPayload({
     ...productsPayload,
     checkInTime:  isTransport || isAirline ? undefined : strOrUndef(s2.checkInTime),
     checkOutTime: isTransport || isAirline ? undefined : strOrUndef(s2.checkOutTime),
+    isTrekkingLodge: isTransport || isAirline ? undefined : !!s2.isTrekkingLodge,
     cancellationPolicy: cancellationPolicy.length ? cancellationPolicy : undefined,
     childPricing: childPricing.length ? childPricing : undefined,
     paymentConditions: (s5.paymentConditions ?? []).length

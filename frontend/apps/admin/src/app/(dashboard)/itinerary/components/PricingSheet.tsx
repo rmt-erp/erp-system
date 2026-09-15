@@ -603,7 +603,27 @@ function TotalRow({ label, items, paxList, extraCols = 0 }: { label: string; ite
   );
 }
 
-function SectionHeader({ label, colCount, extraCols = 0 }: { label: string; colCount: number; extraCols?: number }) {
+// Reserved itemKey for a section-level comment thread — distinct from any
+// real row's key (buildCommentItemKey() always resolves to a _mergeKey or a
+// vendor/service display label, neither of which can equal this sentinel),
+// so "comment on the whole Accommodation section" and "comment on this one
+// hotel row" never collide into the same thread.
+const SECTION_COMMENT_KEY = "__section_total__";
+
+function SectionHeader({
+  label, colCount, extraCols = 0, comment,
+}: {
+  label: string;
+  colCount: number;
+  extraCols?: number;
+  /**
+   * Optional: shows the comment icon on the section head row itself (e.g.
+   * "Accommodation", "Transportation"), same red/green-dot CommentPopover
+   * used on every data row below it — so a reviewer can raise/discuss an
+   * issue with the section as a whole, not just one line item in it.
+   */
+  comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemLabel: string; readOnly?: boolean };
+}) {
   return (
     <tr>
       <td
@@ -614,9 +634,24 @@ function SectionHeader({ label, colCount, extraCols = 0 }: { label: string; colC
           fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700,
           border: `1px solid ${STYLE.section.border}`,
           verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em",
+          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6,
         }}
       >
-        {label}
+        <span>{label}</span>
+        {comment && (
+          <span style={{ textTransform: "none", letterSpacing: "normal" }}>
+            <CommentPopover
+              itineraryId={comment.itineraryId}
+              disabled={comment.readOnly}
+              target={{
+                targetType: "costing_item",
+                itemType: comment.itemType,
+                itemKey: SECTION_COMMENT_KEY,
+                itemLabel: comment.itemLabel,
+              }}
+            />
+          </span>
+        )}
       </td>
     </tr>
   );
@@ -813,7 +848,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasTransport && (
                 <>
-                  <SectionHeader label="Transportation" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Transportation"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "transport", itemLabel: "Transportation" }}
+                  />
                   {pricing.transport.map((item, i) => (
                     <DataRow
                       key={i}
@@ -832,7 +872,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasAirlines && (
                 <>
-                  <SectionHeader label="Flights" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Flights"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "airline", itemLabel: "Flights" }}
+                  />
                   {pricing.airlines.map((item, i) => (
                     <DataRow
                       key={i}
@@ -851,7 +896,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasHotels && (
                 <>
-                  <SectionHeader label="Accommodation" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Accommodation"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "hotel", itemLabel: "Accommodation" }}
+                  />
                   {pricing.hotels.map((item, i) => (
                     <DataRow
                       key={i}
@@ -870,7 +920,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasGuides && (
                 <>
-                  <SectionHeader label="Guide &amp; Staff" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Guide &amp; Staff"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "guide", itemLabel: "Guide & Staff" }}
+                  />
                   {pricing.guides.map((item, i) => (
                     <DataRow
                       key={i}
@@ -892,7 +947,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasPermits && (
                 <>
-                  <SectionHeader label="Permits &amp; Fees" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Permits &amp; Fees"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "permit", itemLabel: "Permits & Fees" }}
+                  />
                   {pricing.permits.map((item, i) => (
                     <DataRow
                       key={i}
@@ -909,9 +969,38 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 </>
               )}
 
+              {hasActivities && (
+                <>
+                  <SectionHeader
+                    label="Activities"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "activity", itemLabel: "Activities" }}
+                  />
+                  {pricing.activities.map((item, i) => (
+                    <DataRow
+                      key={i}
+                      label={item.label}
+                      costs={item.costs}
+                      paxList={paxList}
+                      alt={i % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                      comment={{ itineraryId: itinerary.id, itemType: "activity", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                    />
+                  ))}
+                  <TotalRow label="Total Activities Charge – Per Person" items={pricing.activities} paxList={paxList} extraCols={extraCols} />
+                </>
+              )}
+
               {hasActivitySuppliers && (
                 <>
-                  <SectionHeader label="Activity Suppliers" colCount={colCount} extraCols={extraCols} />
+                  <SectionHeader
+                    label="Activity Suppliers"
+                    colCount={colCount}
+                    extraCols={extraCols}
+                    comment={{ itineraryId: itinerary.id, itemType: "activity_supplier", itemLabel: "Activity Suppliers" }}
+                  />
                   {pricing.activitySuppliers.map((item, i) => (
                     <DataRow
                       key={i}

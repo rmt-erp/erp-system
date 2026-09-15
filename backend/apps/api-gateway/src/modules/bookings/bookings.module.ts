@@ -29,6 +29,8 @@ import { BookingComment } from './entities/booking-comment.entity';
 import { ItineraryModule } from '../itinerary/itinerary.module';
 import { MailModule } from '../mail/mail.module';
 import { CrmModule } from '../crm/crm.module';
+import { User } from '@app/auth';
+import { NotificationsModule } from '@app/notification';
 
 @Module({
     imports: [
@@ -41,9 +43,11 @@ import { CrmModule } from '../crm/crm.module';
             BookingVoucher,
             BookingAmendment,
             BookingComment,
+            User,
         ]),
         ItineraryModule,
         MailModule,
+        NotificationsModule,
         // CrmModule is imported so BookingsService#createFromItinerary can
         // automatically call QuotationsService#convertToBooking when the
         // source itinerary carries a quotationId — closing the CRM funnel

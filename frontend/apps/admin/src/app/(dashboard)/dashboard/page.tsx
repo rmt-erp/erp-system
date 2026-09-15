@@ -29,8 +29,13 @@ import { vendorApi } from "@/lib/api/vendorApi";
 import { serviceApi } from "@/lib/api/serviceApi";
 import { itineraryApi, type Itinerary } from "@/lib/api/itineraryApi";
 import { bookingApi, type Booking, type BookingStatus } from "@/lib/api/bookingApi";
+import { itineraryCommentApi } from "@/lib/api/itineraryCommentApi";
+import { notificationsApi } from "@/lib/api/notificationsApi";
+import { categoryForType } from "@/lib/notifications/categories";
 import { MyFollowUpsWidget } from "@/app/(dashboard)/crm/components/MyFollowUpsWidget";
 import { RemindersSummaryCard } from "@/app/(dashboard)/crm/components/RemindersSummaryCard";
+import { ItineraryRequestsWidget } from "./components/ItineraryRequestsWidget";
+import { RecentCommentsWidget } from "./components/RecentCommentsWidget";
 
 // ── Status style maps (kept in sync with the itinerary & bookings pages) ──────
 
@@ -220,7 +225,12 @@ function QuickAction({
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
-  const { user, isSuperAdmin, hasPermission, hasHydrated } = useAuth();
+  const { user, isSuperAdmin, hasPermission, hasRole, hasHydrated } = useAuth();
+  // Mirrors RecentCommentsWidget's own role check exactly — this file only
+  // uses it to decide widget placement (top vs. bottom), so it must agree
+  // with what the widget itself actually renders, or the two could disagree
+  // on whether there's "something to show."
+  const isAdminRole = hasHydrated && (isSuperAdmin || hasRole("admin"));
 
   // ── Core lists (scoped server-side to the logged-in user for non-admins) ──
   const canViewItineraries = hasPermission("itinerary.view") || isSuperAdmin;
@@ -277,6 +287,34 @@ export default function DashboardPage() {
     enabled: isSuperAdmin,
     staleTime: 5 * 60_000,
   });
+
+  // ── Placement-only queries for the Verify & Lock / Recent Comments widgets ──
+  // Same queryKey + queryFn each widget uses internally (ItineraryRequestsWidget,
+  // RecentCommentsWidget), so react-query dedupes this into the same cached
+  // request rather than firing a second network call — this is purely to
+  // learn "is there anything to show" up here so we can decide whether the
+  // widget belongs at the top (something needs attention) or the bottom
+  // (nothing does, so don't push it above content people actually use).
+  // While the result is still loading we optimistically keep it up top to
+  // avoid a jarring bottom→top jump once data arrives; if it turns out to be
+  // empty it settles to the bottom on the next render.
+  const { data: lockRequests = [], isLoading: loadingLockRequests } = useQuery({
+    queryKey: ["itinerary-lock-requests"],
+    queryFn: () => itineraryCommentApi.listLockRequests(10),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const hasLockRequests = loadingLockRequests || lockRequests.length > 0;
+
+  const { data: bellNotifications = [], isLoading: loadingBellNotifications } = useQuery({
+    queryKey: isAdminRole ? ["notifications", "admin-all"] : ["notifications", "bell"],
+    queryFn: () => (isAdminRole ? notificationsApi.listAllForAdmin(30) : notificationsApi.list(30)),
+    enabled: hasHydrated,
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+  const hasComments =
+    loadingBellNotifications || bellNotifications.some((n) => categoryForType(n.type) === "comments");
 
   const itineraryTotal = itineraryStats.reduce((sum, s) => sum + s.count, 0);
   const bookingsTotal = bookingsPage?.meta.total ?? 0;
@@ -350,6 +388,16 @@ export default function DashboardPage() {
 
   return (
     <div className="page-enter mx-auto w-full max-w-[1600px] space-y-8 overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      {/* Verify & Lock requests — surfaced first, before any other dashboard
+          content, but only while there's actually something pending/to
+          review. When there's nothing here, it drops to the bottom instead
+          of taking the most prominent spot on the page for an empty state. */}
+      {hasLockRequests && <ItineraryRequestsWidget />}
+
+      {/* Recent comment activity — same "only when there's something to see"
+          rule as the widget above. */}
+      {hasComments && <RecentCommentsWidget />}
+
       {/* Page Header */}
       <div className="flex flex-col gap-5 border-b border-border/70 pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -647,6 +695,12 @@ export default function DashboardPage() {
           </SectionCard>
         </div>
       )}
+
+      {/* Empty-state fallback: when there's nothing pending/new, these two
+          widgets still render (they're useful once there IS something to
+          see) — just tucked down here at the bottom instead of the top. */}
+      {!hasLockRequests && <ItineraryRequestsWidget />}
+      {!hasComments && <RecentCommentsWidget />}
     </div>
   );
 }

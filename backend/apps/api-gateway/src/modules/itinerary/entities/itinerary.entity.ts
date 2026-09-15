@@ -404,6 +404,37 @@ export class Itinerary {
   @Column({ name: 'unlocked_by_name', type: 'varchar', nullable: true })
   unlockedByName: string | null;
 
+  // ── Verify & Lock request tracking ────────────────────────────────────────
+  // Durable record of the last "Request Verify & Lock" click (see
+  // ItineraryService#requestLock), independent of the notifications table —
+  // notifications are best-effort/ephemeral (can fail to send, get marked
+  // read, etc.) while this is the source of truth the dashboard "Requests"
+  // widget reads to compute pending/approved/declined status. Cleared back
+  // to null once superseded by a newer request; the decline fields are only
+  // ever meaningful when they're newer than lockRequestedAt (see
+  // ItineraryService#computeLockRequestStatus).
+
+  @Column({ name: 'lock_requested_at', type: 'timestamptz', nullable: true })
+  lockRequestedAt: Date | null;
+
+  @Column({ name: 'lock_requested_by', type: 'uuid', nullable: true })
+  lockRequestedBy: string | null;
+
+  @Column({ name: 'lock_requested_by_name', type: 'varchar', nullable: true })
+  lockRequestedByName: string | null;
+
+  @Column({ name: 'lock_request_declined_at', type: 'timestamptz', nullable: true })
+  lockRequestDeclinedAt: Date | null;
+
+  @Column({ name: 'lock_request_declined_by', type: 'uuid', nullable: true })
+  lockRequestDeclinedBy: string | null;
+
+  @Column({ name: 'lock_request_declined_by_name', type: 'varchar', nullable: true })
+  lockRequestDeclinedByName: string | null;
+
+  @Column({ name: 'lock_request_decline_reason', type: 'text', nullable: true })
+  lockRequestDeclineReason: string | null;
+
   // ── Structured plan content ──────────────────────────────────────────────────
 
   /** Each element = one day with its selections */

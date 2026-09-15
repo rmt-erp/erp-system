@@ -101,6 +101,9 @@ export interface ItineraryHotelSelection {
   partnerGroupId?: string | null;
   partnerGroupName?: string | null;
   agentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
+  // Snapshot of the vendor's trekking-lodge flag at selection time — when
+  // true, this accommodation is excluded from single-supplement costing.
+  isTrekkingLodge?: boolean;
   mealLines?: ItineraryHotelMealLine[] | null;
   productLines?: ItineraryHotelProductLine[] | null;
   packageLines?: ItineraryHotelPackageLine[] | null;

@@ -126,7 +126,17 @@ function deriveNightsTable(days: any[]): Array<{ nights: number; destination: st
   const rows: Array<{ nights: number; destination: string; accommodation: string }> = [];
   let lastAccommodation: string | null = null;
 
-  for (const day of [...days].sort((a, b) => a.dayNumber - b.dayNumber)) {
+  // The final day of the itinerary is a checkout/departure day — the group
+  // leaves that morning without staying an additional night there, so it
+  // must be excluded from the night count. This mirrors the "X Days / Y
+  // Nights" header elsewhere in this file, which is always
+  // `sortedDays.length - 1` nights. Without this exclusion, a hotel/lodge
+  // that also has a (same-name) accommodation entry on the last day gets
+  // counted for one night too many (e.g. a 2N3D program showing 3 nights).
+  const sortedDays = [...days].sort((a, b) => a.dayNumber - b.dayNumber);
+  const nightDays = sortedDays.slice(0, -1);
+
+  for (const day of nightDays) {
     const accommodation: string | null = day.hotelSelections?.[0]?.vendorName ?? lastAccommodation;
     if (!accommodation) continue;
     lastAccommodation = accommodation;
