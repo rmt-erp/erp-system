@@ -414,6 +414,7 @@ export function DayAccordion({
             agentName: null,
             agentPricing: v.agentPricing ?? null,
             vendorCurrency: v.currency ?? "NPR",
+            isTrekkingLodge: v.isTrekkingLodge ?? false,
             partnerGroupId: v.partnerGroupId ?? null,
             partnerGroupName: v.partnerGroupName ?? null,
             // Meals & Extras from vendor
@@ -569,6 +570,7 @@ export function DayAccordion({
           agentName: null,
           agentPricing: v.agentPricing ?? null,
           vendorCurrency: v.currency ?? "NPR",
+          isTrekkingLodge: v.isTrekkingLodge ?? false,
           partnerGroupId: v.partnerGroupId ?? null,
           partnerGroupName: v.partnerGroupName ?? null,
           // Meals & Extras from vendor

@@ -76,13 +76,45 @@ export class NotificationService {
     return this.inAppNotificationRepository.save(notification);
   }
 
-  /** Most recent notifications for a user, newest first. */
-  async listForUser(userId: string, limit = 20): Promise<InAppNotification[]> {
+  /** Most recent notifications for a user, newest first. Paginated via limit/offset for the full notifications page; the header bell just uses the default limit with offset 0. */
+  async listForUser(userId: string, limit = 20, offset = 0): Promise<InAppNotification[]> {
     return this.inAppNotificationRepository.find({
       where: { userId },
       order: { createdAt: 'DESC' },
       take: limit,
+      skip: offset,
     });
+  }
+
+  /** Total notification count for a user (read + unread) — backs the "Load more" affordance on the full notifications page. */
+  async countForUser(userId: string): Promise<number> {
+    return this.inAppNotificationRepository.count({ where: { userId } });
+  }
+
+  // ── Admin-wide feed ────────────────────────────────────────────────────
+  //
+  // Powers the "Team Activity" panel on the dashboard for super_admin/admin
+  // roles — everyone else only ever sees their own feed via listForUser
+  // above. Deliberately NOT permission-gated in here: this service has no
+  // concept of the caller's role, so the controller (NotificationsController
+  // in api-gateway, which does have the current user's roles from the JWT)
+  // is responsible for only reaching these methods for an admin caller.
+  // Returns bare InAppNotification rows (recipient is just a userId) — the
+  // caller enriches with a display name by joining against the users table
+  // itself, since this lib intentionally doesn't depend on @app/auth.
+
+  /** Most recent notifications across every user, newest first. */
+  async listAllRecent(limit = 30, offset = 0): Promise<InAppNotification[]> {
+    return this.inAppNotificationRepository.find({
+      order: { createdAt: 'DESC' },
+      take: limit,
+      skip: offset,
+    });
+  }
+
+  /** Total notification count across every user — backs "Load more" on the admin view. */
+  async countAllRecent(): Promise<number> {
+    return this.inAppNotificationRepository.count();
   }
 
   async unreadCount(userId: string): Promise<number> {

@@ -54,6 +54,22 @@ export class UsersService {
         });
     }
 
+    /**
+     * Lightweight, no-permission-gated directory used by @mention pickers
+     * (comment composers on itineraries/costing sheet/bookings) — any
+     * authenticated user needs to be able to look up who they can tag,
+     * regardless of whether they hold `users.view` (see
+     * UsersController#findMentionable). Deliberately returns only the
+     * fields a mention needs, never role/permission data.
+     */
+    async findMentionable(): Promise<Pick<User, 'id' | 'firstName' | 'lastName' | 'email' | 'avatarUrl'>[]> {
+        return this.userRepository.find({
+            where: { isActive: true },
+            select: ['id', 'firstName', 'lastName', 'email', 'avatarUrl'],
+            order: { firstName: 'ASC' },
+        });
+    }
+
     async findOne(id: string): Promise<User> {
         const user = await this.userRepository.findOne({
             where: { id },

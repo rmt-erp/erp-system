@@ -1538,6 +1538,9 @@ export function computeSingleSupplement(
   for (const day of days) {
     for (const h of day.hotelSelections ?? []) {
       if (!h.vendorId) continue;
+      // Trekking lodges/teahouses don't price single-vs-double occupancy the
+      // way hotels do — single supplement never applies to them.
+      if (h.isTrekkingLodge) continue;
 
       const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
       const isGit = gitFitType === "git";

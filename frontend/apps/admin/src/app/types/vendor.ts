@@ -56,6 +56,10 @@ export interface Vendor {
   cancellationPolicy: CancellationPolicy[] | null;
   inclusionTags: InclusionTag[] | null;
   singleSupplementPct: number | null; extraBedRate: number | null; focEveryNRooms: number | null;
+  // Hotel/accommodation vendors only — true for trekking lodges/teahouses,
+  // which are excluded from single-supplement costing on the itinerary
+  // costing sheet. Defaults to false.
+  isTrekkingLodge: boolean;
   additionalProducts: AdditionalProduct[] | null;
   docPanVat: string | null; docCompanyReg: string | null; docTaxClearance: string | null;
   docMasterAgreement: string | null; docBusinessLicense: string | null;

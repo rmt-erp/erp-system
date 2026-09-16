@@ -286,6 +286,7 @@ export default function EditVendorPage() {
         hotelRooms: hydrateHotelRooms((vendor as any).hotelRooms ?? []),
         checkInTime: (vendor as any).checkInTime ?? '',
         checkOutTime: (vendor as any).checkOutTime ?? '',
+        isTrekkingLodge: (vendor as any).isTrekkingLodge ?? false,
       });
 
       // Step 3
@@ -600,7 +601,9 @@ export default function EditVendorPage() {
               inventoryPackageBases={inventoryPackageBases} inventoryAgents={inventoryAgents}
               checkInTime={s2.checkInTime} checkOutTime={s2.checkOutTime}
               onCheckInChange={v => setS2(d => ({ ...d, checkInTime: v }))}
-              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))} />
+              onCheckOutChange={v => setS2(d => ({ ...d, checkOutTime: v }))}
+              isTrekkingLodge={s2.isTrekkingLodge}
+              onTrekkingLodgeChange={v => setS2(d => ({ ...d, isTrekkingLodge: v }))} />
           )
         )}
 
