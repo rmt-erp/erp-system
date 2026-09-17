@@ -637,107 +637,32 @@ export function GuideAssignmentEditor({
   groupSize,
   onUpdateQty,
 }: GuideAssignmentEditorProps) {
-  const minCap: number | null = guideRole?.minCapacity ?? null;
   const maxCap: number | null = guideRole?.maxCapacity ?? null;
-  const totalPax = maxCap ? guideQty * maxCap : null;
-  const neededGuides = maxCap ? Math.ceil(groupSize / maxCap) : null;
 
-  return (
-    <div
-      style={{
-        marginTop: 8,
-        padding: "10px 12px",
-        background: "#F8FAFC",
-        borderRadius: 10,
-        border: "1px solid #E2E8F0",
-      }}
-    >
-      <div
-        style={{
-          fontSize: 10,
-          fontWeight: 700,
-          color: "#94A3B8",
-          textTransform: "uppercase",
-          letterSpacing: "0.07em",
-          marginBottom: 8,
-        }}
-      >
-        Guide — {groupSize} PAX
-      </div>
+  // Guides/porters are always auto-assigned from the group size and this
+  // role's max capacity — never a manual pick — so this is the single source
+  // of truth for "how many", instead of trusting whatever qty happens to be
+  // stored on the selection. That stored qty can be stale: a brand-new
+  // selection starts at "_guideQty: 1" (see DayAccordion.tsx) regardless of
+  // capacity, and an existing selection's stored qty doesn't automatically
+  // track later group-size or role changes.
+  const neededGuides = maxCap ? Math.max(1, Math.ceil(groupSize / maxCap)) : 1;
 
-      <div style={{ marginBottom: 8 }}>
-        <div style={{ fontSize: 12, color: "#334155", marginBottom: 4 }}>
-          Role: <strong>{roleName ?? "—"}</strong>
-        </div>
-        <div style={{ fontSize: 11, color: "#94A3B8" }}>
-          Capacity: min {minCap ?? "—"} · max {maxCap ?? "—"}
-          {minCap != null && groupSize < minCap && (
-            <span style={{ color: "#EF4444", marginLeft: 6, fontWeight: 600 }}>
-              ⚠ Min cap ({minCap}) exceeds group size
-            </span>
-          )}
-        </div>
-      </div>
+  // Pricing reads the stored qty directly (see _guideQty in
+  // resolve-pricing.util.ts and friends), so keep it in sync with the
+  // auto-computed count whenever it drifts — e.g. right after this
+  // selection is first added, or after the group size or role changes.
+  useEffect(() => {
+    if (neededGuides !== guideQty) {
+      onUpdateQty(neededGuides);
+    }
+  }, [neededGuides, guideQty, onUpdateQty]);
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 11, color: "#64748B" }}>Guides needed:</span>
-        <button
-          onClick={() => onUpdateQty(Math.max(1, guideQty - 1))}
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 5,
-            border: "1px solid #E2E8F0",
-            background: "#fff",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          −
-        </button>
-        <span
-          style={{
-            fontWeight: 700,
-            color: "#16A34A",
-            minWidth: 20,
-            textAlign: "center",
-          }}
-        >
-          {guideQty}
-        </span>
-        <button
-          onClick={() => onUpdateQty(guideQty + 1)}
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 5,
-            border: "1px solid #E2E8F0",
-            background: "#fff",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          +
-        </button>
-        {maxCap && (
-          <span style={{ fontSize: 11, color: "#94A3B8" }}>
-            × {maxCap} max cap = {guideQty * maxCap} pax
-          </span>
-        )}
-      </div>
-
-      {maxCap && totalPax !== null && totalPax < groupSize && (
-        <div
-          style={{ marginTop: 6, fontSize: 11, color: "#F97316", fontWeight: 600 }}
-        >
-          Need {neededGuides} guide{neededGuides !== 1 ? "s" : ""} to cover{" "}
-          {groupSize} PAX
-        </div>
-      )}
-    </div>
-  );
+  // Nothing to show here: guides/porters are fully automatic, there's
+  // nothing for the office to configure, and a capacity/quantity readout
+  // that isn't editable — and that briefly disagreed with the actual stored
+  // count while this was still catching up — was reading as a control the
+  // office could act on, which is misleading. The sync effect above still
+  // runs and keeps the real (unseen) qty correct.
+  return null;
 }
