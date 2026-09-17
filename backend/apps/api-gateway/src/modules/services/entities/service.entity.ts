@@ -113,7 +113,7 @@ export interface ServiceAgentPricing {
 
 export type AirlineServiceType = 'commission' | 'non-commission';
 export type AirlineRouteType   = 'national' | 'international';
-export type AirlineType        = 'local' | 'foreigner';
+export type AirlineType        = 'local' | 'foreigner' | 'international';
 export interface AirlineSectorV2 {
   id:                string;
   inventorySectorId: string;

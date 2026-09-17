@@ -56,6 +56,13 @@ export class ServiceQueryDto {
   @IsOptional() @IsEnum(['active', 'inactive', 'pending']) status?: string;
   @IsOptional() @IsUUID()    fiscalYearId?: string;
 
+  // Filters the Airline category by the AirlineV2 sub-type stored in the
+  // `airline_v2` jsonb column (`local` | `foreigner` | `international`).
+  // International airline services intentionally have no partner group
+  // (partnerGroupId is null), so they can only be found via this filter —
+  // never via partnerGroupId.
+  @IsOptional() @IsEnum(['local', 'foreigner', 'international']) airlineType?: string;
+
   @IsOptional() @Type(() => Number) @IsNumber() page?: number;
   @IsOptional() @Type(() => Number) @IsNumber() limit?: number;
 }

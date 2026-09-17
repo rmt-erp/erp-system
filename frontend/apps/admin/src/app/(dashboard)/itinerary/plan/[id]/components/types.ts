@@ -14,13 +14,20 @@ export interface SelectOption {
   raw?: any;
 }
 
-// Airline partner group (Service > Partner Group > Airline module)
+// Airline partner group (Service > Partner Group > Airline module).
+// "international" is a synthetic entry (see fetchAirlinePartnerGroups) —
+// international airline services have no real Partner Group record, so
+// there's no backing row for it; it's always shown so those services stay
+// reachable from the picker.
 export interface AirlinePartnerGroup {
   id: string;
   name: string;
-  airlineType: "local" | "foreigner";
+  airlineType: "local" | "foreigner" | "international";
   code?: string | null;
 }
+
+/** Synthetic group id used for the always-present "International" tile. */
+export const INTERNATIONAL_AIRLINE_GROUP_ID = "__international__";
 
 // Hotel room types resolved from inventory
 export interface ResolvedRoomType {

@@ -447,7 +447,9 @@ export function ItemSearchModal({
           else if (type === "transport")
             result = await fetchServicesByCategory("transport", q, 1, PAGE_SIZE);
           else if (type === "airline")
-            result = await fetchServicesByCategory("airline", q, 1, PAGE_SIZE, selectedAirlineGroup?.id);
+            result = selectedAirlineGroup?.airlineType === "international"
+              ? await fetchServicesByCategory("airline", q, 1, PAGE_SIZE, undefined, "international")
+              : await fetchServicesByCategory("airline", q, 1, PAGE_SIZE, selectedAirlineGroup?.id);
           else if (type === "guide")
             result = await fetchGuideServices(q, 1, PAGE_SIZE);
           else if (type === "permit")
@@ -494,7 +496,9 @@ export function ItemSearchModal({
       else if (type === "transport")
         result = await fetchServicesByCategory("transport", query, nextPage, PAGE_SIZE);
       else if (type === "airline")
-        result = await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE, selectedAirlineGroup?.id);
+        result = selectedAirlineGroup?.airlineType === "international"
+          ? await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE, undefined, "international")
+          : await fetchServicesByCategory("airline", query, nextPage, PAGE_SIZE, selectedAirlineGroup?.id);
       else if (type === "guide")
         result = await fetchGuideServices(query, nextPage, PAGE_SIZE);
       else if (type === "permit")
@@ -694,11 +698,16 @@ export function ItemSearchModal({
                 fontWeight: 700,
                 padding: "2px 8px",
                 borderRadius: 6,
-                background: selectedAirlineGroup.airlineType === "foreigner" ? "#FEF3C7" : "#DCFCE7",
-                color: selectedAirlineGroup.airlineType === "foreigner" ? "#D97706" : "#16A34A",
+                background:
+                  selectedAirlineGroup.airlineType === "international" ? "#E0E7FF" :
+                  selectedAirlineGroup.airlineType === "foreigner"     ? "#FEF3C7" : "#DCFCE7",
+                color:
+                  selectedAirlineGroup.airlineType === "international" ? "#4338CA" :
+                  selectedAirlineGroup.airlineType === "foreigner"     ? "#D97706" : "#16A34A",
               }}
             >
-              {selectedAirlineGroup.airlineType === "foreigner" ? "Foreigner" : "Domestic"}
+              {selectedAirlineGroup.airlineType === "international" ? "International" :
+               selectedAirlineGroup.airlineType === "foreigner"     ? "Foreigner" : "Domestic"}
             </span>
           )}
           <button
@@ -894,7 +903,11 @@ export function ItemSearchModal({
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{g.name}</div>
                   <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 2 }}>
-                    {g.airlineType === "foreigner" ? "Foreigner airlines" : "Domestic airlines"}
+                    {g.airlineType === "international"
+                      ? "International sectors — fare confirmed per booking"
+                      : g.airlineType === "foreigner"
+                      ? "Foreigner airlines"
+                      : "Domestic airlines"}
                   </div>
                 </div>
                 <span
@@ -903,11 +916,16 @@ export function ItemSearchModal({
                     fontWeight: 700,
                     padding: "2px 8px",
                     borderRadius: 6,
-                    background: g.airlineType === "foreigner" ? "#FEF3C7" : "#DCFCE7",
-                    color: g.airlineType === "foreigner" ? "#D97706" : "#16A34A",
+                    background:
+                      g.airlineType === "international" ? "#E0E7FF" :
+                      g.airlineType === "foreigner"      ? "#FEF3C7" : "#DCFCE7",
+                    color:
+                      g.airlineType === "international" ? "#4338CA" :
+                      g.airlineType === "foreigner"      ? "#D97706" : "#16A34A",
                   }}
                 >
-                  {g.airlineType === "foreigner" ? "Foreigner" : "Domestic"}
+                  {g.airlineType === "international" ? "International" :
+                   g.airlineType === "foreigner"      ? "Foreigner" : "Domestic"}
                 </span>
                 <ChevronRight size={14} color="#CBD5E1" style={{ flexShrink: 0 }} />
               </button>

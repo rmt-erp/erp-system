@@ -28,6 +28,8 @@ import {
 } from "./ResolvePricing";
 import { CommentPopover } from "../components/CommentPopover";
 import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
+import { buildCostBreakdown } from "./PricingBreakdown";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 
 const LABEL_W = 280;
 const CELL_W = 70;
@@ -87,6 +89,14 @@ function FillerRow({ totalCols }: { totalCols: number }) {
 export interface LineItem {
   label: string;
   costs: number[];
+  // Parallel to `costs` — for each pax column, the plain-English lines
+  // explaining how that column's number was reached (which price basis —
+  // agent vs selling — was pulled, which vehicle/room/rate tier was chosen,
+  // and what it was divided by). Shown in a hover tooltip on the cost cell.
+  // Optional so line items that don't go through buildPricing() (e.g. any
+  // future direct constructions of LineItem) degrade gracefully to "no
+  // tooltip" instead of breaking.
+  breakdowns?: string[][];
   // tracks which guide selection in which day this item came from
   _dayIndex?: number;
   _selIndex?: number;
@@ -131,20 +141,40 @@ function buildCommentItemKey(item: LineItem): string {
 // section distinguish two items that share a display name but are not
 // actually the same underlying selection — see airlines below.
 function consolidateItems(items: LineItem[]): LineItem[] {
-  const map = new Map<string, { label: string; costs: number[]; count: number; _dayIndex?: number; _selIndex?: number }>();
+  const map = new Map<
+    string,
+    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number }
+  >();
   for (const item of items) {
     const key = item._mergeKey ?? item.label;
     const existing = map.get(key);
     if (existing) {
       existing.count += 1;
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+      existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
     } else {
-      map.set(key, { label: item.label, costs: [...item.costs], count: 1, _dayIndex: item._dayIndex, _selIndex: item._selIndex });
+      map.set(key, {
+        label: item.label,
+        costs: [...item.costs],
+        blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
+        count: 1,
+        _dayIndex: item._dayIndex,
+        _selIndex: item._selIndex,
+      });
     }
   }
-  return Array.from(map.values()).map(({ label, costs, count, _dayIndex, _selIndex }) => ({
+  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
+    // When multiple identical selections were merged into one "× N" row,
+    // number each contributing instance's lines so the tooltip still shows
+    // exactly how each one was priced rather than one instance silently
+    // standing in for the sum.
+    breakdowns: blocksPerPax.map((blocks) =>
+      count > 1
+        ? blocks.flatMap((lines, bi) => (lines.length ? [`Instance ${bi + 1} of ${count}:`, ...lines.map((l) => `  ${l}`)] : []))
+        : (blocks[0] ?? []),
+    ),
     _dayIndex,
     _selIndex,
   }));
@@ -157,19 +187,21 @@ function consolidateItems(items: LineItem[]): LineItem[] {
 function consolidateGuides(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { costs: number[]; sources: Array<{ _dayIndex: number; _selIndex: number }> }
+    { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }> }
   >();
 
   for (const item of items) {
     const existing = map.get(item.label);
     if (existing) {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
+      existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
       if (item._dayIndex !== undefined && item._selIndex !== undefined) {
         existing.sources.push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
       }
     } else {
       map.set(item.label, {
         costs: [...item.costs],
+        blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
         sources:
           item._dayIndex !== undefined && item._selIndex !== undefined
             ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
@@ -178,12 +210,20 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     }
   }
 
-  return Array.from(map.entries()).map(([label, { costs, sources }]) => {
+  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources }]) => {
     const count = sources.length;
     const mergedLabel = count > 1 ? `${label} × ${count} (${count} Days)` : label;
     return {
       label: mergedLabel,
       costs,
+      // Same-name guide merged across multiple days — number each day's
+      // contribution so the tooltip explains every day's charge instead of
+      // only showing one day's math for a summed total.
+      breakdowns: blocksPerPax.map((blocks) =>
+        count > 1
+          ? blocks.flatMap((lines, bi) => (lines.length ? [`Day ${bi + 1} of ${count}:`, ...lines.map((l) => `  ${l}`)] : []))
+          : (blocks[0] ?? []),
+      ),
       // keep first source for single-day backward compat
       _dayIndex: sources[0]?._dayIndex,
       _selIndex: sources[0]?._selIndex,
@@ -273,6 +313,7 @@ export function buildPricing(
       transport.push({
         label: t.vendorName,
         costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
       });
     }
 
@@ -282,6 +323,7 @@ export function buildPricing(
       airlines.push({
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
         costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, a, pax, gitFitType, resolvedAgentNames)),
         // Identity for merging: same partner group + same service (vendorId
         // is the Service's own id) + same sector. Two airline services from
         // DIFFERENT partner groups that happen to share a display name will
@@ -315,6 +357,7 @@ export function buildPricing(
       hotels.push({
         label,
         costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, h, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -334,6 +377,11 @@ export function buildPricing(
             ? (overrides[paxIdx] as number)
             : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)
         ),
+        breakdowns: paxList.map((pax, paxIdx) =>
+          overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
+            ? [`Manually overridden to ${fmtUSD(overrides[paxIdx] as number)} — replaces the calculated rate for this column`]
+            : buildCostBreakdown(pricing, g, pax, gitFitType, resolvedAgentNames)
+        ),
         _dayIndex: dayIndex,
         _selIndex: selIndex,
       });
@@ -351,6 +399,7 @@ export function buildPricing(
       permits.push({
         label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
         costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, p, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -360,6 +409,7 @@ export function buildPricing(
       activities.push({
         label: ac.activityName,
         costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, ac, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -369,6 +419,7 @@ export function buildPricing(
       activitySuppliers.push({
         label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
         costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, sup, pax, gitFitType, resolvedAgentNames)),
       });
     }
   });
@@ -442,7 +493,7 @@ function DataRow({
   label, costs, paxList, alt, indent,
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
-  comment, extraCols = 0,
+  comment, extraCols = 0, breakdowns,
 }: {
   label: string;
   costs: number[];
@@ -458,6 +509,14 @@ function DataRow({
   onRowHover?: (v: boolean) => void;
   /** Number of blank cosmetic columns to pad out after the real pax columns (see MIN_DISPLAY_COLS). */
   extraCols?: number;
+  /**
+   * Optional: parallel to `costs` — one array of plain-English lines per pax
+   * column explaining how that column's number was reached (price basis
+   * pulled, what it was divided by, etc). When present, hovering the cell
+   * shows these lines in a tooltip. Cells with no breakdown for their index
+   * (or when this prop is omitted entirely) render with no tooltip at all.
+   */
+  breakdowns?: string[][];
   /**
    * Optional: shows the comment icon (red = unresolved issue, green = resolved) on this row's label cell.
    * Note: whether the composer/resolve actions are actually usable is decided entirely by
@@ -575,6 +634,19 @@ function DataRow({
                 </svg>
               </button>
             </div>
+          ) : breakdowns?.[i]?.length ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span style={{ display: "inline-block", width: "100%", cursor: "help" }}>{fmtUSD(costs[i] ?? 0)}</span>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="max-w-sm whitespace-normal text-left">
+                <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                  {breakdowns[i].map((line, li) => (
+                    <div key={li}>{line}</div>
+                  ))}
+                </div>
+              </TooltipContent>
+            </Tooltip>
           ) : (
             fmtUSD(costs[i] ?? 0)
           )}
@@ -795,6 +867,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const hasAny = hasTransport || hasAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
 
   return (
+    <TooltipProvider delayDuration={150}>
     <div style={{ overflowX: "auto" }}>
       <div style={{ background: "#fff", boxShadow: "0 2px 12px rgba(0,0,0,0.18)", minWidth: "fit-content" }}>
 
@@ -859,6 +932,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -883,6 +957,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -907,6 +982,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -931,6 +1007,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -958,6 +1035,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -982,6 +1060,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -1006,6 +1085,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       key={i}
                       label={item.label}
                       costs={item.costs}
+                      breakdowns={item.breakdowns}
                       paxList={paxList}
                       alt={i % 2 === 1}
                       indent
@@ -1047,11 +1127,23 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   </tr>
                   {tourLeaderHotelLines.map((line, i) => {
                     const rowKey = `hotel-${i}`;
+                    // Tour Leader hotel cost is a flat operator cost (room + meals
+                    // for however many tour leaders stay there), then apportioned
+                    // into each pax column below — unless that column's own value
+                    // was manually zeroed/overridden (in which case costs[paxIdx]
+                    // already reflects that and this note wouldn't match, so we
+                    // only show the plain division here).
+                    const tlBreakdowns = paxList.map((pax) => [
+                      `Flat operator cost for this day's Tour Leader room(s): ${fmtUSD(line.totalUsd)}`,
+                      `÷ ${pax} pax in this column = ${fmtUSD(pax > 0 ? line.totalUsd / pax : 0)}`,
+                      "(Unless this column was individually zeroed — hover the ✕ button to change it.)",
+                    ]);
                     return (
                       <DataRow
                         key={`tl-hotel-${i}`}
                         label={`Day ${line.dayNumber} — ${line.vendorName}`}
                         costs={line.costs}
+                        breakdowns={tlBreakdowns}
                         paxList={paxList}
                         alt={i % 2 === 1}
                         indent
@@ -1067,11 +1159,18 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   })}
                   {tourLeaderItemLines.map((line, i) => {
                     const rowKey = `item-${i}`;
+                    const tlCount = itinerary.tourLeaderCount ?? 0;
+                    const tlBreakdowns = paxList.map((pax) => [
+                      `[${line.category}] unit price ${fmtUSD(line.unitPrice)} × ${tlCount} tour leader(s) = ${fmtUSD(line.totalUsd)}`,
+                      `÷ ${pax} pax in this column = ${fmtUSD(pax > 0 ? line.totalUsd / pax : 0)}`,
+                      "(Unless this column was individually zeroed — hover the ✕ button to change it.)",
+                    ]);
                     return (
                       <DataRow
                         key={`tl-item-${i}`}
-                        label={`Day ${line.dayNumber} — [${line.category}] ${line.label} (${fmtUSD(line.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`}
+                        label={`Day ${line.dayNumber} — [${line.category}] ${line.label} (${fmtUSD(line.unitPrice)} × ${tlCount})`}
                         costs={line.costs}
+                        breakdowns={tlBreakdowns}
                         paxList={paxList}
                         alt={(tourLeaderHotelLines.length + i) % 2 === 1}
                         indent
@@ -1229,6 +1328,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
       </div>
     </div>
+    </TooltipProvider>
   );
 }
 

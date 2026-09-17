@@ -510,6 +510,115 @@ export function LocalVehiclePricingEditor({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// AirlineFareEditor
+//
+// International sectors don't have a reliable fixed fare the way domestic
+// ("local") sectors do — the actual ticket price is only known at booking
+// time and moves fare-to-fare. This editor lets the office type in the real
+// per-person fare quoted for THIS itinerary; that figure always overrides
+// the service's own stored (indicative) selling price everywhere pricing is
+// calculated (Pricing sheet, PDF, land-package totals).
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface AirlineFareEditorProps {
+  /** Current effective per-person price (manual override if set, else the service's indicative price) */
+  pricePerPerson: number;
+  /** True once the office has typed in a real fare for this selection */
+  isManualPrice: boolean;
+  sectorName?: string | null;
+  onUpdate: (manualPricePerPerson: number | null) => void;
+}
+
+export function AirlineFareEditor({
+  pricePerPerson,
+  isManualPrice,
+  sectorName,
+  onUpdate,
+}: AirlineFareEditorProps) {
+  const [draft, setDraft] = useState<string>(pricePerPerson ? String(pricePerPerson) : "");
+
+  useEffect(() => {
+    setDraft(pricePerPerson ? String(pricePerPerson) : "");
+  }, [pricePerPerson]);
+
+  const commit = () => {
+    const parsed = parseFloat(draft);
+    if (!draft.trim() || Number.isNaN(parsed) || parsed <= 0) {
+      onUpdate(null); // clear override — falls back to service's indicative price
+      return;
+    }
+    onUpdate(parsed);
+  };
+
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        padding: "10px 12px",
+        background: "#F8FAFC",
+        borderRadius: 10,
+        border: "1px solid #E2E8F0",
+      }}
+    >
+      <div
+        style={{
+          fontSize: 10,
+          fontWeight: 700,
+          color: "#94A3B8",
+          textTransform: "uppercase",
+          letterSpacing: "0.07em",
+          marginBottom: 8,
+        }}
+      >
+        International Fare{sectorName ? ` — ${sectorName}` : ""}
+      </div>
+
+      <div style={{ fontSize: 11, color: "#64748B", marginBottom: 8 }}>
+        International fares aren't fixed — enter the actual per-person fare
+        quoted for this booking. It replaces the service's indicative price
+        for costing, the pricing sheet, and the PDF.
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>$</span>
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          value={draft}
+          placeholder="0.00"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
+          style={{
+            flex: 1,
+            padding: "6px 10px",
+            borderRadius: 7,
+            border: "1.5px solid #E2E8F0",
+            fontSize: 13,
+            color: "#0F172A",
+            outline: "none",
+          }}
+        />
+        <span style={{ fontSize: 11, color: "#94A3B8" }}>per person</span>
+      </div>
+
+      <div style={{ marginTop: 6, fontSize: 11, fontWeight: 600 }}>
+        {isManualPrice ? (
+          <span style={{ color: "#16A34A" }}>✓ Manually confirmed fare</span>
+        ) : (
+          <span style={{ color: "#F97316" }}>
+            ⚠ Indicative price — not yet confirmed for this booking
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // GuideAssignmentEditor
 // ─────────────────────────────────────────────────────────────────────────────
 
