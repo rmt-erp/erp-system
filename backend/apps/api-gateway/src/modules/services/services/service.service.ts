@@ -46,6 +46,10 @@ export class ServiceService {
     if (query.fiscalYearId) idQb.andWhere('s.fiscal_year_id = :fyId',       { fyId: query.fiscalYearId });
     if (query.categoryId)   idQb.andWhere('s.category_id = :categoryId',    { categoryId: query.categoryId });
     if (query.partnerGroupId) idQb.andWhere('s.partner_group_id = :partnerGroupId', { partnerGroupId: query.partnerGroupId });
+    // International airline services are never attached to a partner group
+    // (partnerGroupId is null on those rows), so they must be located by
+    // the airlineType stored on the airline_v2 jsonb column instead.
+    if (query.airlineType) idQb.andWhere("s.airline_v2 ->> 'airlineType' = :airlineType", { airlineType: query.airlineType });
     if (query.status)       idQb.andWhere('s.status = :status',             { status: query.status });
     if (query.search) {
       idQb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });
@@ -59,6 +63,7 @@ export class ServiceService {
     if (query.fiscalYearId) countQb.andWhere('s.fiscal_year_id = :fyId',    { fyId: query.fiscalYearId });
     if (query.categoryId)   countQb.andWhere('s.category_id = :categoryId', { categoryId: query.categoryId });
     if (query.partnerGroupId) countQb.andWhere('s.partner_group_id = :partnerGroupId', { partnerGroupId: query.partnerGroupId });
+    if (query.airlineType) countQb.andWhere("s.airline_v2 ->> 'airlineType' = :airlineType", { airlineType: query.airlineType });
     if (query.status)       countQb.andWhere('s.status = :status',          { status: query.status });
     if (query.search) {
       countQb.andWhere('(s.name ILIKE :q OR s.code ILIKE :q)', { q: `%${query.search}%` });

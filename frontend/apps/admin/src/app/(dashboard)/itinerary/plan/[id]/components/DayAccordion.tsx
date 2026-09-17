@@ -204,7 +204,9 @@ export function DayAccordion({
     for (const a of day.airlineSelections ?? []) {
       if (!a.vendorId) continue;
       const aKey = (a as any)._instanceKey;
-      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary: a.sectorName ?? "Flight", selectionData: a });
+      const isIntl = (a as any)._selectedAirlineType === "international";
+      const summary = `${a.sectorName ?? "Flight"}${isIntl ? " · International (fare editable)" : ""}`;
+      items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary, selectionData: a });
     }
     for (const g of day.guideSelections ?? []) {
       if (!g.serviceId) continue;
@@ -332,6 +334,15 @@ export function DayAccordion({
       }
       updatedDay.guideSelections = (day.guideSelections ?? []).map((g) =>
         g === item.selectionData ? merged : g,
+      );
+    } else if (item.type === "airline") {
+      // International fare edits arrive with `_manualPricePerPerson` and a
+      // fully-formed `_pricing` already built by AirlineFareEditor/DayItemRow
+      // — just merge and persist, matching the exact selection instance
+      // (several rows can share the same vendorId/serviceId).
+      const merged = { ...item.selectionData, ...updated };
+      updatedDay.airlineSelections = (day.airlineSelections ?? []).map((a) =>
+        a === item.selectionData ? merged : a,
       );
     }
 
@@ -685,7 +696,7 @@ export function DayAccordion({
     }
 
     if (addingType === "airline") {
-      const selectedAirlineType: "local" | "foreigner" =
+      const selectedAirlineType: "local" | "foreigner" | "international" =
         opt.raw?._selectedAirlineType ?? "local";
       try {
         const res = await apiClient.get<any>(`/services/${opt.id}`);
@@ -707,7 +718,11 @@ export function DayAccordion({
           partnerGroupName: res.data?.partnerGroupName ?? null,
           _selectedAirlineType: selectedAirlineType,
         };
-        airlineSel._pricing = buildSelectionPricing("airline", airlineSel, res.data);
+        // Pass the live nprPerUsd — a domestic ("local") sector's fare is
+        // stored in NPR and must be converted at add-time so the snapshot
+        // captured on the selection (never rebuilt afterwards on this page —
+        // see PricingSheet's airline block) isn't stuck at $0.
+        airlineSel._pricing = buildSelectionPricing("airline", airlineSel, res.data, nprPerUsd);
         updated.airlineSelections = [...(day.airlineSelections ?? []), airlineSel];
       } catch {
         updated.airlineSelections = [
