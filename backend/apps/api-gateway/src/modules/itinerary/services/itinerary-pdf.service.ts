@@ -283,14 +283,15 @@ function fmtMoney(n: number, currency: string): string {
 
 /**
  * Whole-dollar version of fmtMoney — matches the Pricing page's green
- * "QUOTE {year}" row, which shows `Math.round(grandTotals[i] +
- * tourLeaderTotalPerPaxByCol[i])` with no decimals (e.g. "$264", not
- * "$263.40"). Used for the "QUOTES FOR LAND PACKAGE" PDF section so the
- * displayed figures read the same way the office is used to seeing them on
- * the Pricing page, instead of showing exact cents.
+ * "QUOTE {year}" row convention of showing no decimals (e.g. "$264", not
+ * "$263.40"), but rounds UP (`Math.ceil`) rather than to the nearest dollar
+ * so a fractional-cent total (e.g. USD 199.20) is never displayed a dollar
+ * lower than what it actually costs — quoting under the real price on the
+ * PDF undercharges the client. Used for the "QUOTES FOR LAND PACKAGE" PDF
+ * section so the displayed figures never fall below the true computed cost.
  */
 function fmtMoneyRounded(n: number, currency: string): string {
-  return `${currency} ${Math.round(Number(n) || 0).toLocaleString()}`;
+  return `${currency} ${Math.ceil(Number(n) || 0).toLocaleString()}`;
 }
 
 function fmtValidityDate(d: string | null | undefined): string {
@@ -1232,11 +1233,26 @@ export class ItineraryPdfService {
       ? fmtMoneyRounded(quotes.singleSupplementUsd, 'USD')
       : '[Add surcharge]';
 
-    const hasFlights = quotes.flightPerPax.some((v) => v > 0);
-    const additionalCostHtml = opts.includeAdditionalCost && hasFlights
+    // Every contributing airline selection is its own line item — domestic
+    // and international are never summed together, and two selections of
+    // the same type are never merged into one combined figure either. Each
+    // line shows that one selection's own per-person price. Domestic lines
+    // are listed before international ones for a stable, predictable order.
+    const orderedFlightLines = [...quotes.flightLines].sort(
+      (a, b) => Number(a.isInternational) - Number(b.isInternational),
+    );
+    const flightLinesHtml = orderedFlightLines
+      .map((line) => {
+        const prefix = line.isInternational ? 'International Flight Fare' : 'Domestic Flight Fare';
+        const amountUsd = line.perPax[line.perPax.length - 1];
+        return `<p><strong>${prefix}${line.label ? ` – ${escapeHtml(line.label)}` : ''}: </strong>${fmtMoneyRounded(amountUsd, 'USD')} per person</p>`;
+      })
+      .join('');
+
+    const additionalCostHtml = opts.includeAdditionalCost && orderedFlightLines.length > 0
       ? `
         <h3>Additional Cost:</h3>
-        <p><strong>Domestic Flight Fare${quotes.flightLabel ? ` – ${escapeHtml(quotes.flightLabel)}` : ''}: </strong>${fmtMoneyRounded(quotes.flightPerPax[quotes.flightPerPax.length - 1], 'USD')} per person</p>
+        ${flightLinesHtml}
         <p><em>** Note: Flight fare are subject to change without prior notice at the time of issuing flight ticket. We will notify the change in flight fare as we receive.</em></p>
       `
       : '';
@@ -1298,7 +1314,7 @@ export class ItineraryPdfService {
     const maxPax = Math.max(itinerary.groupSize || 1, 1);
     // includeAdditionalCost: true — domestic flight fares are charged in
     // USD on top of the land package and are never folded into its
-    // costing (see buildLandPackageQuotes/flightPerPax), so both the Short
+    // costing (see buildLandPackageQuotes/flightLines), so both the Short
     // Version and the Detail/Full Version of the trip dossier must show
     // them as their own "Additional Cost: Domestic Flight Fare" line
     // rather than silently dropping them. The Detail/Full Version
