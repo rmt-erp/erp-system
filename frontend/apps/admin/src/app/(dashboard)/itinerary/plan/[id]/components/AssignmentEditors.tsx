@@ -510,28 +510,45 @@ export function LocalVehiclePricingEditor({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// GuideAssignmentEditor
+// AirlineFareEditor
+//
+// International sectors don't have a reliable fixed fare the way domestic
+// ("local") sectors do — the actual ticket price is only known at booking
+// time and moves fare-to-fare. This editor lets the office type in the real
+// per-person fare quoted for THIS itinerary; that figure always overrides
+// the service's own stored (indicative) selling price everywhere pricing is
+// calculated (Pricing sheet, PDF, land-package totals).
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface GuideAssignmentEditorProps {
-  guideQty: number;
-  roleName: string | null;
-  guideRole: any | null;
-  groupSize: number;
-  onUpdateQty: (qty: number) => void;
+interface AirlineFareEditorProps {
+  /** Current effective per-person price (manual override if set, else the service's indicative price) */
+  pricePerPerson: number;
+  /** True once the office has typed in a real fare for this selection */
+  isManualPrice: boolean;
+  sectorName?: string | null;
+  onUpdate: (manualPricePerPerson: number | null) => void;
 }
 
-export function GuideAssignmentEditor({
-  guideQty,
-  roleName,
-  guideRole,
-  groupSize,
-  onUpdateQty,
-}: GuideAssignmentEditorProps) {
-  const minCap: number | null = guideRole?.minCapacity ?? null;
-  const maxCap: number | null = guideRole?.maxCapacity ?? null;
-  const totalPax = maxCap ? guideQty * maxCap : null;
-  const neededGuides = maxCap ? Math.ceil(groupSize / maxCap) : null;
+export function AirlineFareEditor({
+  pricePerPerson,
+  isManualPrice,
+  sectorName,
+  onUpdate,
+}: AirlineFareEditorProps) {
+  const [draft, setDraft] = useState<string>(pricePerPerson ? String(pricePerPerson) : "");
+
+  useEffect(() => {
+    setDraft(pricePerPerson ? String(pricePerPerson) : "");
+  }, [pricePerPerson]);
+
+  const commit = () => {
+    const parsed = parseFloat(draft);
+    if (!draft.trim() || Number.isNaN(parsed) || parsed <= 0) {
+      onUpdate(null); // clear override — falls back to service's indicative price
+      return;
+    }
+    onUpdate(parsed);
+  };
 
   return (
     <div
@@ -553,82 +570,99 @@ export function GuideAssignmentEditor({
           marginBottom: 8,
         }}
       >
-        Guide — {groupSize} PAX
+        International Fare{sectorName ? ` — ${sectorName}` : ""}
       </div>
 
-      <div style={{ marginBottom: 8 }}>
-        <div style={{ fontSize: 12, color: "#334155", marginBottom: 4 }}>
-          Role: <strong>{roleName ?? "—"}</strong>
-        </div>
-        <div style={{ fontSize: 11, color: "#94A3B8" }}>
-          Capacity: min {minCap ?? "—"} · max {maxCap ?? "—"}
-          {minCap != null && groupSize < minCap && (
-            <span style={{ color: "#EF4444", marginLeft: 6, fontWeight: 600 }}>
-              ⚠ Min cap ({minCap}) exceeds group size
-            </span>
-          )}
-        </div>
+      <div style={{ fontSize: 11, color: "#64748B", marginBottom: 8 }}>
+        International fares aren't fixed — enter the actual per-person fare
+        quoted for this booking. It replaces the service's indicative price
+        for costing, the pricing sheet, and the PDF.
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 11, color: "#64748B" }}>Guides needed:</span>
-        <button
-          onClick={() => onUpdateQty(Math.max(1, guideQty - 1))}
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 5,
-            border: "1px solid #E2E8F0",
-            background: "#fff",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
+        <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>$</span>
+        <input
+          type="number"
+          min={0}
+          step="0.01"
+          value={draft}
+          placeholder="0.00"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
           }}
-        >
-          −
-        </button>
-        <span
           style={{
-            fontWeight: 700,
-            color: "#16A34A",
-            minWidth: 20,
-            textAlign: "center",
+            flex: 1,
+            padding: "6px 10px",
+            borderRadius: 7,
+            border: "1.5px solid #E2E8F0",
+            fontSize: 13,
+            color: "#0F172A",
+            outline: "none",
           }}
-        >
-          {guideQty}
-        </span>
-        <button
-          onClick={() => onUpdateQty(guideQty + 1)}
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: 5,
-            border: "1px solid #E2E8F0",
-            background: "#fff",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          +
-        </button>
-        {maxCap && (
-          <span style={{ fontSize: 11, color: "#94A3B8" }}>
-            × {maxCap} max cap = {guideQty * maxCap} pax
+        />
+        <span style={{ fontSize: 11, color: "#94A3B8" }}>per person</span>
+      </div>
+
+      <div style={{ marginTop: 6, fontSize: 11, fontWeight: 600 }}>
+        {isManualPrice ? (
+          <span style={{ color: "#16A34A" }}>✓ Manually confirmed fare</span>
+        ) : (
+          <span style={{ color: "#F97316" }}>
+            ⚠ Indicative price — not yet confirmed for this booking
           </span>
         )}
       </div>
-
-      {maxCap && totalPax !== null && totalPax < groupSize && (
-        <div
-          style={{ marginTop: 6, fontSize: 11, color: "#F97316", fontWeight: 600 }}
-        >
-          Need {neededGuides} guide{neededGuides !== 1 ? "s" : ""} to cover{" "}
-          {groupSize} PAX
-        </div>
-      )}
     </div>
   );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GuideAssignmentEditor
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface GuideAssignmentEditorProps {
+  guideQty: number;
+  roleName: string | null;
+  guideRole: any | null;
+  groupSize: number;
+  onUpdateQty: (qty: number) => void;
+}
+
+export function GuideAssignmentEditor({
+  guideQty,
+  roleName,
+  guideRole,
+  groupSize,
+  onUpdateQty,
+}: GuideAssignmentEditorProps) {
+  const maxCap: number | null = guideRole?.maxCapacity ?? null;
+
+  // Guides/porters are always auto-assigned from the group size and this
+  // role's max capacity — never a manual pick — so this is the single source
+  // of truth for "how many", instead of trusting whatever qty happens to be
+  // stored on the selection. That stored qty can be stale: a brand-new
+  // selection starts at "_guideQty: 1" (see DayAccordion.tsx) regardless of
+  // capacity, and an existing selection's stored qty doesn't automatically
+  // track later group-size or role changes.
+  const neededGuides = maxCap ? Math.max(1, Math.ceil(groupSize / maxCap)) : 1;
+
+  // Pricing reads the stored qty directly (see _guideQty in
+  // resolve-pricing.util.ts and friends), so keep it in sync with the
+  // auto-computed count whenever it drifts — e.g. right after this
+  // selection is first added, or after the group size or role changes.
+  useEffect(() => {
+    if (neededGuides !== guideQty) {
+      onUpdateQty(neededGuides);
+    }
+  }, [neededGuides, guideQty, onUpdateQty]);
+
+  // Nothing to show here: guides/porters are fully automatic, there's
+  // nothing for the office to configure, and a capacity/quantity readout
+  // that isn't editable — and that briefly disagreed with the actual stored
+  // count while this was still catching up — was reading as a control the
+  // office could act on, which is misleading. The sync effect above still
+  // runs and keeps the real (unseen) qty correct.
+  return null;
 }

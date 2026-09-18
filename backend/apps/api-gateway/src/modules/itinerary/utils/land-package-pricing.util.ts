@@ -22,10 +22,14 @@ import {
  *                         permit, activity, activity supplier), summed per
  *                         pax count. This is the "01/02/03… Paying Pax
  *                         Group: USD X.XX per person" figure.
- *   - `flightPerPax[i]` — airline selections only, summed per pax count.
- *                         Shown separately under "Additional Cost: Domestic
- *                         Flight Fare" — flights are quoted apart from the
- *                         land package, same as the office's Word-doc quotes.
+ *   - `flightLines` — one entry per individual airline selection (never
+ *                         summed together), each with its own per-pax price
+ *                         and its own label. Shown as its own line under
+ *                         "Additional Cost:", tagged "Domestic Flight Fare"
+ *                         or "International Flight Fare" depending on the
+ *                         selection's type — flights are quoted apart from
+ *                         the land package, same as the office's Word-doc
+ *                         quotes.
  *   - `singleSupplementUsd` — via `computeSingleSupplement()`, same as the
  *                         Pricing page's "Single Supplement" figure.
  *
@@ -62,17 +66,24 @@ export interface LandPackageQuotes {
   paxList: number[];
   /** Per-person USD land-package total for each entry in `paxList` (excludes flights). */
   landPerPax: number[];
-  /** Per-person USD domestic/local flight total for each entry in `paxList`. */
-  flightPerPax: number[];
   /**
-   * Display label(s) for the domestic/local flight sector(s) that fed
-   * `flightPerPax` (e.g. "Kathmandu – Lukla – Kathmandu"), joined with " / "
-   * when an itinerary has more than one. Empty when there are no local
-   * (domestic-priced) airline selections.
+   * One entry per individual airline selection that contributes a fare
+   * (foreigner-group selections and zero-priced ones are excluded) — never
+   * merged or summed together, so every selected flight gets shown, and
+   * priced, on its own line on the PDF (see buildLandPackageSectionHtml).
    */
-  flightLabel: string;
+  flightLines: FlightLineItem[];
   /** USD single-room-supplement surcharge, per single room occupied. */
   singleSupplementUsd: number;
+}
+
+export interface FlightLineItem {
+  /** True for an "international" airline selection, false for "local"/domestic. */
+  isInternational: boolean;
+  /** Display label for this one selection, e.g. its sector/route name. */
+  label: string;
+  /** Per-person USD price for this single selection, for each entry in `paxList`. */
+  perPax: number[];
 }
 
 /**
@@ -107,8 +118,7 @@ export function buildLandPackageQuotes(
 
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
   const landPerPax = paxList.map(() => 0);
-  const flightPerPax = paxList.map(() => 0);
-  const flightLabels = new Set<string>();
+  const flightLines: FlightLineItem[] = [];
 
   const addToLand = (pricing: SelectionPricing, sel: any, extraTourLeader?: number) => {
     paxList.forEach((pax, i) => {
@@ -140,9 +150,17 @@ export function buildLandPackageQuotes(
       if (!a.vendorId || !a._pricing) continue;
       const pricing = a._pricing as SelectionPricing;
       const contributesFlight = pricing.type === 'airline' && pricing.airlineType !== 'foreigner' && pricing.pricePerPerson > 0;
-      if (contributesFlight && a.sectorName) flightLabels.add(a.sectorName);
-      paxList.forEach((pax, i) => {
-        flightPerPax[i] += costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames);
+      if (!contributesFlight) continue;
+
+      // Every contributing airline selection becomes its own line item —
+      // never merged with another selection's price or label, even when two
+      // selections share the same sector name or are both "domestic" — so
+      // each one is individually visible (and individually priced) on the
+      // PDF (see buildLandPackageSectionHtml).
+      flightLines.push({
+        isInternational: pricing.airlineType === 'international',
+        label: a.sectorName || a.vendorName || '',
+        perPax: paxList.map((pax) => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
       });
     }
 
@@ -205,5 +223,10 @@ export function buildLandPackageQuotes(
 
   const singleSupplementUsd = computeSingleSupplement(days ?? [], nprPerUsd, gitFitType, resolvedAgentNames);
 
-  return { paxList, landPerPax, flightPerPax, flightLabel: [...flightLabels].join(' / '), singleSupplementUsd };
+  return {
+    paxList,
+    landPerPax,
+    flightLines,
+    singleSupplementUsd,
+  };
 }

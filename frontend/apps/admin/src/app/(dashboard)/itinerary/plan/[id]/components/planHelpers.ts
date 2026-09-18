@@ -437,12 +437,17 @@ export async function fetchServicesByCategory(
   page = 1,
   limit = PAGE_SIZE,
   partnerGroupId?: string | null,
+  // International airline services have no partner group to filter by
+  // (partnerGroupId is null on those rows) — pass "international" here
+  // instead of a partnerGroupId to fetch them directly by AirlineV2 type.
+  airlineType?: string | null,
 ): Promise<{ items: SelectOption[]; total: number }> {
   const categoryId = await resolveCategoryId(categoryKeyword);
   const params: Record<string, any> = { page, limit };
   if (search) params.search = search;
   if (categoryId) params.categoryId = categoryId;
   if (partnerGroupId) params.partnerGroupId = partnerGroupId;
+  if (airlineType) params.airlineType = airlineType;
   const res = await apiClient.get<any>("/services", { params });
   const raw = res.data;
   const all = unwrapList<any>(raw);
@@ -471,22 +476,40 @@ export async function fetchServicesByCategory(
  * Fetch airline partner groups (Service > Partner Group > Airline module).
  * Each group is tagged with `airlineType`: 'local' (domestic) or 'foreigner'.
  * Groups with no tag default to 'local' so legacy groups still display.
+ *
+ * A synthetic "International" tile is always appended, regardless of what
+ * comes back from the partner-group API. International airline services
+ * are created without any Partner Group at all (see the Add Service page —
+ * selecting "International" skips group selection entirely), so there is
+ * no real group row to represent them. Without this synthetic tile those
+ * services would be permanently unreachable from the itinerary's Add
+ * Airline picker even though they exist and are active.
  */
 export async function fetchAirlinePartnerGroups(): Promise<
-  { id: string; name: string; airlineType: "local" | "foreigner"; code?: string | null }[]
+  { id: string; name: string; airlineType: "local" | "foreigner" | "international"; code?: string | null }[]
 > {
+  const internationalTile = {
+    id: "__international__",
+    name: "International",
+    airlineType: "international" as const,
+    code: null,
+  };
+
   try {
     const categoryId = await resolveCategoryId("airline");
-    if (!categoryId) return [];
+    if (!categoryId) return [internationalTile];
     const groups: any[] = await servicePartnerGroupApi.listByCat(categoryId);
-    return groups.map((g) => ({
-      id: g.id,
-      name: g.name,
-      airlineType: g.airlineType === "foreigner" ? "foreigner" : "local",
-      code: g.code ?? null,
-    }));
+    return [
+      ...groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        airlineType: (g.airlineType === "foreigner" ? "foreigner" : "local") as "local" | "foreigner",
+        code: g.code ?? null,
+      })),
+      internationalTile,
+    ];
   } catch {
-    return [];
+    return [internationalTile];
   }
 }
 

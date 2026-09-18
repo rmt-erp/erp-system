@@ -64,7 +64,7 @@ export interface GuidePaxRate {
 export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[]; nprPerUsd?: number }
-  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" }
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international"; isManualPrice?: boolean; indicativePricePerPerson?: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[]; agentPaxRates?: Record<string, GuidePaxRate[]>; agentPricePerGuide?: Record<string, number> }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
@@ -439,11 +439,12 @@ function buildAirlinePricing(
   rawService: any,
   nprPerUsd?: number | null,
 ): Extract<SelectionPricing, { type: "airline" }> {
-  // Determine domestic ("local") vs "foreigner" airline type.
-  // Priority: explicit selection-time flag (set when picking from a partner
-  // group in the modal) > service's own airlineV2.airlineType > service's
-  // partner group tag carried on the raw service > default to "local".
-  const airlineType: "local" | "foreigner" =
+  // Determine "local" (domestic) vs "foreigner" vs "international" airline
+  // type. Priority: explicit selection-time flag (set when picking from a
+  // partner group / the International tile in the modal) > service's own
+  // airlineV2.airlineType > service's partner group tag carried on the raw
+  // service > default to "local".
+  const airlineType: "local" | "foreigner" | "international" =
     sel?._selectedAirlineType ??
     sel?.raw?._selectedAirlineType ??
     rawService?._selectedAirlineType ??
@@ -459,11 +460,38 @@ function buildAirlinePricing(
   const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
   const sector         = sectors[0];
 
-  // Prefer explicit USD fields; convert NPR fallback with live rate
+  // International fares fluctuate booking-to-booking, so the office can
+  // type in the actual fare quoted for this itinerary — that manual figure
+  // always wins over the service's stored (indicative) selling price.
+  if (airlineType === "international") {
+    // The service's own indicative price — kept on the pricing object
+    // (never overwritten by a manual edit) so the "clear override" action
+    // in the UI has something real to fall back to instead of $0.
+    const indicativePricePerPerson = sector?.economySellingUSD != null ? Number(sector.economySellingUSD) : 0;
+    const manual: number | null =
+      sel?._manualPricePerPerson ?? sel?.raw?._manualPricePerPerson ?? null;
+    if (manual != null && manual > 0) {
+      return { type: "airline", pricePerPerson: Number(manual), airlineType: "international", isManualPrice: true, indicativePricePerPerson };
+    }
+    // No manual fare entered yet — fall back to the service's own
+    // indicative sellingUSD as a starting point (still editable in the UI).
+    return { type: "airline", pricePerPerson: indicativePricePerPerson, airlineType: "international", isManualPrice: false, indicativePricePerPerson };
+  }
+
+  // ── Local (domestic) — priced in NPR. ─────────────────────────────────────
+  // The NPR fare is the source of truth here (currency is always NPR for
+  // "local" sectors — see buildAirlineV2ServicePayload). economySellingUSD
+  // is only a frozen snapshot taken at save-time using whatever exchange
+  // rate happened to be available then; if none was available it was saved
+  // as 0 — a valid number, so checking `!= null` alone wrongly accepts that
+  // 0 and skips the real NPR fare entirely. Convert the NPR fare with the
+  // LIVE rate first, and only fall back to a stored USD figure if it's
+  // actually a usable positive number.
   const pricePerPerson =
-    sector?.economySellingUSD    != null ? Number(sector.economySellingUSD)    :
-    sector?.commissionSellingUSD != null ? Number(sector.commissionSellingUSD) :
-    sector?.economySellingNPR    != null ? toUSD(Number(sector.economySellingNPR), "NPR", nprPerUsd) :
+    sector?.economySellingNPR    != null && Number(sector.economySellingNPR)    > 0 ? toUSD(Number(sector.economySellingNPR), "NPR", nprPerUsd) :
+    sector?.economySellingUSD    != null && Number(sector.economySellingUSD)    > 0 ? Number(sector.economySellingUSD) :
+    sector?.commissionSellingNPR != null && Number(sector.commissionSellingNPR) > 0 ? toUSD(Number(sector.commissionSellingNPR), "NPR", nprPerUsd) :
+    sector?.commissionSellingUSD != null && Number(sector.commissionSellingUSD) > 0 ? Number(sector.commissionSellingUSD) :
     0;
 
   return { type: "airline", pricePerPerson, airlineType: "local" };
@@ -475,12 +503,16 @@ function buildAirlinePricing(
  *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
  *    the booking, divided evenly across the group size — 2 pax → /2,
  *    3 pax → /3, and so on.
+ *  - International groups: the fare (manually entered or indicative) is
+ *    already a PER-PERSON ticket price, so every pax column shows the same
+ *    figure — it is not divided across the group.
  */
 function airlineCostPerPax(
   pricing: Extract<SelectionPricing, { type: "airline" }>,
   pax: number,
 ): number {
   if (pricing.airlineType === "foreigner") return 0;
+  if (pricing.airlineType === "international") return pricing.pricePerPerson;
   if (pax <= 0) return 0;
   return pricing.pricePerPerson / pax;
 }

@@ -12,7 +12,7 @@ import {
 } from "./types";
 import { RoomAssignmentEditor } from "./RoomAssignmentEditor";
 import { PackageSelectionEditor } from "./PackageSelectionEditor";
-import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor } from "./AssignmentEditors";
+import { VehicleAssignmentEditor, GuideAssignmentEditor, LocalVehiclePricingEditor, AirlineFareEditor } from "./AssignmentEditors";
 import { apiClient } from "@/lib/api/client";
 import { extractVendorPackages } from "./planHelpers";
 import { toUSD, buildHotelPricing } from "../../../components/ResolvePricing";
@@ -424,10 +424,13 @@ export function DayItemRow({
   const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
   const hasMealsEditor = item.type === "hotel" && vendorMealExtras.length > 0;
 
+  const isInternationalAirline = item.type === "airline" && sel._selectedAirlineType === "international";
+
   const hasSubEditor =
     hasRoomEditor || hasPackageEditor || hasMealsEditor ||
     item.type === "transport" ||
-    item.type === "guide";
+    item.type === "guide" ||
+    isInternationalAirline;
 
   // Tab state for hotels that have both rooms and packages
   const hasBothRoomsAndPackages = hasRoomEditor && hasPackageEditor;
@@ -807,6 +810,29 @@ export function DayItemRow({
               groupSize={groupSize}
               onUpdateQty={(qty) =>
                 onUpdateSelection({ ...sel, _guideQty: qty })
+              }
+            />
+          )}
+          {isInternationalAirline && (
+            <AirlineFareEditor
+              pricePerPerson={sel._pricing?.pricePerPerson ?? 0}
+              isManualPrice={!!sel._pricing?.isManualPrice || sel._manualPricePerPerson != null}
+              sectorName={sel.sectorName}
+              onUpdate={(manualPrice) =>
+                onUpdateSelection({
+                  ...sel,
+                  _manualPricePerPerson: manualPrice,
+                  _pricing: {
+                    ...sel._pricing,
+                    type: "airline",
+                    airlineType: "international",
+                    // Clearing the override (manualPrice === null) falls back
+                    // to the service's own indicative price, not the just-
+                    // cleared figure.
+                    pricePerPerson: manualPrice ?? sel._pricing?.indicativePricePerPerson ?? 0,
+                    isManualPrice: manualPrice != null,
+                  },
+                })
               }
             />
           )}
