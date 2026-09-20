@@ -12,6 +12,7 @@ import { UserRole } from '../entities/user-role.entity';
 import { Permission } from '../entities/permission.entity';
 import { PERMISSIONS_KEY, OWNER_CHECK_KEY } from '../decorators/permissions.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { withImpliedPermissions } from '../utils/role-access';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -49,8 +50,19 @@ export class PermissionsGuard implements CanActivate {
         // Super admins bypass all permission checks
         if (user.roles?.includes('super_admin')) return true;
 
-        // Resolve all permission names granted to this user
-        const userPermissions = await this.getUserPermissions(user.id);
+        // Resolve all permission names granted to this user: whatever their
+        // roles have ticked in the DB, PLUS the permissions that admin-tier
+        // roles (admin / administrator / superadmin variants) always hold —
+        // currently itinerary.unlock, i.e. Verify & Lock / Unlock. Without
+        // the second half, an Admin passed the service-level check but was
+        // rejected right here with "Missing required permission:
+        // itinerary.unlock" unless someone had ticked that box for them.
+        // `user.roles` is the user's CURRENT roles (see JwtStrategy), not the
+        // snapshot stored in the token.
+        const userPermissions = withImpliedPermissions(
+            user.roles,
+            await this.getUserPermissions(user.id),
+        );
 
         // ANY match is sufficient
         const hasPermission = requiredPermissions.some((p) =>

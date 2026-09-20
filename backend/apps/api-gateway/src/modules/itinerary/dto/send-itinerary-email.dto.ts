@@ -22,6 +22,12 @@ export class SendItineraryEmailDto {
   @IsOptional()
   cc?: string[];
 
+  @ApiPropertyOptional({ type: [String], description: 'BCC email addresses — not persisted on the email log, delivery-only' })
+  @IsArray()
+  @IsEmail({}, { each: true })
+  @IsOptional()
+  bcc?: string[];
+
   @ApiPropertyOptional({ description: 'Reply-To address shown to the recipient' })
   @IsEmail()
   @IsOptional()

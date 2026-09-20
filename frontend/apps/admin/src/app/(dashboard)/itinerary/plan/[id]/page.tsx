@@ -15,6 +15,7 @@ import { itineraryApi, Itinerary, ItineraryDay, ItineraryTourLeaderRoom } from "
 import { itineraryCommentApi } from "@/lib/api/itineraryCommentApi";
 import { InventoryAgentItem, inventoryApi } from "@/lib/api/vendorApi";
 import { DayAccordion } from "./components/DayAccordion";
+import { RightPanel } from "./components/RightPanel";
 import { TourLeaderRoomModal } from "./components/TourLeaderRoomModal";
 import { SendEmailModal } from "../../components/SendEmailModal";
 import { getHotelCapacityTiers } from "./components/types";
@@ -136,7 +137,8 @@ function LockedBanner({ itinerary, canUnlock, unlocking, onUnlock }: {
 // sign-off step (Super Admin / Admin / Sales Manager only — same
 // itinerary.unlock permission as unlocking), so Sales/the Travel
 // Consultant never sees an actionable Lock button here. Instead they get
-// "Request Verify & Lock", which pings every Super Admin (in-app + email —
+// "Request Verify & Lock", which pings every reviewer — Super Admin, Admin,
+// or any manager role (in-app + email —
 // see ItineraryService#requestLock) to come review and lock it themselves.
 // Unlocking a previously-verified itinerary needs the same itinerary.unlock
 // permission, enforced again server-side.
@@ -601,8 +603,8 @@ export default function PlanItineraryPage() {
       setSendEmailNotice({
         type: "success",
         text: result.openIssueCount > 0
-          ? `Verify & Lock requested — ${result.notifiedCount} Super Admin${result.notifiedCount === 1 ? "" : "s"} notified. Note: ${result.openIssueCount} unresolved comment${result.openIssueCount === 1 ? "" : "s"} must be resolved before it can be locked.`
-          : `Verify & Lock requested — ${result.notifiedCount} Super Admin${result.notifiedCount === 1 ? "" : "s"} notified.`,
+          ? `Verify & Lock requested — ${result.notifiedCount} reviewer${result.notifiedCount === 1 ? "" : "s"} notified. Note: ${result.openIssueCount} unresolved comment${result.openIssueCount === 1 ? "" : "s"} must be resolved before it can be locked.`
+          : `Verify & Lock requested — ${result.notifiedCount} reviewer${result.notifiedCount === 1 ? "" : "s"} notified.`,
       });
     } catch (e: any) {
       setSendEmailNotice({ type: "error", text: e?.response?.data?.message ?? e?.message ?? "Failed to send Verify & Lock request" });
@@ -1307,6 +1309,16 @@ export default function PlanItineraryPage() {
           </div>
         </div>
       </div>
+
+      {/* ─── RIGHT SIDEBAR ─── */}
+      {section === "itinerary" && (
+        <RightPanel
+          itineraryId={itinerary.id}
+          days={days}
+          activeDay={activeDay}
+          onJumpToDay={scrollToDay}
+        />
+      )}
     </div>
     </div>
     </Can>

@@ -9,8 +9,9 @@ import { itineraryApi } from '@/lib/api/itineraryApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
-import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
-import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
+// Office Sheet / Client Sheet tabs are temporarily disabled — imports kept commented out so they can be restored.
+// import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
+// import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
@@ -35,7 +36,10 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
   cancelled:      { label: 'Cancelled',      icon: <Ban className="w-3 h-3" />,          className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };
 
-const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet', 'Comments'] as const;
+// 'Office Sheet' and 'Client Sheet' are temporarily hidden — to restore, use the commented-out line below
+// (and un-comment the matching imports, query condition and tab content in this file).
+// const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet', 'Comments'] as const;
+const TABS = ['Overview', 'Cost Breakdown', 'Comments'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
@@ -49,7 +53,7 @@ export default function BookingDetailPage() {
     queryFn: () => bookingApi.getOne(bookingId),
   });
 
-  // Cost Breakdown / Office Sheet / Client Sheet all render the live itinerary
+  // Cost Breakdown (and, when re-enabled, Office Sheet / Client Sheet) render the live itinerary
   // (not the frozen itinerarySnapshot) so they always reflect the current
   // vendor selections — same data source these tabs used on the itinerary
   // plan page before moving here. Only fetched once we know which itinerary
@@ -57,7 +61,8 @@ export default function BookingDetailPage() {
   const { data: liveItinerary, isLoading: itineraryLoading } = useQuery({
     queryKey: ['itinerary-for-booking-sheets', booking?.itineraryId],
     queryFn: () => itineraryApi.get(booking!.itineraryId),
-    enabled: !!booking?.itineraryId && (activeTab === 'Cost Breakdown' || activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
+    // enabled: !!booking?.itineraryId && (activeTab === 'Cost Breakdown' || activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
+    enabled: !!booking?.itineraryId && activeTab === 'Cost Breakdown',
   });
 
   // Same two inputs the pricing sheet needs on the new-booking page — the
@@ -286,6 +291,11 @@ export default function BookingDetailPage() {
           )
         )}
 
+        {/* Office Sheet & Client Sheet tabs — temporarily disabled (kept for easy restore).
+            To bring them back: add 'Office Sheet' / 'Client Sheet' to TABS, un-comment the
+            OfficeItinerary / ClientItinerary imports and the query `enabled` condition above,
+            and un-comment this block.
+
         {activeTab === 'Office Sheet' && (
           itineraryLoading || !liveItinerary ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
@@ -315,6 +325,7 @@ export default function BookingDetailPage() {
             </div>
           )
         )}
+        */}
 
         {activeTab === 'Comments' && (
           <div>

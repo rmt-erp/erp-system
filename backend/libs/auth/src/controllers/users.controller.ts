@@ -109,7 +109,7 @@ export class UsersController {
 
     @Get(':id/roles')
     @ApiOperation({ summary: 'Get roles assigned to a user' })
-    // @RequirePermission('users.view')
+    @RequirePermission('users.view')
     getUserRoles(@Param('id', ParseUUIDPipe) id: string) {
         return this.usersService.getUserRoles(id);
     }
@@ -121,7 +121,7 @@ export class UsersController {
             'Completely replaces the user\'s current roles with the provided list. ' +
             'Pass an empty array to remove all roles.',
     })
-    // @RequirePermission('users.manage')
+    @RequirePermission('users.manage')
     setRoles(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: AssignRolesDto,
@@ -135,7 +135,7 @@ export class UsersController {
         summary: 'Add roles to a user (keeps existing roles)',
         description: 'Adds the provided roles without removing existing ones. Safe to call multiple times.',
     })
-    // @RequirePermission('users.manage')
+    @RequirePermission('users.manage')
     addRoles(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: AssignRolesDto,
@@ -149,7 +149,7 @@ export class UsersController {
         summary: 'Remove specific roles from a user',
         description: 'Removes only the provided roles; leaves any other assigned roles intact.',
     })
-    // @RequirePermission('users.manage')
+    @RequirePermission('users.manage')
     removeRoles(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: AssignRolesDto,

@@ -1,0 +1,83 @@
+// libs/auth/src/utils/role-access.ts
+//
+// SINGLE SOURCE OF TRUTH for "admin-tier" roles and the permissions they are
+// always allowed to exercise, no matter what is (or isn't) ticked for them in
+// Settings → Roles.
+//
+// Why this exists
+// ───────────────
+// The Verify & Lock / Unlock workflow is gated by the `itinerary.unlock`
+// permission. Before this helper, three different layers each decided
+// "is this person allowed?" in three different ways:
+//
+//   • PermissionsGuard (route level)   → literal role name `super_admin`,
+//                                        otherwise the DB permission grant
+//   • ItineraryService (service level) → `super_admin` / `admin` /
+//                                        `administrator` by exact name,
+//                                        otherwise the DB permission grant
+//   • Frontend usePermission()         → literal `super_admin`, otherwise the
+//                                        permission array from /auth/profile
+//
+// So an Admin (or a custom "Administrator" role) passed the service-level
+// check but was rejected by the route guard, and the frontend hid the
+// "Verify & Lock" button altogether and showed "Request Verify & Lock"
+// instead. Any role whose name wasn't spelled exactly `admin` or
+// `administrator` (e.g. `superadmin`, `super_administrator`) got nothing.
+//
+// Now every layer asks this module, and matching is done on a normalised
+// name (lower-cased, everything except a-z / 0-9 stripped), so
+// "Super Admin", "super_admin", "super-admin" and "SuperAdmin" are all the
+// same thing, and so are "Admin" / "admin" / "Administrator".
+
+/** Permission that gates Verify & Lock, Unlock and Decline-lock-request. */
+export const ITINERARY_UNLOCK_PERMISSION = 'itinerary.unlock';
+
+/**
+ * Normalised (see normalizeRoleName) role names treated as admin-tier.
+ * Add a name here only if that role should ALWAYS be able to verify, lock and
+ * unlock itineraries.
+ */
+const ADMIN_TIER_ROLE_KEYS: ReadonlySet<string> = new Set([
+    'superadmin',
+    'superadministrator',
+    'admin',
+    'administrator',
+]);
+
+/** Permissions every admin-tier role implicitly holds. */
+const ADMIN_TIER_IMPLIED_PERMISSIONS: readonly string[] = [
+    ITINERARY_UNLOCK_PERMISSION,
+];
+
+/** "Super Admin" / "super_admin" / "super-admin" / "SuperAdmin" → "superadmin". */
+export function normalizeRoleName(name: string | null | undefined): string {
+    return (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** True if this single role name is an admin-tier role. */
+export function isAdminTierRole(name: string | null | undefined): boolean {
+    return ADMIN_TIER_ROLE_KEYS.has(normalizeRoleName(name));
+}
+
+/** True if ANY of the given role names is an admin-tier role. */
+export function hasAdminTierRole(roles: readonly string[] | null | undefined): boolean {
+    return !!roles && roles.some((r) => isAdminTierRole(r));
+}
+
+/** Permissions the given role names are implicitly granted (not stored in the DB). */
+export function getImpliedPermissions(roles: readonly string[] | null | undefined): string[] {
+    return hasAdminTierRole(roles) ? [...ADMIN_TIER_IMPLIED_PERMISSIONS] : [];
+}
+
+/**
+ * The user's DB-granted permissions plus anything their roles imply.
+ * Use this everywhere an "effective permission list" is needed (route
+ * guard, /auth/profile, login response) so the backend and the frontend
+ * can never disagree about what a user may do.
+ */
+export function withImpliedPermissions(
+    roles: readonly string[] | null | undefined,
+    permissions: readonly string[],
+): string[] {
+    return [...new Set([...permissions, ...getImpliedPermissions(roles)])];
+}

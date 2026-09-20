@@ -113,6 +113,8 @@ export interface ItineraryEmailPreview {
 export interface SendItineraryEmailInput {
   to: string[];
   cc?: string[];
+  /** Delivery-only — not stored on the email log/CRM trail like `to`/`cc`. See ItineraryService#sendPlanEmail. */
+  bcc?: string[];
   replyTo?: string;
   subject: string;
   bodyHtml: string;

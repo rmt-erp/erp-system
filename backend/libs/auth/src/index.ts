@@ -24,6 +24,9 @@ export * from './decorators/public.decorator';
 export * from './decorators/current-user.decorator';
 export * from './decorators/permissions.decorator';
 
+// Utils
+export * from './utils/role-access';
+
 // DTOs
 export * from './dto/auth.dto';
 export * from './dto/roles.dto';

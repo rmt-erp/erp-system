@@ -21,7 +21,10 @@ import { QuotationsService } from '../../crm/services/quotations.service';
 import { CustomersService } from '../../crm/services/customers.service';
 import { LeadsService } from '../../crm/services/leads.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
-import { User, Role, UserRole } from '@app/auth';
+import {
+  User, Role, UserRole, Permission, RolePermission,
+  hasAdminTierRole, isAdminTierRole, ITINERARY_UNLOCK_PERMISSION,
+} from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { ItineraryCommentService } from './itinerary-comment.service';
@@ -79,6 +82,10 @@ export class ItineraryService {
     private readonly userRoleRepo: Repository<UserRole>,
     @InjectRepository(Role)
     private readonly roleRepo: Repository<Role>,
+    @InjectRepository(Permission)
+    private readonly permissionRepo: Repository<Permission>,
+    @InjectRepository(RolePermission)
+    private readonly rolePermissionRepo: Repository<RolePermission>,
     private readonly pdfService: ItineraryPdfService,
     private readonly aiService: ItineraryAiService,
     private readonly mailService: MailService,
@@ -94,17 +101,19 @@ export class ItineraryService {
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
-  // super_admin and admin can see/manage every record; everyone else only
-  // their own (matches PermissionsGuard's existing "super_admin bypasses
-  // everything" convention — see libs/auth/src/guards/permissions.guard.ts —
-  // extended here to also cover the admin role, which holds the same
-  // itinerary.* permissions as super_admin in config/permissions.yml and is
-  // expected to have the same full visibility).
-  private static readonly OWNERSHIP_BYPASS_ROLES = new Set(['super_admin', 'admin']);
-
+  // Admin-tier roles (super_admin, admin, administrator and their spelling
+  // variants — see hasAdminTierRole in libs/auth/src/utils/role-access.ts)
+  // can see/manage every record; everyone else only their own. This matches
+  // — and now shares its role matching with — PermissionsGuard, /auth/profile
+  // and the Verify & Lock / Unlock checks below, so a role is never
+  // "admin enough" in one layer and not in another.
+  //
+  // `currentUser.roles` here is the caller's CURRENT roles as resolved by
+  // JwtStrategy on every request (not the login-time token snapshot), so
+  // assigning someone Admin / Super Admin takes effect immediately.
   private canBypassOwnership(currentUser?: RequestUser | null): boolean {
     if (!currentUser) return true; // internal/system calls with no user context
-    return (currentUser.roles ?? []).some((r) => ItineraryService.OWNERSHIP_BYPASS_ROLES.has(r));
+    return hasAdminTierRole(currentUser.roles);
   }
 
   /**
@@ -164,38 +173,60 @@ export class ItineraryService {
 
   // ── Verify & Lock / Unlock ────────────────────────────────────────────────────
   // Approval workflow: Sales / the Travel Consultant prepares the itinerary
-  // and its costing, then a Super Admin, Admin, Sales Manager (Travel
-  // Consultant Manager) or the Sales/Travel Consultant themselves can review
-  // it and "verify & lock" it as the final version. Once locked, it's
-  // read-only for everyone except users who hold the itinerary.unlock
-  // permission — the same group of roles that can also verify/lock it in
-  // the first place (see lockItinerary below). That permission check
-  // happens at the route level (@RequirePermission on the controller);
-  // here we only need a role-based check so this service can enforce the
-  // lock on every mutating method below without depending on the
-  // PermissionsGuard's DB-backed permission resolution. Kept in sync with
-  // who's granted itinerary.unlock in config/permissions.yml: super_admin
-  // (wildcard — always bypasses, see canBypassOwnership above), admin,
-  // sales_agent (Sales/Travel Consultant), and every *_manager role
-  // (including sales_manager) that also holds itinerary.edit.
-  private static readonly UNLOCK_ROLES = new Set(['super_admin', 'admin', 'sales_agent']);
+  // and its costing, then whoever holds the itinerary.unlock permission can
+  // review it and "verify & lock" it as the final version. Once locked,
+  // it's read-only for everyone except users who hold that same permission.
+  //
+  // This used to be a hardcoded allowlist of role *names*
+  // (super_admin/admin/sales_agent/*_manager), duplicating — and drifting
+  // from — the real, DB-backed grant that config/permissions.yml and the
+  // Settings → Roles UI actually control. That meant a role that had
+  // itinerary.unlock switched on via the Permissions screen (any custom
+  // role, or a system role renamed/recreated with a different literal
+  // name) would still get rejected here even though the route-level
+  // @RequirePermission guard correctly let the request through — the
+  // classic "button/notification says yes, action says no" bug. This now
+  // resolves the caller's *actual* granted permissions the same way
+  // PermissionsGuard does (see libs/auth/src/guards/permissions.guard.ts),
+  // so it always agrees with what Settings → Roles shows and with what
+  // usePermission('itinerary.unlock') shows on the frontend. super_admin
+  // still bypasses everything, matching PermissionsGuard's bypass.
+  private async getUserPermissionNames(userId: string): Promise<Set<string>> {
+    const userRoles = await this.userRoleRepo.find({ where: { userId } });
+    if (!userRoles.length) return new Set();
+    const roleIds = [...new Set(userRoles.map((ur) => ur.roleId))];
+    const rolePermissions = await this.rolePermissionRepo.find({
+      where: roleIds.map((roleId) => ({ roleId })),
+      relations: ['permission'],
+    });
+    return new Set(rolePermissions.map((rp) => rp.permission?.name).filter(Boolean) as string[]);
+  }
 
-  private canUnlockItinerary(currentUser?: RequestUser | null): boolean {
+  /**
+   * Can this user Verify & Lock / Unlock / Decline-request on an itinerary?
+   *
+   *   1. Internal/system calls (no user context) → always.
+   *   2. Any admin-tier role (super_admin, admin, administrator, …) → always,
+   *      regardless of what is or isn't ticked in Settings → Roles. This is
+   *      the same rule PermissionsGuard and /auth/profile apply, so the
+   *      button the frontend shows, the route guard and this check all agree.
+   *   3. Everyone else → only if one of their roles actually holds the
+   *      `itinerary.unlock` permission in the DB (e.g. Sales Manager, or any
+   *      custom role someone ticked it for).
+   */
+  private async canUnlockItinerary(currentUser?: RequestUser | null): Promise<boolean> {
     if (!currentUser) return true; // internal/system calls with no user context
-    const roles = currentUser.roles ?? [];
-    if (roles.some((r) => ItineraryService.UNLOCK_ROLES.has(r))) return true;
-    // Any "*_manager" role (operations_manager, sales_manager,
-    // finance_manager, …) is treated as management/HOD for verify+unlock
-    // purposes.
-    return roles.some((r) => r.endsWith('_manager'));
+    if (hasAdminTierRole(currentUser.roles)) return true;
+    const permissions = await this.getUserPermissionNames(currentUser.id);
+    return permissions.has(ITINERARY_UNLOCK_PERMISSION);
   }
 
   /** Throws if the itinerary is locked and the current user isn't allowed to unlock it. */
-  private assertNotLocked(itinerary: Itinerary, currentUser?: RequestUser | null): void {
+  private async assertNotLocked(itinerary: Itinerary, currentUser?: RequestUser | null): Promise<void> {
     if (!itinerary.isLocked) return;
-    if (this.canUnlockItinerary(currentUser)) return;
+    if (await this.canUnlockItinerary(currentUser)) return;
     throw new ForbiddenException(
-      'This itinerary has been verified and locked as the final version, so it can no longer be edited. Ask an admin, super admin, sales manager or sales/travel consultant to unlock it first.',
+      'This itinerary has been verified and locked as the final version, so it can no longer be edited. Ask someone with Verify, Lock & Unlock permission to unlock it first.',
     );
   }
 
@@ -218,7 +249,11 @@ export class ItineraryService {
     if (itinerary.isLocked) {
       throw new BadRequestException('This itinerary is already locked');
     }
-    if (!this.canUnlockItinerary(currentUser)) {
+    // NOTE: canUnlockItinerary() is async — it must be awaited before the
+    // `!` negation, otherwise `!somePromise` is always `false` (a Promise
+    // object is truthy) and this check silently never fires, regardless of
+    // the caller's actual permissions.
+    if (!(await this.canUnlockItinerary(currentUser))) {
       throw new ForbiddenException(
         'Only an admin, super admin, sales manager or sales/travel consultant can verify and lock an itinerary',
       );
@@ -262,7 +297,8 @@ export class ItineraryService {
     if (!itinerary.isLocked) {
       throw new BadRequestException('This itinerary is not locked');
     }
-    if (!this.canUnlockItinerary(currentUser)) {
+    // Same missing-await pitfall as lockItinerary() above — must be awaited.
+    if (!(await this.canUnlockItinerary(currentUser))) {
       throw new ForbiddenException(
         'Only an admin, super admin, sales manager or sales/travel consultant can unlock a finalized itinerary',
       );
@@ -288,7 +324,8 @@ export class ItineraryService {
     currentUser?: RequestUser,
   ): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
-    if (!this.canUnlockItinerary(currentUser)) {
+    // Same missing-await pitfall as lockItinerary()/unlockItinerary() above.
+    if (!(await this.canUnlockItinerary(currentUser))) {
       throw new ForbiddenException(
         'Only an admin, super admin, sales manager or sales/travel consultant can decline a Verify & Lock request',
       );
@@ -380,7 +417,8 @@ export class ItineraryService {
       .where('it.deleted_at IS NULL')
       .andWhere('it.lock_requested_at IS NOT NULL');
 
-    if (!this.canUnlockItinerary(currentUser)) {
+    // Same missing-await pitfall as lockItinerary()/unlockItinerary() above.
+    if (!(await this.canUnlockItinerary(currentUser))) {
       if (!currentUser?.id) return [];
       qb.andWhere('it.lock_requested_by = :userId', { userId: currentUser.id });
     }
@@ -420,15 +458,54 @@ export class ItineraryService {
   }
 
   /**
-   * Every active Super Admin — the audience for "Request Verify & Lock"
-   * notifications. Joins users -> user_roles -> roles rather than reading
-   * currentUser.roles (that's only ever the caller's own JWT claims), since
-   * this needs the whole set of people who hold the role right now.
+   * Every active reviewer — the audience for "Request Verify & Lock"
+   * notifications. A "reviewer" is anyone who can actually act on someone
+   * else's request: Super Admin, Admin, or any *_manager role (Sales
+   * Manager, Operations Manager, Finance Manager, …) — the same set
+   * canUnlockItinerary treats as able to verify/lock/decline, MINUS
+   * sales_agent. sales_agent is in canUnlockItinerary's set only so a
+   * Sales/Travel Consultant can verify & lock their *own* itinerary
+   * (they never even see the "Request Verify & Lock" button for that
+   * case — see LockControlBtn/usePermission('itinerary.unlock')); they
+   * aren't part of the reviewer pool notified about a teammate's request.
+   *
+   * Previously this only queried the literal `super_admin` role, so an
+   * office with only "Admin" users (or Sales/Operations/Finance Managers)
+   * never got notified of any Verify & Lock request at all — the request
+   * was still recorded (listLockRequests reads it directly from the
+   * itinerary row), but nobody was told to go act on it.
+   *
+   * Joins users -> user_roles -> roles rather than reading
+   * currentUser.roles (that's only ever the caller's own JWT claims),
+   * since this needs the whole set of people who hold these roles now.
    */
-  private async findSuperAdmins(): Promise<User[]> {
-    const superAdminRole = await this.roleRepo.findOne({ where: { name: 'super_admin' } });
-    if (!superAdminRole) return [];
-    const userRoles = await this.userRoleRepo.find({ where: { roleId: superAdminRole.id } });
+  private async findLockReviewers(): Promise<User[]> {
+    const allRoles = await this.roleRepo.find();
+
+    // Roles that hold itinerary.unlock in the DB (Sales Manager, or any
+    // custom role someone ticked it for) can act on a request too, even if
+    // their name doesn't end in `_manager`.
+    const unlockPermission = await this.permissionRepo.findOne({
+      where: { name: ITINERARY_UNLOCK_PERMISSION },
+    });
+    const unlockRoleIds = new Set<string>();
+    if (unlockPermission) {
+      const grants = await this.rolePermissionRepo.find({
+        where: { permissionId: unlockPermission.id },
+      });
+      for (const g of grants) unlockRoleIds.add(g.roleId);
+    }
+
+    const reviewerRoleIds = allRoles
+      .filter((r) =>
+        isAdminTierRole(r.name)            // super_admin / admin / administrator / …
+        || r.name.endsWith('_manager')     // Sales / Operations / Finance Manager, …
+        || unlockRoleIds.has(r.id),        // anyone else granted itinerary.unlock
+      )
+      .map((r) => r.id);
+    if (reviewerRoleIds.length === 0) return [];
+
+    const userRoles = await this.userRoleRepo.find({ where: { roleId: In(reviewerRoleIds) } });
     const userIds = [...new Set(userRoles.map((ur) => ur.userId))];
     if (userIds.length === 0) return [];
     return this.userRepo.find({ where: { id: In(userIds), isActive: true } });
@@ -438,7 +515,8 @@ export class ItineraryService {
    * "Request Verify & Lock" — the button Sales/the Travel Consultant sees
    * instead of an actionable Lock button (they hold itinerary.edit but not
    * itinerary.unlock, so they have no permission to lock the itinerary
-   * themselves). Notifies every Super Admin both in-app (bell icon) and by
+   * themselves). Notifies every reviewer (Super Admin, Admin, and every
+   * *_manager role — see findLockReviewers) both in-app (bell icon) and by
    * email so one of them can review the itinerary, resolve/confirm any
    * open comment threads, and lock it — see lockItinerary above for the
    * actual gate.
@@ -450,7 +528,7 @@ export class ItineraryService {
     }
 
     const openIssueCount = await this.commentService.countUnresolved(id);
-    const superAdmins = await this.findSuperAdmins();
+    const reviewers = await this.findLockReviewers();
     const requestedByName = this.displayName(currentUser) ?? 'A team member';
     const itineraryUrl = buildFrontendUrl(`/itinerary/plan/${itinerary.id}`);
 
@@ -468,10 +546,10 @@ export class ItineraryService {
     itinerary.lockRequestDeclineReason = null;
     await this.repo.save(itinerary);
 
-    // Best-effort per admin — one bad email address or transport hiccup
-    // shouldn't stop the rest of the Super Admin team from being notified,
+    // Best-effort per reviewer — one bad email address or transport hiccup
+    // shouldn't stop the rest of the reviewer team from being notified,
     // nor make the whole "request" action fail from the caller's view.
-    await Promise.all(superAdmins.map(async (admin) => {
+    await Promise.all(reviewers.map(async (admin) => {
       try {
         await this.notificationService.notifyUser({
           userId: admin.id,
@@ -502,11 +580,11 @@ export class ItineraryService {
             lockRequestHtml(params),
             lockRequestText(params),
           );
-        } catch { /* best-effort — other admins still get notified */ }
+        } catch { /* best-effort — other reviewers still get notified */ }
       }
     }));
 
-    return { requested: true, notifiedCount: superAdmins.length, openIssueCount };
+    return { requested: true, notifiedCount: reviewers.length, openIssueCount };
   }
 
   // ── CRUD ──────────────────────────────────────────────────────────────────────
@@ -769,7 +847,7 @@ export class ItineraryService {
 
   async update(id: string, dto: UpdateItineraryDto, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
 
     if (dto.numberOfDays !== undefined && dto.numberOfDays !== itinerary.numberOfDays) {
       const existingDays = itinerary.days ?? [];
@@ -806,7 +884,7 @@ export class ItineraryService {
 
   async savePlan(id: string, days: any[], agentOverride?: any, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
     itinerary.days = days;
     if (agentOverride !== undefined) {
       itinerary.agentOverride = agentOverride;
@@ -816,7 +894,7 @@ export class ItineraryService {
 
   async remove(id: string, currentUser?: RequestUser): Promise<void> {
     const itinerary = await this.findOne(id, currentUser);
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
     await this.repo.softRemove(itinerary);
   }
 
@@ -1165,7 +1243,7 @@ export class ItineraryService {
 
   async updatePdfContent(id: string, dto: UpdateItineraryPdfDto, currentUser?: RequestUser): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
 
     if (dto.coverTitle !== undefined) itinerary.coverTitle = dto.coverTitle;
     if (dto.coverSubtitle !== undefined) itinerary.coverSubtitle = dto.coverSubtitle;
@@ -1262,7 +1340,7 @@ export class ItineraryService {
     slotIndex?: number,
   ): Promise<{ image: ItineraryPdfImage; images: ItineraryPdfImage[] }> {
     const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
 
     // Cover image (dayNumber === null) — same system-managed SLOT semantics
     // as a per-day photo above: there is exactly one cover photo per
@@ -1327,7 +1405,7 @@ export class ItineraryService {
 
   async removeImage(itineraryId: string, imageId: string, currentUser?: RequestUser): Promise<ItineraryPdfImage[]> {
     const itinerary = await this.findOne(itineraryId, currentUser); // 404s if missing, 403s if not owner
-    this.assertNotLocked(itinerary, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
     const image = await this.pdfImageRepo.findOne({ where: { id: imageId, itineraryId } });
     if (!image) throw new NotFoundException('Image not found on this itinerary');
     await this.pdfImageRepo.remove(image);
@@ -1510,6 +1588,10 @@ export class ItineraryService {
     }
 
     const ccEmails = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
+    // BCC is delivery-only (not shown to other recipients, not stored on the
+    // email log like `to`/`cc` — see EmailLog entity, which has no bcc
+    // column) so a bcc'd address never leaks into the CRM activity trail.
+    const bccEmails = (dto.bcc ?? []).map((e) => e.trim()).filter(Boolean);
     const subject = dto.subject?.trim() || `${itinerary.title} — Itinerary`;
     const bodyHtml = dto.bodyHtml ?? `<p>Please find attached the itinerary for ${itinerary.destination ?? itinerary.title}.</p>`;
     const pdfDetailLevel: BodyDetailLevel = dto.pdfDetailLevel === 'full' ? 'full' : 'short';
@@ -1600,6 +1682,7 @@ export class ItineraryService {
       await this.mailService.send({
         to: toEmails,
         cc: ccEmails.length ? ccEmails : undefined,
+        bcc: bccEmails.length ? bccEmails : undefined,
         subject,
         html: designedHtml,
         attachments: [

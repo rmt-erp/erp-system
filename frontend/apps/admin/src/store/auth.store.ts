@@ -24,6 +24,25 @@ interface AuthState {
   isSuperAdmin: () => boolean;
 }
 
+// ── Admin-tier roles ──────────────────────────────────────────────────────────
+// MUST mirror backend/libs/auth/src/utils/role-access.ts. Roles matched here
+// (after normalising "Super Admin" / "super_admin" / "super-admin" →
+// "superadmin") are always allowed the permissions listed below, regardless
+// of what is ticked for them in Settings → Roles. This is what makes the
+// itinerary "Verify & Lock" / "Unlock" buttons appear for Admin /
+// Administrator (instead of only "Request Verify & Lock"), in agreement with
+// what the API's PermissionsGuard will actually let through.
+const ADMIN_TIER_ROLE_KEYS = new Set([
+  "superadmin",
+  "superadministrator",
+  "admin",
+  "administrator",
+]);
+const ADMIN_TIER_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock"]);
+
+const isAdminTierRole = (role: string) =>
+  ADMIN_TIER_ROLE_KEYS.has((role ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""));
+
 // Cookie-based storage — SSR-safe (returns null on server)
 const cookieStorage = createJSONStorage(() => ({
   getItem: (key: string): string | null => {
@@ -73,7 +92,14 @@ export const useAuthStore = create<AuthState>()(
       hasPermission: (permission) => {
         const { user } = get();
         if (!user) return false;
-        if ((user.roles ?? []).includes("super_admin")) return true;
+        const roles = user.roles ?? [];
+        if (roles.includes("super_admin")) return true;
+        if (
+          ADMIN_TIER_IMPLIED_PERMISSIONS.has(permission) &&
+          roles.some(isAdminTierRole)
+        ) {
+          return true;
+        }
         return (user.permissions ?? []).includes(permission);
       },
 
