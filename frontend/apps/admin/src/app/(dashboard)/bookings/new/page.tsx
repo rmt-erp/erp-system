@@ -636,10 +636,13 @@ export default function NewBookingPage() {
               ...commonPayload,
             });
 
-      setCreatedBooking({ id: booking.id, bookingNumber: booking.bookingNumber });
+      // Go straight to the new booking's detail page — no separate
+      // "View Booking" click needed. `submitting` is intentionally left
+      // true on success so the button stays disabled during the redirect
+      // (prevents a double-click from creating a duplicate booking).
+      router.push(`/bookings/${booking.id}`);
     } catch (e: any) {
       setSubmitError(e?.response?.data?.message ?? e?.message ?? "Failed to create booking");
-    } finally {
       setSubmitting(false);
     }
   }

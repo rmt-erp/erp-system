@@ -18,6 +18,7 @@ import { RolePermission } from '../entities/role-permission.entity';
 import { RegisterDto, LoginDto } from '../dto/auth.dto';
 import { NotificationService } from '@app/notification';
 import { getAllowedFrontendOrigins, resolveFrontendOrigin } from '@app/common';
+import { withImpliedPermissions } from '../utils/role-access';
 
 export interface JwtPayload {
   sub: string;
@@ -161,8 +162,18 @@ export class AuthService {
 
     if (!user) throw new UnauthorizedException('User not found');
 
-    const permissions = await this.resolvePermissions(
-      user.userRoles.map((ur) => ur.roleId),
+    const roleNames = user.userRoles
+      .map((ur) => ur.role?.name)
+      .filter((name): name is string => !!name);
+
+    // DB-granted permissions + those implied by admin-tier roles (e.g.
+    // itinerary.unlock for admin / administrator). This is what the
+    // frontend's usePermission('itinerary.unlock') reads to decide between
+    // the "Verify & Lock" and the "Request Verify & Lock" button, so it must
+    // match what PermissionsGuard will actually allow.
+    const permissions = withImpliedPermissions(
+      roleNames,
+      await this.resolvePermissions(user.userRoles.map((ur) => ur.roleId)),
     );
 
     return {
@@ -176,9 +187,7 @@ export class AuthService {
       isEmailVerified: user.isEmailVerified,
       lastLoginAt: user.lastLoginAt,
       createdAt: user.createdAt,
-      roles: user.userRoles
-        .map((ur) => ur.role?.name)
-        .filter((name): name is string => !!name),
+      roles: roleNames,
       permissions,
     };
   }
@@ -385,7 +394,10 @@ export class AuthService {
       }),
     ]);
     const roleIds = user.userRoles?.map((ur) => ur.roleId) ?? [];
-    const permissions = await this.resolvePermissions(roleIds);
+    const permissions = withImpliedPermissions(
+      roles,
+      await this.resolvePermissions(roleIds),
+    );
     return {
       accessToken,
       refreshToken,

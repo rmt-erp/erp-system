@@ -10,13 +10,15 @@
 // booking PDF/print view.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   costPerPax,
   buildHotelPricing,
   buildTransportPricing,
   buildPermitPricing,
   buildGuidePricing,
+  buildSelectionPricing,
+  buildActivitySupplierRatePricing,
   computeSingleSupplement,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
@@ -26,10 +28,38 @@ import {
   TourLeaderItemLine,
   PackageBasisLite,
 } from "./ResolvePricing";
+import {
+  fetchLivePricing,
+  clearVerifyCache,
+  classify,
+  maxDelta,
+  PRICE_MISMATCH_TOLERANCE_USD,
+  type VerifyEntry,
+  type VerifyResult,
+  type VerifyStatus,
+  type LiveBuilders,
+} from "./PriceVerify";
 import { CommentPopover } from "../components/CommentPopover";
 import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
 import { buildCostBreakdown } from "./PricingBreakdown";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Scale, AlertTriangle, CheckCircle2, HelpCircle, Loader2 } from "lucide-react";
+
+// Re-exported so existing importers of PricingSheet keep working unchanged.
+export type { VerifyEntry, VerifyResult, VerifyStatus } from "./PriceVerify";
+
+/**
+ * The pricing builders handed to PriceVerify so it can recompute a selection
+ * against freshly-fetched rate data using the exact same maths the sheet uses.
+ */
+const LIVE_BUILDERS: LiveBuilders = {
+  buildTransportPricing,
+  buildGuidePricing,
+  buildPermitPricing,
+  buildSelectionPricing,
+  buildActivitySupplierRatePricing,
+};
 
 const LABEL_W_MIN = 280;
 const LABEL_W_MAX = 640;
@@ -47,7 +77,7 @@ const LABEL_W_MAX = 640;
 const LAYOUT: { labelW: number } = { labelW: LABEL_W_MIN };
 
 const CHAR_WIDTH_PX = 6.5; // rough average glyph width for 11px Calibri/Arial
-const LABEL_CELL_PADDING_PX = 70; // left/right padding + indent + comment-icon allowance + safety margin
+const LABEL_CELL_PADDING_PX = 90; // left/right padding + indent + comment-icon + verify-icon allowance + safety margin
 
 function estimateLabelWidth(text: string): number {
   return Math.ceil((text?.length ?? 0) * CHAR_WIDTH_PX) + LABEL_CELL_PADDING_PX;
@@ -142,6 +172,62 @@ export interface LineItem {
   // are never collapsed into one row, while the SAME service added twice
   // still merges correctly.
   _mergeKey?: string;
+  /**
+   * Optional: lets the row show a "Verify Pricing" popover comparing the
+   * price actually being used for costing against the system's own
+   * rate-card ("real") price for the same item — see VerifyEntry. Currently
+   * only set for international-airline selections, the one place in this
+   * sheet where a manually-typed fare can silently drift from the vendor's
+   * stored selling price. One entry per contributing instance, so a merged
+   * "× N" row can still show each instance's own comparison.
+   */
+  verify?: VerifyEntry[];
+}
+
+/**
+ * Builds the `verify` entry attached to a line item. Every costing row gets
+ * one: `usedCosts` is what the sheet is charging, and `fetchReal` recomputes
+ * the same selection against the item's CURRENT vendor/service rates (see
+ * PriceVerify.fetchLivePricing). Kept as a closure so nothing is fetched
+ * unless the office actually asks to verify.
+ */
+function makeVerify(opts: {
+  key: string;
+  label: string;
+  type: Parameters<typeof fetchLivePricing>[0];
+  sel: any;
+  usedCosts: number[];
+  paxList: number[];
+  isManual?: boolean;
+  sourceNote: string;
+  nprPerUsd: number;
+  vatPercentage: number;
+  /** Turns a freshly-built pricing object into per-pax-column costs. */
+  toCosts: (pricing: SelectionPricing) => number[];
+}): VerifyEntry {
+  return {
+    key: opts.key,
+    label: opts.label,
+    usedCosts: opts.usedCosts,
+    paxList: opts.paxList,
+    isManual: !!opts.isManual,
+    sourceNote: opts.sourceNote,
+    fetchReal: async () => {
+      const fresh = await fetchLivePricing(
+        opts.type,
+        opts.sel,
+        opts.nprPerUsd,
+        opts.vatPercentage,
+        LIVE_BUILDERS,
+      );
+      if (!fresh) return null;
+      try {
+        return opts.toCosts(fresh);
+      } catch {
+        return null;
+      }
+    },
+  };
 }
 
 export interface PricingData {
@@ -182,7 +268,7 @@ function buildCommentItemKey(item: LineItem): string {
 function consolidateItems(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number }
+    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; verify: VerifyEntry[] }
   >();
   for (const item of items) {
     const key = item._mergeKey ?? item.label;
@@ -191,6 +277,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
       existing.count += 1;
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
+      existing.verify.push(...(item.verify ?? []));
     } else {
       map.set(key, {
         label: item.label,
@@ -199,10 +286,11 @@ function consolidateItems(items: LineItem[]): LineItem[] {
         count: 1,
         _dayIndex: item._dayIndex,
         _selIndex: item._selIndex,
+        verify: [...(item.verify ?? [])],
       });
     }
   }
-  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex }) => ({
+  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, verify }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
     // When multiple identical selections were merged into one "× N" row,
@@ -216,6 +304,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
     ),
     _dayIndex,
     _selIndex,
+    verify: verify.length ? verify : undefined,
   }));
 }
 
@@ -226,7 +315,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
 function consolidateGuides(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }> }
+    { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }>; verify: VerifyEntry[] }
   >();
 
   for (const item of items) {
@@ -234,6 +323,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     if (existing) {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
+      existing.verify.push(...(item.verify ?? []));
       if (item._dayIndex !== undefined && item._selIndex !== undefined) {
         existing.sources.push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
       }
@@ -241,6 +331,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       map.set(item.label, {
         costs: [...item.costs],
         blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
+        verify: [...(item.verify ?? [])],
         sources:
           item._dayIndex !== undefined && item._selIndex !== undefined
             ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
@@ -249,7 +340,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     }
   }
 
-  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources }]) => {
+  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources, verify }]) => {
     const count = sources.length;
     const mergedLabel = count > 1 ? `${label} × ${count} (${count} Days)` : label;
     return {
@@ -268,6 +359,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       _selIndex: sources[0]?._selIndex,
       // only set _sources when there are multiple entries to merge
       _sources: count > 1 ? sources : undefined,
+      verify: verify.length ? verify : undefined,
     };
   });
 }
@@ -343,22 +435,39 @@ export function buildPricing(
   const activitySuppliers: LineItem[] = [];
 
   days.forEach((day, dayIndex) => {
-    for (const t of day.transportSelections ?? []) {
-      if (!t.vendorId) continue;
+    (day.transportSelections ?? []).forEach((t: any, selIndex: number) => {
+      if (!t.vendorId) return;
       // Rebuild fresh with the live nprPerUsd (same pattern as hotels below) instead
       // of trusting the stale t._pricing snapshot captured at add/edit time — the
       // agent nett calculation depends on the current exchange rate, and reusing an
       // old snapshot is how this page and the Service Detail → Agent tab could drift.
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
+      const usedCosts = paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount));
       transport.push({
         label: t.vendorName,
-        costs: paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+        costs: usedCosts,
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+        // Transport rates are frozen onto the selection as a rate-table
+        // snapshot (t.allVehicleRates) taken when this vehicle was picked. If
+        // the vendor's rate for it has changed since, this row is still
+        // costing off the old table — re-fetch to find out.
+        verify: [makeVerify({
+          key: `transport-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${t.vendorName}${t.vehicleName ? ` (${t.vehicleName})` : ""}`,
+          type: "transport",
+          sel: t,
+          usedCosts,
+          paxList,
+          sourceNote: "Vendor's current vehicle rate table",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+        })],
       });
-    }
+    });
 
-    for (const a of day.airlineSelections ?? []) {
-      if (!a.vendorId || !a._pricing) continue;
+    (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
+      if (!a.vendorId || !a._pricing) return;
       const pricing = a._pricing as SelectionPricing;
       const line: LineItem = {
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
@@ -374,15 +483,45 @@ export function buildPricing(
       // International-type selections are priced/shown completely apart
       // from every other airline (see PricingData.internationalAirlines) —
       // they never land in the normal Flights rows or its Sub Total.
-      if ((pricing as Extract<SelectionPricing, { type: "airline" }>).airlineType === "international") {
-        internationalAirlines.push(line);
-      } else {
-        airlines.push(line);
-      }
-    }
+      const airlinePricing = pricing as Extract<SelectionPricing, { type: "airline" }>;
+      const isIntl = airlinePricing.airlineType === "international";
 
-    for (const h of day.hotelSelections ?? []) {
-      if (!h.vendorId) continue;
+      line.verify = [makeVerify({
+        key: `airline-${dayIndex}-${selIndex}`,
+        label: `Day ${dayIndex + 1} — ${line.label}`,
+        type: "airline",
+        sel: a,
+        usedCosts: line.costs,
+        paxList,
+        // Only international fares support a hand-typed override; a local
+        // sector's fare always comes from the rate card.
+        isManual: isIntl && !!airlinePricing.isManualPrice,
+        sourceNote: isIntl
+          ? "Airline's current rate-card fare (ignoring any manual fare)"
+          : "Sector's current selling fare in Services",
+        nprPerUsd,
+        vatPercentage,
+        toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, a, pax, gitFitType, resolvedAgentNames)),
+      })];
+
+      // International: the rate-card figure is already kept on the pricing
+      // object alongside the manual one, so this comparison needs no network
+      // call at all and can resolve the moment the sheet renders.
+      if (isIntl && airlinePricing.indicativePricePerPerson != null) {
+        line.verify[0].realCosts = line.costs.map(
+          () => airlinePricing.indicativePricePerPerson ?? airlinePricing.pricePerPerson,
+        );
+      }
+
+      // International-type selections are priced/shown completely apart from
+      // every other airline (see PricingData.internationalAirlines) — they
+      // never land in the normal Flights rows or its Sub Total.
+      if (isIntl) internationalAirlines.push(line);
+      else airlines.push(line);
+    });
+
+    (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
+      if (!h.vendorId) return;
       const pricing: SelectionPricing = buildHotelPricing(
         { ...h, _nprPerUsd: nprPerUsd },
         nprPerUsd,
@@ -402,12 +541,29 @@ export function buildPricing(
       // accommodation name, so it's visible on the sheet itself rather than
       // only inferable from which agent is selected elsewhere on the page.
       label = `${label} · ${hotelUsesAgentPrice(h, resolvedAgentNames) ? "Agent Price" : "Selling Price"}`;
+      const usedCosts = paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases));
       hotels.push({
         label,
-        costs: paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
+        costs: usedCosts,
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, h, pax, gitFitType, resolvedAgentNames)),
+        // The room rates this row prices off were copied onto the selection
+        // when the hotel was added (h.hotelInventory). If the hotel's rate
+        // card has been edited since, the sheet is quoting the old season
+        // prices — re-derive the inventory from the vendor to check.
+        verify: [makeVerify({
+          key: `hotel-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${label}`,
+          type: "hotel",
+          sel: h,
+          usedCosts,
+          paxList,
+          sourceNote: "Hotel's current room rate card",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
+        })],
       });
-    }
+    });
 
     // Collect raw per-day guide entries; consolidateGuides() below will merge
     // same-name guides across days into a single row with summed costs.
@@ -418,13 +574,14 @@ export function buildPricing(
         : (g._pricing as SelectionPricing | undefined);
       if (!pricing) return;
       const overrides: (number | null)[] = g._pricingOverrides ?? [];
+      const usedCosts = paxList.map((pax, paxIdx) =>
+        overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
+          ? (overrides[paxIdx] as number)
+          : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)
+      );
       guides.push({
         label: `${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
-        costs: paxList.map((pax, paxIdx) =>
-          overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
-            ? (overrides[paxIdx] as number)
-            : costPerPax(pricing, g, pax, gitFitType, resolvedAgentNames)
-        ),
+        costs: usedCosts,
         breakdowns: paxList.map((pax, paxIdx) =>
           overrides[paxIdx] !== undefined && overrides[paxIdx] !== null
             ? [`Manually overridden to ${fmtUSD(overrides[paxIdx] as number)} — replaces the calculated rate for this column`]
@@ -432,44 +589,111 @@ export function buildPricing(
         ),
         _dayIndex: dayIndex,
         _selIndex: selIndex,
+        // Compares what's shown (including any per-column manual override)
+        // against the guide/staff service's CURRENT rate table — catches
+        // both a mistyped override and a rate that changed since this row
+        // was last priced.
+        verify: [makeVerify({
+          key: `guide-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${g.serviceName}${g.roleName ? ` – ${g.roleName}` : ""}`,
+          type: "guide",
+          sel: g,
+          usedCosts,
+          paxList,
+          isManual: overrides.some((o) => o !== undefined && o !== null),
+          sourceNote: "Service's current staff day rate (incl. markup + VAT)",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, g, pax, gitFitType, resolvedAgentNames)),
+        })],
       });
     });
 
-    for (const p of day.permitSelections ?? []) {
-      if (!p.serviceId) continue;
+    (day.permitSelections ?? []).forEach((p: any, selIndex: number) => {
+      if (!p.serviceId) return;
       // Rebuild fresh with the live nprPerUsd (same reasoning as transport above):
       // the agent price depends on the current exchange rate and must match the
       // Service Detail → Agent tab's formula exactly — see resolvePermitAgentNettUsd.
       const pricing = p.permitRates
         ? buildPermitPricing(p, nprPerUsd)
         : (p._pricing as SelectionPricing | undefined);
-      if (!pricing) continue;
+      if (!pricing) return;
+      const label = p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName;
+      const usedCosts = paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames));
       permits.push({
-        label: p.permitName ? `${p.serviceName} – ${p.permitName}` : p.serviceName,
-        costs: paxList.map(pax => costPerPax(pricing, p, pax, gitFitType, resolvedAgentNames)),
+        label,
+        costs: usedCosts,
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, p, pax, gitFitType, resolvedAgentNames)),
+        // Permit fees are copied onto the selection (p.permitRates) at
+        // add-time; a fee revision in Services won't reach this row on its
+        // own, so compare against the service's current permit rate.
+        verify: [makeVerify({
+          key: `permit-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${label}`,
+          type: "permit",
+          sel: p,
+          usedCosts,
+          paxList,
+          sourceNote: "Service's current permit fee",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, p, pax, gitFitType, resolvedAgentNames)),
+        })],
       });
-    }
+    });
 
-    for (const ac of day.activitySelections ?? []) {
-      if (!ac.activityId || !ac._pricing) continue;
+    (day.activitySelections ?? []).forEach((ac: any, selIndex: number) => {
+      if (!ac.activityId || !ac._pricing) return;
       const pricing = ac._pricing as SelectionPricing;
+      const usedCosts = paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames));
       activities.push({
         label: ac.activityName,
-        costs: paxList.map(pax => costPerPax(pricing, ac, pax, gitFitType, resolvedAgentNames)),
+        costs: usedCosts,
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, ac, pax, gitFitType, resolvedAgentNames)),
+        // Activities price off ac._pricing, a snapshot of the service's
+        // selling price at add-time. Selections added before `_serviceId`
+        // was recorded may not be resolvable — those report "unavailable"
+        // rather than guessing.
+        verify: [makeVerify({
+          key: `activity-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${ac.activityName}`,
+          type: "activity",
+          sel: ac,
+          usedCosts,
+          paxList,
+          sourceNote: "Activity's current selling price in Services",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, ac, pax, gitFitType, resolvedAgentNames)),
+        })],
       });
-    }
+    });
 
-    for (const sup of day.activitySupplierSelections ?? []) {
-      if (!sup.vendorId || !sup._pricing) continue;
+    (day.activitySupplierSelections ?? []).forEach((sup: any, selIndex: number) => {
+      if (!sup.vendorId || !sup._pricing) return;
       const pricing = sup._pricing as SelectionPricing;
+      const label = sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName;
+      const usedCosts = paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames));
       activitySuppliers.push({
-        label: sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName,
-        costs: paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+        label,
+        costs: usedCosts,
         breakdowns: paxList.map(pax => buildCostBreakdown(pricing, sup, pax, gitFitType, resolvedAgentNames)),
+        // Supplier rates are frozen onto the selection at add-time; compare
+        // against the vendor's current rate for this same named activity.
+        verify: [makeVerify({
+          key: `activitySupplier-${dayIndex}-${selIndex}`,
+          label: `Day ${dayIndex + 1} — ${label}`,
+          type: "activitySupplier",
+          sel: sup,
+          usedCosts,
+          paxList,
+          sourceNote: "Supplier's current rate for this activity",
+          nprPerUsd,
+          vatPercentage,
+          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, sup, pax, gitFitType, resolvedAgentNames)),
+        })],
       });
-    }
+    });
   });
 
   return {
@@ -538,11 +762,337 @@ function XCell({
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Price verification UI
+//
+// "Is this row costing off the item's REAL price?"
+//
+// Every costing row carries one or more VerifyEntry objects (built in
+// buildPricing above). Each holds the per-pax-column costs the sheet is
+// actually charging, plus a way to recompute the same selection against the
+// item's CURRENT vendor/service rates. Resolving that comparison needs a
+// network call for most item types, so it is deliberately lazy: nothing is
+// fetched until either the office opens a row's popover, or presses "Check
+// Pricing" in the title bar to sweep the whole sheet at once.
+//
+// Results are held in one shared store (VerifyStoreContext) keyed by
+// VerifyEntry.key, so a row's icon can turn red from the sheet-wide sweep
+// just as well as from someone opening that row, and the same comparison is
+// never fetched twice.
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface VerifyStore {
+  /** Resolved comparisons, by VerifyEntry.key. */
+  results: Record<string, VerifyResult>;
+  /** Keys with a lookup currently in flight. */
+  pending: Record<string, boolean>;
+  /** Resolves these entries (skipping any already resolved or in flight). */
+  resolve: (entries: VerifyEntry[]) => void;
+}
+
+const VerifyStoreContext = React.createContext<VerifyStore | null>(null);
+
+/**
+ * Owns every resolved comparison for one rendered sheet.
+ *
+ * `inFlight` is a ref rather than state on purpose: two rows asking for the
+ * same key in the same tick must not both fire a request, and state updates
+ * wouldn't have landed yet to stop the second one.
+ */
+function useVerifyStore(): VerifyStore & {
+  /** Sweeps every entry. `fresh` discards previous verdicts first (an explicit re-check). */
+  resolveAll: (entries: VerifyEntry[], fresh?: boolean) => Promise<void>;
+  busy: boolean;
+} {
+  const [results, setResults] = useState<Record<string, VerifyResult>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef<Set<string>>(new Set());
+  const alive = useRef(true);
+
+  useEffect(() => () => { alive.current = false; }, []);
+
+  const resolveOne = useCallback(async (entry: VerifyEntry) => {
+    // Already answered, or someone else is already asking.
+    if (inFlight.current.has(entry.key)) return;
+    inFlight.current.add(entry.key);
+    setPending((p) => ({ ...p, [entry.key]: true }));
+    try {
+      // International airline fares carry their rate-card figure inline, so
+      // those resolve with no request at all.
+      const real = entry.realCosts !== undefined && entry.realCosts !== null
+        ? entry.realCosts
+        : entry.fetchReal
+          ? await entry.fetchReal()
+          : null;
+      if (!alive.current) return;
+      setResults((r) => ({ ...r, [entry.key]: classify(entry.usedCosts, real) }));
+    } catch {
+      if (!alive.current) return;
+      setResults((r) => ({ ...r, [entry.key]: { status: "unavailable", realCosts: null } }));
+    } finally {
+      // Must be released once settled, or "Re-check Pricing" would find every
+      // key still marked in-flight and silently resolve nothing.
+      inFlight.current.delete(entry.key);
+      if (alive.current) setPending((p) => { const n = { ...p }; delete n[entry.key]; return n; });
+    }
+  }, []);
+
+  const resolve = useCallback((entries: VerifyEntry[]) => {
+    for (const e of entries) {
+      if (!results[e.key]) void resolveOne(e);
+    }
+  }, [resolveOne, results]);
+
+  /**
+   * Sheet-wide sweep. Runs in small batches rather than all at once — an
+   * itinerary can easily hold 60+ rows, and firing that many requests
+   * simultaneously is how a dev server starts dropping them.
+   */
+  const resolveAll = useCallback(async (entries: VerifyEntry[], fresh = false) => {
+    setBusy(true);
+    // On an explicit re-check, clear the previous verdicts first so a row
+    // never shows a stale green tick while its new lookup is still running.
+    if (fresh) setResults({});
+    // Drop repeats up front: the same guide across ten days shares one key
+    // per day, but merged rows can hand us the same entry twice.
+    const seen = new Set<string>();
+    const todo = entries.filter((e) => {
+      if (seen.has(e.key)) return false;
+      seen.add(e.key);
+      return true;
+    });
+    const BATCH = 6;
+    for (let i = 0; i < todo.length; i += BATCH) {
+      await Promise.all(todo.slice(i, i + BATCH).map((e) => resolveOne(e)));
+      if (!alive.current) return;
+    }
+    if (alive.current) setBusy(false);
+  }, [resolveOne]);
+
+  return { results, pending, resolve, resolveAll, busy };
+}
+
+/** Worst status across a row's entries — what the row's icon should show. */
+function rowStatus(
+  entries: VerifyEntry[],
+  results: Record<string, VerifyResult>,
+  pending: Record<string, boolean>,
+): VerifyStatus {
+  if (entries.some((e) => pending[e.key])) return "loading";
+  const seen = entries.map((e) => results[e.key]?.status).filter(Boolean) as VerifyStatus[];
+  if (seen.length === 0) return "idle";
+  if (seen.includes("mismatch")) return "mismatch";
+  if (seen.length < entries.length) return "idle"; // some still unchecked
+  if (seen.includes("unavailable")) return "unavailable";
+  return "match";
+}
+
+const STATUS_UI: Record<VerifyStatus, { color: string; title: string }> = {
+  idle: { color: "#94A3B8", title: "Compare this row against the item's current price" },
+  loading: { color: "#94A3B8", title: "Checking the item's current price…" },
+  match: { color: "#16A34A", title: "Matches the item's current price" },
+  mismatch: { color: "#DC2626", title: "Differs from the item's current price — click to compare" },
+  unavailable: { color: "#CA8A04", title: "Current price could not be read — click for details" },
+};
+
+function VerifyIcon({ status }: { status: VerifyStatus }) {
+  const { color } = STATUS_UI[status];
+  const size = 14;
+  if (status === "loading") return <Loader2 size={size} style={{ color, animation: "spin 1s linear infinite" }} />;
+  if (status === "mismatch") return <AlertTriangle size={size} style={{ color }} />;
+  if (status === "match") return <CheckCircle2 size={size} style={{ color }} />;
+  if (status === "unavailable") return <HelpCircle size={size} style={{ color }} />;
+  return <Scale size={size} style={{ color }} />;
+}
+
+/**
+ * The comparison itself: one block per contributing selection, each a small
+ * table of pax column → used price / real price / difference.
+ */
+function VerifyEntryBlock({ entry, result, loading }: { entry: VerifyEntry; result?: VerifyResult; loading: boolean }) {
+  const real = result?.realCosts ?? null;
+  const status: VerifyStatus = loading ? "loading" : (result?.status ?? "idle");
+  const mismatch = status === "mismatch";
+
+  return (
+    <div
+      style={{
+        border: `1px solid ${mismatch ? "#FCA5A5" : status === "unavailable" ? "#FDE68A" : "#E2E8F0"}`,
+        borderRadius: 8,
+        background: mismatch ? "#FEF2F2" : status === "unavailable" ? "#FFFBEB" : "#F8FAFC",
+        padding: 8,
+      }}
+    >
+      <div style={{ fontSize: 10.5, fontWeight: 700, color: "#334155", marginBottom: 2 }}>
+        {entry.label}
+        {entry.isManual && (
+          <span style={{ marginLeft: 6, fontWeight: 600, color: "#B45309" }}>manual override</span>
+        )}
+      </div>
+      <div style={{ fontSize: 9.5, color: "#64748B", marginBottom: 6 }}>
+        Real price source: {entry.sourceNote}
+      </div>
+
+      {status === "loading" && (
+        <div style={{ fontSize: 11, color: "#64748B", display: "flex", alignItems: "center", gap: 6 }}>
+          <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+          Reading the item's current price…
+        </div>
+      )}
+
+      {status === "unavailable" && (
+        <div style={{ fontSize: 10.5, color: "#92400E" }}>
+          The item's current price couldn't be read — it may have been deleted, or this
+          selection predates the reference needed to look it up. This is <strong>not</strong> a
+          mismatch; the sheet's own figure is shown below unchanged.
+        </div>
+      )}
+
+      {(status === "match" || status === "mismatch") && real && (
+        <div style={{ maxHeight: 190, overflowY: "auto", overflowX: "auto" }}>
+          <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 10.5 }}>
+            <thead>
+              <tr>
+                {["Pax", "Used in Sheet", "Real Price", "Diff"].map((h, i) => (
+                  <th
+                    key={h}
+                    style={{
+                      textAlign: i === 0 ? "left" : "right",
+                      padding: "2px 6px",
+                      borderBottom: "1px solid #CBD5E1",
+                      color: "#475569",
+                      fontWeight: 700,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {entry.paxList.map((pax, i) => {
+                const used = entry.usedCosts[i] ?? 0;
+                const r = real[i] ?? 0;
+                const diff = used - r;
+                const off = Math.abs(diff) > PRICE_MISMATCH_TOLERANCE_USD;
+                return (
+                  <tr key={pax} style={{ background: off ? "#FEE2E2" : "transparent" }}>
+                    <td style={{ padding: "2px 6px", color: "#475569", whiteSpace: "nowrap" }}>{pax} pax</td>
+                    <td style={{ padding: "2px 6px", textAlign: "right", fontWeight: 700, color: "#0F172A", whiteSpace: "nowrap" }}>
+                      {fmtUSD(used)}
+                    </td>
+                    <td style={{ padding: "2px 6px", textAlign: "right", color: "#0F172A", whiteSpace: "nowrap" }}>
+                      {fmtUSD(r)}
+                    </td>
+                    <td
+                      style={{
+                        padding: "2px 6px",
+                        textAlign: "right",
+                        fontWeight: 700,
+                        whiteSpace: "nowrap",
+                        color: off ? "#DC2626" : "#94A3B8",
+                      }}
+                    >
+                      {off ? `${diff > 0 ? "+" : "−"}${fmtUSD(Math.abs(diff))}` : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {(status === "match" || status === "mismatch") && real && (
+        <div
+          style={{
+            marginTop: 6,
+            fontSize: 10.5,
+            fontWeight: 600,
+            color: mismatch ? "#DC2626" : "#16A34A",
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+          }}
+        >
+          {mismatch ? (
+            <>
+              <AlertTriangle size={12} />
+              Off by up to {fmtUSD(maxDelta(entry.usedCosts, real))} per person
+            </>
+          ) : (
+            <>
+              <CheckCircle2 size={12} />
+              Matches the item's current price
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The icon shown on a row's label cell, and the popover behind it.
+ * Opening the popover triggers the lookup for that row only.
+ */
+function PriceVerifyPopover({ entries }: { entries: VerifyEntry[] }) {
+  const store = React.useContext(VerifyStoreContext);
+  const [open, setOpen] = useState(false);
+
+  const results = store?.results ?? {};
+  const pending = store?.pending ?? {};
+  const status = rowStatus(entries, results, pending);
+
+  // Resolve on open rather than on mount — otherwise simply rendering the
+  // sheet would fire a request for every row on the page.
+  useEffect(() => {
+    if (open && store) store.resolve(entries);
+  }, [open, store, entries]);
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={STATUS_UI[status].title}
+          style={{
+            background: "none", border: "none", cursor: "pointer", padding: 0,
+            display: "inline-flex", alignItems: "center", flexShrink: 0,
+          }}
+        >
+          <VerifyIcon status={status} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" style={{ width: 360, padding: 12, maxHeight: 420, overflowY: "auto" }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 2 }}>
+          Verify Pricing
+        </div>
+        <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8 }}>
+          What this row charges, against the item's price as it stands right now.
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {entries.map((e) => (
+            <VerifyEntryBlock
+              key={e.key}
+              entry={e}
+              result={results[e.key]}
+              loading={!!pending[e.key]}
+            />
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function DataRow({
   label, costs, paxList, alt, indent,
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
-  comment, extraCols = 0, breakdowns,
+  comment, extraCols = 0, breakdowns, verify,
 }: {
   label: string;
   costs: number[];
@@ -576,6 +1126,8 @@ function DataRow({
    * escape hatch for a future caller that really does want to hide the composer outright.
    */
   comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemKey: string; itemLabel: string; readOnly?: boolean };
+  /** Optional: shows the "Verify Pricing" icon/popover on this row — see PriceVerifyPopover. */
+  verify?: VerifyEntry[];
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
 
@@ -592,11 +1144,17 @@ function DataRow({
           fontSize: 11, fontFamily: "Calibri, Arial, sans-serif",
           textAlign: "left", whiteSpace: "nowrap", overflow: "hidden",
           verticalAlign: "middle", boxSizing: "border-box",
-          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6,
         }}
       >
+        {/* The flex layout lives on this inner div, never on the <td> itself:
+            the table is `table-layout: fixed` with a <colgroup>, and a cell set
+            to `display: flex` leaves the table formatting context entirely, so
+            the label column stops lining up with the header and every other
+            row. Keep the <td> a real table-cell. */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, width: "100%", minWidth: 0 }}>
         <span title={label} style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
-        <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {verify && verify.length > 0 && <PriceVerifyPopover entries={verify} />}
           {comment && (
             <CommentPopover
               itineraryId={comment.itineraryId}
@@ -627,6 +1185,7 @@ function DataRow({
               Remove row
             </button>
           )}
+        </div>
         </div>
       </td>
       {paxList.map((_, i) => (
@@ -755,9 +1314,12 @@ function SectionHeader({
           fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700,
           border: `1px solid ${STYLE.section.border}`,
           verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em",
-          display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6,
         }}
       >
+        {/* Flex goes on an inner div, not the <td> — see DataRow above. On a
+            colSpan cell a flex display also breaks the span itself, so the
+            section bar stopped reaching across the sheet. */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, width: "100%" }}>
         <span>{label}</span>
         {comment && (
           <span style={{ textTransform: "none", letterSpacing: "normal" }}>
@@ -773,6 +1335,7 @@ function SectionHeader({
             />
           </span>
         )}
+        </div>
       </td>
     </tr>
   );
@@ -906,6 +1469,33 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // (the last column represents the full groupSize pax count).
   const tourLeaderTotalPerPax = tourLeaderTotalPerPaxByCol[tourLeaderTotalPerPaxByCol.length - 1] ?? 0;
 
+  // ── Price verification ────────────────────────────────────────────────
+  // One store per rendered sheet, shared by every row's icon and by the
+  // "Check Pricing" sweep, so a comparison resolved either way is visible
+  // to the other and is never fetched twice.
+  const verifyStore = useVerifyStore();
+  const allVerifyEntries = useMemo(
+    () =>
+      [
+        ...pricing.transport,
+        ...pricing.airlines,
+        ...pricing.internationalAirlines,
+        ...pricing.hotels,
+        ...pricing.guides,
+        ...pricing.permits,
+        ...pricing.activities,
+        ...pricing.activitySuppliers,
+      ].flatMap((item) => item.verify ?? []),
+    [pricing],
+  );
+  const checkedCount = allVerifyEntries.filter((e) => verifyStore.results[e.key]).length;
+  const mismatchCount = allVerifyEntries.filter(
+    (e) => verifyStore.results[e.key]?.status === "mismatch",
+  ).length;
+  const unavailableCount = allVerifyEntries.filter(
+    (e) => verifyStore.results[e.key]?.status === "unavailable",
+  ).length;
+
   const hasTransport = pricing.transport.length > 0;
   const hasAirlines = pricing.airlines.length > 0;
   const hasInternationalAirlines = pricing.internationalAirlines.length > 0;
@@ -949,12 +1539,79 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
   return (
     <TooltipProvider delayDuration={150}>
+    <VerifyStoreContext.Provider value={verifyStore}>
+    {/* Keyframes for the in-flight spinner on the verify icons. */}
+    <style>{"@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}"}</style>
     <div style={{ overflowX: "auto" }}>
       <div style={{ background: "#fff", boxShadow: "0 2px 12px rgba(0,0,0,0.18)", minWidth: "fit-content" }}>
 
         {/* Title bar */}
-        <div style={{ background: STYLE.header.bg, color: STYLE.header.text, padding: "8px 14px", fontSize: 13, fontWeight: 700, letterSpacing: "0.04em" }}>
-          {itinerary.title.toUpperCase()} — PRICING QUOTE {year}{forcePax ? ` — UP TO ${forcePax} PAX` : ""}
+        <div style={{ background: STYLE.header.bg, color: STYLE.header.text, padding: "8px 14px", fontSize: 13, fontWeight: 700, letterSpacing: "0.04em", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <span>{itinerary.title.toUpperCase()} — PRICING QUOTE {year}{forcePax ? ` — UP TO ${forcePax} PAX` : ""}</span>
+
+          {/* ── Check Pricing ──────────────────────────────────────────────
+              Each row can be verified on its own by clicking its icon, but a
+              mistake nobody suspects is one nobody clicks. This sweeps every
+              row at once so the icons light up across the whole sheet, and
+              reports the count inline. */}
+          {allVerifyEntries.length > 0 && (
+            <span style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, letterSpacing: "normal" }}>
+              {checkedCount > 0 && (
+                <span style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 8 }}>
+                  {mismatchCount > 0 ? (
+                    <span style={{ color: "#FCA5A5", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <AlertTriangle size={12} />
+                      {mismatchCount} row{mismatchCount === 1 ? "" : "s"} differ from current pricing
+                    </span>
+                  ) : (
+                    <span style={{ color: "#86EFAC", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <CheckCircle2 size={12} />
+                      All checked rows match
+                    </span>
+                  )}
+                  {unavailableCount > 0 && (
+                    <span style={{ color: "#FDE68A", display: "inline-flex", alignItems: "center", gap: 4 }} title="These items' current price could not be read — not a mismatch.">
+                      <HelpCircle size={12} />
+                      {unavailableCount} unreadable
+                    </span>
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  // Re-checking should actually re-read the server, not replay
+                  // whatever was cached from the last sweep.
+                  const isRecheck = checkedCount > 0;
+                  if (isRecheck) clearVerifyCache();
+                  void verifyStore.resolveAll(allVerifyEntries, isRecheck);
+                }}
+                disabled={verifyStore.busy}
+                title="Compare every row against each item's current vendor/service price"
+                style={{
+                  background: verifyStore.busy ? "#334155" : "#2563EB",
+                  color: "#fff", border: "none", borderRadius: 4,
+                  padding: "3px 10px", fontSize: 11, fontWeight: 700,
+                  fontFamily: "Calibri, Arial, sans-serif",
+                  cursor: verifyStore.busy ? "default" : "pointer",
+                  display: "inline-flex", alignItems: "center", gap: 5,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {verifyStore.busy ? (
+                  <>
+                    <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+                    Checking…
+                  </>
+                ) : (
+                  <>
+                    <Scale size={12} />
+                    {checkedCount > 0 ? "Re-check Pricing" : "Check Pricing"}
+                  </>
+                )}
+              </button>
+            </span>
+          )}
         </div>
 
         <div style={{ overflowX: "auto" }}>
@@ -1019,6 +1676,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "transport", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Transportation Charge – Per Person" items={pricing.transport} paxList={paxList} extraCols={extraCols} />
@@ -1044,6 +1702,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Flight Charge – Per Person" items={pricing.airlines} paxList={paxList} extraCols={extraCols} />
@@ -1069,6 +1728,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "hotel", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Accommodation Charge – Per Person" items={pricing.hotels} paxList={paxList} extraCols={extraCols} />
@@ -1097,6 +1757,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       onHoverCell={readOnly ? undefined : (paxIdx) => setHoveredGuideCell(paxIdx === null ? null : [i, paxIdx])}
                       onDeleteCell={readOnly || !onDeleteGuideCell ? undefined : (paxIdx) => onDeleteGuideCell(item, paxIdx)}
                       comment={{ itineraryId: itinerary.id, itemType: "guide", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Staff Charge – Per Person" items={pricing.guides} paxList={paxList} extraCols={extraCols} />
@@ -1122,6 +1783,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "permit", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Permits – Per Person" items={pricing.permits} paxList={paxList} extraCols={extraCols} />
@@ -1147,6 +1809,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "activity", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Activities Charge – Per Person" items={pricing.activities} paxList={paxList} extraCols={extraCols} />
@@ -1172,6 +1835,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "activity_supplier", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                   <TotalRow label="Total Activity Suppliers – Per Person" items={pricing.activitySuppliers} paxList={paxList} extraCols={extraCols} />
@@ -1365,6 +2029,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       indent
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                      verify={item.verify}
                     />
                   ))}
                 </>
@@ -1437,6 +2102,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
       </div>
     </div>
+    </VerifyStoreContext.Provider>
     </TooltipProvider>
   );
 }

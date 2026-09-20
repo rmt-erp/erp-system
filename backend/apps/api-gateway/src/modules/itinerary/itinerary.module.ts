@@ -16,7 +16,7 @@ import { AiSettingsModule } from '../ai-settings/ai-settings.module';
 import { FinancialPolicy, Currency, FiscalYear, ExchangeRate } from '@app/settings';
 import { MailModule } from '../mail/mail.module';
 import { CrmModule } from '../crm/crm.module';
-import { User, Role, UserRole } from '@app/auth';
+import { User, Role, UserRole, Permission, RolePermission } from '@app/auth';
 import { NotificationsModule } from '@app/notification';
 
 @Module({
@@ -25,7 +25,7 @@ import { NotificationsModule } from '@app/notification';
     TypeOrmModule.forFeature([
       Itinerary, ItineraryPdfImage, ItineraryComment, Vendor, Service, Activity,
       Agent, SalesPerson, FinancialPolicy, Currency, FiscalYear, ExchangeRate,
-      User, Role, UserRole,
+      User, Role, UserRole, Permission, RolePermission,
     ]),
     AiSettingsModule, MailModule, CrmModule, NotificationsModule,
   ],

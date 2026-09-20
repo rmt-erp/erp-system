@@ -41,6 +41,14 @@ export function usePermission(permission: string): boolean {
  */
 export function usePermissions(permissions: string[]): Record<string, boolean> {
   const hasHydrated = useAuthStore((s) => s._hasHydrated);
+  // Also subscribe to `user` (not just the `hasPermission` function, which
+  // is a stable reference that never changes identity). Without this, the
+  // component using this hook never re-renders when the real user/
+  // permission data loads in after mount, and every permission here stays
+  // stuck at whatever it evaluated to at the very first render (almost
+  // always `false`, since `user` starts out `null`).
+  const user = useAuthStore((s) => s.user);
+  void user; // referenced only to subscribe to changes, see note above
   const hasPermission = useAuthStore((s) => s.hasPermission);
   return Object.fromEntries(
     permissions.map((p) => [p, hasHydrated && hasPermission(p)])

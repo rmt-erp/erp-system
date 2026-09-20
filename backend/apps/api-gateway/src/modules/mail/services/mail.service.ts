@@ -23,6 +23,7 @@ export interface GmailSenderOverride {
 export interface SendMailOptions {
   to: string[];
   cc?: string[];
+  bcc?: string[];
   subject: string;
   html: string;
   attachments?: MailAttachment[];
@@ -94,6 +95,7 @@ export class MailService {
         from: `"${fromName}" <${fromEmail}>`,
         to: options.to.join(','),
         cc: options.cc?.join(','),
+        bcc: options.bcc?.join(','),
         subject: options.subject,
         html: options.html,
         attachments: options.attachments?.map((a) => ({
