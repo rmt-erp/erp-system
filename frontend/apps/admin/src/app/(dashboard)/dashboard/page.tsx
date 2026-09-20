@@ -304,7 +304,15 @@ export default function DashboardPage() {
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
-  const hasLockRequests = loadingLockRequests || lockRequests.length > 0;
+  // hasHydrated guard: server and the client's first paint both always see
+  // false here (query state hasn't had a chance to diverge yet), so the
+  // widget's absence/position matches on both sides. It flips to the real
+  // value on the next client render, same pattern as the "Welcome back"
+  // greeting below — without this, whichever side's query happens to
+  // resolve/cache faster can flip this boolean before the other side does,
+  // shifting ItineraryRequestsWidget/RecentCommentsWidget in or out of the
+  // tree and corrupting hydration for every sibling after them.
+  const hasLockRequests = hasHydrated && (loadingLockRequests || lockRequests.length > 0);
 
   const { data: bellNotifications = [], isLoading: loadingBellNotifications } = useQuery({
     queryKey: isAdminRole ? ["notifications", "admin-all"] : ["notifications", "bell"],
@@ -314,7 +322,8 @@ export default function DashboardPage() {
     refetchInterval: 60_000,
   });
   const hasComments =
-    loadingBellNotifications || bellNotifications.some((n) => categoryForType(n.type) === "comments");
+    hasHydrated &&
+    (loadingBellNotifications || bellNotifications.some((n) => categoryForType(n.type) === "comments"));
 
   const itineraryTotal = itineraryStats.reduce((sum, s) => sum + s.count, 0);
   const bookingsTotal = bookingsPage?.meta.total ?? 0;

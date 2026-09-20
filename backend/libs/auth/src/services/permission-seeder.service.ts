@@ -334,8 +334,48 @@ export class PermissionSeederService {
           await this.rolePermissionRepository.save({ roleId: role!.id, permissionId: perm.id });
         }
         this.logger.log(`Role "${roleConfig.name}" created with ${permissionsToAssign.length} default permissions`);
+      } else if (roleConfig.isSystem) {
+        // System roles (super_admin, admin, sales_manager, ...) are fully
+        // config-driven — config/permissions.yml is the single source of
+        // truth for what they're allowed to do. The branch below used to
+        // stop at "permissions preserved" for every already-existing role,
+        // which meant a permission added to a system role in the yaml
+        // AFTER that role's row was first created (e.g. `itinerary.unlock`
+        // being added to `admin` so Admin users can Verify & Lock/Unlock
+        // itineraries, not just Super Admin) never actually reached
+        // existing installs — re-running the seeder kept "preserving"
+        // the stale, pre-change permission set forever. Super Admin
+        // appeared unaffected only because PermissionsGuard/canUnlockItinerary
+        // special-case `super_admin` and bypass the DB permission check
+        // entirely; every other system role genuinely depends on this
+        // table being kept in sync.
+        //
+        // Fix: for system roles, add any permission the config now grants
+        // that isn't already linked yet. Nothing is ever removed here —
+        // an admin who manually granted a system role some extra
+        // permission via the Roles UI keeps it — this only fills in gaps
+        // between the yaml and the DB.
+        const desiredPermissions = this.resolvePermissions(roleConfig.permissions, allPermissions);
+        const existingRolePermissions = await this.rolePermissionRepository.find({ where: { roleId: role!.id } });
+        const existingPermissionIds = new Set(existingRolePermissions.map((rp) => rp.permissionId));
+        const missingPermissions = desiredPermissions.filter((p) => !existingPermissionIds.has(p.id));
+
+        if (missingPermissions.length > 0) {
+          for (const perm of missingPermissions) {
+            await this.rolePermissionRepository.save({ roleId: role!.id, permissionId: perm.id });
+          }
+          this.logger.log(
+            `Role "${roleConfig.name}" — synced ${missingPermissions.length} new permission(s) from config: ` +
+            missingPermissions.map((p) => p.name).join(', '),
+          );
+        } else {
+          this.logger.log(`Role "${roleConfig.name}" already exists — metadata updated, permissions already in sync`);
+        }
       } else {
-        this.logger.log(`Role "${roleConfig.name}" already exists — metadata updated, permissions preserved`);
+        // Custom (non-system) roles are hand-tuned by a Super Admin through
+        // the Roles UI, so seeding intentionally never touches their
+        // permissions — only their metadata.
+        this.logger.log(`Role "${roleConfig.name}" already exists — metadata updated, permissions preserved (custom role)`);
       }
     }
   }
