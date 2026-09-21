@@ -237,13 +237,15 @@ export interface PricingData {
   permits: LineItem[];
   airlines: LineItem[];
   /**
-   * International-airline-type selections only. Kept out of `airlines` (and
-   * therefore out of Sub Total / QUOTE / grandTotals) entirely — these are
-   * shown in their own "Additional Costing" block just above Single
+   * Domestic (local) AND international airline selections. Flight fares are
+   * quoted apart from the land package, so they are kept out of `airlines`
+   * (and therefore out of Sub Total / QUOTE / grandTotals) entirely — these
+   * are shown in their own "Additional Costing" block just above Single
    * Supplement instead of the normal Flights section, same treatment as the
    * "Additional Cost" block on the PDF (see itinerary-pdf.service.ts).
+   * `airlines` now only holds foreigner-group selections (always $0).
    */
-  internationalAirlines: LineItem[];
+  additionalAirlines: LineItem[];
   activities: LineItem[];
   activitySuppliers: LineItem[];
   paxList: number[];
@@ -430,7 +432,7 @@ export function buildPricing(
   const guides: LineItem[] = [];
   const permits: LineItem[] = [];
   const airlines: LineItem[] = [];
-  const internationalAirlines: LineItem[] = [];
+  const additionalAirlines: LineItem[] = [];
   const activities: LineItem[] = [];
   const activitySuppliers: LineItem[] = [];
 
@@ -480,11 +482,16 @@ export function buildPricing(
         // re-adding the exact same service still merges into one "× N" row.
         _mergeKey: `${a.partnerGroupId ?? "no-group"}::${a.vendorId}::${a.sectorId ?? "no-sector"}`,
       };
-      // International-type selections are priced/shown completely apart
-      // from every other airline (see PricingData.internationalAirlines) —
-      // they never land in the normal Flights rows or its Sub Total.
+      // Domestic (local) and international selections are priced/shown
+      // completely apart from the land-package costing (see
+      // PricingData.additionalAirlines) — they never land in the normal
+      // Flights rows or its Sub Total. Only foreigner-group selections
+      // (always $0) stay in `airlines`. A legacy snapshot with no
+      // airlineType is costed as domestic (see airlineCostPerPax), so it is
+      // treated as domestic here too.
       const airlinePricing = pricing as Extract<SelectionPricing, { type: "airline" }>;
       const isIntl = airlinePricing.airlineType === "international";
+      const isAdditionalCost = airlinePricing.airlineType !== "foreigner";
 
       line.verify = [makeVerify({
         key: `airline-${dayIndex}-${selIndex}`,
@@ -513,10 +520,9 @@ export function buildPricing(
         );
       }
 
-      // International-type selections are priced/shown completely apart from
-      // every other airline (see PricingData.internationalAirlines) — they
-      // never land in the normal Flights rows or its Sub Total.
-      if (isIntl) internationalAirlines.push(line);
+      // Domestic + international → "Additional Costing" block; foreigner
+      // (always $0) → normal Flights rows.
+      if (isAdditionalCost) additionalAirlines.push(line);
       else airlines.push(line);
     });
 
@@ -702,7 +708,7 @@ export function buildPricing(
     guides: consolidateGuides(guides),
     permits: consolidateItems(permits),
     airlines: consolidateItems(airlines),
-    internationalAirlines: consolidateItems(internationalAirlines),
+    additionalAirlines: consolidateItems(additionalAirlines),
     activities: consolidateItems(activities),
     activitySuppliers: consolidateItems(activitySuppliers),
     paxList,
@@ -1479,7 +1485,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
       [
         ...pricing.transport,
         ...pricing.airlines,
-        ...pricing.internationalAirlines,
+        ...pricing.additionalAirlines,
         ...pricing.hotels,
         ...pricing.guides,
         ...pricing.permits,
@@ -1498,13 +1504,13 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
   const hasTransport = pricing.transport.length > 0;
   const hasAirlines = pricing.airlines.length > 0;
-  const hasInternationalAirlines = pricing.internationalAirlines.length > 0;
+  const hasAdditionalAirlines = pricing.additionalAirlines.length > 0;
   const hasHotels = pricing.hotels.length > 0;
   const hasGuides = pricing.guides.length > 0;
   const hasPermits = pricing.permits.length > 0;
   const hasActivities = pricing.activities.length > 0;
   const hasActivitySuppliers = pricing.activitySuppliers.length > 0;
-  const hasAny = hasTransport || hasAirlines || hasInternationalAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
+  const hasAny = hasTransport || hasAirlines || hasAdditionalAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
 
   // Recompute the item-name column's width from every label this render is
   // about to show (see LAYOUT/computeLabelColumnWidth above) — must happen
@@ -1513,7 +1519,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   LAYOUT.labelW = computeLabelColumnWidth([
     ...pricing.transport.map(i => i.label),
     ...pricing.airlines.map(i => i.label),
-    ...pricing.internationalAirlines.map(i => i.label),
+    ...pricing.additionalAirlines.map(i => i.label),
     ...pricing.hotels.map(i => i.label),
     ...pricing.guides.map(i => i.label),
     ...pricing.permits.map(i => i.label),
@@ -2006,11 +2012,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               )}
 
 
-              {/* ── ADDITIONAL COSTING (international-airline-type selections) ──
+              {/* ── ADDITIONAL COSTING (domestic + international airline selections) ──
                    Shown here, separate from the normal Flights rows above and
-                   excluded from Sub Total/QUOTE (see PricingData.internationalAirlines),
+                   excluded from Sub Total/QUOTE (see PricingData.additionalAirlines),
                    same treatment as the PDF's "Additional Cost" block. */}
-              {hasInternationalAirlines && (
+              {hasAdditionalAirlines && (
                 <>
                   <SectionHeader
                     label="Additional Costing"
@@ -2018,7 +2024,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     extraCols={extraCols}
                     comment={{ itineraryId: itinerary.id, itemType: "airline", itemLabel: "Additional Costing" }}
                   />
-                  {pricing.internationalAirlines.map((item, i) => (
+                  {pricing.additionalAirlines.map((item, i) => (
                     <DataRow
                       key={i}
                       label={item.label}
@@ -2211,7 +2217,7 @@ export function buildCostingLinesFromPricing(
   addSection(pricing.hotels, 'hotel');
   addSection(pricing.transport, 'transport');
   addSection(pricing.airlines, 'airline');
-  addSection(pricing.internationalAirlines, 'airline');
+  addSection(pricing.additionalAirlines, 'airline');
   addSection(pricing.guides, 'guide');
   addSection(pricing.permits, 'permit');
   addSection(pricing.activities, 'activity');
