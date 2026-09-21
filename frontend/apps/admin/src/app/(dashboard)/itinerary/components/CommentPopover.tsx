@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircle, Send, CheckCircle2, RotateCcw } from 'lucide-react';
 import {
@@ -87,11 +87,24 @@ export function CommentPopover({
   itineraryId,
   target,
   disabled,
+  renderTrigger,
+  side,
+  align = 'start',
 }: {
   itineraryId: string;
   target: ItineraryCommentTarget;
   /** Set true to still show the icon/history but hide the composer + resolve/reopen actions (read-only view). */
   disabled?: boolean;
+  /**
+   * Replaces the default comment-bubble icon with your own trigger (e.g. a row
+   * in a list of unresolved threads). Must return ONE element that can take a
+   * ref and an onClick (a <button> is ideal) — the popover opens when it's
+   * clicked. Receives this thread's live status and message count.
+   */
+  renderTrigger?: (info: { status: ItineraryComment['status'] | 'none'; count: number; open: boolean }) => ReactNode;
+  /** Which side of the trigger the popover opens on (default: Radix's own choice, flipping if there's no room). */
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
 }) {
   const { toast } = useToast();
   const { user, hasPermission } = useAuth();
@@ -161,21 +174,26 @@ export function CommentPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          onClick={(e) => e.stopPropagation()}
-          title={status === 'open' ? 'Unresolved comments' : status === 'resolved' ? 'Comments resolved' : 'Add a comment'}
-          style={{
-            background: 'transparent', border: 'none', padding: 4, cursor: 'pointer',
-            display: 'inline-flex', alignItems: 'center', borderRadius: 6,
-          }}
-        >
-          <CommentIcon status={status} count={thread?.messages?.length ?? 0} />
-        </button>
+        {renderTrigger ? (
+          renderTrigger({ status, count: thread?.messages?.length ?? 0, open })
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => e.stopPropagation()}
+            title={status === 'open' ? 'Unresolved comments' : status === 'resolved' ? 'Comments resolved' : 'Add a comment'}
+            style={{
+              background: 'transparent', border: 'none', padding: 4, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', borderRadius: 6,
+            }}
+          >
+            <CommentIcon status={status} count={thread?.messages?.length ?? 0} />
+          </button>
+        )}
       </PopoverTrigger>
 
       <PopoverContent
-        align="start"
+        side={side}
+        align={align}
         onClick={(e) => e.stopPropagation()}
         style={{ width: 340, padding: 0, maxHeight: 420, display: 'flex', flexDirection: 'column' }}
       >
