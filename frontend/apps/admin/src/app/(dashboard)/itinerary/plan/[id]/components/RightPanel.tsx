@@ -57,6 +57,13 @@ interface FeedEntry {
   dayNumber: number;
   targetLabel: string;
   message: ItineraryCommentMessage;
+  // Thread this message belongs to — the header "N open" badge counts THREADS
+  // (same as the Verify & Lock gate), so each entry has to say which thread
+  // it's in and whether that thread is still open, otherwise a lone open
+  // thread is impossible to find in a feed that's mostly "resolved" notes.
+  threadId: string;
+  threadStatus: ItineraryComment["status"];
+  isLatestInThread: boolean;
 }
 
 // ── CommentHistoryCard ───────────────────────────────────────────────────
@@ -71,6 +78,8 @@ function CommentHistoryCard({
   const qc = useQueryClient();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [busyThreadId, setBusyThreadId] = useState<string | null>(null);
+  const [openOnly, setOpenOnly] = useState(false);
 
   const queryKey = ["itinerary-comments", itineraryId];
   const { data: comments = [], isLoading } = useQuery({
@@ -96,19 +105,50 @@ function CommentHistoryCard({
     }
   };
 
+  // Resolve / reopen a thread straight from the history feed. Costing-row
+  // threads normally only have their resolve button on the Pricing tab, and a
+  // thread whose costing row has since been renamed/removed has no icon
+  // anywhere — without this, such a thread stays "open" forever, keeps the
+  // badge lit and keeps blocking Verify & Lock with nothing to click.
+  const handleThreadStatus = async (threadId: string, action: "resolve" | "reopen") => {
+    setBusyThreadId(threadId);
+    try {
+      if (action === "resolve") await itineraryCommentApi.resolve(itineraryId, threadId);
+      else await itineraryCommentApi.reopen(itineraryId, threadId);
+      await invalidate();
+    } catch (e: any) {
+      toast({
+        title: action === "resolve" ? "Failed to resolve" : "Failed to reopen",
+        description: e?.response?.data?.message ?? e?.message,
+        variant: "destructive",
+      });
+    } finally {
+      setBusyThreadId(null);
+    }
+  };
+
   // Flatten every thread's messages into one reverse-chronological history feed.
   const feed: FeedEntry[] = comments
-    .flatMap((thread: ItineraryComment) =>
-      thread.messages.map((m) => ({
+    .flatMap((thread: ItineraryComment) => {
+      const msgs = thread.messages ?? [];
+      return msgs.map((m, idx) => ({
         key: m.id,
         dayNumber: thread.targetType === "day" ? thread.dayNumber : (thread.dayNumber || activeDay),
         targetLabel: thread.targetType === "day" ? `Day ${thread.dayNumber}` : (thread.itemLabel || "Costing item"),
         message: m,
-      })),
-    )
+        threadId: thread.id,
+        threadStatus: thread.status,
+        isLatestInThread: idx === msgs.length - 1,
+      }));
+    })
     .sort((a, b) => new Date(b.message.createdAt).getTime() - new Date(a.message.createdAt).getTime());
 
   const openCount = comments.filter((c) => c.status === "open").length;
+
+  // "Open only" is meaningless (and would show an empty feed) once nothing is
+  // open, so fall back to the full feed automatically.
+  const showOpenOnly = openOnly && openCount > 0;
+  const visibleFeed = showOpenOnly ? feed.filter((e) => e.threadStatus === "open") : feed;
 
   return (
     <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #F1F5F9", display: "flex", flexDirection: "column", maxHeight: 440, flexShrink: 0 }}>
@@ -123,9 +163,18 @@ function CommentHistoryCard({
           </div>
         </div>
         {openCount > 0 && (
-          <span style={{ fontSize: 10, fontWeight: 700, color: "#DC2626", background: "#FEF2F2", borderRadius: 999, padding: "2px 8px", flexShrink: 0 }}>
+          <button
+            type="button"
+            onClick={() => setOpenOnly((v) => !v)}
+            title={showOpenOnly ? "Show all comments" : "Show only the unresolved threads"}
+            style={{
+              fontSize: 10, fontWeight: 700, color: showOpenOnly ? "#fff" : "#DC2626",
+              background: showOpenOnly ? "#DC2626" : "#FEF2F2", border: "none",
+              borderRadius: 999, padding: "2px 8px", flexShrink: 0, cursor: "pointer",
+            }}
+          >
             {openCount} open
-          </span>
+          </button>
         )}
       </div>
 
@@ -138,16 +187,47 @@ function CommentHistoryCard({
             No comments yet.<br />Start a discussion on any day below.
           </div>
         )}
-        {feed.map((entry) => {
+        {visibleFeed.map((entry) => {
           const isSystem = entry.message.type === "resolved" || entry.message.type === "reopened";
+          const isOpenThread = entry.threadStatus === "open";
           return (
             <div key={entry.key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <button
-                onClick={() => onJumpToDay(entry.dayNumber || 1)}
-                style={{ alignSelf: "flex-start", fontSize: 10, fontWeight: 700, color: "#2563EB", background: "#EFF6FF", border: "none", borderRadius: 6, padding: "2px 7px", cursor: "pointer" }}
-              >
-                {entry.targetLabel}
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  onClick={() => onJumpToDay(entry.dayNumber || 1)}
+                  style={{ fontSize: 10, fontWeight: 700, color: "#2563EB", background: "#EFF6FF", border: "none", borderRadius: 6, padding: "2px 7px", cursor: "pointer", minWidth: 0, maxWidth: "60%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                >
+                  {entry.targetLabel}
+                </button>
+                {/* Status + action live on the newest message of each thread only,
+                    so a thread shows exactly one badge however long it is. */}
+                {entry.isLatestInThread && (
+                  <>
+                    <span style={{
+                      fontSize: 9.5, fontWeight: 700, borderRadius: 999, padding: "1px 7px",
+                      color: isOpenThread ? "#DC2626" : "#16A34A",
+                      background: isOpenThread ? "#FEF2F2" : "#F0FDF4",
+                    }}>
+                      {isOpenThread ? "Open" : "Resolved"}
+                    </span>
+                    {canComment && (
+                      <button
+                        type="button"
+                        disabled={busyThreadId === entry.threadId}
+                        onClick={() => handleThreadStatus(entry.threadId, isOpenThread ? "resolve" : "reopen")}
+                        style={{
+                          marginLeft: "auto", fontSize: 10, fontWeight: 600, color: "#64748B",
+                          background: "none", border: "none", padding: 0, textDecoration: "underline",
+                          cursor: busyThreadId === entry.threadId ? "not-allowed" : "pointer",
+                          opacity: busyThreadId === entry.threadId ? 0.5 : 1,
+                        }}
+                      >
+                        {isOpenThread ? "Mark resolved" : "Reopen"}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
               {isSystem ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: entry.message.type === "resolved" ? "#16A34A" : "#B45309" }}>
                   {entry.message.type === "resolved" ? <CheckCircle2 size={12} /> : <RotateCcw size={12} />}
