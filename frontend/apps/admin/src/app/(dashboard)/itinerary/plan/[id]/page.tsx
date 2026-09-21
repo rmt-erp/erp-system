@@ -46,7 +46,7 @@ import { materializeDaysPricing } from "../../components/ResolvePricing";
 const NAV_SECTIONS = [
   { id: "overview"  as SectionKey, label: "Overview",  icon: Globe      },
   { id: "itinerary" as SectionKey, label: "Itinerary", icon: LayoutList },
-  { id: "edit-pdf"  as SectionKey, label: "Edit PDF",  icon: FileEdit   },
+  { id: "edit-pdf"  as SectionKey, label: "PDF",  icon: FileEdit   },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -239,7 +239,7 @@ function SendEmailButton({ sending, onOpen, compact }: {
         style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 12px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B" }}
       >
         {sending ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Send size={14} />}
-        Send Email
+        Email
       </button>
     );
   }
@@ -252,7 +252,7 @@ function SendEmailButton({ sending, onOpen, compact }: {
       style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", borderRadius: 8, border: "none", background: "none", cursor: sending ? "not-allowed" : "pointer", fontSize: 13, fontWeight: 500, color: sending ? "#CBD5E1" : "#64748B", marginBottom: 1, textAlign: "left" }}
     >
       {sending ? <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} /> : <Mail size={15} />}
-      Send Email
+      Email
     </button>
   );
 }
