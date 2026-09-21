@@ -10,7 +10,7 @@
 // booking PDF/print view.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   costPerPax,
   buildHotelPricing,
@@ -30,10 +30,18 @@ import {
 } from "./ResolvePricing";
 import {
   fetchLivePricing,
+  fetchLiveTransport,
+  explainTransportCost,
   clearVerifyCache,
   classify,
   maxDelta,
   PRICE_MISMATCH_TOLERANCE_USD,
+  RETRYABLE_REASONS,
+  UNAVAILABLE_REASON_SHORT,
+  UNAVAILABLE_REASON_TEXT,
+  VerifyUnavailableError,
+  type UnavailableReason,
+  type TransportWorkings,
   type VerifyEntry,
   type VerifyResult,
   type VerifyStatus,
@@ -202,8 +210,17 @@ function makeVerify(opts: {
   sourceNote: string;
   nprPerUsd: number;
   vatPercentage: number;
-  /** Turns a freshly-built pricing object into per-pax-column costs. */
-  toCosts: (pricing: SelectionPricing) => number[];
+  /**
+   * Turns a freshly-built pricing object into per-pax-column costs. `sel` is
+   * the selection the pricing was built for — the original one, except for
+   * transport where it's the refreshed one (current rates, capacities and
+   * agent pricing), because the cost formula reads those off the selection.
+   */
+  toCosts: (pricing: SelectionPricing, sel: any) => number[];
+  /** Transport only: the working behind each of the sheet's own pax columns. */
+  usedWorkings?: TransportWorkings[];
+  /** Transport only: the same working, run against the refreshed pricing/selection. */
+  explainReal?: (pricing: SelectionPricing, sel: any) => TransportWorkings[];
 }): VerifyEntry {
   return {
     key: opts.key,
@@ -212,7 +229,25 @@ function makeVerify(opts: {
     paxList: opts.paxList,
     isManual: !!opts.isManual,
     sourceNote: opts.sourceNote,
+    // A verdict is only valid for the exact figures/rates it was computed
+    // against — see VerifyResult.fp.
+    fingerprint: `${opts.nprPerUsd}|${opts.vatPercentage}|${opts.usedCosts.map((c) => (Number.isFinite(c) ? c.toFixed(4) : "nan")).join(",")}`,
+    usedWorkings: opts.usedWorkings,
     fetchReal: async () => {
+      // Transport isn't a stored price — each pax column picks a vehicle and
+      // divides its price by the pax. Re-run that calculation on the vendor's
+      // current rates (and capacities) and hand back the working too.
+      if (opts.type === "transport") {
+        const live = await fetchLiveTransport(opts.sel, opts.nprPerUsd, LIVE_BUILDERS);
+        try {
+          return {
+            costs: opts.toCosts(live.pricing, live.sel),
+            workings: opts.explainReal?.(live.pricing, live.sel),
+          };
+        } catch (e) {
+          throw new VerifyUnavailableError("calc-error", e instanceof Error ? e.message : undefined);
+        }
+      }
       const fresh = await fetchLivePricing(
         opts.type,
         opts.sel,
@@ -220,11 +255,11 @@ function makeVerify(opts: {
         opts.vatPercentage,
         LIVE_BUILDERS,
       );
-      if (!fresh) return null;
+      if (!fresh) throw new VerifyUnavailableError("calc-error");
       try {
-        return opts.toCosts(fresh);
-      } catch {
-        return null;
+        return opts.toCosts(fresh, opts.sel);
+      } catch (e) {
+        throw new VerifyUnavailableError("calc-error", e instanceof Error ? e.message : undefined);
       }
     },
   };
@@ -453,17 +488,24 @@ export function buildPricing(
         // snapshot (t.allVehicleRates) taken when this vehicle was picked. If
         // the vendor's rate for it has changed since, this row is still
         // costing off the old table — re-fetch to find out.
+        //
+        // The check re-runs the same auto-fit calculation the sheet uses —
+        // pick the smallest vehicle that seats pax (+ tour leaders), take its
+        // price, divide by pax — on the vendor's CURRENT rates and vehicle
+        // capacities, and shows both workings side by side.
         verify: [makeVerify({
           key: `transport-${dayIndex}-${selIndex}`,
-          label: `Day ${dayIndex + 1} — ${t.vendorName}${t.vehicleName ? ` (${t.vehicleName})` : ""}`,
+          label: `Day ${dayIndex + 1} — ${t.vendorName}${t.vehicleTypeName ? ` (${t.vehicleTypeName})` : ""}`,
           type: "transport",
           sel: t,
           usedCosts,
           paxList,
-          sourceNote: "Vendor's current vehicle rate table",
+          sourceNote: "Vendor's current vehicle prices + Inventory vehicle capacities, run through the sheet's own vehicle-pick ÷ pax formula",
           nprPerUsd,
           vatPercentage,
-          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+          toCosts: (fresh, freshSel) => paxList.map(pax => costPerPax(fresh, freshSel, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+          usedWorkings: paxList.map(pax => explainTransportCost(pricing as Extract<SelectionPricing, { type: "transport" }>, t, pax, resolvedAgentNames, tourLeaderCount)),
+          explainReal: (fresh, freshSel) => paxList.map(pax => explainTransportCost(fresh as Extract<SelectionPricing, { type: "transport" }>, freshSel, pax, resolvedAgentNames, tourLeaderCount)),
         })],
       });
     });
@@ -787,106 +829,158 @@ function XCell({
 // never fetched twice.
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface VerifyStore {
-  /** Resolved comparisons, by VerifyEntry.key. */
-  results: Record<string, VerifyResult>;
-  /** Keys with a lookup currently in flight. */
-  pending: Record<string, boolean>;
+/**
+ * The verification store lives OUTSIDE React state on purpose.
+ *
+ * It used to be `useState` inside PricingSheet, so every lookup (pending →
+ * resolved → not pending: three updates per row) re-rendered the ENTIRE sheet —
+ * and each of those renders re-ran buildPricing() over every row and pax
+ * column. Sweeping a 60-row sheet meant 180+ full re-computations of the whole
+ * costing sheet, which is what froze and crashed the page.
+ *
+ * Now the store is a plain object and only the tiny components that show a
+ * verdict (a row's icon, an open popover, the title-bar summary) subscribe to
+ * it, via useSyncExternalStore. Change notifications are also coalesced
+ * (one per ~40ms) so a burst of results is a single re-render of those bits.
+ */
+interface VerifyStoreApi {
+  getResult(entry: VerifyEntry): VerifyResult | undefined;
+  isPending(key: string): boolean;
+  isBusy(): boolean;
+  getVersion(): number;
+  subscribe(listener: () => void): () => void;
   /** Resolves these entries (skipping any already resolved or in flight). */
-  resolve: (entries: VerifyEntry[]) => void;
+  resolve(entries: VerifyEntry[]): void;
+  /** Sweeps every entry. `fresh` discards previous verdicts first (an explicit re-check). */
+  resolveAll(entries: VerifyEntry[], fresh?: boolean): Promise<void>;
+  /** Forgets these entries' verdicts and the cached records behind them, then looks them up again. */
+  recheck(entries: VerifyEntry[]): void;
 }
 
-const VerifyStoreContext = React.createContext<VerifyStore | null>(null);
+function createVerifyStore(): VerifyStoreApi {
+  const results: Record<string, VerifyResult> = {};
+  const pending = new Set<string>();
+  const inFlight = new Map<string, Promise<void>>();
+  const listeners = new Set<() => void>();
+  let version = 0;
+  let busy = false;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-/**
- * Owns every resolved comparison for one rendered sheet.
- *
- * `inFlight` is a ref rather than state on purpose: two rows asking for the
- * same key in the same tick must not both fire a request, and state updates
- * wouldn't have landed yet to stop the second one.
- */
-function useVerifyStore(): VerifyStore & {
-  /** Sweeps every entry. `fresh` discards previous verdicts first (an explicit re-check). */
-  resolveAll: (entries: VerifyEntry[], fresh?: boolean) => Promise<void>;
-  busy: boolean;
-} {
-  const [results, setResults] = useState<Record<string, VerifyResult>>({});
-  const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [busy, setBusy] = useState(false);
-  const inFlight = useRef<Set<string>>(new Set());
-  const alive = useRef(true);
+  const emit = () => {
+    if (flushTimer) return;
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      version++;
+      listeners.forEach((l) => l());
+    }, 40);
+  };
 
-  useEffect(() => () => { alive.current = false; }, []);
+  const getResult = (entry: VerifyEntry): VerifyResult | undefined => {
+    const r = results[entry.key];
+    if (!r) return undefined;
+    // The sheet's figures / exchange rate moved on since this was computed —
+    // the verdict no longer describes what's on screen, so it doesn't count.
+    if (entry.fingerprint !== undefined && r.fp !== entry.fingerprint) return undefined;
+    return r;
+  };
 
-  const resolveOne = useCallback(async (entry: VerifyEntry) => {
-    // Already answered, or someone else is already asking.
-    if (inFlight.current.has(entry.key)) return;
-    inFlight.current.add(entry.key);
-    setPending((p) => ({ ...p, [entry.key]: true }));
-    try {
-      // International airline fares carry their rate-card figure inline, so
-      // those resolve with no request at all.
-      const real = entry.realCosts !== undefined && entry.realCosts !== null
-        ? entry.realCosts
-        : entry.fetchReal
-          ? await entry.fetchReal()
-          : null;
-      if (!alive.current) return;
-      setResults((r) => ({ ...r, [entry.key]: classify(entry.usedCosts, real) }));
-    } catch {
-      if (!alive.current) return;
-      setResults((r) => ({ ...r, [entry.key]: { status: "unavailable", realCosts: null } }));
-    } finally {
-      // Must be released once settled, or "Re-check Pricing" would find every
-      // key still marked in-flight and silently resolve nothing.
-      inFlight.current.delete(entry.key);
-      if (alive.current) setPending((p) => { const n = { ...p }; delete n[entry.key]; return n; });
-    }
-  }, []);
+  const resolveOne = (entry: VerifyEntry): Promise<void> => {
+    if (getResult(entry)) return Promise.resolve();
+    const existing = inFlight.get(entry.key);
+    if (existing) return existing;
 
-  const resolve = useCallback((entries: VerifyEntry[]) => {
-    for (const e of entries) {
-      if (!results[e.key]) void resolveOne(e);
-    }
-  }, [resolveOne, results]);
+    pending.add(entry.key);
+    emit();
 
-  /**
-   * Sheet-wide sweep. Runs in small batches rather than all at once — an
-   * itinerary can easily hold 60+ rows, and firing that many requests
-   * simultaneously is how a dev server starts dropping them.
-   */
-  const resolveAll = useCallback(async (entries: VerifyEntry[], fresh = false) => {
-    setBusy(true);
-    // On an explicit re-check, clear the previous verdicts first so a row
-    // never shows a stale green tick while its new lookup is still running.
-    if (fresh) setResults({});
-    // Drop repeats up front: the same guide across ten days shares one key
-    // per day, but merged rows can hand us the same entry twice.
-    const seen = new Set<string>();
-    const todo = entries.filter((e) => {
-      if (seen.has(e.key)) return false;
-      seen.add(e.key);
-      return true;
+    const run = (async () => {
+      let result: VerifyResult;
+      try {
+        // International airline fares carry their rate-card figure inline, so
+        // those resolve with no request at all.
+        const raw =
+          entry.realCosts != null ? entry.realCosts : entry.fetchReal ? await entry.fetchReal() : null;
+        // fetchReal may hand back bare costs, or costs plus the workings behind them (transport).
+        const real = Array.isArray(raw) ? raw : raw?.costs ?? null;
+        const workings = Array.isArray(raw) ? undefined : raw?.workings;
+        result = classify(entry.usedCosts, real, entry.fingerprint, workings);
+      } catch (e) {
+        result = {
+          status: "unavailable",
+          realCosts: null,
+          reason: e instanceof VerifyUnavailableError ? e.reason : "calc-error",
+          fp: entry.fingerprint,
+        };
+      }
+      results[entry.key] = result;
+    })().finally(() => {
+      // Must be released once settled, or a re-check would find every key
+      // still marked in-flight and silently resolve nothing.
+      pending.delete(entry.key);
+      inFlight.delete(entry.key);
+      emit();
     });
-    const BATCH = 6;
-    for (let i = 0; i < todo.length; i += BATCH) {
-      await Promise.all(todo.slice(i, i + BATCH).map((e) => resolveOne(e)));
-      if (!alive.current) return;
-    }
-    if (alive.current) setBusy(false);
-  }, [resolveOne]);
 
-  return { results, pending, resolve, resolveAll, busy };
+    inFlight.set(entry.key, run);
+    return run;
+  };
+
+  return {
+    getResult,
+    isPending: (key) => pending.has(key),
+    isBusy: () => busy,
+    getVersion: () => version,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    resolve: (entries) => {
+      for (const e of entries) void resolveOne(e);
+    },
+    resolveAll: async (entries, fresh = false) => {
+      // Drop repeats up front: merged rows can hand us the same entry twice.
+      const seen = new Set<string>();
+      const todo = entries.filter((e) => {
+        if (seen.has(e.key)) return false;
+        seen.add(e.key);
+        return true;
+      });
+      busy = true;
+      // On an explicit re-check, clear the previous verdicts first so a row
+      // never shows a stale tick while its new lookup is still running.
+      if (fresh) for (const e of todo) delete results[e.key];
+      emit();
+      try {
+        // Network concurrency is capped inside PriceVerify (max 4 requests
+        // at a time, with retry), so it's safe to start every row at once.
+        await Promise.all(todo.map(resolveOne));
+      } finally {
+        busy = false;
+        emit();
+      }
+    },
+    recheck: (entries) => {
+      clearVerifyCache();
+      for (const e of entries) delete results[e.key];
+      emit();
+      for (const e of entries) void resolveOne(e);
+    },
+  };
+}
+
+const VerifyStoreContext = React.createContext<VerifyStoreApi | null>(null);
+
+const NOOP_SUBSCRIBE = () => () => {};
+const ZERO = () => 0;
+
+/** Re-renders the calling component whenever any verdict changes. Use only in small components. */
+function useVerifyVersion(store: VerifyStoreApi | null): number {
+  return useSyncExternalStore(store ? store.subscribe : NOOP_SUBSCRIBE, store ? store.getVersion : ZERO, ZERO);
 }
 
 /** Worst status across a row's entries — what the row's icon should show. */
-function rowStatus(
-  entries: VerifyEntry[],
-  results: Record<string, VerifyResult>,
-  pending: Record<string, boolean>,
-): VerifyStatus {
-  if (entries.some((e) => pending[e.key])) return "loading";
-  const seen = entries.map((e) => results[e.key]?.status).filter(Boolean) as VerifyStatus[];
+function rowStatusOf(entries: VerifyEntry[], store: VerifyStoreApi): VerifyStatus {
+  if (entries.some((e) => store.isPending(e.key))) return "loading";
+  const seen = entries.map((e) => store.getResult(e)?.status).filter(Boolean) as VerifyStatus[];
   if (seen.length === 0) return "idle";
   if (seen.includes("mismatch")) return "mismatch";
   if (seen.length < entries.length) return "idle"; // some still unchecked
@@ -912,11 +1006,105 @@ function VerifyIcon({ status }: { status: VerifyStatus }) {
   return <Scale size={size} style={{ color }} />;
 }
 
+/** "2 × Van (cap 10) @ $90.00 + Car (cap 4) @ $40.00" */
+function describeVehicles(w: TransportWorkings): string {
+  if (w.vehicles.length === 0) return "No vehicle";
+  return w.vehicles
+    .map((v) => `${v.qty > 1 ? `${v.qty} × ` : ""}${v.name}${v.cap ? ` (cap ${v.cap})` : ""} @ ${fmtUSD(v.unitPrice)}`)
+    .join(" + ");
+}
+
+/** One side of a transport comparison for a single pax column: vehicle → price → ÷ pax → result. */
+function WorkingsCell({ w, authoritative }: { w?: TransportWorkings; authoritative: number }) {
+  if (!w) return <span style={{ color: "#94A3B8" }}>{fmtUSD(authoritative)}</span>;
+  // The workings are a re-statement of the sheet's formula; the figure the
+  // sheet actually charges is costPerPax(). If they ever disagree, say so
+  // rather than quietly showing two different numbers.
+  const inSync = Math.abs(w.perPax - authoritative) <= 0.01;
+  // divisor 1 with more than one pax = a per-person local rate (already per head).
+  const math = w.divisor === 1 && w.pax !== 1
+    ? `${fmtUSD(w.total)} per person (not divided)`
+    : `${fmtUSD(w.total)} ÷ ${w.divisor} pax`;
+  return (
+    <div style={{ lineHeight: 1.35 }}>
+      <div style={{ fontWeight: 600, color: "#0F172A" }}>{describeVehicles(w)}</div>
+      <div style={{ color: "#475569" }}>
+        {w.seats !== w.pax && <span>{w.seats} seats · </span>}
+        {math} = <strong style={{ color: "#0F172A" }}>{fmtUSD(authoritative)}</strong>
+      </div>
+      <div style={{ color: "#94A3B8", fontSize: 9.5 }}>{w.vehicles[0]?.basis}</div>
+      {!inSync && (
+        <div style={{ color: "#B45309", fontSize: 9.5 }}>
+          ⚠ workings give {fmtUSD(w.perPax)} — shown figure is what the sheet's formula returns
+        </div>
+      )}
+      {w.note && <div style={{ color: "#94A3B8", fontSize: 9.5 }}>{w.note}</div>}
+    </div>
+  );
+}
+
+/**
+ * Transport comparison: for each pax column, which vehicle the sheet chose and
+ * what it costs ÷ pax, next to the same working on the vendor's current rates.
+ */
+function TransportWorkingsTable({
+  entry, real, realWorkings,
+}: { entry: VerifyEntry; real: number[]; realWorkings?: TransportWorkings[] }) {
+  return (
+    <div style={{ maxHeight: 260, overflowY: "auto", overflowX: "auto" }}>
+      <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 10.5 }}>
+        <thead>
+          <tr>
+            {["Pax", "In sheet", "Current rate", "Diff"].map((h, i) => (
+              <th
+                key={h}
+                style={{
+                  textAlign: i === 3 ? "right" : "left", padding: "2px 6px", borderBottom: "1px solid #CBD5E1",
+                  color: "#475569", fontWeight: 700, whiteSpace: "nowrap",
+                }}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {entry.paxList.map((pax, i) => {
+            const used = entry.usedCosts[i] ?? 0;
+            const r = real[i] ?? 0;
+            const diff = used - r;
+            const off = Math.abs(diff) > PRICE_MISMATCH_TOLERANCE_USD;
+            return (
+              <tr key={pax} style={{ background: off ? "#FEE2E2" : "transparent", verticalAlign: "top" }}>
+                <td style={{ padding: "3px 6px", color: "#475569", whiteSpace: "nowrap" }}>{pax} pax</td>
+                <td style={{ padding: "3px 6px", minWidth: 150 }}>
+                  <WorkingsCell w={entry.usedWorkings?.[i]} authoritative={used} />
+                </td>
+                <td style={{ padding: "3px 6px", minWidth: 150 }}>
+                  <WorkingsCell w={realWorkings?.[i]} authoritative={r} />
+                </td>
+                <td
+                  style={{
+                    padding: "3px 6px", textAlign: "right", fontWeight: 700, whiteSpace: "nowrap",
+                    color: off ? "#DC2626" : "#94A3B8",
+                  }}
+                >
+                  {off ? `${diff > 0 ? "+" : "−"}${fmtUSD(Math.abs(diff))}` : "—"}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /**
  * The comparison itself: one block per contributing selection, each a small
  * table of pax column → used price / real price / difference.
  */
-function VerifyEntryBlock({ entry, result, loading }: { entry: VerifyEntry; result?: VerifyResult; loading: boolean }) {
+function VerifyEntryBlock({ entry, result, loading, onRetry }: { entry: VerifyEntry; result?: VerifyResult; loading: boolean; onRetry?: () => void }) {
   const real = result?.realCosts ?? null;
   const status: VerifyStatus = loading ? "loading" : (result?.status ?? "idle");
   const mismatch = status === "mismatch";
@@ -949,13 +1137,33 @@ function VerifyEntryBlock({ entry, result, loading }: { entry: VerifyEntry; resu
 
       {status === "unavailable" && (
         <div style={{ fontSize: 10.5, color: "#92400E" }}>
-          The item's current price couldn't be read — it may have been deleted, or this
-          selection predates the reference needed to look it up. This is <strong>not</strong> a
-          mismatch; the sheet's own figure is shown below unchanged.
+          <div>
+            <strong>Couldn't compare:</strong>{" "}
+            {UNAVAILABLE_REASON_TEXT[result?.reason ?? "calc-error"]}
+          </div>
+          <div style={{ marginTop: 4 }}>
+            This is <strong>not</strong> a mismatch — the sheet's own figure is unchanged.
+          </div>
+          {onRetry && RETRYABLE_REASONS.has(result?.reason ?? "calc-error") && (
+            <button
+              type="button"
+              onClick={onRetry}
+              style={{
+                marginTop: 6, fontSize: 10.5, fontWeight: 700, color: "#1D4ED8",
+                background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline",
+              }}
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
 
-      {(status === "match" || status === "mismatch") && real && (
+      {(status === "match" || status === "mismatch") && real && entry.usedWorkings && (
+        <TransportWorkingsTable entry={entry} real={real} realWorkings={result?.realWorkings} />
+      )}
+
+      {(status === "match" || status === "mismatch") && real && !entry.usedWorkings && (
         <div style={{ maxHeight: 190, overflowY: "auto", overflowX: "auto" }}>
           <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 10.5 }}>
             <thead>
@@ -1040,6 +1248,32 @@ function VerifyEntryBlock({ entry, result, loading }: { entry: VerifyEntry; resu
   );
 }
 
+/** The popover's contents — only mounted while the popover is open, so only then does it listen for results. */
+function PriceVerifyBody({ entries, store }: { entries: VerifyEntry[]; store: VerifyStoreApi | null }) {
+  useVerifyVersion(store);
+  return (
+    <>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 2 }}>
+        Verify Pricing
+      </div>
+      <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8 }}>
+        What this row charges, against the item's price as it stands right now.
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {entries.map((e) => (
+          <VerifyEntryBlock
+            key={e.key}
+            entry={e}
+            result={store?.getResult(e)}
+            loading={!!store?.isPending(e.key)}
+            onRetry={store ? () => store.recheck([e]) : undefined}
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
 /**
  * The icon shown on a row's label cell, and the popover behind it.
  * Opening the popover triggers the lookup for that row only.
@@ -1048,9 +1282,13 @@ function PriceVerifyPopover({ entries }: { entries: VerifyEntry[] }) {
   const store = React.useContext(VerifyStoreContext);
   const [open, setOpen] = useState(false);
 
-  const results = store?.results ?? {};
-  const pending = store?.pending ?? {};
-  const status = rowStatus(entries, results, pending);
+  // The snapshot is a primitive string, so this icon only re-renders when ITS
+  // status actually changes — not on every result elsewhere in the sheet.
+  const status = useSyncExternalStore<VerifyStatus>(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    () => (store ? rowStatusOf(entries, store) : "idle"),
+    () => "idle",
+  );
 
   // Resolve on open rather than on mount — otherwise simply rendering the
   // sheet would fire a request for every row on the page.
@@ -1072,25 +1310,108 @@ function PriceVerifyPopover({ entries }: { entries: VerifyEntry[] }) {
           <VerifyIcon status={status} />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" style={{ width: 360, padding: 12, maxHeight: 420, overflowY: "auto" }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 2 }}>
-          Verify Pricing
-        </div>
-        <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8 }}>
-          What this row charges, against the item's price as it stands right now.
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          {entries.map((e) => (
-            <VerifyEntryBlock
-              key={e.key}
-              entry={e}
-              result={results[e.key]}
-              loading={!!pending[e.key]}
-            />
-          ))}
-        </div>
+      <PopoverContent
+        align="end"
+        style={{
+          // Transport shows two side-by-side workings per pax column, so it needs more room.
+          width: entries.some((e) => e.usedWorkings) ? 600 : 360,
+          maxWidth: "94vw", padding: 12, maxHeight: 460, overflowY: "auto",
+        }}
+      >
+        <PriceVerifyBody entries={entries} store={store} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Title-bar "Check Pricing" button + summary. A component of its own so the
+ * sweep's progress re-renders THIS and nothing else on the sheet.
+ */
+function VerifyToolbar({ store, entries }: { store: VerifyStoreApi; entries: VerifyEntry[] }) {
+  useVerifyVersion(store);
+  if (entries.length === 0) return null;
+
+  let checkedCount = 0;
+  let mismatchCount = 0;
+  let unavailableCount = 0;
+  const reasons: Partial<Record<UnavailableReason, number>> = {};
+  for (const e of entries) {
+    const r = store.getResult(e);
+    if (!r) continue;
+    checkedCount++;
+    if (r.status === "mismatch") mismatchCount++;
+    if (r.status === "unavailable") {
+      unavailableCount++;
+      const reason = r.reason ?? "calc-error";
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    }
+  }
+  const unavailableDetail = (Object.entries(reasons) as [UnavailableReason, number][])
+    .map(([reason, n]) => `${n} ${UNAVAILABLE_REASON_SHORT[reason]}`)
+    .join(" · ");
+  const busy = store.isBusy();
+
+  return (
+    <span style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, letterSpacing: "normal" }}>
+      {checkedCount > 0 && (
+        <span style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 8 }}>
+          {mismatchCount > 0 ? (
+            <span style={{ color: "#FCA5A5", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <AlertTriangle size={12} />
+              {mismatchCount} row{mismatchCount === 1 ? "" : "s"} differ from current pricing
+            </span>
+          ) : unavailableCount < checkedCount ? (
+            <span style={{ color: "#86EFAC", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <CheckCircle2 size={12} />
+              All checked rows match
+            </span>
+          ) : null}
+          {unavailableCount > 0 && (
+            <span
+              style={{ color: "#FDE68A", display: "inline-flex", alignItems: "center", gap: 4 }}
+              title={`Not a mismatch — these could not be compared. ${unavailableDetail}. Open a row's icon for the reason.`}
+            >
+              <HelpCircle size={12} />
+              {unavailableCount} couldn't be checked ({unavailableDetail})
+            </span>
+          )}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          // Re-checking should actually re-read the server, not replay
+          // whatever was cached from the last sweep.
+          const isRecheck = checkedCount > 0;
+          if (isRecheck) clearVerifyCache();
+          void store.resolveAll(entries, isRecheck);
+        }}
+        disabled={busy}
+        title="Compare every row against each item's current vendor/service price"
+        style={{
+          background: busy ? "#334155" : "#2563EB",
+          color: "#fff", border: "none", borderRadius: 4,
+          padding: "3px 10px", fontSize: 11, fontWeight: 700,
+          fontFamily: "Calibri, Arial, sans-serif",
+          cursor: busy ? "default" : "pointer",
+          display: "inline-flex", alignItems: "center", gap: 5,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {busy ? (
+          <>
+            <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+            Checking…
+          </>
+        ) : (
+          <>
+            <Scale size={12} />
+            {checkedCount > 0 ? "Re-check Pricing" : "Check Pricing"}
+          </>
+        )}
+      </button>
+    </span>
   );
 }
 
@@ -1412,7 +1733,18 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
       .catch(() => {});
   }, []);
 
-  const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax);
+  // buildPricing() walks every selection and computes every pax column plus its
+  // cost-breakdown text, so it must NOT run on every render — hovering a cell
+  // (hoveredGuideCell etc.) re-renders this component on every mouse move.
+  // `agentNames` is compared by content so a fresh-but-equal array from the
+  // parent doesn't rebuild the sheet either. Parents replace `itinerary`
+  // immutably on every edit, so its identity is a safe cache key.
+  const agentKey = agentNames.join("\u0001");
+  const pricing = useMemo(
+    () => buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, nprPerUsd, agentKey, vatRate, forcePax],
+  );
   const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   const { paxList } = pricing;
   const colCount = paxList.length;
@@ -1437,7 +1769,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
       ? (storedGitFit as GitFitType)
       : (groupSize > 6 ? "git" : "fit");
-  const singleSup = computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames);
+  const singleSup = useMemo(
+    () => computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, nprPerUsd, gitFitType, agentKey],
+  );
 
   // ── Markup → Selling Price ──────────────────────────────────────────────────
   // When enabled, the markup % is applied on top of each column's Quote
@@ -1448,15 +1784,23 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
   // ── Tour Leader hotel costing ───────────────────────────────────────────────
   const hasTourLeader: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderRooms?.length ?? 0) > 0;
-  const tourLeaderHotelLines: TourLeaderHotelLine[] = hasTourLeader
-    ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxList)
-    : [];
+  const tourLeaderHotelLines: TourLeaderHotelLine[] = useMemo(
+    () => hasTourLeader
+      ? computeTourLeaderHotelCosting(itinerary.days ?? [], itinerary.tourLeaderRooms ?? [], nprPerUsd, gitFitType, agentNames, paxList)
+      : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, hasTourLeader, nprPerUsd, gitFitType, agentKey, paxList],
+  );
   const tourLeaderHotelTotal = tourLeaderHotelLines.reduce((sum, l) => sum + l.totalUsd, 0);
 
   const hasTourLeaderCount: boolean = !!itinerary.hasTourLeader && (itinerary.tourLeaderCount ?? 0) > 0;
-  const tourLeaderItemLines: TourLeaderItemLine[] = hasTourLeaderCount
-    ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxList)
-    : [];
+  const tourLeaderItemLines: TourLeaderItemLine[] = useMemo(
+    () => hasTourLeaderCount
+      ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxList)
+      : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, hasTourLeaderCount, agentKey, paxList],
+  );
   const tourLeaderItemsTotal = tourLeaderItemLines.reduce((sum, l) => sum + l.totalUsd, 0);
   const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
   // "Total Tour Leader Cost" is shown split across the group, per pax.
@@ -1479,7 +1823,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // One store per rendered sheet, shared by every row's icon and by the
   // "Check Pricing" sweep, so a comparison resolved either way is visible
   // to the other and is never fetched twice.
-  const verifyStore = useVerifyStore();
+  const [verifyStore] = useState(createVerifyStore);
   const allVerifyEntries = useMemo(
     () =>
       [
@@ -1494,13 +1838,6 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
       ].flatMap((item) => item.verify ?? []),
     [pricing],
   );
-  const checkedCount = allVerifyEntries.filter((e) => verifyStore.results[e.key]).length;
-  const mismatchCount = allVerifyEntries.filter(
-    (e) => verifyStore.results[e.key]?.status === "mismatch",
-  ).length;
-  const unavailableCount = allVerifyEntries.filter(
-    (e) => verifyStore.results[e.key]?.status === "unavailable",
-  ).length;
 
   const hasTransport = pricing.transport.length > 0;
   const hasAirlines = pricing.airlines.length > 0;
@@ -1560,64 +1897,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               mistake nobody suspects is one nobody clicks. This sweeps every
               row at once so the icons light up across the whole sheet, and
               reports the count inline. */}
-          {allVerifyEntries.length > 0 && (
-            <span style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 400, letterSpacing: "normal" }}>
-              {checkedCount > 0 && (
-                <span style={{ fontSize: 11, display: "flex", alignItems: "center", gap: 8 }}>
-                  {mismatchCount > 0 ? (
-                    <span style={{ color: "#FCA5A5", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <AlertTriangle size={12} />
-                      {mismatchCount} row{mismatchCount === 1 ? "" : "s"} differ from current pricing
-                    </span>
-                  ) : (
-                    <span style={{ color: "#86EFAC", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <CheckCircle2 size={12} />
-                      All checked rows match
-                    </span>
-                  )}
-                  {unavailableCount > 0 && (
-                    <span style={{ color: "#FDE68A", display: "inline-flex", alignItems: "center", gap: 4 }} title="These items' current price could not be read — not a mismatch.">
-                      <HelpCircle size={12} />
-                      {unavailableCount} unreadable
-                    </span>
-                  )}
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  // Re-checking should actually re-read the server, not replay
-                  // whatever was cached from the last sweep.
-                  const isRecheck = checkedCount > 0;
-                  if (isRecheck) clearVerifyCache();
-                  void verifyStore.resolveAll(allVerifyEntries, isRecheck);
-                }}
-                disabled={verifyStore.busy}
-                title="Compare every row against each item's current vendor/service price"
-                style={{
-                  background: verifyStore.busy ? "#334155" : "#2563EB",
-                  color: "#fff", border: "none", borderRadius: 4,
-                  padding: "3px 10px", fontSize: 11, fontWeight: 700,
-                  fontFamily: "Calibri, Arial, sans-serif",
-                  cursor: verifyStore.busy ? "default" : "pointer",
-                  display: "inline-flex", alignItems: "center", gap: 5,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {verifyStore.busy ? (
-                  <>
-                    <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
-                    Checking…
-                  </>
-                ) : (
-                  <>
-                    <Scale size={12} />
-                    {checkedCount > 0 ? "Re-check Pricing" : "Check Pricing"}
-                  </>
-                )}
-              </button>
-            </span>
-          )}
+          <VerifyToolbar store={verifyStore} entries={allVerifyEntries} />
         </div>
 
         <div style={{ overflowX: "auto" }}>

@@ -818,6 +818,12 @@ export function DayAccordion({
       const activityId = svc?.serviceActivities?.[0]?.activityId ?? opt.id;
       const actSel: any = {
         activityId,
+        // The Service's own id. `activityId` above is the nested inventory
+        // Activity id (used for PDF descriptions), NOT something
+        // /services/:id can look up — the Pricing sheet's "Check Pricing"
+        // needs this to find the service and compare against its live rate
+        // (see PriceVerify#fetchServiceForActivity).
+        _serviceId: opt.id,
         activityName: opt.label,
         _instanceKey: genInstanceKey(),
         description: svc?.serviceActivities?.[0]?.description ?? null,
