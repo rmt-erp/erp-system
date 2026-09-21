@@ -18,7 +18,7 @@
 //     jumps the center column to it via `onJumpToDay` (wired to the page's
 //     existing `scrollToDay`).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   History, Send, CheckCircle2, RotateCcw, CalendarClock, ChevronRight,
@@ -29,7 +29,9 @@ import {
   itineraryCommentApi,
   type ItineraryComment,
   type ItineraryCommentMessage,
+  type ItineraryCommentTarget,
 } from "@/lib/api/itineraryCommentApi";
+import { CommentPopover } from "../../../components/CommentPopover";
 import { ItineraryDay } from "@/lib/api/itineraryApi";
 import { buildDayScheduleItems } from "./ScheduleHelpers";
 import { TYPE_META, DAY_COLORS } from "./types";
@@ -50,6 +52,19 @@ function timeAgo(iso: string) {
 
 function initials(name: string) {
   return name.split(" ").filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "?";
+}
+
+/** The CommentPopover target that addresses exactly this thread. */
+function threadToTarget(thread: ItineraryComment): ItineraryCommentTarget {
+  if (thread.targetType === "day") {
+    return { targetType: "day", dayNumber: thread.dayNumber };
+  }
+  return {
+    targetType: "costing_item",
+    itemType: thread.itemType as Exclude<ItineraryComment["itemType"], "">,
+    itemKey: thread.itemKey,
+    itemLabel: thread.itemLabel ?? undefined,
+  };
 }
 
 interface FeedEntry {
@@ -79,7 +94,8 @@ function CommentHistoryCard({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [busyThreadId, setBusyThreadId] = useState<string | null>(null);
-  const [openOnly, setOpenOnly] = useState(false);
+  // "N open" badge → expands the list of threads that are still unresolved.
+  const [showOpenList, setShowOpenList] = useState(false);
 
   const queryKey = ["itinerary-comments", itineraryId];
   const { data: comments = [], isLoading } = useQuery({
@@ -145,10 +161,15 @@ function CommentHistoryCard({
 
   const openCount = comments.filter((c) => c.status === "open").length;
 
-  // "Open only" is meaningless (and would show an empty feed) once nothing is
-  // open, so fall back to the full feed automatically.
-  const showOpenOnly = openOnly && openCount > 0;
-  const visibleFeed = showOpenOnly ? feed.filter((e) => e.threadStatus === "open") : feed;
+  // The threads behind the "N open" badge, newest activity first (the API
+  // already returns them ordered by updatedAt DESC).
+  const openThreads = comments.filter((c) => c.status === "open");
+
+  // Nothing left to show once the last one is resolved — collapse the list so
+  // it doesn't pop back open by itself if something is reopened later.
+  useEffect(() => {
+    if (openCount === 0) setShowOpenList(false);
+  }, [openCount]);
 
   return (
     <div style={{ background: "#fff", borderRadius: 16, border: "1px solid #F1F5F9", display: "flex", flexDirection: "column", maxHeight: 440, flexShrink: 0 }}>
@@ -165,11 +186,12 @@ function CommentHistoryCard({
         {openCount > 0 && (
           <button
             type="button"
-            onClick={() => setOpenOnly((v) => !v)}
-            title={showOpenOnly ? "Show all comments" : "Show only the unresolved threads"}
+            onClick={() => setShowOpenList((v) => !v)}
+            title={showOpenList ? "Hide the unresolved list" : "Show what's still unresolved"}
+            aria-expanded={showOpenList}
             style={{
-              fontSize: 10, fontWeight: 700, color: showOpenOnly ? "#fff" : "#DC2626",
-              background: showOpenOnly ? "#DC2626" : "#FEF2F2", border: "none",
+              fontSize: 10, fontWeight: 700, color: showOpenList ? "#fff" : "#DC2626",
+              background: showOpenList ? "#DC2626" : "#FEF2F2", border: "none",
               borderRadius: 999, padding: "2px 8px", flexShrink: 0, cursor: "pointer",
             }}
           >
@@ -177,6 +199,61 @@ function CommentHistoryCard({
           </button>
         )}
       </div>
+
+      {/* ── Unresolved threads ─────────────────────────────────────────────
+          Each row is itself the trigger of that thread's own CommentPopover,
+          so clicking it opens that exact comment thread (read, reply, mark
+          resolved) — the same popover the day header / costing row icon opens. */}
+      {showOpenList && openThreads.length > 0 && (
+        <div style={{ borderBottom: "1px solid #F1F5F9", background: "#FFFBFB", padding: "8px 10px", display: "flex", flexDirection: "column", gap: 4, maxHeight: 190, overflowY: "auto", flexShrink: 0 }}>
+          <div style={{ fontSize: 10, fontWeight: 700, color: "#B91C1C", textTransform: "uppercase", letterSpacing: "0.04em", padding: "0 4px 2px" }}>
+            Not resolved yet — click one to open it
+          </div>
+          {openThreads.map((thread) => {
+            const lastComment = [...(thread.messages ?? [])].reverse().find((m) => m.type === "comment") ?? thread.messages?.[thread.messages.length - 1];
+            const label = thread.targetType === "day" ? `Day ${thread.dayNumber}` : (thread.itemLabel || "Costing item");
+            return (
+              <CommentPopover
+                key={thread.id}
+                itineraryId={itineraryId}
+                target={threadToTarget(thread)}
+                side="left"
+                align="start"
+                renderTrigger={() => (
+                  <button
+                    type="button"
+                    title="Open this comment thread"
+                    style={{
+                      display: "flex", flexDirection: "column", gap: 2, width: "100%", textAlign: "left",
+                      background: "#fff", border: "1px solid #FECACA", borderRadius: 10, padding: "6px 9px", cursor: "pointer",
+                    }}
+                  >
+                    <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#DC2626", flexShrink: 0 }} />
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>
+                        {label}
+                      </span>
+                      {thread.targetType === "costing_item" && (
+                        <span style={{ fontSize: 9.5, fontWeight: 600, color: "#64748B", background: "#F1F5F9", borderRadius: 999, padding: "0 6px", flexShrink: 0 }}>
+                          {thread.itemType || "costing"}
+                        </span>
+                      )}
+                      <span style={{ marginLeft: "auto", fontSize: 10, color: "#94A3B8", flexShrink: 0 }}>
+                        {timeAgo(thread.updatedAt)}
+                      </span>
+                    </span>
+                    {lastComment && (
+                      <span style={{ fontSize: 11, color: "#64748B", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {lastComment.authorName ? `${lastComment.authorName}: ` : ""}{lastComment.text}
+                      </span>
+                    )}
+                  </button>
+                )}
+              />
+            );
+          })}
+        </div>
+      )}
 
       <div style={{ flex: 1, overflowY: "auto", padding: "10px 14px", display: "flex", flexDirection: "column", gap: 12, minHeight: 80 }}>
         {isLoading && (
@@ -187,7 +264,7 @@ function CommentHistoryCard({
             No comments yet.<br />Start a discussion on any day below.
           </div>
         )}
-        {visibleFeed.map((entry) => {
+        {feed.map((entry) => {
           const isSystem = entry.message.type === "resolved" || entry.message.type === "reopened";
           const isOpenThread = entry.threadStatus === "open";
           return (
