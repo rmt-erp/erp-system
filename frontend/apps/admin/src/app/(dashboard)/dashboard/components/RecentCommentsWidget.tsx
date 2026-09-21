@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircle, CheckCircle2, RotateCcw, AtSign } from 'lucide-react';
@@ -54,20 +55,41 @@ function CommentTypeIcon({ type }: { type: string }) {
 export function RecentCommentsWidget() {
   const qc = useQueryClient();
   const { user, isSuperAdmin, hasRole, hasHydrated } = useAuth();
-  const isAdminRole = hasHydrated && (isSuperAdmin || hasRole('admin'));
+
+  // Hydration guard. The server can never know the viewer's role, and the
+  // shared TanStack Query cache can already hold (or be mid-fetch for) this
+  // exact query by the time this component hydrates — e.g. dashboard/page.tsx
+  // runs the same ['notifications', ...] query, and the auth store's
+  // rehydrate() can flip `hasHydrated` before this Suspense boundary
+  // hydrates. Reading either of those on the first client render made it
+  // disagree with the server HTML (server: "no comments" empty state,
+  // client: loading skeleton). `mounted` is always false for the server
+  // render AND the client's hydration render, and only flips after the
+  // first commit, so both sides render the identical skeleton first.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const ready = mounted && hasHydrated;
+
+  const isAdminRole = ready && (isSuperAdmin || hasRole('admin'));
 
   const { data: notifications = [], isLoading } = useQuery({
     queryKey: isAdminRole ? ['notifications', 'admin-all'] : ['notifications', 'bell'],
     queryFn: (): Promise<(AppNotification | AdminAppNotification)[]> =>
       isAdminRole ? notificationsApi.listAllForAdmin(30) : notificationsApi.list(30),
-    enabled: hasHydrated,
+    enabled: ready,
     staleTime: 30_000,
     refetchInterval: 60_000,
   });
 
-  const comments = notifications
-    .filter((n) => categoryForType(n.type) === 'comments')
-    .slice(0, 6);
+  // Until `ready`, always show the skeleton — never the empty state or any
+  // cached rows — so the first client render matches the server HTML.
+  const showSkeleton = !ready || isLoading;
+
+  const comments = ready
+    ? notifications
+        .filter((n) => categoryForType(n.type) === 'comments')
+        .slice(0, 6)
+    : [];
 
   const unreadCount = comments.filter((n) => !n.isRead).length;
 
@@ -109,7 +131,7 @@ export function RecentCommentsWidget() {
       </div>
 
       <div className="p-5">
-        {isLoading ? (
+        {showSkeleton ? (
           <div className="space-y-3">
             {Array.from({ length: 3 }).map((_, i) => (
               <div key={i} className="h-12 w-full animate-pulse rounded-xl bg-muted/60" />
