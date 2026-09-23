@@ -7,6 +7,7 @@ import {
   IsEmail,
   IsArray,
   IsIn,
+  IsBoolean,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -180,6 +181,21 @@ export class CreateBookingFromItineraryDto {
   @IsUUID('4', { each: true })
   @IsOptional()
   itineraryIds?: string[];
+
+  @ApiPropertyOptional({
+    type: [Boolean],
+    description:
+      'Aligned index-for-index with itineraryIds. When true for a package (never meaningful for ' +
+      'the first one), that package\'s own Day 1 is treated as the SAME calendar day as the ' +
+      'previous package\'s last day (e.g. a 2N/3D package\'s arrival night starting the evening the ' +
+      'previous package\'s last day already covers) instead of a fresh day after it — see ' +
+      'BookingsService#createFromItineraryPackages / combineBookingItineraryDays. Omit (or leave ' +
+      'every entry false) for plain day-by-day concatenation.',
+  })
+  @IsArray()
+  @IsBoolean({ each: true })
+  @IsOptional()
+  overlapWithPrevious?: boolean[];
 
   // ── Service-only booking (no source itinerary) ──────────────────────────
   // The reversed /bookings/new flow lets the office either "Select

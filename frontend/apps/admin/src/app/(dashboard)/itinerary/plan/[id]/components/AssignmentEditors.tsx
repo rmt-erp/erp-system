@@ -521,34 +521,85 @@ export function LocalVehiclePricingEditor({
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface AirlineFareEditorProps {
-  /** Current effective per-person price (manual override if set, else the service's indicative price) */
+  /** Current effective per-person BASE price (manual override if set, else the service's indicative price) — before margin */
   pricePerPerson: number;
+  /**
+   * Current per-person margin, stored (and consumed everywhere else — the
+   * pricing sheet, the PDF, land-package totals) as a DOLLAR amount added on
+   * top of the base price. Defaults to 0. This editor is the only place that
+   * deals in percent: it converts the office's percent input to this dollar
+   * figure before calling `onUpdate`, so nothing downstream needs to change.
+   */
+  marginPerPerson: number;
   /** True once the office has typed in a real fare for this selection */
   isManualPrice: boolean;
   sectorName?: string | null;
-  onUpdate: (manualPricePerPerson: number | null) => void;
+  /**
+   * Fired on blur of either field, always with BOTH current values — so
+   * editing one never clobbers whatever's currently in the other.
+   * `manualPricePerPerson: null` clears the price override (falls back to
+   * the service's indicative price); `marginPerPerson: null` clears the
+   * margin back to 0. This is always the DOLLAR margin (price × percent /
+   * 100) — the total used everywhere in costing is always price + margin.
+   */
+  onUpdate: (manualPricePerPerson: number | null, marginPerPerson: number | null) => void;
 }
 
 export function AirlineFareEditor({
   pricePerPerson,
+  marginPerPerson,
   isManualPrice,
   sectorName,
   onUpdate,
 }: AirlineFareEditorProps) {
-  const [draft, setDraft] = useState<string>(pricePerPerson ? String(pricePerPerson) : "");
+  const [priceDraft, setPriceDraft] = useState<string>(pricePerPerson ? String(pricePerPerson) : "");
+  // Margin is edited as a PERCENT of price, even though it's stored (and
+  // used by every other consumer) as a dollar amount. Derive the starting
+  // percent from the dollar amount we were given: percent = margin / price × 100.
+  const [marginDraft, setMarginDraft] = useState<string>(
+    marginPerPerson && pricePerPerson ? String((marginPerPerson / pricePerPerson) * 100) : ""
+  );
 
   useEffect(() => {
-    setDraft(pricePerPerson ? String(pricePerPerson) : "");
+    setPriceDraft(pricePerPerson ? String(pricePerPerson) : "");
   }, [pricePerPerson]);
+  useEffect(() => {
+    setMarginDraft(
+      marginPerPerson && pricePerPerson ? String((marginPerPerson / pricePerPerson) * 100) : ""
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marginPerPerson]);
 
+  // Parses a draft string to a "clean" number, or null when the office has
+  // cleared the field entirely — same semantics for both drafts, the
+  // difference in what null means to the CALLER (clear override vs reset to
+  // zero) lives in the two onUpdate(...) calls below.
+  function parseDraft(raw: string): number | null {
+    const parsed = parseFloat(raw);
+    if (!raw.trim() || Number.isNaN(parsed) || parsed < 0) return null;
+    return parsed;
+  }
+
+  const effectivePrice = parseDraft(priceDraft) ?? pricePerPerson ?? 0;
+  const marginPercent = parseDraft(marginDraft) ?? 0;
+  // The dollar amount the percent represents against the CURRENT price —
+  // this is what gets sent to onUpdate and what every other consumer reads.
+  const effectiveMargin = (effectivePrice * marginPercent) / 100;
+  const total = effectivePrice + effectiveMargin;
+
+  // Both commits send BOTH current values, since onUpdate always rebuilds
+  // the full price+margin total — only which field triggered the blur differs.
   const commit = () => {
-    const parsed = parseFloat(draft);
-    if (!draft.trim() || Number.isNaN(parsed) || parsed <= 0) {
-      onUpdate(null); // clear override — falls back to service's indicative price
-      return;
-    }
-    onUpdate(parsed);
+    const price = parseDraft(priceDraft);
+    const percent = parseDraft(marginDraft);
+    const basePriceForMargin = price && price > 0 ? price : pricePerPerson ?? 0;
+    const marginDollar = percent != null ? (basePriceForMargin * percent) / 100 : null;
+    // A price of exactly 0 is treated the same as "cleared" here (matches
+    // the pre-margin behaviour) — falls back to the indicative price.
+    onUpdate(price && price > 0 ? price : null, marginDollar);
   };
+  const commitPrice = commit;
+  const commitMargin = commit;
 
   return (
     <div
@@ -575,34 +626,75 @@ export function AirlineFareEditor({
 
       <div style={{ fontSize: 11, color: "#64748B", marginBottom: 8 }}>
         International fares aren't fixed — enter the actual per-person fare
-        quoted for this booking. It replaces the service's indicative price
-        for costing, the pricing sheet, and the PDF.
+        quoted for this booking, plus any margin (%) to add on top. E.g. a
+        margin of 20% on a $100 fare adds $20, for a $120 total. This total
+        replaces the service's indicative price for costing, the pricing
+        sheet, and the PDF.
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>$</span>
-        <input
-          type="number"
-          min={0}
-          step="0.01"
-          value={draft}
-          placeholder="0.00"
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-          }}
-          style={{
-            flex: 1,
-            padding: "6px 10px",
-            borderRadius: 7,
-            border: "1.5px solid #E2E8F0",
-            fontSize: 13,
-            color: "#0F172A",
-            outline: "none",
-          }}
-        />
-        <span style={{ fontSize: 11, color: "#94A3B8" }}>per person</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 120 }}>
+          <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>$</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={priceDraft}
+            placeholder="0.00"
+            onChange={(e) => setPriceDraft(e.target.value)}
+            onBlur={commitPrice}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+            style={{
+              flex: 1,
+              padding: "6px 10px",
+              borderRadius: 7,
+              border: "1.5px solid #E2E8F0",
+              fontSize: 13,
+              color: "#0F172A",
+              outline: "none",
+            }}
+          />
+          <span style={{ fontSize: 11, color: "#94A3B8" }}>price</span>
+        </div>
+
+        <span style={{ fontSize: 13, color: "#94A3B8", fontWeight: 700 }}>+</span>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 120 }}>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={marginDraft}
+            placeholder="0"
+            onChange={(e) => setMarginDraft(e.target.value)}
+            onBlur={commitMargin}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+            }}
+            style={{
+              flex: 1,
+              padding: "6px 10px",
+              borderRadius: 7,
+              border: "1.5px solid #E2E8F0",
+              fontSize: 13,
+              color: "#0F172A",
+              outline: "none",
+            }}
+          />
+          <span style={{ fontSize: 12, color: "#334155", fontWeight: 600 }}>%</span>
+          <span style={{ fontSize: 11, color: "#94A3B8" }}>margin</span>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span style={{ fontSize: 11, color: "#64748B" }}>
+          per person{marginPercent > 0 ? ` (+$${effectiveMargin.toFixed(2)} margin)` : ""}
+        </span>
+        <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
+          Total: ${total.toFixed(2)}
+        </span>
       </div>
 
       <div style={{ marginTop: 6, fontSize: 11, fontWeight: 600 }}>

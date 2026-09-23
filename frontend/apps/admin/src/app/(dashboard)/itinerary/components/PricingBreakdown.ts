@@ -301,10 +301,13 @@ function breakdownAirline(
     return ["Foreigner sector — never priced/used, always $0 for this row."];
   }
   if (pricing.airlineType === "international") {
+    const margin = pricing.marginPerPerson ?? 0;
+    const base = pricing.basePricePerPerson ?? pricing.pricePerPerson;
     return [
       pricing.isManualPrice
-        ? `International fare — manually entered: ${fmtUSD(pricing.pricePerPerson)} per person`
-        : `International fare — indicative service price (not yet confirmed): ${fmtUSD(pricing.pricePerPerson)} per person`,
+        ? `International fare — manually entered: ${fmtUSD(base)} per person`
+        : `International fare — indicative service price (not yet confirmed): ${fmtUSD(base)} per person`,
+      ...(margin > 0 ? [`+ margin: ${fmtUSD(margin)} per person → total ${fmtUSD(pricing.pricePerPerson)} per person`] : []),
       `Charged per person, not split across pax → ${fmtUSD(pricing.pricePerPerson)} for this column`,
     ];
   }

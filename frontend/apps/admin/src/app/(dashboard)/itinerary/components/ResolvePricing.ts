@@ -54,7 +54,15 @@ export type SelectionPricing =
       // (per-person vs per-reservation) is currently in effect, plus both
       // raw totals so the UI can show/preview either option.
       partnerType?: string | null; localPricingMode?: "per_person" | "reservation"; perPersonPriceRaw?: number | null; reservationPriceRaw?: number | null }
-  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international"; isManualPrice?: boolean; indicativePricePerPerson?: number }
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international"; isManualPrice?: boolean; indicativePricePerPerson?: number;
+      // International only — `pricePerPerson` above is always the TOTAL
+      // (basePricePerPerson + marginPerPerson) actually used everywhere
+      // pricing is calculated (costing, the Pricing Sheet, verify, the PDF),
+      // exactly like before margin support existed. basePricePerPerson/
+      // marginPerPerson are kept alongside it purely so the fare editor and
+      // any cost breakdown can show the two figures that were added
+      // together, rather than only the combined total.
+      basePricePerPerson?: number; marginPerPerson?: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[]; agentPaxRates?: Record<string, GuidePaxRate[]>; agentPricePerGuide?: Record<string, number> }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
@@ -505,12 +513,22 @@ function buildAirlinePricing(
     const indicativePricePerPerson = sector?.economySellingUSD != null ? Number(sector.economySellingUSD) : 0;
     const manual: number | null =
       sel?._manualPricePerPerson ?? sel?.raw?._manualPricePerPerson ?? null;
+    // Margin has no "indicative" fallback of its own — it's purely an
+    // office-entered add-on, so it just defaults to 0 until set.
+    const margin: number = Number(sel?._marginPerPerson ?? sel?.raw?._marginPerPerson ?? 0) || 0;
     if (manual != null && manual > 0) {
-      return { type: "airline", pricePerPerson: Number(manual), airlineType: "international", isManualPrice: true, indicativePricePerPerson };
+      const basePricePerPerson = Number(manual);
+      return {
+        type: "airline", pricePerPerson: basePricePerPerson + margin, airlineType: "international",
+        isManualPrice: true, indicativePricePerPerson, basePricePerPerson, marginPerPerson: margin,
+      };
     }
     // No manual fare entered yet — fall back to the service's own
     // indicative sellingUSD as a starting point (still editable in the UI).
-    return { type: "airline", pricePerPerson: indicativePricePerPerson, airlineType: "international", isManualPrice: false, indicativePricePerPerson };
+    return {
+      type: "airline", pricePerPerson: indicativePricePerPerson + margin, airlineType: "international",
+      isManualPrice: false, indicativePricePerPerson, basePricePerPerson: indicativePricePerPerson, marginPerPerson: margin,
+    };
   }
 
   // ── Local (domestic) — priced in NPR. ─────────────────────────────────────

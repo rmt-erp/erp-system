@@ -59,6 +59,13 @@ export interface DisplayItem {
   type: string;
   name: string;
   detail?: string;
+  /**
+   * Which source package this item came from — set by
+   * combineItinerariesForBooking (`_sourcePackageTitle`) whenever the item's
+   * itinerary was combined with others. Undefined for a single-itinerary
+   * booking, where there's nothing to distinguish.
+   */
+  sourcePackageTitle?: string;
 }
 
 /** Flatten a day's selections into a display list — mirrors the plan page's item types. */
@@ -67,29 +74,29 @@ export function getDayItems(day: any): DisplayItem[] {
 
   for (const h of day?.hotelSelections ?? []) {
     const rooms = (h.rooms ?? []).map((r: any) => r.roomTypeName).join(", ");
-    items.push({ type: "hotel", name: h.vendorName, detail: rooms || undefined });
+    items.push({ type: "hotel", name: h.vendorName, detail: rooms || undefined, sourcePackageTitle: h._sourcePackageTitle });
   }
   for (const t of day?.transportSelections ?? []) {
-    items.push({ type: "transport", name: t.vendorName, detail: t.vehicleTypeName ?? undefined });
+    items.push({ type: "transport", name: t.vendorName, detail: t.vehicleTypeName ?? undefined, sourcePackageTitle: t._sourcePackageTitle });
   }
   for (const a of day?.airlineSelections ?? []) {
-    items.push({ type: "airline", name: a.vendorName, detail: a.sectorName ?? undefined });
+    items.push({ type: "airline", name: a.vendorName, detail: a.sectorName ?? undefined, sourcePackageTitle: a._sourcePackageTitle });
   }
   for (const g of day?.guideSelections ?? []) {
-    items.push({ type: "guide", name: g.serviceName, detail: g.roleName ?? undefined });
+    items.push({ type: "guide", name: g.serviceName, detail: g.roleName ?? undefined, sourcePackageTitle: g._sourcePackageTitle });
   }
   for (const p of day?.permitSelections ?? []) {
-    items.push({ type: "permit", name: p.serviceName, detail: p.permitName ?? undefined });
+    items.push({ type: "permit", name: p.serviceName, detail: p.permitName ?? undefined, sourcePackageTitle: p._sourcePackageTitle });
   }
   for (const ac of day?.activitySelections ?? []) {
-    items.push({ type: "activity", name: ac.activityName });
+    items.push({ type: "activity", name: ac.activityName, sourcePackageTitle: ac._sourcePackageTitle });
   }
   for (const s of day?.activitySupplierSelections ?? []) {
-    items.push({ type: "activitySupplier", name: s.vendorName, detail: s.activityName ?? undefined });
+    items.push({ type: "activitySupplier", name: s.vendorName, detail: s.activityName ?? undefined, sourcePackageTitle: s._sourcePackageTitle });
   }
   for (const act of day?.activities ?? []) {
     if (act.type === "custom") {
-      items.push({ type: "custom", name: act.title });
+      items.push({ type: "custom", name: act.title, sourcePackageTitle: act._sourcePackageTitle });
     }
   }
 
@@ -143,6 +150,11 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
       {sortedDays.map((day, idx) => {
         const colors = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
         const items = getDayItems(day);
+        // True once this specific day's items actually come from more than
+        // one package — e.g. a handover day where one package's transfer/
+        // activity items and another package's hotel/permit items now share
+        // a single combined day (see combineItinerariesForBooking).
+        const showItemSourceTags = new Set(items.map((it) => it.sourcePackageTitle).filter(Boolean)).size > 1;
         const isOpen = !!openDays[day.dayNumber];
         const date = dateForDay(day.dayNumber);
         const isFirst = day.dayNumber === 1;
@@ -197,6 +209,15 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                   {isLast && !isFirst && (
                     <span style={{ fontSize: 9, fontWeight: 700, background: "#FEE2E2", color: "#B91C1C", padding: "2px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Return</span>
                   )}
+                  {/* Set by combineItinerariesForBooking when this day is a
+                      shared handover day — e.g. the previous package's last
+                      day IS the next package's arrival night, so both live
+                      on this one combined day instead of two. */}
+                  {day._overlapPackageTitle && (
+                    <span style={{ fontSize: 9, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "2px 6px", borderRadius: 6 }}>
+                      + {day._overlapPackageTitle} starts tonight
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: 11, color: "#64748B", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
                   <CalendarDays size={10} />
@@ -218,6 +239,13 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     {items.map((item, i) => {
                       const c = ITEM_COLORS[item.type] ?? ITEM_COLORS.custom;
+                      // Only worth labelling an item's source package once
+                      // this day actually mixes more than one package's
+                      // items — a plain single-package day would just be
+                      // noise. Most relevant on a handover day (see
+                      // day._overlapPackageTitle above), where one package's
+                      // travel items and another's accommodation now share
+                      // a day but should stay visually distinguishable.
                       return (
                         <div
                           key={i}
@@ -226,6 +254,14 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
                           {ITEM_ICONS[item.type] ?? ITEM_ICONS.custom}
                           <span>{item.name}</span>
                           {item.detail && <span style={{ opacity: 0.65, fontWeight: 500 }}>· {item.detail}</span>}
+                          {showItemSourceTags && item.sourcePackageTitle && (
+                            <span style={{
+                              marginLeft: 2, padding: "1px 5px", borderRadius: 5, fontSize: 9, fontWeight: 700,
+                              background: "rgba(255,255,255,0.65)", color: c.text, opacity: 0.85,
+                            }}>
+                              {item.sourcePackageTitle}
+                            </span>
+                          )}
                         </div>
                       );
                     })}

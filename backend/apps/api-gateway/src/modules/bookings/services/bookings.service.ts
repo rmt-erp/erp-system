@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Booking, BookingStatus, BookingPackageInfo } from '../entities/booking.entity';
+import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
@@ -10,6 +10,7 @@ import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { ItineraryService, RequestUser } from '../../itinerary/services/itinerary.service';
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
+import { combineBookingItineraryDays } from '../utils/booking-itinerary-combine.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
@@ -244,37 +245,22 @@ export class BookingsService {
     }
 
     // Combine every selected package's days into one continuous day
-    // sequence (Day 1..N), the same rule ItineraryService#mergeItineraries
-    // uses when combining trips — nested ids (activities/images) are
-    // re-prefixed per source so two packages can never collide on an id in
-    // the combined snapshot. Each day is tagged with which package it came
-    // from so the booking's day accordion / PDF can still show the office
-    // (and the customer) which costing package each leg belongs to.
-    const combinedDays: any[] = [];
-    const packages: BookingPackageInfo[] = [];
-    let dayCursor = 0;
-    sources.forEach((src, idx) => {
-      const prefix = `pkg${idx}`;
-      const dayOffset = dayCursor;
-      for (const day of (src as any).days ?? []) {
-        dayCursor += 1;
-        combinedDays.push({
-          ...JSON.parse(JSON.stringify(day)),
-          dayNumber: dayCursor,
-          packageItineraryId: src.id,
-          packageTitle: src.title,
-          activities: (day.activities ?? []).map((a: any) => ({ ...a, id: `${prefix}-${a.id}` })),
-          images: (day.images ?? []).map((img: any) => ({ ...img, id: `${prefix}-${img.id}` })),
-        });
-      }
-      packages.push({
-        itineraryId: src.id,
-        title: src.title,
-        destination: src.destination ?? null,
-        numberOfDays: (src as any).days?.length ?? src.numberOfDays ?? 0,
-        dayOffset,
-      });
-    });
+    // sequence (Day 1..N) — nested ids (activities/images) are re-prefixed
+    // per source so two packages can never collide on an id in the combined
+    // snapshot. Each day is tagged with which package it came from so the
+    // booking's day accordion / PDF can still show the office (and the
+    // customer) which costing package each leg belongs to.
+    //
+    // A package flagged in dto.overlapWithPrevious has its own Day 1 folded
+    // into the previous package's last day instead of starting a fresh day
+    // (e.g. a 2N/3D package's arrival night landing on the same calendar day
+    // the previous package already ended on) — see
+    // combineBookingItineraryDays for the full rulebook. This mirrors what
+    // the office already saw/chose in the New Booking preview
+    // (combineItinerariesForBooking on the frontend); without this, the
+    // saved itinerarySnapshot silently reverted to plain concatenation
+    // regardless of what was shown and chosen there.
+    const { days: combinedDays, packages } = combineBookingItineraryDays(sources, dto.overlapWithPrevious ?? []);
 
     const combinedTitle = sources.map((s) => s.title).join(' + ');
     const destinations = Array.from(new Set(sources.map((s) => s.destination).filter((d): d is string => !!d)));
