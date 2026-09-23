@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import type { ItineraryDay } from "@/lib/api/itineraryApi";
+import { combineItinerariesForBooking } from "@/lib/booking-package-combine";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
@@ -129,13 +130,43 @@ export default function EditBookingPage() {
     async function load() {
       try {
         const bk = await bookingApi.getOne(bookingId);
-        const [itData, usdRate, allAgents, allRoomTypes, financialPolicy] = await Promise.all([
-          itineraryApi.get(bk.itineraryId),
+
+        // A booking can come from ONE OR MORE selected itinerary costing
+        // packages (see BookingsService#createFromItineraryPackages) —
+        // itineraryIds carries every one of them, in the order they were
+        // picked, with itineraryId kept only as the first/primary one for
+        // backward compatibility. Re-fetching just bk.itineraryId (as this
+        // page used to) silently dropped every package after the first on
+        // a combined booking's Edit page — the day accordion, pax-size
+        // defaults and pricing flags (GIT/FIT, tour leader, agent pricing)
+        // would all reflect only a slice of what was actually booked.
+        const sourceIds = bk.itineraryIds?.length ? bk.itineraryIds : bk.itineraryId ? [bk.itineraryId] : [];
+        const [rawSources, usdRate, allAgents, allRoomTypes, financialPolicy] = await Promise.all([
+          Promise.all(sourceIds.map((id) => itineraryApi.get(id))),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
           apiClient.get('/settings/financial-policy').then(r => r.data).catch(() => null),
         ]);
+
+        // combineItinerariesForBooking rebuilds the same merged pricing
+        // flags/metadata (hasGitFitPricing, hasTourLeader, groupSize,
+        // selectedAgentIds, currency, destination…) this booking was
+        // created with. Its own day-combination pass is only a fallback,
+        // though — overwritten right after with the booking's actual
+        // itinerarySnapshot below, which is the authoritative, already
+        // overlap-corrected day sequence frozen at creation time (see
+        // BookingsService#createFromItineraryPackages /
+        // combineBookingItineraryDays) and never drifts even if a master
+        // itinerary is edited later.
+        const { itinerary: combined } = rawSources.length
+          ? combineItinerariesForBooking(rawSources)
+          : { itinerary: null as any };
+        const frozenDays = bk.itinerarySnapshot?.length ? bk.itinerarySnapshot : combined?.days ?? [];
+        const itData = combined
+          ? { ...combined, days: frozenDays, numberOfDays: frozenDays.length, totalDays: frozenDays.length, totalNights: Math.max(0, frozenDays.length - 1) }
+          : { days: frozenDays, numberOfDays: frozenDays.length, destination: bk.destination ?? null, title: bk.itineraryTitle };
+
         setBooking(bk);
         setItinerary(itData);
         setNprPerUsd(usdRate ?? 135);

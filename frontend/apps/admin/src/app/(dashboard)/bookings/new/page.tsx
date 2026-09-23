@@ -8,13 +8,14 @@ import {
   Users, BedDouble, CalendarRange, ClipboardList, ReceiptText, Search,
   MapPin, CalendarDays, Square, Layers, Wrench, Lock, ClipboardCheck,
   ChevronUp, ChevronDown, GripVertical, X, PackagePlus, History, CalendarClock,
+  Link2, CheckSquare,
 } from "lucide-react";
 import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingStatus, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing } from "../../itinerary/components/PricingSheet";
-import { combineItinerariesForBooking, CombinedPackageInfo } from "@/lib/booking-package-combine";
+import { combineItinerariesForBooking, resolveOverlapFlags, CombinedPackageInfo } from "@/lib/booking-package-combine";
 import { DateRangeCalendar } from "./[itineraryId]/components/DateRangeCalendar";
 import { BookingDayAccordion } from "./[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./[itineraryId]/components/PaxDetailsForm";
@@ -215,12 +216,62 @@ export default function NewBookingPage() {
   // backend, so the office can pick several packages and then decide which
   // one the trip actually starts with.
   const [selectedItineraries, setSelectedItineraries] = useState<Itinerary[]>([]);
+  // Keyed by itinerary id. When set (true or false) for a package (never
+  // meaningful for the first one, since there's nothing before it to overlap
+  // with), it's the office's explicit override of whether that package's own
+  // day 1 is treated as the SAME calendar day as the previous package's last
+  // day (e.g. a 2N/3D package's arrival night starting the evening the
+  // previous package's last day already covers) instead of a fresh day after
+  // it — see combineItinerariesForBooking's "Overlapping handover days" note.
+  // A package with no entry here isn't unset-to-false — it just hasn't been
+  // touched yet, so it falls back to the auto-detected suggestion (see
+  // `resolveOverlapFlags` / `previewOverlapFlags` below): overlap defaults to
+  // on whenever the previous package's last day has no accommodation booked.
+  const [overlapWithPrevious, setOverlapWithPrevious] = useState<Record<string, boolean | undefined>>({});
+  // Full itinerary detail (with `days`, needed to auto-detect overlap) for
+  // every currently-selected package, fetched lazily as packages are added —
+  // the search-result rows in `selectedItineraries` are summaries only and
+  // don't carry `days`. Populated by the effect below; used purely to
+  // preview the auto-suggested toggle state before "Confirm Selection" is
+  // clicked, when `confirmItinerarySelection` fetches its own authoritative
+  // copy anyway.
+  const [itineraryDetailsCache, setItineraryDetailsCache] = useState<Record<string, Itinerary>>({});
   const [itinerary, setItinerary] = useState<any | null>(null); // combined itinerary-shaped object, set once confirmed
   const [sourceItineraries, setSourceItineraries] = useState<Itinerary[]>([]);
   const [packages, setPackages] = useState<CombinedPackageInfo[]>([]);
   const [itineraryConfirmLoading, setItineraryConfirmLoading] = useState(false);
   const [itineraryConfirmError, setItineraryConfirmError] = useState<string | null>(null);
   const isCombined = sourceItineraries.length > 1;
+
+  // Keeps itineraryDetailsCache filled in for whatever's currently selected,
+  // so the overlap toggle can show its auto-suggested state (and the office
+  // can see it) before they even click "Confirm Selection".
+  useEffect(() => {
+    const missing = selectedItineraries.filter((it) => !itineraryDetailsCache[it.id]);
+    if (!missing.length) return;
+    let cancelled = false;
+    Promise.all(missing.map((it) => itineraryApi.get(it.id).catch(() => null))).then((results) => {
+      if (cancelled) return;
+      setItineraryDetailsCache((prev) => {
+        const next = { ...prev };
+        results.forEach((full, i) => { if (full) next[missing[i].id] = full; });
+        return next;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [selectedItineraries, itineraryDetailsCache]);
+
+  // Best-effort preview of the resolved (auto-detected, manually-overridden
+  // where set) overlap flags for the packages currently selected — falls
+  // back to the summary row (no `days`, so auto-detect reads as "no overlap")
+  // until itineraryDetailsCache finishes loading the full copy for each.
+  const previewOverlapFlags = useMemo(
+    () => resolveOverlapFlags(
+      selectedItineraries.map((it) => itineraryDetailsCache[it.id] ?? it),
+      overlapWithPrevious,
+    ),
+    [selectedItineraries, itineraryDetailsCache, overlapWithPrevious],
+  );
 
   // Extra days/items the office adds on top of the selected itinerary(ies),
   // right here on the Review step, before the booking is even created —
@@ -388,6 +439,23 @@ export default function NewBookingPage() {
 
   function removeItinerarySelection(id: string) {
     setSelectedItineraries((prev) => prev.filter((p) => p.id !== id));
+    setOverlapWithPrevious((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function toggleOverlapWithPrevious(id: string) {
+    // Flips from whatever's currently showing — the auto-suggested value if
+    // the office hasn't touched this package's toggle yet, or their own
+    // previous choice if they have — and records it as an explicit
+    // override from here on, so auto-detection no longer touches it even if
+    // the underlying itinerary data changes.
+    const idx = selectedItineraries.findIndex((it) => it.id === id);
+    const current = idx >= 0 ? previewOverlapFlags[idx] : !!overlapWithPrevious[id];
+    setOverlapWithPrevious((prev) => ({ ...prev, [id]: !current }));
   }
 
   function moveItinerarySelection(id: string, direction: -1 | 1) {
@@ -408,7 +476,13 @@ export default function NewBookingPage() {
     try {
       const ids = selectedItineraries.map((it) => it.id);
       const rawSources = await Promise.all(ids.map((id) => itineraryApi.get(id)));
-      const { itinerary: combined, packages: combinedPackages } = combineItinerariesForBooking(rawSources);
+      // Aligned index-for-index with rawSources/selectedItineraries — idx 0
+      // is meaningless here and ignored inside combineItinerariesForBooking.
+      // Auto-detected per package unless the office explicitly overrode it
+      // via the toggle (see resolveOverlapFlags / the "no accommodation on
+      // the previous day" heuristic in booking-package-combine.ts).
+      const overlapFlags = resolveOverlapFlags(rawSources, overlapWithPrevious);
+      const { itinerary: combined, packages: combinedPackages } = combineItinerariesForBooking(rawSources, overlapFlags);
       setSourceItineraries(rawSources);
       setItinerary(combined);
       setPackages(combinedPackages);
@@ -598,6 +672,16 @@ export default function NewBookingPage() {
         return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
       });
 
+      // Aligned index-for-index with selectedItineraries/itineraryIds below —
+      // the same auto-detected-unless-overridden flags confirmItinerarySelection
+      // resolved (recomputed here, rather than reused from that handler,
+      // since it runs well before submit and its own local `overlapFlags`
+      // isn't in scope here). Resolved from `sourceItineraries` — the full,
+      // `days`-carrying copies fetched at confirm time — rather than the
+      // summary rows in `selectedItineraries`, so it sees real accommodation
+      // data even if itineraryDetailsCache hasn't caught up.
+      const overlapFlags = resolveOverlapFlags(sourceItineraries, overlapWithPrevious);
+
       const commonPayload = {
         agentId: agentId || undefined,
         agentName: selectedAgent?.name,
@@ -623,6 +707,12 @@ export default function NewBookingPage() {
               // Always the real source package ids — never the synthetic
               // combined itinerary's own id — same as before.
               itineraryIds: selectedItineraries.map((it) => it.id),
+              // The office's overlap toggle choices for each package (see
+              // the toggle UI below / combineItinerariesForBooking) — sent
+              // through so the backend's saved itinerarySnapshot actually
+              // matches the combined preview shown here, instead of
+              // silently falling back to plain day concatenation.
+              overlapWithPrevious: overlapFlags,
               // Any days/items added on the Review step (beyond the
               // selected itinerary's own content) — same shape/place they'd
               // land in if added later on the booking Edit page instead.
@@ -899,6 +989,8 @@ export default function NewBookingPage() {
                   onClick={() => {
                     setItemMode(null);
                     setSelectedItineraries([]);
+                    setOverlapWithPrevious({});
+                    setItineraryDetailsCache({});
                     setItinerary(null);
                     setSourceItineraries([]);
                     setPackages([]);
@@ -920,49 +1012,83 @@ export default function NewBookingPage() {
                       <div
                         key={it.id}
                         style={{
-                          display: "flex", alignItems: "center", gap: 10, padding: "10px 16px",
                           borderBottom: idx < selectedItineraries.length - 1 ? "1px solid #F8FAFC" : "none",
                         }}
                       >
-                        <GripVertical size={14} color="#CBD5E1" />
-                        <div style={{
-                          width: 20, height: 20, borderRadius: "50%", background: "#EFF6FF", color: "#1D4ED8",
-                          display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 800, flexShrink: 0,
-                        }}>
-                          {idx + 1}
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: 12.5, color: "#0F172A" }}>{it.title}</div>
-                          <div style={{ display: "flex", gap: 10, marginTop: 2, fontSize: 10.5, color: "#94A3B8" }}>
-                            {it.destination && <span style={{ display: "flex", alignItems: "center", gap: 3 }}><MapPin size={9} />{it.destination}</span>}
-                            <span style={{ display: "flex", alignItems: "center", gap: 3 }}><CalendarDays size={9} />{it.numberOfDays} days</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 16px" }}>
+                          <GripVertical size={14} color="#CBD5E1" />
+                          <div style={{
+                            width: 20, height: 20, borderRadius: "50%", background: "#EFF6FF", color: "#1D4ED8",
+                            display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, fontWeight: 800, flexShrink: 0,
+                          }}>
+                            {idx + 1}
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, fontSize: 12.5, color: "#0F172A" }}>{it.title}</div>
+                            <div style={{ display: "flex", gap: 10, marginTop: 2, fontSize: 10.5, color: "#94A3B8" }}>
+                              {it.destination && <span style={{ display: "flex", alignItems: "center", gap: 3 }}><MapPin size={9} />{it.destination}</span>}
+                              <span style={{ display: "flex", alignItems: "center", gap: 3 }}><CalendarDays size={9} />{it.numberOfDays} days</span>
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                            <button
+                              onClick={() => moveItinerarySelection(it.id, -1)}
+                              disabled={idx === 0}
+                              title="Move earlier"
+                              style={{ background: "none", border: "none", padding: 4, cursor: idx === 0 ? "not-allowed" : "pointer", color: idx === 0 ? "#E2E8F0" : "#64748B" }}
+                            >
+                              <ChevronUp size={15} />
+                            </button>
+                            <button
+                              onClick={() => moveItinerarySelection(it.id, 1)}
+                              disabled={idx === selectedItineraries.length - 1}
+                              title="Move later"
+                              style={{ background: "none", border: "none", padding: 4, cursor: idx === selectedItineraries.length - 1 ? "not-allowed" : "pointer", color: idx === selectedItineraries.length - 1 ? "#E2E8F0" : "#64748B" }}
+                            >
+                              <ChevronDown size={15} />
+                            </button>
+                            <button
+                              onClick={() => removeItinerarySelection(it.id)}
+                              title="Remove"
+                              style={{ background: "none", border: "none", padding: 4, cursor: "pointer", color: "#94A3B8" }}
+                            >
+                              <X size={15} />
+                            </button>
                           </div>
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-                          <button
-                            onClick={() => moveItinerarySelection(it.id, -1)}
-                            disabled={idx === 0}
-                            title="Move earlier"
-                            style={{ background: "none", border: "none", padding: 4, cursor: idx === 0 ? "not-allowed" : "pointer", color: idx === 0 ? "#E2E8F0" : "#64748B" }}
-                          >
-                            <ChevronUp size={15} />
-                          </button>
-                          <button
-                            onClick={() => moveItinerarySelection(it.id, 1)}
-                            disabled={idx === selectedItineraries.length - 1}
-                            title="Move later"
-                            style={{ background: "none", border: "none", padding: 4, cursor: idx === selectedItineraries.length - 1 ? "not-allowed" : "pointer", color: idx === selectedItineraries.length - 1 ? "#E2E8F0" : "#64748B" }}
-                          >
-                            <ChevronDown size={15} />
-                          </button>
-                          <button
-                            onClick={() => removeItinerarySelection(it.id)}
-                            title="Remove"
-                            style={{ background: "none", border: "none", padding: 4, cursor: "pointer", color: "#94A3B8" }}
-                          >
-                            <X size={15} />
-                          </button>
-                        </div>
+                        {/* Only packages after the first can overlap with what
+                            comes before them — there's nothing before #1. */}
+                        {idx > 0 && (() => {
+                          const isChecked = !!previewOverlapFlags[idx];
+                          const isManual = overlapWithPrevious[it.id] !== undefined;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => toggleOverlapWithPrevious(it.id)}
+                              style={{
+                                display: "flex", alignItems: "center", gap: 6, width: "100%",
+                                padding: "6px 16px 10px 40px", background: "none", border: "none",
+                                cursor: "pointer", textAlign: "left",
+                              }}
+                              title="Turn this on when this package's day 1 is the same calendar day/night as the previous package's last day (e.g. an arrival night), instead of the day after it. Auto-detected from whether the previous package's last day has accommodation booked, until you set it yourself."
+                            >
+                              {isChecked ? (
+                                <CheckSquare size={13} color="#1D4ED8" />
+                              ) : (
+                                <Square size={13} color="#CBD5E1" />
+                              )}
+                              <Link2 size={11} color="#94A3B8" />
+                              <span style={{ fontSize: 11, color: isChecked ? "#1D4ED8" : "#64748B", fontWeight: isChecked ? 700 : 500 }}>
+                                Day 1 continues the same day/night package {idx} ends (e.g. arrival night)
+                              </span>
+                              {!isManual && (
+                                <span style={{ fontSize: 9.5, fontWeight: 700, color: "#94A3B8", background: "#F1F5F9", borderRadius: 5, padding: "1px 6px" }}>
+                                  {isChecked ? "Auto-detected" : "Auto"}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>

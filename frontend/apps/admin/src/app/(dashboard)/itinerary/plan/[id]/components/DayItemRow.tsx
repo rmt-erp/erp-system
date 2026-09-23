@@ -815,25 +815,38 @@ export function DayItemRow({
           )}
           {isInternationalAirline && (
             <AirlineFareEditor
-              pricePerPerson={sel._pricing?.pricePerPerson ?? 0}
+              // Base price BEFORE margin — falls back to the old
+              // (pre-margin) pricePerPerson for selections saved before this
+              // field existed, so nothing already saved looks wrong.
+              pricePerPerson={sel._pricing?.basePricePerPerson ?? sel._pricing?.pricePerPerson ?? 0}
+              marginPerPerson={sel._pricing?.marginPerPerson ?? 0}
               isManualPrice={!!sel._pricing?.isManualPrice || sel._manualPricePerPerson != null}
               sectorName={sel.sectorName}
-              onUpdate={(manualPrice) =>
+              onUpdate={(manualPrice, margin) => {
+                // Clearing the price override (manualPrice === null) falls
+                // back to the service's own indicative price, not the just-
+                // cleared figure. Clearing the margin (margin === null)
+                // resets it to 0 — margin has no "indicative" fallback.
+                const basePricePerPerson = manualPrice ?? sel._pricing?.indicativePricePerPerson ?? 0;
+                const marginPerPerson = margin ?? 0;
                 onUpdateSelection({
                   ...sel,
                   _manualPricePerPerson: manualPrice,
+                  _marginPerPerson: margin,
                   _pricing: {
                     ...sel._pricing,
                     type: "airline",
                     airlineType: "international",
-                    // Clearing the override (manualPrice === null) falls back
-                    // to the service's own indicative price, not the just-
-                    // cleared figure.
-                    pricePerPerson: manualPrice ?? sel._pricing?.indicativePricePerPerson ?? 0,
+                    basePricePerPerson,
+                    marginPerPerson,
+                    // The TOTAL — this is what every costing/verify/PDF
+                    // consumer reads as `pricePerPerson`, so price + margin
+                    // flows through everywhere automatically.
+                    pricePerPerson: basePricePerPerson + marginPerPerson,
                     isManualPrice: manualPrice != null,
                   },
-                })
-              }
+                });
+              }}
             />
           )}
         </div>

@@ -11,6 +11,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import React, { useState, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useFinancialPolicy } from "@/lib/api/financial-policy";
 import {
   costPerPax,
   buildHotelPricing,
@@ -451,7 +452,22 @@ export function buildPricing(
   forcePax?: number,
 ): PricingData {
   const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
-  const gitFitType = (groupSize > 6 ? "git" : "fit") as GitFitType;
+  // Honor an explicitly stored GIT/FIT/NETT override the same way every
+  // other gitFitType calc in this file does (see PricingSheet's own render,
+  // grandTotalForPax, and buildCostingLinesFromPricing below) — otherwise
+  // this function (the one that actually prices every transport/hotel/
+  // guide/permit/activity line) silently falls back to the >6-pax heuristic
+  // even when the itinerary has a manual override set, and — worse — a
+  // forcePax call (e.g. the booking table re-pricing a booking's own pax
+  // size) can cross the 6-pax threshold differently than the itinerary's
+  // real design capacity does, flipping GIT<->FIT and pricing the same
+  // "N pax" column at a different tariff than the itinerary's own Pricing
+  // Sheet shows for it.
+  const storedGitFit = (itinerary as any).gitFitType?.toLowerCase();
+  const gitFitType: GitFitType =
+    storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
+      ? (storedGitFit as GitFitType)
+      : ((groupSize > 6 ? "git" : "fit") as GitFitType);
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
   // Tour leader(s) always travel with the group — bump the pax considered when
@@ -555,10 +571,15 @@ export function buildPricing(
 
       // International: the rate-card figure is already kept on the pricing
       // object alongside the manual one, so this comparison needs no network
-      // call at all and can resolve the moment the sheet renders.
+      // call at all and can resolve the moment the sheet renders. The
+      // margin is an intentional office-added markup, not drift, so it's
+      // added to the rate-card figure on both sides of the comparison —
+      // otherwise every row with a margin would always show as "mismatched"
+      // even when the underlying fare hasn't actually moved.
       if (isIntl && airlinePricing.indicativePricePerPerson != null) {
+        const margin = airlinePricing.marginPerPerson ?? 0;
         line.verify[0].realCosts = line.costs.map(
-          () => airlinePricing.indicativePricePerPerson ?? airlinePricing.pricePerPerson,
+          () => (airlinePricing.indicativePricePerPerson ?? airlinePricing.pricePerPerson) + margin,
         );
       }
 
@@ -1420,6 +1441,7 @@ function DataRow({
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
   comment, extraCols = 0, breakdowns, verify,
+  soloFirstColumn,
 }: {
   label: string;
   costs: number[];
@@ -1435,6 +1457,16 @@ function DataRow({
   onRowHover?: (v: boolean) => void;
   /** Number of blank cosmetic columns to pad out after the real pax columns (see MIN_DISPLAY_COLS). */
   extraCols?: number;
+  /**
+   * Optional: this row's cost is the SAME per-person figure regardless of
+   * group size (e.g. a flat airline fare — it isn't divided by pax like
+   * transport or hotel rows are), so `costs` holds the identical number
+   * repeated across every pax column. Rather than showing that same number
+   * in every column (misleading — it reads as if the price scales with
+   * group size), only the 1-pax column renders a value; the rest are left
+   * blank.
+   */
+  soloFirstColumn?: boolean;
   /**
    * Optional: parallel to `costs` — one array of plain-English lines per pax
    * column explaining how that column's number was reached (price basis
@@ -1540,7 +1572,7 @@ function DataRow({
             transition: "background 0.1s",
           }}
         >
-          {hoveredCellIdx === i && onDeleteCell ? (
+          {soloFirstColumn && i !== 0 ? null : hoveredCellIdx === i && onDeleteCell ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
               <span style={{ fontSize: 11, color: "#999" }}>{fmtUSD(costs[i] ?? 0)}</span>
               <button
@@ -1725,13 +1757,19 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // Itinerary Pricing page, the Proceed-to-Booking flow, and the Booking
   // detail Cost Breakdown tab — pick up the current VAT rate without
   // needing any changes on their end. Only used for the Guide/Staff rows.
-  const [vatRate, setVatRate] = useState<number | null>(null);
-  useEffect(() => {
-    fetch('/api/settings/financial-policy')
-      .then(r => r.json())
-      .then(fp => { if (fp?.vatRate) setVatRate(Number(fp.vatRate)); })
-      .catch(() => {});
-  }, []);
+  //
+  // Was previously `fetch('/api/settings/financial-policy')` — a route
+  // that doesn't exist on this Next.js app (there is no /api directory
+  // here at all; the real backend lives at NEXT_PUBLIC_API_URL). That
+  // fetch always 404'd, was silently swallowed by the empty .catch(), and
+  // vatRate stayed null forever — meaning every Guide/Staff line on this
+  // sheet has always been priced off the hardcoded 13% fallback below,
+  // never the real Settings → Financial Policy value. useFinancialPolicy()
+  // is the same hook the rest of the app already uses correctly (it goes
+  // through apiClient to the real backend), so this makes the sheet agree
+  // with everywhere else VAT is read from.
+  const { data: financialPolicy } = useFinancialPolicy();
+  const vatRate = financialPolicy?.vatRate ?? null;
 
   // buildPricing() walks every selection and computes every pax column plus its
   // cost-breakdown text, so it must NOT run on every render — hovering a cell
@@ -1775,10 +1813,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     [itinerary, nprPerUsd, gitFitType, agentKey],
   );
 
-  // ── Markup → Selling Price ──────────────────────────────────────────────────
-  // When enabled, the markup % is applied on top of each column's Quote
-  // (Sub Total + Tour Leader Cost) to derive that column's Selling Price.
-  // e.g. markup 10%, quote col 1 = 100 → selling price = 110; quote col 2 = 200 → selling price = 220.
+  // ── Markup → Final Quotes ────────────────────────────────────────────────
+  // When enabled, the markup % is applied on top of each column's Total
+  // (Sub Total + Tour Leader Cost) to derive that column's Final Quotes row.
+  // e.g. markup 10%, Total col 1 = 100 → Final Quotes = 110; Total col 2 = 200 → Final Quotes = 220.
+  // Rendered directly above Single Supplement, near the bottom of the sheet.
   const hasMarkup: boolean = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
   const markupPercent: number = hasMarkup ? Number(itinerary.markupPercent) : 0;
 
@@ -1865,9 +1904,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     ...tourLeaderHotelLines.map(l => `Day ${l.dayNumber} — ${l.vendorName}`),
     ...tourLeaderItemLines.map(l => `Day ${l.dayNumber} — [${l.category}] ${l.label} (${fmtUSD(l.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`),
     "Sub Total",
-    `QUOTE ${year}`,
+    "Total",
     "Markup",
-    "Selling Price",
+    "Final Quotes",
     "Trip Total (All Pax)",
     "Total Tour Leader Cost (Per Person)",
     "Single Supplement",
@@ -2232,43 +2271,16 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               {hasAny && (
                 <tr>
                   <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.green.bg, color: STYLE.green.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.green.border}`, verticalAlign: "middle" }}>
-                    QUOTE {year}
+                    Total
                   </td>
                   {paxList.map((_, i) => (
                     <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.green.bg, color: STYLE.green.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.green.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                      {/* QUOTE = Sub Total + Tour Leader Cost, each divided by this column's own pax size */}
+                      {/* Total = Sub Total + Tour Leader Cost, each divided by this column's own pax size */}
                       ${Math.round(grandTotals[i] + tourLeaderTotalPerPaxByCol[i])}
                     </td>
                   ))}
                   <FillerCells count={extraCols} h={ROW_H + 2} />
                 </tr>
-              )}
-
-              {hasAny && hasMarkup && (
-                <>
-                  <tr>
-                    <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
-                      Markup
-                    </td>
-                    {paxList.map((_, i) => (
-                      <td key={i} style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                        {markupPercent}%
-                      </td>
-                    ))}
-                    <FillerCells count={extraCols} />
-                  </tr>
-                  <tr>
-                    <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, verticalAlign: "middle" }}>
-                      Selling Price
-                    </td>
-                    {paxList.map((_, i) => (
-                      <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, textAlign: "right", verticalAlign: "middle" }}>
-                        ${Math.round((grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100))}
-                      </td>
-                    ))}
-                    <FillerCells count={extraCols} h={ROW_H + 2} />
-                  </tr>
-                </>
               )}
 
               {/* ── TRIP TOTAL PER COLUMN (booking pages only — shows what the whole group pays, not just per person) ── */}
@@ -2316,8 +2328,46 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                       verify={item.verify}
+                      // Domestic/international fares are a flat per-person
+                      // figure, not divided by group size, so the same
+                      // number sits in every pax column — only show it once,
+                      // in the 1-pax column, rather than repeating it across
+                      // the whole row.
+                      soloFirstColumn
                     />
                   ))}
+                </>
+              )}
+
+              {/* Markup → Final Quotes sits directly above Single Supplement —
+                  the last two rows of the sheet are "what the client is
+                  actually quoted" (Final Quotes) immediately followed by the
+                  single-traveler surcharge, rather than being separated by
+                  Trip Total / Additional Costing above. */}
+              {hasAny && hasMarkup && (
+                <>
+                  <tr>
+                    <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
+                      Markup
+                    </td>
+                    {paxList.map((_, i) => (
+                      <td key={i} style={{ height: ROW_H, padding: "0 5px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                        {markupPercent}%
+                      </td>
+                    ))}
+                    <FillerCells count={extraCols} />
+                  </tr>
+                  <tr>
+                    <td style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, verticalAlign: "middle" }}>
+                      Final Quotes
+                    </td>
+                    {paxList.map((_, i) => (
+                      <td key={i} style={{ height: ROW_H + 2, padding: "0 5px", background: STYLE.gold.bg, color: STYLE.gold.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.gold.border}`, textAlign: "right", verticalAlign: "middle" }}>
+                        ${Math.round((grandTotals[i] + tourLeaderTotalPerPaxByCol[i]) * (1 + markupPercent / 100))}
+                      </td>
+                    ))}
+                    <FillerCells count={extraCols} h={ROW_H + 2} />
+                  </tr>
                 </>
               )}
 
@@ -2404,7 +2454,14 @@ export function grandTotalForPax(
   forcePax?: number,
 ): number {
   const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage, forcePax);
-  const effectivePaxIdx = forcePax ? 0 : paxIdx;
+  // buildPricing(forcePax=N) builds columns for paxList [1, 2, ..., N] (see
+  // its own forcePax doc), not a single one-element column — so "the column
+  // for N pax" is index N-1 (the LAST column), not index 0 (which is the
+  // "1 pax travelling solo" column and is priced much higher per person for
+  // anything with shared costs like a private vehicle or guide). Using 0
+  // here was a bug: it silently priced every forced-pax booking off the
+  // solo-traveller rate instead of its own group-size rate.
+  const effectivePaxIdx = forcePax ? Math.max(0, forcePax - 1) : paxIdx;
   const subTotal =
     sectionTotal(pricing.transport, effectivePaxIdx) +
     sectionTotal(pricing.airlines, effectivePaxIdx) +
@@ -2483,7 +2540,9 @@ export function buildCostingLinesFromPricing(
   forcePax?: number,
 ): FlatCostingLine[] {
   const pricing = buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatPercentage, forcePax);
-  const effectivePaxIdx = forcePax ? 0 : paxIdx;
+  // Same fix as grandTotalForPax above: index N-1 is "the N-pax column",
+  // index 0 is "the 1-pax (solo) column" — not the same thing.
+  const effectivePaxIdx = forcePax ? Math.max(0, forcePax - 1) : paxIdx;
   const lines: FlatCostingLine[] = [];
 
   const addSection = (items: LineItem[], category: FlatCostingLine['category']) => {

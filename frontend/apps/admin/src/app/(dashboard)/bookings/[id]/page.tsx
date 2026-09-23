@@ -16,6 +16,8 @@ import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingShee
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingCommentsPanel } from '../components/BookingCommentsPanel';
+import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
+import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -38,15 +40,22 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 
 // 'Office Sheet' and 'Client Sheet' are temporarily hidden — to restore, use the commented-out line below
 // (and un-comment the matching imports, query condition and tab content in this file).
-// const TABS = ['Overview', 'Cost Breakdown', 'Office Sheet', 'Client Sheet', 'Comments'] as const;
-const TABS = ['Overview', 'Cost Breakdown', 'Comments'] as const;
+// const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Office Sheet', 'Client Sheet', 'Invoice', 'Communication'] as const;
+//
+// Renamed from the original 'Overview'/'Comments' tabs: 'Pax Detail' is a
+// more accurate name for what this tab has always shown (traveller/pax
+// info, not a general booking overview), and 'Communication' better covers
+// what's really a running discussion/notes thread with the customer and
+// team, not just internal "comments". 'Itinerary' (the day-by-day plan this
+// booking was made from) and 'Invoice' (costing + payment history) are new.
+const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication'] as const;
 type Tab = typeof TABS[number];
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
   const bookingId = params.id;
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<Tab>('Overview');
+  const [activeTab, setActiveTab] = useState<Tab>('Pax Detail');
 
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
@@ -229,7 +238,7 @@ export default function BookingDetailPage() {
 
       {/* Tab content */}
       <div className="max-w-7xl mx-auto px-6 py-6">
-        {activeTab === 'Overview' && (
+        {activeTab === 'Pax Detail' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Travellers — every pax captured at booking creation */}
             <div className="md:col-span-2">
@@ -273,6 +282,18 @@ export default function BookingDetailPage() {
                 <p className="text-sm text-slate-600 whitespace-pre-wrap">{booking.notes}</p>
               </Panel>
             )}
+          </div>
+        )}
+
+        {activeTab === 'Itinerary' && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Itinerary</h1>
+            <p className="text-slate-500 text-sm mb-6">
+              {booking.packages?.length > 1
+                ? `The ${booking.packages.length} itinerary packages this booking was made from, day by day.`
+                : 'The day-by-day plan this booking was made from.'}
+            </p>
+            <BookingItineraryPanel booking={booking} />
           </div>
         )}
 
@@ -327,9 +348,17 @@ export default function BookingDetailPage() {
         )}
         */}
 
-        {activeTab === 'Comments' && (
+        {activeTab === 'Invoice' && (
           <div>
-            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Comments</h1>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Invoice</h1>
+            <p className="text-slate-500 text-sm mb-6">Costing this booking was quoted at, and its payment history.</p>
+            <BookingInvoicePanel booking={booking} />
+          </div>
+        )}
+
+        {activeTab === 'Communication' && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Communication</h1>
             <p className="text-slate-500 text-sm mb-6">Full discussion history for this booking — everyone on the team can see and add to it.</p>
             <BookingCommentsPanel bookingId={booking.id} />
           </div>

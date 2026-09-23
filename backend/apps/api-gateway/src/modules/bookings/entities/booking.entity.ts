@@ -75,6 +75,14 @@ export interface BookingPackageInfo {
     numberOfDays: number;
     /** How many combined days came before this package's first day (0-based). */
     dayOffset: number;
+    /**
+     * True when this package's own Day 1 was folded into the previous
+     * package's last day (a shared handover/arrival day) rather than
+     * starting a fresh combined day. Always false/undefined for the first
+     * package. See BookingsService#createFromItineraryPackages /
+     * combineBookingItineraryDays.
+     */
+    overlapsWithPrevious?: boolean;
 }
 
 @Entity({ name: 'bookings', schema: 'booking_schema' })
