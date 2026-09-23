@@ -81,6 +81,13 @@ export interface BookingPackageInfo {
   numberOfDays: number;
   /** How many combined days came before this package's first day (0-based). */
   dayOffset: number;
+  /**
+   * True when this package's own Day 1 was folded into the previous
+   * package's last day (a shared handover/arrival day) rather than
+   * starting a fresh combined day. Always false/undefined for the first
+   * package.
+   */
+  overlapsWithPrevious?: boolean;
 }
 
 export interface Booking {
@@ -187,6 +194,17 @@ export interface CreateBookingFromItineraryPayload {
    * itineraryId when both are set.
    */
   itineraryIds?: string[];
+  /**
+   * Aligned index-for-index with itineraryIds. When true for a package
+   * (never meaningful for the first one), that package's own Day 1 is
+   * treated as the SAME calendar day as the previous package's last day
+   * (e.g. a 2N/3D package's arrival night starting the evening the
+   * previous package's last day already covers) instead of a fresh day
+   * after it — see combineItinerariesForBooking / the backend's
+   * combineBookingItineraryDays. Omit (or leave every entry false) for
+   * plain day-by-day concatenation.
+   */
+  overlapWithPrevious?: boolean[];
   /**
    * Day-by-day items for a service-only booking (no source itinerary) — same
    * shape as an itinerary's `days` array (ItineraryDay[]). Produced by the
@@ -360,6 +378,32 @@ export interface BookingComment {
   authorEmail: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One payment recorded against a booking (see BookingPayment entity). */
+export interface BookingPayment {
+  id: string;
+  paymentNumber: string;
+  bookingId: string;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  /** yyyy-MM-dd */
+  paymentDate: string;
+  status: string;
+  referenceNumber: string | null;
+  createdAt: string;
+}
+
+export interface CreateBookingPaymentPayload {
+  bookingId: string;
+  paymentNumber: string;
+  amount: number;
+  currency: string;
+  paymentMethod: string;
+  paymentDate: string;
+  status?: string;
+  referenceNumber?: string;
 }
 
 // ── API calls ────────────────────────────────────────────────────────────────
@@ -540,4 +584,15 @@ export const bookingApi = {
 
   removeComment: (bookingId: string, id: string) =>
     apiClient.delete<{ success: true }>(`/bookings/${bookingId}/comments/${id}`).then((r) => r.data),
+
+  // ── Payments (Invoice tab on the booking detail page) ───────────────────
+  // Backed by PaymentsController — note the URL shape is /bookings/payments
+  // with a bookingId filter, not /bookings/:id/payments like most of the
+  // other nested resources above.
+
+  listPayments: (bookingId: string) =>
+    apiClient.get<BookingPayment[]>('/bookings/payments', { params: { bookingId } }).then((r) => r.data),
+
+  createPayment: (payload: CreateBookingPaymentPayload) =>
+    apiClient.post<BookingPayment>('/bookings/payments', payload).then((r) => r.data),
 };

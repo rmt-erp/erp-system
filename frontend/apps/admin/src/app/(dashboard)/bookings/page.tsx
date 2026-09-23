@@ -1,10 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueries } from '@tanstack/react-query';
 import Link from 'next/link';
-import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
+import { bookingApi, Booking, BookingStatus } from '@/lib/api/bookingApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
+import { itineraryApi } from '@/lib/api/itineraryApi';
+import { useFinancialPolicy } from '@/lib/api/financial-policy';
+import { grandTotalForPax } from '../itinerary/components/PricingSheet';
 import { DeleteBookingDialog } from './components/DeleteBookingDailog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,6 +44,64 @@ function fmtUsd(amount: number, currency: string | undefined, nprPerUsd: number)
   return `$${toRoundedUsd(amount, currency, nprPerUsd).toLocaleString()}`;
 }
 
+// Pulls the exact number shown in the Pricing Sheet's "Final Quotes" row —
+// the per-person quote for the column matching this booking's own pax
+// size — and multiplies it by that pax size. Mirrors, step for step, what
+// you'd do by eye on the sheet: find the pax-size column, read its Final
+// Quotes figure, × pax size.
+//
+// The sheet only ever RENDERS a Final Quotes row when the itinerary has
+// markup turned on (PricingSheet: `{hasAny && hasMarkup && (...Final
+// Quotes row...)}`) — with markup off, the sheet's last real figure for a
+// column is its "Total" row instead (Sub Total + Tour Leader Cost, no
+// markup applied). So this mirrors the sheet exactly by branching the same
+// way: markup on → read Final Quotes for the pax-size column; markup off →
+// there is no Final Quotes to read, so fall back to that column's Total,
+// the same one-column-value-×-pax-size approach either way.
+function liveBookingGroupTotal(
+  b: Booking,
+  itinerary: any | undefined,
+  nprPerUsd: number,
+  vatRate: number,
+  agentNames: string[],
+): number | null {
+  if (!itinerary) return null;
+  const paxSize = b.paxSize || (b.adultsCount + b.childrenCount) || 1;
+
+  // Same inputs both Final Quotes and Total are built from: Sub Total +
+  // Tour Leader cost for the pax-size column — see PricingSheet's own
+  // "Total" row (Math.round(grandTotals[i] + tourLeaderTotalPerPaxByCol[i]))
+  // and "Final Quotes" row (that same figure, with markup applied on top).
+  // agentNames MUST be the itinerary's resolved agent NAME strings (not
+  // ids, not []) — buildPricing falls back to itinerary.selectedAgentIds
+  // whenever this is empty, and matching agent-specific rates by id
+  // instead of name silently fails, pricing every such line at the
+  // non-agent rate instead of the itinerary's real agent rate.
+  const columnTotalPreMarkup = grandTotalForPax(itinerary, nprPerUsd, agentNames, 0, vatRate, paxSize);
+  const hasMarkup = !!itinerary.hasMarkup && Number(itinerary.markupPercent) > 0;
+  const markupPercent = hasMarkup ? Number(itinerary.markupPercent) : 0;
+
+  // Read whichever row the sheet is actually showing for this itinerary:
+  // Final Quotes (Total + markup) when markup is on, otherwise plain Total
+  // — never a markup of 0% masquerading as "Final Quotes" on a sheet that
+  // never rendered one. Round HERE, same as the sheet does, before
+  // multiplying by pax size.
+  const perPaxFigure = hasMarkup
+    ? Math.round(columnTotalPreMarkup * (1 + markupPercent / 100)) // Final Quotes
+    : Math.round(columnTotalPreMarkup); // Total (no Final Quotes row exists)
+
+  return perPaxFigure * paxSize;
+}
+
+// Used only as a placeholder while the live itinerary is still loading (or
+// if it's unavailable, e.g. deleted) — the frozen per-person snapshot ×
+// pax size, same as before. Still missing markup, so it's a rough
+// placeholder, not the source of truth.
+function frozenBookingGroupTotal(b: Booking): number {
+  const paxSize = b.paxSize || (b.adultsCount + b.childrenCount) || 1;
+  return Number(b.totalAmount) * paxSize;
+}
+
 const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: '', label: 'All' },
   { value: 'draft', label: 'Draft' },
@@ -75,6 +136,56 @@ export default function BookingsPage() {
     queryFn: () => inventoryApi.getUSDRate().then((r) => r ?? 135).catch(() => 135),
     staleTime: 5 * 60 * 1000,
   });
+
+  // One itinerary fetch per DISTINCT itinerary on this page (deduped and
+  // cached by React Query — switching pages/filters won't re-fetch an
+  // itinerary already seen), used only to recompute each row's live Total
+  // via liveBookingGroupTotal above.
+  const bookingsOnPage = data?.data ?? [];
+  const uniqueItineraryIds = Array.from(
+    new Set(bookingsOnPage.map((b) => b.itineraryId).filter((id): id is string => !!id))
+  );
+  const itineraryQueries = useQueries({
+    queries: uniqueItineraryIds.map((id) => ({
+      queryKey: ['booking-total-itinerary', id],
+      queryFn: () => itineraryApi.get(id),
+      staleTime: 5 * 60 * 1000,
+    })),
+  });
+  const itineraryById = new Map<string, any>();
+  uniqueItineraryIds.forEach((id, idx) => {
+    const itinData = itineraryQueries[idx]?.data;
+    if (itinData) itineraryById.set(id, itinData);
+  });
+
+  // Inventory agents, so each itinerary's selectedAgentIds can be resolved
+  // to actual agent NAME strings before pricing — same as every other page
+  // that renders PricingSheet/grandTotalForPax (itinerary Pricing page,
+  // booking create/edit/detail pages). Vendor agentPricing[].agent stores
+  // the agent's name, not its id, so any agent-specific (net) rate on a
+  // transport/hotel/guide/permit/activity line only matches when we pass
+  // names here — passing ids (or nothing) silently falls through to the
+  // non-agent/retail rate on every such line, inflating the Total column
+  // above what the Pricing Sheet's own Final Quotes actually shows.
+  const { data: agents = [] } = useQuery({
+    queryKey: ['agents-for-booking-list-pricing'],
+    queryFn: () => inventoryApi.getAgents().catch(() => []),
+  });
+  const agentNamesByItineraryId = new Map<string, string[]>();
+  itineraryById.forEach((itinData, id) => {
+    const selectedIds: string[] = itinData?.selectedAgentIds ?? [];
+    agentNamesByItineraryId.set(
+      id,
+      (agents as any[]).filter((a: any) => selectedIds.includes(a.id)).map((a: any) => a.name),
+    );
+  });
+
+  // Same VAT source the Pricing Sheet itself uses (Settings → Financial
+  // Policy, Guide/Staff rows only) — same 13% fallback while it loads, so
+  // the Total column here can never drift from the sheet just because this
+  // page used a different (hardcoded) VAT assumption.
+  const { data: financialPolicy } = useFinancialPolicy();
+  const vatRate = financialPolicy?.vatRate ?? 13;
 
   const filtered = search
     ? data?.data.filter((b) =>
@@ -223,7 +334,18 @@ export default function BookingsPage() {
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <p className="text-sm font-semibold text-slate-900">
-                            {fmtUsd(Number(b.totalAmount), b.currency, nprPerUsd)}
+                            {(() => {
+                              const live = liveBookingGroupTotal(
+                                b,
+                                itineraryById.get(b.itineraryId),
+                                nprPerUsd,
+                                vatRate,
+                                agentNamesByItineraryId.get(b.itineraryId ?? '') ?? [],
+                              );
+                              return live != null
+                                ? `$${live.toLocaleString()}`
+                                : fmtUsd(frozenBookingGroupTotal(b), b.currency, nprPerUsd);
+                            })()}
                           </p>
                           {b.paidAmount > 0 && (
                             <p className="text-[10px] text-slate-400">

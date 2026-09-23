@@ -173,6 +173,15 @@ export default function NewBookingFromItineraryPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdBooking, setCreatedBooking] = useState<{ id: string; bookingNumber: string } | null>(null);
 
+  // Aligned index-for-index with sourceIds/sourceItineraries. This route (no
+  // manual toggle UI, unlike bookings/new/page.tsx) auto-detects a handover
+  // day: a package overlaps with the previous one when its own startDate is
+  // the same calendar day as the previous package's endDate — e.g. a 2N/3D
+  // package's arrival night landing on the day the prior package already
+  // ended on — instead of always assuming plain day-by-day concatenation.
+  // Recomputed whenever the source itineraries load (see the effect below).
+  const [overlapWithPrevious, setOverlapWithPrevious] = useState<boolean[]>([]);
+
   useEffect(() => {
     async function load() {
       if (!sourceIds.length) {
@@ -193,13 +202,26 @@ export default function NewBookingFromItineraryPage() {
 
         setSourceItineraries(rawSources);
 
+        // Auto-detect handover days: package idx overlaps with idx-1 when
+        // its startDate is the same calendar day idx-1's endDate lands on.
+        // idx 0 never overlaps (no previous package). See the state comment
+        // above — this route has no manual toggle UI to ask the office.
+        const autoOverlaps = rawSources.map((src, idx) => {
+          if (idx === 0) return false;
+          const prevEnd = rawSources[idx - 1]?.endDate;
+          const thisStart = src.startDate;
+          return !!prevEnd && !!thisStart && prevEnd === thisStart;
+        });
+        setOverlapWithPrevious(autoOverlaps);
+
         // 1 package: use it as-is (byte-for-byte the same object the page
         // has always worked with). 2+: combine into one itinerary-shaped
-        // object (concatenated, renumbered days; pricing flags OR'd; biggest
+        // object (concatenated, renumbered days, folding any auto-detected
+        // handover day into the previous day; pricing flags OR'd; biggest
         // group size wins — see combineItinerariesForBooking's doc comment)
         // so the pricing sheet, day accordion and costing builder below need
         // no changes at all to handle either case.
-        const { itinerary: combined, packages: combinedPackages } = combineItinerariesForBooking(rawSources);
+        const { itinerary: combined, packages: combinedPackages } = combineItinerariesForBooking(rawSources, autoOverlaps);
         setItinerary(combined);
         setPackages(combinedPackages);
 
@@ -384,6 +406,11 @@ export default function NewBookingFromItineraryPage() {
         // doesn't exist as a row on the backend. A single-package booking
         // still works the same as before since sourceIds is just [id].
         itineraryIds: sourceIds,
+        // Auto-detected handover-day flags (see the state comment above) —
+        // sent through so the saved itinerarySnapshot matches the combined
+        // preview shown on this page instead of reverting to plain day
+        // concatenation.
+        overlapWithPrevious,
         agentId: agentId || undefined,
         agentName: selectedAgent?.name,
         bookingFileName: bookingFileName.trim() || undefined,
