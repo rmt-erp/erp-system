@@ -477,7 +477,7 @@ export async function fetchServicesByCategory(
  * Each group is tagged with `airlineType`: 'local' (domestic) or 'foreigner'.
  * Groups with no tag default to 'local' so legacy groups still display.
  *
- * A synthetic "International" tile is always appended, regardless of what
+ * Synthetic "International" and "Charter Flight" tiles are always appended, regardless of what
  * comes back from the partner-group API. International airline services
  * are created without any Partner Group at all (see the Add Service page —
  * selecting "International" skips group selection entirely), so there is
@@ -486,7 +486,7 @@ export async function fetchServicesByCategory(
  * Airline picker even though they exist and are active.
  */
 export async function fetchAirlinePartnerGroups(): Promise<
-  { id: string; name: string; airlineType: "local" | "foreigner" | "international"; code?: string | null }[]
+  { id: string; name: string; airlineType: "local" | "foreigner" | "international" | "charter"; code?: string | null }[]
 > {
   const internationalTile = {
     id: "__international__",
@@ -494,10 +494,18 @@ export async function fetchAirlinePartnerGroups(): Promise<
     airlineType: "international" as const,
     code: null,
   };
+  // Charter flights (helicopter / custom route) — same idea as International:
+  // no partner group, so a synthetic tile keeps them reachable from the picker.
+  const charterTile = {
+    id: "__charter__",
+    name: "Charter Flight",
+    airlineType: "charter" as const,
+    code: null,
+  };
 
   try {
     const categoryId = await resolveCategoryId("airline");
-    if (!categoryId) return [internationalTile];
+    if (!categoryId) return [internationalTile, charterTile];
     const groups: any[] = await servicePartnerGroupApi.listByCat(categoryId);
     return [
       ...groups.map((g) => ({
@@ -507,9 +515,10 @@ export async function fetchAirlinePartnerGroups(): Promise<
         code: g.code ?? null,
       })),
       internationalTile,
+      charterTile,
     ];
   } catch {
-    return [internationalTile];
+    return [internationalTile, charterTile];
   }
 }
 

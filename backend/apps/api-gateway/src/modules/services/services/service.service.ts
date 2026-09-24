@@ -411,7 +411,12 @@ export class ServiceService {
       .andWhere("cat.name = 'Airline'")
       .getMany();
 
-    const withV2 = allAirline.filter(svc => svc.airlineV2?.sectors?.length);
+    // Charter flights are priced manually (base USD + per-sector markup) and have no
+    // VAT / fuel / airport components, so a global VAT / USD-rate recalculation must
+    // never touch them.
+    const withV2 = allAirline.filter(
+      svc => svc.airlineV2?.sectors?.length && svc.airlineV2.airlineType !== 'charter',
+    );
     if (withV2.length === 0) return { updated: 0 };
 
     for (const svc of withV2) {

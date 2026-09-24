@@ -35,6 +35,8 @@ import {
   type AirlineType,
   type InventoryAirlineSector,
   buildAirlineV2ServicePayload,
+  isFlatUsdAirline,
+  isAirlineSectorFilled,
 } from '../components/Servicesharedairlinev2';
 
 import { Step4Transport } from '../../vendors/components/TransportStep4';
@@ -117,12 +119,13 @@ function AirlineTypeSelector({
     { label: 'NPR Fare',      sub: 'Domestic routes in Nepal, priced in NPR',     value: 'local'      },
     { label: 'USD Fare',  sub: 'Nepal routes for foreign nationals (NPR/USD)', value: 'foreigner'  },
     { label: 'International',      sub: 'International sectors — no partner group',     value: 'international' as AirlineType },
+    { label: 'Charter Flight',     sub: 'Helicopter / charter — custom route & price, 10% margin by default', value: 'charter' as AirlineType },
   ];
   return (
     <div>
       <h2 className="text-sm font-semibold text-stone-900 mb-1">Airline type</h2>
       <p className="text-xs text-stone-500 mb-4">Select the pricing context for this airline service.</p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         {options.map(opt => (
           <button
             key={opt.value}
@@ -180,7 +183,7 @@ function ClassificationStep({
   onDefaultActivitySelect:   (id: string) => void;
 }) {
   const serviceCats      = categories.filter(c => SERVICE_CAT_NAMES.includes(c.name));
-  const showGroupSection = catId && !isActivities && (!isAirline || (airlineType !== null && airlineType !== 'international'));
+  const showGroupSection = catId && !isActivities && (!isAirline || (airlineType !== null && !isFlatUsdAirline(airlineType)));
 
   const visibleGroups = sortByCode(
     isAirline && airlineType
@@ -457,7 +460,8 @@ export default function AddServicePage() {
     const currentCatName = categories.find(c => c.id === catId)?.name;
     const isAirlineCat   = currentCatName === 'Airline';
 
-    if (isAirlineCat && !airlineType) {
+    // Charter flights (like international) never use a partner group
+    if (isAirlineCat && (!airlineType || airlineType === 'charter')) {
       setPartnerGroups([]);
       setPartnerGrpId('');
       return;
@@ -496,7 +500,7 @@ export default function AddServicePage() {
     if (!catId) return false;
     if (isActivities) return true;
     if (isAirline && !airlineType) return false;
-    if (isAirline && airlineType === 'international') return true;
+    if (isAirline && isFlatUsdAirline(airlineType)) return true;
     if (!partnerGrpId) return false;
     return true;
   };
@@ -554,20 +558,23 @@ export default function AddServicePage() {
           agentPricing:      agentPricingPayload,
         });
       } else if (isAirline) {
-        const validSectors = airlineSectors.filter(s => s.inventorySectorId);
-        if (!validSectors.length) { setError('Please add at least one sector.'); setSaving(false); return; }
+        const validSectors = airlineSectors.filter(s => isAirlineSectorFilled(s, airlineType));
+        if (!validSectors.length) {
+          setError(airlineType === 'charter' ? 'Please add at least one charter flight with a route.' : 'Please add at least one sector.');
+          setSaving(false); return;
+        }
         await serviceApi.create({
           ...(selectedFyId ? { fiscalYearId: selectedFyId } : {}),
           ...buildAirlineV2ServicePayload({
             catId,
-            partnerGroupId:   airlineType === 'international' ? '' : partnerGrpId,
-            partnerGroupName: airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
+            partnerGroupId:   isFlatUsdAirline(airlineType) ? '' : partnerGrpId,
+            partnerGroupName: airlineType === 'charter' ? 'Charter' : airlineType === 'international' ? 'International' : (selectedGroup?.name ?? ''),
             serviceName:
-              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-              || (airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
+              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName.trim()).join(' / ')
+              || (airlineType === 'charter' ? 'Charter Flight' : airlineType === 'international' ? 'International Sector' : selectedGroup?.name)
               || 'Airline Service',
             airlineType: airlineType!,
-            serviceType: airlineType === 'international' ? 'non-commission' : airlineServiceType,
+            serviceType: isFlatUsdAirline(airlineType) ? 'non-commission' : airlineServiceType,
             sectors:     airlineSectors,
             vatRate:     vatRate ?? 13,
             markupPct:   markupPct,
@@ -641,7 +648,9 @@ export default function AddServicePage() {
                   ? 'NPR FARE'
                   : airlineType === 'foreigner'
                     ? 'USD Fare'
-                    : 'International Sector'}
+                    : airlineType === 'charter'
+                      ? 'Charter Flight'
+                      : 'International Sector'}
               </span>
             )}
             <span className={cn(

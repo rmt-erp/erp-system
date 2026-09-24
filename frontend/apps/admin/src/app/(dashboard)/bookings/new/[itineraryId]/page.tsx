@@ -12,7 +12,7 @@ import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
-import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
+import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../itinerary/components/PricingSheet";
 import { combineItinerariesForBooking, CombinedPackageInfo } from "@/lib/booking-package-combine";
 import { DateRangeCalendar } from "./components/DateRangeCalendar";
 import { BookingDayAccordion } from "./components/BookingDayAccordion";
@@ -378,7 +378,18 @@ export default function NewBookingFromItineraryPage() {
       // for the actual headcount this booking is being created for —
       // whatever the office set Pax Size to above, not necessarily the
       // itinerary's original group size.
-      const costingLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, 0, itinerary.currency ?? "USD", vatRate, paxSize);
+      const perPersonLines = buildCostingLinesFromPricing(itinerary, nprPerUsd, agentNames, 0, itinerary.currency ?? "USD", vatRate, paxSize);
+      // buildCostingLinesFromPricing returns each category's per-person,
+      // pre-markup rate for this pax-size column (quantity 1) — the same
+      // number the sheet's "Total" row shows. That is NOT what the group is
+      // actually being charged: the sheet's own "Trip Total (All Pax)" row
+      // applies markup on top and multiplies by the group's pax count.
+      // Scale here so the booking's stored costing/totalAmount matches that
+      // figure instead of silently under-billing every multi-pax or
+      // marked-up booking (previously: line items would foot to a lone
+      // traveller's bare rate, e.g. showing $515 on the invoice when the
+      // quote sheet's actual Trip Total was $606).
+      const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, itinerary, paxSize);
       const costingCurrency = itinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;

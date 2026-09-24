@@ -534,6 +534,8 @@ interface AirlineFareEditorProps {
   /** True once the office has typed in a real fare for this selection */
   isManualPrice: boolean;
   sectorName?: string | null;
+  /** Drives the wording only — costing works identically for both. */
+  airlineType?: "international" | "charter";
   /**
    * Fired on blur of either field, always with BOTH current values — so
    * editing one never clobbers whatever's currently in the other.
@@ -550,8 +552,10 @@ export function AirlineFareEditor({
   marginPerPerson,
   isManualPrice,
   sectorName,
+  airlineType = "international",
   onUpdate,
 }: AirlineFareEditorProps) {
+  const fareLabel = airlineType === "charter" ? "Charter" : "International";
   const [priceDraft, setPriceDraft] = useState<string>(pricePerPerson ? String(pricePerPerson) : "");
   // Margin is edited as a PERCENT of price, even though it's stored (and
   // used by every other consumer) as a dollar amount. Derive the starting
@@ -621,11 +625,11 @@ export function AirlineFareEditor({
           marginBottom: 8,
         }}
       >
-        International Fare{sectorName ? ` — ${sectorName}` : ""}
+        {fareLabel} Fare{sectorName ? ` — ${sectorName}` : ""}
       </div>
 
       <div style={{ fontSize: 11, color: "#64748B", marginBottom: 8 }}>
-        International fares aren't fixed — enter the actual per-person fare
+        {fareLabel} fares aren't fixed — enter the actual per-person fare
         quoted for this booking, plus any margin (%) to add on top. E.g. a
         margin of 20% on a $100 fare adds $20, for a $120 total. This total
         replaces the service's indicative price for costing, the pricing

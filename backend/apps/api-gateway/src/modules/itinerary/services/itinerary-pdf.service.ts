@@ -1238,12 +1238,17 @@ export class ItineraryPdfService {
     // the same type are never merged into one combined figure either. Each
     // line shows that one selection's own per-person price. Domestic lines
     // are listed before international ones for a stable, predictable order.
+    // Order: domestic → international → charter.
+    const flightRank = (l: { isInternational: boolean; isCharter?: boolean }) =>
+      l.isCharter ? 2 : l.isInternational ? 1 : 0;
     const orderedFlightLines = [...quotes.flightLines].sort(
-      (a, b) => Number(a.isInternational) - Number(b.isInternational),
+      (a, b) => flightRank(a) - flightRank(b),
     );
     const flightLinesHtml = orderedFlightLines
       .map((line) => {
-        const prefix = line.isInternational ? 'International Flight Fare' : 'Domestic Flight Fare';
+        const prefix = line.isCharter
+          ? 'Charter Flight Fare'
+          : line.isInternational ? 'International Flight Fare' : 'Domestic Flight Fare';
         const amountUsd = line.perPax[line.perPax.length - 1];
         return `<p><strong>${prefix}${line.label ? ` – ${escapeHtml(line.label)}` : ''}: </strong>${fmtMoneyRounded(amountUsd, 'USD')} per person</p>`;
       })

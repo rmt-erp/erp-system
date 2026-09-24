@@ -72,7 +72,8 @@ export function AirlineSection() {
                 <span className="block">
                   <strong>NPR Fare</strong> — domestic routes priced in NPR. <strong>USD Fare</strong> — Nepal routes for
                   foreign nationals, priced in USD. <strong>International</strong> — international sectors; skips the
-                  partner group step entirely.
+                  partner group step entirely. <strong>Charter Flight</strong> — helicopter / charter services with a
+                  custom route and a price that isn't fixed; also skips the partner group step.
                 </span>
               </FieldRow>
               <FieldRow name="Partner Group" required type="select">
@@ -87,12 +88,12 @@ export function AirlineSection() {
 
           <Step number={2} title="Sector pricing" where="Step 2 of 2">
             <FieldList>
-              <FieldRow name="Sector" required type="select">Choose an existing sector from inventory (route + carrier).</FieldRow>
+              <FieldRow name="Sector" required type="select">Choose an existing sector from inventory (route + carrier). For Charter Flight, type the route freely and pick the aircraft (Helicopter / Fixed-wing / Other) instead.</FieldRow>
               <FieldRow name="Valid From / Valid Until" type="date" />
-              <FieldRow name="Base Fare" required type="number">USD for USD Fare/International, NPR for NPR Fare.</FieldRow>
+              <FieldRow name="Base Fare" required type="number">USD for USD Fare/International/Charter (called "Charter price" for charters), NPR for NPR Fare.</FieldRow>
               <FieldRow name="Fuel Surcharge" type="number">Absolute amount, not a %. Not shown for International.</FieldRow>
               <FieldRow name="Airport Charge" type="number">Absolute amount. Not shown for International.</FieldRow>
-              <FieldRow name="Markup %" type="number">International sectors only — per-sector override of the group markup.</FieldRow>
+              <FieldRow name="Markup %" type="number">International and Charter only — set per sector / flight, defaults to 10%.</FieldRow>
               <FieldRow name="Terms & Conditions of Ticket" type="textarea" />
             </FieldList>
             <InventorySource items={[
@@ -101,8 +102,9 @@ export function AirlineSection() {
             <Callout tone="info" title="How the selling price is calculated">
               For NPR/USD Fare: selling price = base fare + VAT on base + fuel surcharge + VAT on fuel + airport charge,
               rounded up. Commission groups additionally show an Agent Price, where half the group's markup % is
-              deducted from the base fare before VAT is reapplied. International sectors simply add the per-sector
-              markup % to the base fare.
+              deducted from the base fare before VAT is reapplied. International sectors and charter flights simply add the per-sector
+              markup % (10% by default, editable) to the base / charter price. In the itinerary plan, these fares
+              are shown after choosing the International or Charter Flight tile, and the price and margin % can be edited per booking.
             </Callout>
             <Callout tone="tip" title="Agent Pricing (optional)">
               Same agent picker as other service categories — toggle an inventory agent or add one manually with a

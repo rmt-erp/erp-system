@@ -59,8 +59,8 @@ export function buildDayScheduleItems(day: ItineraryDay): DayScheduleItem[] {
   for (const a of day.airlineSelections ?? []) {
     if (!a.vendorId) continue;
     const aKey = (a as any)._instanceKey;
-    const isIntl = (a as any)._selectedAirlineType === "international";
-    const summary = `${a.sectorName ?? "Flight"}${isIntl ? " · International (fare editable)" : ""}`;
+    const aType = (a as any)._selectedAirlineType;
+    const summary = `${a.sectorName ?? "Flight"}${aType === "charter" ? " · Charter (fare editable)" : aType === "international" ? " · International (fare editable)" : ""}`;
     items.push({ id: aKey ? `a-${aKey}` : `a-${a.vendorId}`, type: "airline", name: a.vendorName, summary });
   }
 

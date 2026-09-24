@@ -3,17 +3,19 @@
 import Link from 'next/link';
 import { Package, ExternalLink } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
-import { BookingDayAccordion } from '../new/[itineraryId]/components/BookingDayAccordion';
+import { BookingItineraryTable } from './BookingItineraryTable';
 
 /**
- * Itinerary tab on the booking detail page. Reuses the exact same
- * BookingDayAccordion the New Booking / Edit pages already show, fed with
+ * Itinerary tab on the booking detail page. Shown as a day-by-day trip-sheet
+ * TABLE (Date / Program / Accommodation / Transport / Airline / Guide /
+ * Permit / Activities / Activity Suppliers, each supplier column paired with
+ * a changeable confirmation-status dropdown) fed with
  * `booking.itinerarySnapshot` — the frozen, already overlap-corrected day
  * sequence captured at creation time (see
  * BookingsService#createFromItineraryPackages / combineBookingItineraryDays)
  * — so this tab never has to recombine anything itself and always matches
  * what the office actually booked, even if a source itinerary is edited or
- * deleted later.
+ * deleted later. See BookingItineraryTable for the table + status wiring.
  */
 export function BookingItineraryPanel({ booking }: { booking: Booking }) {
   const days = booking.itinerarySnapshot ?? [];
@@ -54,7 +56,8 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
       )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
-        <BookingDayAccordion
+        <BookingItineraryTable
+          bookingId={booking.id}
           days={days}
           departureDate={booking.departureDate ?? null}
           returnDate={booking.returnDate ?? null}
