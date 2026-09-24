@@ -15,7 +15,7 @@ import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
 import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingSheet';
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
-import { BookingCommentsPanel } from '../components/BookingCommentsPanel';
+import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
 import {
@@ -359,8 +359,8 @@ export default function BookingDetailPage() {
         {activeTab === 'Communication' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Communication</h1>
-            <p className="text-slate-500 text-sm mb-6">Full discussion history for this booking — everyone on the team can see and add to it.</p>
-            <BookingCommentsPanel bookingId={booking.id} />
+            <p className="text-slate-500 text-sm mb-6">The team's to-do list for this booking — create, assign, prioritize and track tasks through to done.</p>
+            <BookingTasksPanel bookingId={booking.id} />
           </div>
         )}
       </div>

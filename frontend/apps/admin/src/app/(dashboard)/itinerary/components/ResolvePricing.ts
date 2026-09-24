@@ -54,8 +54,8 @@ export type SelectionPricing =
       // (per-person vs per-reservation) is currently in effect, plus both
       // raw totals so the UI can show/preview either option.
       partnerType?: string | null; localPricingMode?: "per_person" | "reservation"; perPersonPriceRaw?: number | null; reservationPriceRaw?: number | null }
-  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international"; isManualPrice?: boolean; indicativePricePerPerson?: number;
-      // International only — `pricePerPerson` above is always the TOTAL
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international" | "charter"; isManualPrice?: boolean; indicativePricePerPerson?: number;
+      // International / Charter only — `pricePerPerson` above is always the TOTAL
       // (basePricePerPerson + marginPerPerson) actually used everywhere
       // pricing is calculated (costing, the Pricing Sheet, verify, the PDF),
       // exactly like before margin support existed. basePricePerPerson/
@@ -487,7 +487,7 @@ function buildAirlinePricing(
   // partner group / the International tile in the modal) > service's own
   // airlineV2.airlineType > service's partner group tag carried on the raw
   // service > default to "local".
-  const airlineType: "local" | "foreigner" | "international" =
+  const airlineType: "local" | "foreigner" | "international" | "charter" =
     sel?._selectedAirlineType ??
     sel?.raw?._selectedAirlineType ??
     rawService?._selectedAirlineType ??
@@ -506,7 +506,9 @@ function buildAirlinePricing(
   // International fares fluctuate booking-to-booking, so the office can
   // type in the actual fare quoted for this itinerary — that manual figure
   // always wins over the service's stored (indicative) selling price.
-  if (airlineType === "international") {
+  // Charter flights follow exactly the same rules as international ones
+  // (custom route, USD, price + margin editable per itinerary).
+  if (airlineType === "international" || airlineType === "charter") {
     // The service's own indicative price — kept on the pricing object
     // (never overwritten by a manual edit) so the "clear override" action
     // in the UI has something real to fall back to instead of $0.
@@ -519,14 +521,14 @@ function buildAirlinePricing(
     if (manual != null && manual > 0) {
       const basePricePerPerson = Number(manual);
       return {
-        type: "airline", pricePerPerson: basePricePerPerson + margin, airlineType: "international",
+        type: "airline", pricePerPerson: basePricePerPerson + margin, airlineType,
         isManualPrice: true, indicativePricePerPerson, basePricePerPerson, marginPerPerson: margin,
       };
     }
     // No manual fare entered yet — fall back to the service's own
     // indicative sellingUSD as a starting point (still editable in the UI).
     return {
-      type: "airline", pricePerPerson: indicativePricePerPerson + margin, airlineType: "international",
+      type: "airline", pricePerPerson: indicativePricePerPerson + margin, airlineType,
       isManualPrice: false, indicativePricePerPerson, basePricePerPerson: indicativePricePerPerson, marginPerPerson: margin,
     };
   }
@@ -556,7 +558,7 @@ function buildAirlinePricing(
  *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
  *    the booking, divided evenly across the group size — 2 pax → /2,
  *    3 pax → /3, and so on.
- *  - International groups: the fare (manually entered or indicative) is
+ *  - International / Charter: the fare (manually entered or indicative) is
  *    already a PER-PERSON ticket price, so every pax column shows the same
  *    figure — it is not divided across the group.
  */
@@ -565,7 +567,7 @@ function airlineCostPerPax(
   pax: number,
 ): number {
   if (pricing.airlineType === "foreigner") return 0;
-  if (pricing.airlineType === "international") return pricing.pricePerPerson;
+  if (pricing.airlineType === "international" || pricing.airlineType === "charter") return pricing.pricePerPerson;
   if (pax <= 0) return 0;
   return pricing.pricePerPerson / pax;
 }

@@ -176,11 +176,11 @@ export interface ItineraryAirlineSelection {
   partnerGroupName?: string | null;
   // UI-only runtime fields
   _pricing?: any;
-  _selectedAirlineType?: "local" | "foreigner" | "international";
+  _selectedAirlineType?: "local" | "foreigner" | "international" | "charter";
   // International fares fluctuate booking-to-booking and are never fetched
   // automatically — this is the office's manually entered per-person fare,
   // which always wins over the service's stored (indicative) selling price.
-  // Only meaningful when _selectedAirlineType === "international".
+  // Only meaningful when _selectedAirlineType === "international" | "charter".
   _manualPricePerPerson?: number | null;
   // Unique per-row id so multiple bookings of the SAME airline/sector can
   // coexist as separate selections on a day. Undefined for legacy selections.

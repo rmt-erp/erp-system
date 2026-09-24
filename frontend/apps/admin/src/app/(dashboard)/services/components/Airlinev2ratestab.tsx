@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { Plane, Info, AlertTriangle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { AirlineV2 } from './Servicesharedairlinev2';
-import { calcAirlineSectorPrices } from './Servicesharedairlinev2';
+import { calcAirlineSectorPrices, isFlatUsdAirline, DEFAULT_FLAT_MARKUP_PCT, CHARTER_AIRCRAFT_OPTIONS } from './Servicesharedairlinev2';
 
 interface Props {
   airlineV2: AirlineV2;
@@ -58,7 +58,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const { sectors, serviceType, vatRate, markupPct, airlineType } = airlineV2;
   const isCommission    = serviceType === 'commission';
   const isForeigner     = airlineType === 'foreigner';
-  const isInternational = airlineType === 'international';
+  const isCharter       = airlineType === 'charter';
+  const isInternational = isFlatUsdAirline(airlineType); // international OR charter — flat USD + markup%
   const vat             = vatRate ?? 13;
   const fmt             = isForeigner || isInternational ? fmtUSD : fmtNPR;
   const resolvedUsdRate = usdRate ?? null;
@@ -77,7 +78,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const enriched = useMemo(() => sectors.map(s => {
     // For international use per-sector markupPct; fall back to top-level markupPct then 10
     const effectiveMarkup = isInternational
-      ? (s.markupPct ?? markupPct ?? 10)
+      ? (s.markupPct ?? markupPct ?? DEFAULT_FLAT_MARKUP_PCT)
       : (markupPct ?? 0);
 
     const calc = calcAirlineSectorPrices({
@@ -113,7 +114,9 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
   const currencyLabel = isForeigner || isInternational ? 'USD' : 'NPR';
 
   // ── Airline type display label ──────────────────────────────────────────────
-  const airlineTypeLabel = isInternational
+  const airlineTypeLabel = isCharter
+    ? 'Charter'
+    : isInternational
     ? 'International'
     : isForeigner
       ? 'Foreigner'
@@ -126,13 +129,17 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
     : `${sectors.length} sector${sectors.length !== 1 ? 's' : ''} · ${currencyLabel}`;
 
   // ── Table badge label ───────────────────────────────────────────────────────
-  const tableBadgeLabel = isInternational
+  const tableBadgeLabel = isCharter
+    ? 'Charter Flight · USD'
+    : isInternational
     ? 'International Sector · USD'
     : isForeigner
       ? 'Foreigner Fare Base · USD'
       : 'Domestic Fare Base · NPR';
 
-  const tableBadgeCls = isInternational
+  const tableBadgeCls = isCharter
+    ? 'bg-amber-50 text-amber-700 border-amber-200'
+    : isInternational
     ? 'bg-sky-50 text-sky-700 border-sky-200'
     : isForeigner
       ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
@@ -216,8 +223,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1">Service type</p>
           {isInternational ? (
             <>
-              <p className="text-sm font-semibold mt-0.5 text-sky-700">International</p>
-              <p className="text-[10px] text-stone-400 mt-0.5">Base + markup → USD only</p>
+              <p className="text-sm font-semibold mt-0.5 text-sky-700">{isCharter ? 'Charter' : 'International'}</p>
+              <p className="text-[10px] text-stone-400 mt-0.5">{isCharter ? 'Charter price + markup → USD only' : 'Base + markup → USD only'}</p>
             </>
           ) : (
             <>
@@ -239,7 +246,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
           {isInternational ? (
             <>
               <span className="font-semibold text-stone-600">Selling price (USD):</span>{' '}
-              Base fare (USD) + per-sector markup% = Selling price (USD). No VAT, no currency conversion.
+              {isCharter ? 'Charter price' : 'Base fare'} (USD) + per-sector markup% = Selling price (USD). No VAT, no currency conversion.
             </>
           ) : (
             <>
@@ -280,7 +287,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                   Sector
                 </th>
                 <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">
-                  Base ({isInternational ? 'USD' : currencyLabel})
+                  {isCharter ? 'Charter price' : 'Base'} ({isInternational ? 'USD' : currencyLabel})
                 </th>
                 {/* Fuel & airport columns — hidden for international */}
                 {!isInternational && (
@@ -343,6 +350,11 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                           )}>
                             {s.sectorName || '—'}
                           </span>
+                          {isCharter && (
+                            <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-amber-50 text-amber-700 border-amber-200">
+                              {CHARTER_AIRCRAFT_OPTIONS.find(o => o.value === s.aircraftType)?.label ?? 'Helicopter'}
+                            </span>
+                          )}
                           {isExpired && (
                             <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-red-100 border border-red-200 text-red-600 uppercase tracking-wide">
                               <AlertTriangle className="w-2.5 h-2.5" />

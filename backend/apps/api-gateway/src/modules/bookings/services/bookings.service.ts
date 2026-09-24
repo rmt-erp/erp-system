@@ -549,6 +549,33 @@ export class BookingsService {
       booking.originalCosting = booking.costing ?? null;
     }
 
+    // Whenever a fresh costing snapshot is sent but the caller didn't also
+    // explicitly say what the new total should be, re-derive totalAmount
+    // (and balanceAmount against whatever has already been paid) from it —
+    // the same grandTotal-from-costing derivation booking creation already
+    // does. Without this, `totalAmount` was frozen at whatever it was set
+    // to when the booking was first created and silently went stale on
+    // every later edit, even one that changed the currency, pax size, or
+    // added/removed costing lines — e.g. the invoice still showing an old
+    // $515 total after the booking's costing had already been corrected to
+    // $606. A caller that DOES pass totalAmount explicitly (e.g. a manual
+    // override) is left alone — Object.assign below still applies it.
+    if (dto.costing && dto.totalAmount === undefined) {
+      const currency = dto.currency ?? booking.currency;
+      const totalsByCurrency =
+        dto.costing.totalsByCurrency ??
+        (dto.costing.lines ?? []).reduce<Record<string, number>>((acc: Record<string, number>, l: BookingCostingLineDto) => {
+          acc[l.currency] = (acc[l.currency] ?? 0) + Number(l.total || 0);
+          return acc;
+        }, {});
+      const grandTotal = totalsByCurrency[currency] ?? Object.values(totalsByCurrency)[0] ?? 0;
+      dto.totalAmount = grandTotal;
+      if (dto.balanceAmount === undefined) {
+        const paidAmount = dto.paidAmount ?? booking.paidAmount ?? 0;
+        dto.balanceAmount = Math.max(0, grandTotal - paidAmount);
+      }
+    }
+
     Object.assign(booking, dto);
     return this.bookingRepository.save(booking);
   }

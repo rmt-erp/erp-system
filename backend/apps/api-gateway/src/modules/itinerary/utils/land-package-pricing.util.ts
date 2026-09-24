@@ -80,6 +80,8 @@ export interface LandPackageQuotes {
 export interface FlightLineItem {
   /** True for an "international" airline selection, false for "local"/domestic. */
   isInternational: boolean;
+  /** True for a "charter" flight (helicopter / custom route) selection. */
+  isCharter?: boolean;
   /** Display label for this one selection, e.g. its sector/route name. */
   label: string;
   /** Per-person USD price for this single selection, for each entry in `paxList`. */
@@ -159,6 +161,7 @@ export function buildLandPackageQuotes(
       // PDF (see buildLandPackageSectionHtml).
       flightLines.push({
         isInternational: pricing.airlineType === 'international',
+        isCharter: pricing.airlineType === 'charter',
         label: a.sectorName || a.vendorName || '',
         perPax: paxList.map((pax) => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
       });

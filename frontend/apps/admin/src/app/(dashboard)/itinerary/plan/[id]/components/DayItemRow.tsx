@@ -424,7 +424,10 @@ export function DayItemRow({
   const vendorMealExtras: any[] = sel._vendorMealExtras ?? [];
   const hasMealsEditor = item.type === "hotel" && vendorMealExtras.length > 0;
 
-  const isInternationalAirline = item.type === "airline" && sel._selectedAirlineType === "international";
+  // International + Charter share the editable-fare (price + margin %) editor.
+  const isInternationalAirline =
+    item.type === "airline" &&
+    (sel._selectedAirlineType === "international" || sel._selectedAirlineType === "charter");
 
   const hasSubEditor =
     hasRoomEditor || hasPackageEditor || hasMealsEditor ||
@@ -822,6 +825,7 @@ export function DayItemRow({
               marginPerPerson={sel._pricing?.marginPerPerson ?? 0}
               isManualPrice={!!sel._pricing?.isManualPrice || sel._manualPricePerPerson != null}
               sectorName={sel.sectorName}
+              airlineType={sel._selectedAirlineType === "charter" ? "charter" : "international"}
               onUpdate={(manualPrice, margin) => {
                 // Clearing the price override (manualPrice === null) falls
                 // back to the service's own indicative price, not the just-
@@ -836,7 +840,7 @@ export function DayItemRow({
                   _pricing: {
                     ...sel._pricing,
                     type: "airline",
-                    airlineType: "international",
+                    airlineType: sel._selectedAirlineType === "charter" ? "charter" : "international",
                     basePricePerPerson,
                     marginPerPerson,
                     // The TOTAL — this is what every costing/verify/PDF

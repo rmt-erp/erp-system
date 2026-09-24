@@ -132,7 +132,7 @@ function AirlineSectorRows({
 }) {
   const isCommission = serviceType === 'commission';
   const isForeigner  = airlineType === 'foreigner';
-  const currency     = isForeigner ? 'USD' : 'NPR';
+  const currency     = isForeigner || airlineType === 'international' || airlineType === 'charter' ? 'USD' : 'NPR';
 
   const sorted = [...sectors].sort((a, b) => {
     if (!a.validFrom && !b.validFrom) return 0;
@@ -146,7 +146,7 @@ function AirlineSectorRows({
       <div className="flex items-center gap-2 px-4 py-2.5 bg-stone-50 border-b border-stone-200">
         <Plane className="w-3.5 h-3.5 text-indigo-500" />
         <span className="text-[10px] font-semibold text-stone-600 uppercase tracking-wider">
-          Sector fares · {airlineType === 'local' ? 'Domestic' : 'Foreigner'} · {isCommission ? 'Commission' : 'Non-commission'}
+          Sector fares · {airlineType === 'local' ? 'Domestic' : airlineType === 'charter' ? 'Charter' : airlineType === 'international' ? 'International' : 'Foreigner'} · {isCommission ? 'Commission' : 'Non-commission'}
         </span>
         <span className="ml-auto text-[10px] text-stone-400 font-mono">{currency}</span>
       </div>

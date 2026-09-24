@@ -113,7 +113,8 @@ export interface ServiceAgentPricing {
 
 export type AirlineServiceType = 'commission' | 'non-commission';
 export type AirlineRouteType   = 'national' | 'international';
-export type AirlineType        = 'local' | 'foreigner' | 'international';
+export type AirlineType        = 'local' | 'foreigner' | 'international' | 'charter';
+export type CharterAircraftType = 'helicopter' | 'fixed-wing' | 'other';
 export interface AirlineSectorV2 {
   id:                string;
   inventorySectorId: string;
@@ -124,6 +125,13 @@ export interface AirlineSectorV2 {
   airportTaxRate:    number;
   validFrom?:        string | null;
   validUntil?:       string | null;
+
+  // Per-sector markup % — international + charter (default 10)
+  markupPct?:        number | null;
+  // Per-sector terms & conditions
+  termAndCondition?: string | null;
+  // Charter only — free-text route lives in sectorName; this is the aircraft kind
+  aircraftType?:     CharterAircraftType | null;
 
   vatRateSnapshot:   number;
   routeType:         AirlineRouteType;
@@ -154,7 +162,7 @@ export interface AirlineV2 {
   serviceType:        AirlineServiceType;
   sectors:            AirlineSectorV2[];
   vatRate:            number;
-  markupPct?:         number;           // default 10 for international, from group for local/foreigner
+  markupPct?:         number;           // default 10 for international / charter, from group for local/foreigner
   termAndCondition?:  string | null;    // international only: ticket terms & conditions
 }
 

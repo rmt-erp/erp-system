@@ -457,7 +457,14 @@ export class Itinerary {
 
   // ── Pricing summary ──────────────────────────────────────────────────────────
 
-  @Column({ name: 'currency', type: 'varchar', length: 10, default: 'NPR' })
+  // USD is this business's standard quoting/operating currency (see
+  // calculateItineraryCosting's fallbackCurrency, permit-line currency
+  // fallback, and every booking-creation default elsewhere in the
+  // codebase) — NPR here was a stray default nothing ever intentionally
+  // set (no currency picker exists on the itinerary builder), so every
+  // itinerary silently fell back to NPR while being priced entirely in
+  // USD throughout its pricing sheet and PDF.
+  @Column({ name: 'currency', type: 'varchar', length: 10, default: 'USD' })
   currency: string;
 
   @Column({ type: 'text', nullable: true })

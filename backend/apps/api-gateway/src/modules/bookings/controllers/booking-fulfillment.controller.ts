@@ -6,11 +6,11 @@ import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingVoucherService } from '../services/booking-voucher.service';
 import { BookingAmendmentService } from '../services/booking-amendment.service';
-import { BookingCommentService } from '../services/booking-comment.service';
+import { BookingTaskService } from '../services/booking-task.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
-import { CreateCommentDto } from '../dto/create-comment.dto';
+import { CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -29,7 +29,7 @@ export class BookingFulfillmentController {
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly voucherService: BookingVoucherService,
     private readonly amendmentService: BookingAmendmentService,
-    private readonly commentService: BookingCommentService,
+    private readonly taskService: BookingTaskService,
   ) {}
 
   // ── Supplier booking status tracking ────────────────────────────────────
@@ -183,37 +183,70 @@ export class BookingFulfillmentController {
     return this.amendmentService.apply(booking, dto, user?.id);
   }
 
-  // ── Comments (discussion thread on the booking detail page) ─────────────
+  // ── Tasks (to-do list on the booking detail page's Communication tab) ───
 
-  @Get('comments')
-  @ApiOperation({ summary: 'Full comment history for this booking, oldest first' })
+  @Get('tasks')
+  @ApiOperation({ summary: 'Full task list for this booking, oldest first' })
   @RequirePermission('bookings.view')
-  async listComments(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+  async listTasks(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.commentService.history(bookingId);
+    return this.taskService.history(bookingId);
   }
 
-  @Post('comments')
-  @ApiOperation({ summary: 'Post a new comment on this booking' })
+  @Get('tasks/summary')
+  @ApiOperation({ summary: 'Todo / in-progress / done / cancelled / overdue roll-up for this booking\'s tasks' })
+  @RequirePermission('bookings.view')
+  async taskSummary(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.summary(bookingId);
+  }
+
+  @Post('tasks')
+  @ApiOperation({ summary: 'Create a new task on this booking, optionally assigned to a teammate' })
   @RequirePermission('bookings.edit')
-  async createComment(
+  async createTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
-    @Body() dto: CreateCommentDto,
+    @Body() dto: CreateTaskDto,
     @CurrentUser() user: RequestUser | null,
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.commentService.create(bookingId, dto, user ?? undefined);
+    return this.taskService.create(bookingId, dto, user ?? undefined);
   }
 
-  @Delete('comments/:id')
-  @ApiOperation({ summary: 'Delete a comment (author only)' })
+  @Patch('tasks/:id')
+  @ApiOperation({ summary: 'Update a task (title, description, due date, priority, status, assignee)' })
   @RequirePermission('bookings.edit')
-  async removeComment(
+  async updateTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateTaskDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.update(bookingId, id, dto, user ?? undefined);
+  }
+
+  @Patch('tasks/:id/complete')
+  @ApiOperation({ summary: 'One-click mark a task as done' })
+  @RequirePermission('bookings.edit')
+  async completeTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: RequestUser | null,
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.commentService.remove(bookingId, id, user ?? undefined);
+    return this.taskService.complete(bookingId, id, user ?? undefined);
+  }
+
+  @Delete('tasks/:id')
+  @ApiOperation({ summary: 'Delete a task' })
+  @RequirePermission('bookings.edit')
+  async removeTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.remove(bookingId, id);
   }
 }
