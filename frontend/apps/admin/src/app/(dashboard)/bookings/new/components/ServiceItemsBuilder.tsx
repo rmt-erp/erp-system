@@ -32,6 +32,7 @@ import {
   fetchInventoryRoomTypes,
 } from "../../../itinerary/plan/[id]/components/planHelpers";
 import { inventoryApi } from "@/lib/api/vendorApi";
+import { usePermission } from "@/hooks/use-permission";
 
 function emptyDay(dayNumber: number): ItineraryDay {
   return {
@@ -78,6 +79,10 @@ export function ServiceItemsBuilder({
   const [activeDay, setActiveDay] = useState(1);
   const dragDayRef = useRef<number | null>(null);
   const dayRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  // Deleting a day here is Super Admin / Admin / Administrator only, same
+  // rule as the itinerary plan page's per-day delete — see
+  // ADMIN_TIER_IMPLIED_PERMISSIONS in store/auth.store.ts.
+  const canDeleteDay = usePermission("itinerary.deleteDay");
 
   // Same inventory (vehicle types, guide roles, room types, USD rate) the
   // itinerary plan page fetches for its own DayAccordion instances — the Add
@@ -197,7 +202,7 @@ export function ServiceItemsBuilder({
             nprPerUsd={nprPerUsd}
             selectedAgentNames={[]}
           />
-          {days.length > 1 && (
+          {canDeleteDay && days.length > 1 && (
             <button
               type="button"
               onClick={() => removeDay(day.dayNumber)}

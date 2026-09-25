@@ -38,7 +38,7 @@ const ADMIN_TIER_ROLE_KEYS = new Set([
   "admin",
   "administrator",
 ]);
-const ADMIN_TIER_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock"]);
+const ADMIN_TIER_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock", "itinerary.deleteDay"]);
 
 const isAdminTierRole = (role: string) =>
   ADMIN_TIER_ROLE_KEYS.has((role ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""));

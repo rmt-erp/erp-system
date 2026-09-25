@@ -10,7 +10,7 @@ import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { ItineraryService, RequestUser } from '../../itinerary/services/itinerary.service';
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
-import { combineBookingItineraryDays } from '../utils/booking-itinerary-combine.util';
+import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/booking-itinerary-combine.util';
 import { BookingPdfService } from './booking-pdf.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
@@ -260,7 +260,28 @@ export class BookingsService {
     // (combineItinerariesForBooking on the frontend); without this, the
     // saved itinerarySnapshot silently reverted to plain concatenation
     // regardless of what was shown and chosen there.
-    const { days: combinedDays, packages } = combineBookingItineraryDays(sources, dto.overlapWithPrevious ?? []);
+    const { days: rawCombinedDays, packages } = combineBookingItineraryDays(sources, dto.overlapWithPrevious ?? []);
+
+    // The office may have deleted a day out of the combined preview on the
+    // New Booking page (e.g. dropping Day 3 out of a 4-day combined
+    // itinerary) before ever submitting — see BookingDayAccordion's
+    // onDeleteDay / bookings/new/page.tsx#handleDeleteItineraryDay. Re-apply
+    // that exact drop here too, since this recombination is independent of
+    // whatever the frontend preview showed, otherwise the deleted day would
+    // silently reappear in the saved booking. Gated behind the same
+    // itinerary.deleteDay rule the frontend button is gated behind, kept
+    // here too so it can never be bypassed by calling this endpoint directly.
+    if (dto.deletedDayNumbers?.length) {
+      if (!(await this.itineraryService.canUserDeleteDay(currentUser))) {
+        throw new ForbiddenException(
+          'Only a super admin, admin or administrator can delete a day from a combined itinerary booking',
+        );
+      }
+    }
+    const combinedDays = applyDeletedDayNumbers(rawCombinedDays, dto.deletedDayNumbers ?? []);
+    if (!combinedDays.length) {
+      throw new BadRequestException('A booking must have at least one day — you deleted every day of the combined itinerary');
+    }
 
     const combinedTitle = sources.map((s) => s.title).join(' + ');
     const destinations = Array.from(new Set(sources.map((s) => s.destination).filter((d): d is string => !!d)));

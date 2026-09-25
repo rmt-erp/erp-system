@@ -23,6 +23,7 @@ import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from ".
 import { BookingComparisonPanel, ComparisonSide, AddedServiceEntry } from "./components/BookingComparisonPanel";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { usePermission } from "@/hooks/use-permission";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /bookings/[id]/edit — same layout, sections and behavior as the New Booking
@@ -126,6 +127,19 @@ export default function EditBookingPage() {
   // Original vs Updated comparison below can always tell them apart.
   const [addedDays, setAddedDays] = useState<Record<number, ItineraryDay>>({});
 
+  // Day numbers (from the frozen itinerarySnapshot, before any deletion)
+  // the office has removed from this booking's "Itinerary Days" — see
+  // handleDeleteItineraryDay below. Persisted on the booking itself
+  // (Booking.deletedDayNumbers) so a deleted day stays gone across
+  // reloads, same as `addedItems` above. itinerary.days/itinerarySnapshot
+  // are never mutated — see displayItineraryDays, which applies this list
+  // on top of them for every place that needs the CURRENT day sequence.
+  const [deletedDayNumbers, setDeletedDayNumbers] = useState<number[]>([]);
+  // Deleting a day here is Super Admin / Admin / Administrator only, same
+  // rule as the New Booking page's per-day delete and the itinerary plan
+  // page's own delete-day control.
+  const canDeleteItineraryDay = usePermission("itinerary.deleteDay");
+
   useEffect(() => {
     async function load() {
       try {
@@ -201,6 +215,7 @@ export default function EditBookingPage() {
           if (!Number.isNaN(n) && v) parsedAdded[n] = v as ItineraryDay;
         }
         setAddedDays(parsedAdded);
+        setDeletedDayNumbers(bk.deletedDayNumbers ?? []);
       } catch (e: any) {
         setError(e?.response?.data?.message ?? e?.message ?? "Failed to load booking");
       } finally {
@@ -254,9 +269,34 @@ export default function EditBookingPage() {
   // BookingAddedServicesAccordion goes into `addedDays` instead, and the
   // two are only ever merged together (in `effectiveItinerary` below) for
   // pricing/display purposes, never persisted back onto the itinerary.
+  // `itinerary.days` filtered down by whatever's been deleted (see
+  // deletedDayNumbers above) and renumbered 1..N — this, not the raw
+  // `itinerary.days`, is what the "Itinerary Days" accordion actually shows
+  // and what everything below (added-day numbering, pricing, submit) is
+  // keyed off, same renumbering rule ItineraryService#deleteDay applies on
+  // the backend. Each day keeps its pre-deletion number on
+  // `_originalDayNumber` so handleDeleteItineraryDay can always report the
+  // right number back to `deletedDayNumbers`, however many deletions have
+  // already happened. `itinerary.days` itself is never mutated — it stays
+  // exactly what was loaded from the frozen itinerarySnapshot.
+  const displayItineraryDays = useMemo(() => {
+    const days = (itinerary?.days ?? []) as ItineraryDay[];
+    if (!deletedDayNumbers.length) {
+      return days
+        .slice()
+        .sort((a, b) => a.dayNumber - b.dayNumber)
+        .map((d) => ({ ...d, _originalDayNumber: d.dayNumber }));
+    }
+    const dropped = new Set(deletedDayNumbers);
+    return days
+      .filter((d) => !dropped.has(d.dayNumber))
+      .sort((a, b) => a.dayNumber - b.dayNumber)
+      .map((d, i) => ({ ...d, _originalDayNumber: d.dayNumber, dayNumber: i + 1 }));
+  }, [itinerary, deletedDayNumbers]);
+
   const originalDayNumbers = useMemo(
-    () => (itinerary?.days ?? []).map((d: ItineraryDay) => d.dayNumber),
-    [itinerary],
+    () => displayItineraryDays.map((d: ItineraryDay) => d.dayNumber),
+    [displayItineraryDays],
   );
   const originalMaxDay = originalDayNumbers.length ? Math.max(...originalDayNumbers) : 0;
 
@@ -314,6 +354,59 @@ export default function EditBookingPage() {
     setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
   }
 
+  /**
+   * Deletes one day out of the "Itinerary Days" recap shown on this Edit
+   * page (see BookingDayAccordion's onDeleteDay) — e.g. dropping Day 3 out
+   * of a 4-day booking. Every day after it shifts up to fill the gap (day
+   * numbers stay a dense 1..N — see displayItineraryDays), any items
+   * already added to that day in this or a previous edit are discarded
+   * along with it, later addedDays entries are renumbered to follow, and
+   * the return date is pulled back a day to keep the trip length in sync —
+   * same "startDate + (numberOfDays - 1) days" rule the backend's own
+   * deleteDay uses. Mirrors the New Booking page's
+   * handleDeleteItineraryDay, except the deletion is recorded on
+   * `deletedDayNumbers` and saved to the booking itself (via
+   * bookingApi.update below) rather than sent once at creation time.
+   *
+   * `day` is one of `displayItineraryDays` — its `_originalDayNumber` (not
+   * the currently-displayed `dayNumber`, which shifts with every deletion)
+   * is what actually gets recorded, since that's the stable identity that
+   * still points at the right day in the frozen itinerarySnapshot no
+   * matter how many other days have been deleted before it.
+   */
+  function handleDeleteItineraryDay(day: ItineraryDay & { _originalDayNumber?: number }) {
+    if (!canDeleteItineraryDay || displayItineraryDays.length <= 1) return;
+    const original = (day as any)._originalDayNumber ?? day.dayNumber;
+    const removedDisplayNumber = day.dayNumber;
+
+    setDeletedDayNumbers((prev) => (prev.includes(original) ? prev : [...prev, original]));
+
+    setAddedDays((prev) => {
+      const next: Record<number, ItineraryDay> = {};
+      for (const [key, value] of Object.entries(prev)) {
+        const n = Number(key);
+        if (n === removedDisplayNumber) continue; // the deleted day's own additions go with it
+        const shifted = n > removedDisplayNumber ? n - 1 : n;
+        next[shifted] = { ...value, dayNumber: shifted };
+      }
+      return next;
+    });
+
+    // Pull the return date back a day to match the now-shorter trip — only
+    // when there's actually a day to give back (never below departure).
+    setReturnDate((prev) => {
+      if (!prev || !departureDate) return prev;
+      const ret = new Date(prev + "T00:00:00");
+      const dep = new Date(departureDate + "T00:00:00");
+      if (ret <= dep) return prev;
+      ret.setDate(ret.getDate() - 1);
+      const y = ret.getFullYear();
+      const m = String(ret.getMonth() + 1).padStart(2, "0");
+      const d = String(ret.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    });
+  }
+
   const totalAddedCount = useMemo(
     () => Object.values(addedDays).reduce((sum, d) => sum + countAddedItems(d), 0),
     [addedDays],
@@ -328,7 +421,7 @@ export default function EditBookingPage() {
   const effectiveItinerary = useMemo(() => {
     if (!itinerary) return itinerary;
     const originalByNumber = new Map<number, ItineraryDay>(
-      (itinerary.days ?? []).map((d: ItineraryDay) => [d.dayNumber, d]),
+      displayItineraryDays.map((d: ItineraryDay) => [d.dayNumber, d]),
     );
     const days = dayNumbers.map((dayNumber) => {
       const original = originalByNumber.get(dayNumber);
@@ -351,8 +444,8 @@ export default function EditBookingPage() {
         activitySupplierSelections: [...(original.activitySupplierSelections ?? []), ...(added.activitySupplierSelections ?? [])],
       };
     });
-    return { ...itinerary, days, numberOfDays: Math.max(itinerary.numberOfDays ?? 0, dayNumbers.length) };
-  }, [itinerary, addedDays, dayNumbers]);
+    return { ...itinerary, days, numberOfDays: Math.max(displayItineraryDays.length, dayNumbers.length) };
+  }, [itinerary, displayItineraryDays, addedDays, dayNumbers]);
 
   // ── Original (locked) itinerary for the "Original Pricing Sheet" ────────
   // Uses the booking's frozen itinerarySnapshot (exactly the day/selection
@@ -380,6 +473,14 @@ export default function EditBookingPage() {
   const originalItemCount = useMemo(
     () => (itinerary?.days ?? []).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
     [itinerary],
+  );
+
+  // Item count for the CURRENT (post-deletion, post-addition) state — not
+  // simply `originalItemCount + totalAddedCount`, which would still count
+  // items that belonged to a day the office has since deleted.
+  const updatedItemCount = useMemo(
+    () => (effectiveItinerary?.days ?? []).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
+    [effectiveItinerary],
   );
 
   const updatedCostingLines = useMemo(() => {
@@ -421,7 +522,7 @@ export default function EditBookingPage() {
     paxSize,
     departureDate,
     returnDate,
-    itemCount: originalItemCount + totalAddedCount,
+    itemCount: updatedItemCount,
   };
 
   const originalTotalsFlat = Object.entries(originalSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
@@ -493,6 +594,11 @@ export default function EditBookingPage() {
         // `originalCosting` the first time a booking is edited, so it never
         // moves after that no matter how many more items get added later.
         addedItems: addedDays,
+        // Days deleted out of "Itinerary Days" on this (or a previous) Edit
+        // visit — the ORIGINAL itinerarySnapshot day numbers, see
+        // handleDeleteItineraryDay. Always the full current list: this is a
+        // replace, not a merge, same as addedItems above.
+        deletedDayNumbers,
       });
       setSaved(true);
     } catch (e: any) {
@@ -721,9 +827,20 @@ export default function EditBookingPage() {
               <StepLabel
                 icon={ClipboardList}
                 title="Itinerary Days"
-                subtitle={departureDate ? "Day 1 = departure date · last day = return date" : "Select a departure date to see day-by-day dates"}
+                subtitle={
+                  departureDate
+                    ? canDeleteItineraryDay
+                      ? "Day 1 = departure date · last day = return date · use the trash icon to remove a day"
+                      : "Day 1 = departure date · last day = return date"
+                    : "Select a departure date to see day-by-day dates"
+                }
               />
-              <BookingDayAccordion days={itinerary.days ?? []} departureDate={departureDate} returnDate={returnDate} />
+              <BookingDayAccordion
+                days={displayItineraryDays}
+                departureDate={departureDate}
+                returnDate={returnDate}
+                onDeleteDay={canDeleteItineraryDay ? handleDeleteItineraryDay : undefined}
+              />
             </div>
 
             <div style={cardStyle}>

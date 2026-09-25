@@ -523,6 +523,17 @@ export const itineraryApi = {
   savePlan: (id: string, payload: SavePlanPayload) =>
     apiClient.patch<Itinerary>(`/itineraries/${id}/plan`, payload).then(r => r.data),
 
+  /**
+   * Deletes ONE specific day out of the plan — Super Admin / Admin /
+   * Administrator only (see usePermission('itinerary.deleteDay')). The
+   * backend renumbers every day after it and recalculates
+   * numberOfDays/totalDays/totalNights/endDate, so the returned itinerary
+   * is the full, already-consistent replacement — callers should just
+   * `setItinerary(updated)` with it rather than merging it into local state.
+   */
+  deleteDay: (id: string, dayNumber: number) =>
+    apiClient.delete<Itinerary>(`/itineraries/${id}/days/${dayNumber}`).then(r => r.data),
+
   importFromFiscalYear: (sourceFiscalYearId: string, targetFiscalYearId: string) =>
     apiClient.post<{ imported: number }>('/itineraries/import', { sourceFiscalYearId, targetFiscalYearId }).then(r => r.data),
 

@@ -33,6 +33,14 @@
 export const ITINERARY_UNLOCK_PERMISSION = 'itinerary.unlock';
 
 /**
+ * Permission that gates deleting a single day out of an itinerary's plan
+ * (as opposed to `itinerary.delete`, which deletes the whole itinerary
+ * record). Admin-tier only, same as itinerary.unlock — see
+ * ADMIN_TIER_IMPLIED_PERMISSIONS below and ItineraryService#canDeleteDay.
+ */
+export const ITINERARY_DELETE_DAY_PERMISSION = 'itinerary.deleteDay';
+
+/**
  * Normalised (see normalizeRoleName) role names treated as admin-tier.
  * Add a name here only if that role should ALWAYS be able to verify, lock and
  * unlock itineraries.
@@ -47,6 +55,7 @@ const ADMIN_TIER_ROLE_KEYS: ReadonlySet<string> = new Set([
 /** Permissions every admin-tier role implicitly holds. */
 const ADMIN_TIER_IMPLIED_PERMISSIONS: readonly string[] = [
     ITINERARY_UNLOCK_PERMISSION,
+    ITINERARY_DELETE_DAY_PERMISSION,
 ];
 
 /** "Super Admin" / "super_admin" / "super-admin" / "SuperAdmin" → "superadmin". */

@@ -141,6 +141,14 @@ export interface Booking {
    * itinerarySnapshot for the original, untouched items.
    */
   addedItems: Record<string, ItineraryDay> | null;
+  /**
+   * Day numbers (from itinerarySnapshot, before any deletion) the office
+   * has removed from this booking on a previous Edit page visit — see
+   * BookingDayAccordion's onDeleteDay on the booking Edit page.
+   * itinerarySnapshot itself is never rewritten; this list is applied on
+   * top of it wherever the CURRENT day-by-day plan is needed.
+   */
+  deletedDayNumbers: number[] | null;
   totalAmount: number;
   paidAmount: number;
   balanceAmount: number;
@@ -205,6 +213,25 @@ export interface CreateBookingFromItineraryPayload {
    * plain day-by-day concatenation.
    */
   overlapWithPrevious?: boolean[];
+  /**
+   * Day numbers deleted out of the itinerary preview (see BookingDayAccordion's
+   * onDeleteDay) — the ORIGINAL day numbers before any deletion, not the ones
+   * shown afterwards once the rest have renumbered.
+   *
+   * On create (New Booking page, see handleDeleteItineraryDay), these are
+   * the day numbers combineItinerariesForBooking assigned to the combined
+   * days, and the backend drops them out of its own, independently
+   * recombined day sequence before ever saving itinerarySnapshot — see
+   * BookingsService#createFromItineraryPackages.
+   *
+   * On update (booking Edit page), itinerarySnapshot already exists and is
+   * never rewritten — this is instead persisted as-is onto
+   * Booking.deletedDayNumbers and re-applied on top of itinerarySnapshot
+   * every time the CURRENT day-by-day plan is needed, so a day deleted on
+   * one Edit visit stays gone on the next. Always send the full current
+   * list on update, same as `addedItems` — it's a full replace, not a merge.
+   */
+  deletedDayNumbers?: number[];
   /**
    * Day-by-day items for a service-only booking (no source itinerary) — same
    * shape as an itinerary's `days` array (ItineraryDay[]). Produced by the

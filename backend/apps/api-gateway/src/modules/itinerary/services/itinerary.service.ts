@@ -24,6 +24,7 @@ import { CommunicationsService } from '../../crm/services/communications.service
 import {
   User, Role, UserRole, Permission, RolePermission,
   hasAdminTierRole, isAdminTierRole, ITINERARY_UNLOCK_PERMISSION,
+  ITINERARY_DELETE_DAY_PERMISSION,
 } from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
@@ -219,6 +220,30 @@ export class ItineraryService {
     if (hasAdminTierRole(currentUser.roles)) return true;
     const permissions = await this.getUserPermissionNames(currentUser.id);
     return permissions.has(ITINERARY_UNLOCK_PERMISSION);
+  }
+
+  /**
+   * Can this user delete a single day out of an itinerary's plan?
+   * Same shape as canUnlockItinerary: admin-tier roles (super_admin, admin,
+   * administrator, …) always can; everyone else only if their role has
+   * actually been granted `itinerary.deleteDay` in Settings → Roles.
+   */
+  private async canDeleteDay(currentUser?: RequestUser | null): Promise<boolean> {
+    if (!currentUser) return true; // internal/system calls with no user context
+    if (hasAdminTierRole(currentUser.roles)) return true;
+    const permissions = await this.getUserPermissionNames(currentUser.id);
+    return permissions.has(ITINERARY_DELETE_DAY_PERMISSION);
+  }
+
+  /**
+   * Public wrapper around canDeleteDay — lets other modules (e.g.
+   * BookingsService, when the office deletes a day out of a combined
+   * itinerary preview before the booking even exists yet) reuse the exact
+   * same "Super Admin / Admin / Administrator, or anyone else explicitly
+   * granted itinerary.deleteDay" rule without duplicating it.
+   */
+  async canUserDeleteDay(currentUser?: RequestUser | null): Promise<boolean> {
+    return this.canDeleteDay(currentUser);
   }
 
   /** Throws if the itinerary is locked and the current user isn't allowed to unlock it. */
@@ -894,6 +919,69 @@ export class ItineraryService {
       itinerary.agentOverride = agentOverride;
     }
     return this.repo.save(itinerary);
+  }
+
+  /**
+   * Deletes ONE specific day out of the itinerary's plan (not just the
+   * trailing day the numberOfDays +/- stepper trims — see `update()` above)
+   * — e.g. removing Day 3 out of 7. Every day after it shifts up to fill
+   * the gap (Day 4 becomes Day 3, Day 5 becomes Day 4, …), and
+   * numberOfDays/totalDays/totalNights and, if a startDate is set, endDate
+   * are all recalculated to match the new, shorter trip length.
+   *
+   * Restricted to Super Admin / Admin / Administrator (or anyone else
+   * explicitly granted `itinerary.deleteDay` — see canDeleteDay above),
+   * same as the route-level @RequirePermission('itinerary.deleteDay')
+   * guard — kept here too so this can never be bypassed by calling the
+   * service directly, and to give a clearer error message than a bare 403.
+   */
+  async deleteDay(id: string, dayNumber: number, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.findOne(id, currentUser);
+    await this.assertNotLocked(itinerary, currentUser);
+
+    if (!(await this.canDeleteDay(currentUser))) {
+      throw new ForbiddenException(
+        'Only a super admin, admin or administrator can delete a day from an itinerary',
+      );
+    }
+
+    const existingDays = itinerary.days ?? [];
+    if (!existingDays.some((d) => d.dayNumber === dayNumber)) {
+      throw new NotFoundException(`Day ${dayNumber} not found on this itinerary`);
+    }
+    if (existingDays.length <= 1) {
+      throw new BadRequestException('An itinerary must have at least one day — delete the itinerary itself instead');
+    }
+
+    // Remove the day and renumber everything after it down by one, exactly
+    // like handleDayReorder's renumbering on the frontend, so dayNumber
+    // stays a dense 1..N sequence with no gaps.
+    const remaining = existingDays
+      .filter((d) => d.dayNumber !== dayNumber)
+      .sort((a, b) => a.dayNumber - b.dayNumber)
+      .map((d, i) => ({ ...d, dayNumber: i + 1 }));
+
+    const newCount = remaining.length;
+    itinerary.days = remaining;
+    itinerary.numberOfDays = newCount;
+    itinerary.totalDays = newCount;
+    itinerary.totalNights = newCount > 0 ? newCount - 1 : 0;
+
+    // Keep the trip's end date consistent with its new (shorter) length,
+    // same "startDate + (numberOfDays - 1) days" rule the frontend booking
+    // pages already use to resolve a day's calendar date (see
+    // BookingDayAccordion#dateForDay) — only when a start date is actually
+    // set; itineraries without travel dates yet are left alone.
+    if (itinerary.startDate) {
+      const start = new Date(`${itinerary.startDate}T00:00:00Z`);
+      if (!isNaN(start.getTime())) {
+        const end = new Date(start.getTime() + Math.max(0, newCount - 1) * 24 * 60 * 60 * 1000);
+        itinerary.endDate = end.toISOString().slice(0, 10);
+      }
+    }
+
+    const saved = await this.repo.save(itinerary);
+    return this.normalizeTourLeaderFields(saved);
   }
 
   async remove(id: string, currentUser?: RequestUser): Promise<void> {
