@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronDown, Image as ImageIcon, X, Loader2 } from "lucide-react";
+import { Plus, ChevronDown, Image as ImageIcon, X, Loader2, Trash2 } from "lucide-react";
 import { Itinerary, ItineraryDay, ItineraryDayImage } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { uploadItineraryDayImages } from "@/lib/api/inventory";
@@ -76,6 +76,18 @@ interface DayAccordionProps {
   nprPerUsd: number;
   /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
   selectedAgentNames?: string[] | null;
+  /**
+   * Whether the caller is allowed to delete THIS day outright (as opposed to
+   * just clearing its items). Left `false`/unset by every existing caller
+   * (ServiceItemsBuilder, BookingAddedServicesAccordion) so they render
+   * exactly as before — only the itinerary plan page opts in, gated there
+   * on the `itinerary.deleteDay` permission (Super Admin / Admin /
+   * Administrator — see usePermission('itinerary.deleteDay')) and on the
+   * itinerary not being locked.
+   */
+  canDelete?: boolean;
+  /** Deletes this day. Only ever called when `canDelete` is true. */
+  onDeleteDay?: (dayNumber: number) => void;
 }
 
 export function DayAccordion({
@@ -95,6 +107,8 @@ export function DayAccordion({
   dayWrapRef: externalDayWrapRef,
   nprPerUsd,
   selectedAgentNames,
+  canDelete = false,
+  onDeleteDay,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1069,6 +1083,30 @@ export function DayAccordion({
               {dayImages.length > 0 && ` · ${dayImages.length} photo${dayImages.length !== 1 ? "s" : ""}`}
             </div>
           </div>
+
+          {/* Delete this specific day — Super Admin / Admin / Administrator
+              only (see usePermission('itinerary.deleteDay') in the parent
+              page), and only once `onDeleteDay` is actually wired up. Stops
+              propagation so it never also toggles the accordion open/closed. */}
+          {canDelete && onDeleteDay && (
+            <button
+              type="button"
+              title={`Delete Day ${day.dayNumber}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (window.confirm(`Delete Day ${day.dayNumber}? Every item added to this day will be removed, and the days after it will shift up to fill the gap. This can't be undone.`)) {
+                  onDeleteDay(day.dayNumber);
+                }
+              }}
+              style={{
+                display: "flex", alignItems: "center", justifyContent: "center",
+                width: 30, height: 30, borderRadius: 8, border: "1px solid #FEE2E2",
+                background: "#FFF1F2", color: "#E11D48", cursor: "pointer", flexShrink: 0,
+              }}
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
 
           {/* Comment / issue thread for this day — red dot while unresolved,
               green once every issue on it is marked resolved. Locking the

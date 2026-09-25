@@ -245,6 +245,26 @@ export class Booking {
     @Column({ name: 'added_items', type: 'jsonb', default: {} })
     addedItems: Record<string, any>;
 
+    /**
+     * Day numbers the office has removed from this booking during an edit —
+     * see the booking Edit page's "Itinerary Days" accordion delete button
+     * (BookingDayAccordion's onDeleteDay) and BookingsService#update. These
+     * are the ORIGINAL day numbers `itinerarySnapshot` assigned before any
+     * deletion, never the renumbered ones shown afterwards — same
+     * convention as the New Booking page's transient deletedDayNumbers
+     * (see create-booking.dto.ts), except here it's persisted so a deleted
+     * day stays gone across reloads instead of only lasting one session.
+     *
+     * itinerarySnapshot itself is intentionally NEVER rewritten when a day
+     * is deleted — it stays the exact locked quote from creation, which is
+     * what the Edit page's "Original Pricing Sheet — Locked" always shows.
+     * This list is applied on top of itinerarySnapshot wherever the
+     * CURRENT day-by-day plan is needed instead (the Edit page's Itinerary
+     * Days list, the Updated Pricing Sheet, added-items day numbering).
+     */
+    @Column({ name: 'deleted_day_numbers', type: 'jsonb', default: [] })
+    deletedDayNumbers: number[];
+
     @Column({ name: 'total_amount', type: 'decimal', precision: 12, scale: 2, default: 0 })
     totalAmount: number;
 

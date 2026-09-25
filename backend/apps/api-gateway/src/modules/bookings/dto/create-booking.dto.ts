@@ -197,6 +197,27 @@ export class CreateBookingFromItineraryDto {
   @IsOptional()
   overlapWithPrevious?: boolean[];
 
+  @ApiPropertyOptional({
+    type: [Number],
+    description:
+      'Day numbers to drop out of the combined itinerary(ies) before the booking is saved — e.g. ' +
+      'the office deleted "Day 3" out of a 4-day combined preview on the New Booking page. These ' +
+      'must be the ORIGINAL day numbers combineBookingItineraryDays would produce for this exact ' +
+      'itineraryIds + overlapWithPrevious combination (i.e. the day numbers shown in the preview ' +
+      'before any were deleted), not the renumbered ones shown afterwards — see ' +
+      'BookingDayAccordion\'s onDeleteDay / bookings/new/page.tsx#handleDeleteItineraryDay for how ' +
+      'the frontend tracks and sends these. Every remaining day is renumbered 1..N after the drop, ' +
+      'the same renumbering ItineraryService#deleteDay applies to a single itinerary\'s own plan. ' +
+      'Also accepted on PATCH /bookings/:id (booking Edit page) — there it is stored as-is onto ' +
+      'Booking.deletedDayNumbers instead (itinerarySnapshot is never rewritten post-creation), so a ' +
+      'day deleted during an edit stays gone across reloads. Always send the full current list on ' +
+      'update, same as addedItems — it is a full replace, not a merge.',
+  })
+  @IsArray()
+  @IsNumber({}, { each: true })
+  @IsOptional()
+  deletedDayNumbers?: number[];
+
   // ── Service-only booking (no source itinerary) ──────────────────────────
   // The reversed /bookings/new flow lets the office either "Select
   // Itinerary" (itineraryId/itineraryIds above) or "Add Service/Vendor" —

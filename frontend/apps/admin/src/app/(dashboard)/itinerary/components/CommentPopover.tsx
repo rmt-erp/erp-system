@@ -113,18 +113,30 @@ export function CommentPopover({
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // A multi-package booking preview (see combineItinerariesForBooking)
+  // synthesizes a comma-joined `id` out of every source itinerary's real
+  // UUID, purely so an incidental `itinerary.id` read elsewhere renders
+  // something rather than undefined — it was never meant to be sent to the
+  // backend as an actual itinerary id. PricingSheet's comment icons read
+  // straight off `itinerary.id` though, so on a combined booking's Costing
+  // Sheet this component would otherwise fire `/itineraries/<a,b,c>/comments`
+  // and fail UUID validation. Comments only ever belong to ONE real
+  // itinerary, so there's no single thread to show here anyway — treat
+  // this the same as having no itineraryId at all rather than erroring.
+  const isSingleItineraryId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itineraryId);
+
   const queryKey = ['itinerary-comments', itineraryId];
 
   const { data: comments = [] } = useQuery({
     queryKey,
     queryFn: () => itineraryCommentApi.list(itineraryId),
-    enabled: !!itineraryId,
+    enabled: !!itineraryId && isSingleItineraryId,
   });
 
   const thread = findThreadForTarget(comments, target);
   const status: ItineraryComment['status'] | 'none' = thread?.status ?? 'none';
   const openCount = thread?.status === 'open' ? 1 : 0;
-  const canAct = !disabled && hasPermission('itinerary.edit');
+  const canAct = !disabled && isSingleItineraryId && hasPermission('itinerary.edit');
 
   const invalidate = () => qc.invalidateQueries({ queryKey });
 
@@ -306,7 +318,13 @@ export function CommentPopover({
           </div>
         )}
 
-        {!canAct && !user && (
+        {!canAct && !isSingleItineraryId && (
+          <div style={{ borderTop: '1px solid #E2E8F0', padding: '10px 14px', fontSize: 11, color: '#94A3B8', textAlign: 'center' }}>
+            Comments aren't available on a combined multi-package preview — open the individual package's itinerary to comment.
+          </div>
+        )}
+
+        {!canAct && isSingleItineraryId && !user && (
           <div style={{ borderTop: '1px solid #E2E8F0', padding: '10px 14px', fontSize: 11, color: '#94A3B8', textAlign: 'center' }}>
             Sign in to comment.
           </div>
