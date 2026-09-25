@@ -14,7 +14,7 @@ import { itineraryApi, Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingStatus, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
-import { PricingSheet, buildCostingLinesFromPricing } from "../../itinerary/components/PricingSheet";
+import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../itinerary/components/PricingSheet";
 import { combineItinerariesForBooking, resolveOverlapFlags, CombinedPackageInfo } from "@/lib/booking-package-combine";
 import { DateRangeCalendar } from "./[itineraryId]/components/DateRangeCalendar";
 import { BookingDayAccordion } from "./[itineraryId]/components/BookingDayAccordion";
@@ -661,7 +661,13 @@ export default function NewBookingPage() {
     setSubmitError(null);
     try {
       const costingCurrency = itemMode === "itinerary" ? (itinerary.currency ?? "USD") : "USD";
-      const costingLines = buildCostingLinesFromPricing(baseItinerary, nprPerUsd, agentNames, 0, costingCurrency, vatRate, paxSize);
+      const perPersonLines = buildCostingLinesFromPricing(baseItinerary, nprPerUsd, agentNames, 0, costingCurrency, vatRate, paxSize);
+      // Scale the per-person, pre-markup lines up to what the group is
+      // actually charged (markup folded in, quantity = pax size) — see the
+      // matching comment in bookings/new/[itineraryId]/page.tsx. Without
+      // this the booking's stored total silently under-bills every
+      // multi-pax or marked-up booking.
+      const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, baseItinerary, paxSize);
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
         return acc;

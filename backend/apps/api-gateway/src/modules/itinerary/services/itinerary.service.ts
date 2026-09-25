@@ -609,7 +609,11 @@ export class ItineraryService {
       totalDays:         dto.numberOfDays,
       totalNights:       dto.numberOfDays > 0 ? dto.numberOfDays - 1 : 0,
       status:            dto.status            ?? 'draft',
-      currency:          dto.currency          ?? 'NPR',
+      // USD, not NPR — see the itinerary entity's currency column comment.
+      // Nothing on the itinerary builder ever lets the office pick a
+      // currency, so this default was silently applied to every itinerary
+      // despite everything being quoted in USD.
+      currency:          dto.currency          ?? 'USD',
       days:              generatedDays,
       reservations:      dto.reservations      ?? [],
       noteLists:         dto.noteLists         ?? [],
@@ -1130,7 +1134,7 @@ export class ItineraryService {
       noteLists,
       untitledSections,
       agentOverride: null,
-      currency: sources[0].currency ?? 'NPR',
+      currency: sources[0].currency ?? 'USD',
       notes: sourceNotesBlock,
       mergedFrom,
       createdBy: currentUser?.id ?? null,
@@ -1202,7 +1206,7 @@ export class ItineraryService {
       noteLists,
       untitledSections,
       agentOverride: source.agentOverride ? JSON.parse(JSON.stringify(source.agentOverride)) : null,
-      currency: source.currency ?? 'NPR',
+      currency: source.currency ?? 'USD',
       notes: source.notes ?? null,
       mergedFrom: null,
       createdBy: currentUser?.id ?? null,

@@ -21,4 +21,10 @@ export class UpdateBookingDto extends PartialType(CreateBookingFromItineraryDto)
   @Min(0)
   @IsOptional()
   paidAmount?: number;
+
+  @ApiPropertyOptional()
+  @IsNumber()
+  @Min(0)
+  @IsOptional()
+  balanceAmount?: number;
 }

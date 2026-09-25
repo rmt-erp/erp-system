@@ -64,7 +64,7 @@ export interface GuidePaxRate {
 export type SelectionPricing =
   | { type: "hotel";     roomPrices: Record<string, RoomPriceLine>; nprPerUsd: number; vendorCurrency: string }
   | { type: "transport"; pricePerVehicle: number; vehicleCap: number | null; isReserved: boolean; agentPricePerVehicle?: number | null; allRates?: VehicleRate[]; nprPerUsd?: number }
-  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international"; isManualPrice?: boolean; indicativePricePerPerson?: number }
+  | { type: "airline";   pricePerPerson: number; airlineType?: "local" | "foreigner" | "international" | "charter"; isManualPrice?: boolean; indicativePricePerPerson?: number }
   | { type: "guide";     pricePerGuide: number; maxCapacity: number | null; paxRates?: GuidePaxRate[]; agentPaxRates?: Record<string, GuidePaxRate[]>; agentPricePerGuide?: Record<string, number> }
   | { type: "permit";    pricePerPerson: number; agentPrices?: Record<string, number> }
   | { type: "activity";  pricePerPerson: number }
@@ -444,7 +444,7 @@ function buildAirlinePricing(
   // partner group / the International tile in the modal) > service's own
   // airlineV2.airlineType > service's partner group tag carried on the raw
   // service > default to "local".
-  const airlineType: "local" | "foreigner" | "international" =
+  const airlineType: "local" | "foreigner" | "international" | "charter" =
     sel?._selectedAirlineType ??
     sel?.raw?._selectedAirlineType ??
     rawService?._selectedAirlineType ??
@@ -463,7 +463,9 @@ function buildAirlinePricing(
   // International fares fluctuate booking-to-booking, so the office can
   // type in the actual fare quoted for this itinerary — that manual figure
   // always wins over the service's stored (indicative) selling price.
-  if (airlineType === "international") {
+  // Charter flights follow exactly the same rules as international ones
+  // (custom route, USD, price + margin editable per itinerary).
+  if (airlineType === "international" || airlineType === "charter") {
     // The service's own indicative price — kept on the pricing object
     // (never overwritten by a manual edit) so the "clear override" action
     // in the UI has something real to fall back to instead of $0.
@@ -471,11 +473,11 @@ function buildAirlinePricing(
     const manual: number | null =
       sel?._manualPricePerPerson ?? sel?.raw?._manualPricePerPerson ?? null;
     if (manual != null && manual > 0) {
-      return { type: "airline", pricePerPerson: Number(manual), airlineType: "international", isManualPrice: true, indicativePricePerPerson };
+      return { type: "airline", pricePerPerson: Number(manual), airlineType, isManualPrice: true, indicativePricePerPerson };
     }
     // No manual fare entered yet — fall back to the service's own
     // indicative sellingUSD as a starting point (still editable in the UI).
-    return { type: "airline", pricePerPerson: indicativePricePerPerson, airlineType: "international", isManualPrice: false, indicativePricePerPerson };
+    return { type: "airline", pricePerPerson: indicativePricePerPerson, airlineType, isManualPrice: false, indicativePricePerPerson };
   }
 
   // ── Local (domestic) — priced in NPR. ─────────────────────────────────────
@@ -503,7 +505,7 @@ function buildAirlinePricing(
  *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
  *    the booking, divided evenly across the group size — 2 pax → /2,
  *    3 pax → /3, and so on.
- *  - International groups: the fare (manually entered or indicative) is
+ *  - International / Charter: the fare (manually entered or indicative) is
  *    already a PER-PERSON ticket price, so every pax column shows the same
  *    figure — it is not divided across the group.
  */
@@ -512,7 +514,7 @@ function airlineCostPerPax(
   pax: number,
 ): number {
   if (pricing.airlineType === "foreigner") return 0;
-  if (pricing.airlineType === "international") return pricing.pricePerPerson;
+  if (pricing.airlineType === "international" || pricing.airlineType === "charter") return pricing.pricePerPerson;
   if (pax <= 0) return 0;
   return pricing.pricePerPerson / pax;
 }

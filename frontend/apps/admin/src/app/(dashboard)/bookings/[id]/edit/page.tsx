@@ -14,7 +14,7 @@ import { combineItinerariesForBooking } from "@/lib/booking-package-combine";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
 import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
-import { PricingSheet, buildCostingLinesFromPricing } from "../../../itinerary/components/PricingSheet";
+import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "../../new/[itineraryId]/components/DateRangeCalendar";
 import { BookingDayAccordion, getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
@@ -384,7 +384,14 @@ export default function EditBookingPage() {
 
   const updatedCostingLines = useMemo(() => {
     if (!effectiveItinerary) return [];
-    return buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+    // buildCostingLinesFromPricing returns each category's per-person,
+    // pre-markup rate for this pax-size column (quantity 1) — scale it the
+    // same way the New Booking page and handleSubmit below do, so this
+    // on-screen preview always matches what actually gets saved (and what
+    // the invoice ends up showing), instead of showing a lower, un-scaled
+    // "solo rate" figure than the booking is really being charged.
+    const perPersonLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+    return scaleCostingLinesToGroupTotal(perPersonLines, effectiveItinerary, paxSize);
   }, [effectiveItinerary, nprPerUsd, agentNames, vatRate, paxSize]);
 
   const updatedTotalsByCurrency = useMemo(
@@ -430,12 +437,25 @@ export default function EditBookingPage() {
       // office just reviewed on the quote sheet above, for the (possibly
       // changed) Pax Size — but priced off `effectiveItinerary` so any
       // services added on this Edit page are included in what's saved.
-      const costingLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+      const perPersonLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+      // Same scaling the New Booking page applies before saving — without
+      // this, the Edit page was re-saving costing lines at a single
+      // traveller's pre-markup rate (quantity 1), which is what caused a
+      // saved/re-saved booking to still show the lower, wrong total on the
+      // invoice (e.g. $515) instead of the quote sheet's actual Trip Total
+      // (e.g. $606), even after the New Booking page itself was fixed.
+      const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, effectiveItinerary, paxSize);
       const costingCurrency = effectiveItinerary.currency ?? "USD";
       const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
         acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
         return acc;
       }, {});
+      // Send totalAmount/balanceAmount explicitly too (belt-and-suspenders
+      // alongside the backend recomputing it from `costing` on update) so
+      // the booking's stored total never drifts from what these costing
+      // lines actually foot to.
+      const recomputedTotal = totalsByCurrency[costingCurrency] ?? Object.values(totalsByCurrency)[0] ?? 0;
+      const paidSoFar = booking.paidAmount ?? 0;
 
       // Stamp each pax's roomTypeId/roomTypeName from whichever room they're
       // connected to in `rooms`, same as at creation time.
@@ -465,6 +485,8 @@ export default function EditBookingPage() {
           groupSize: paxSize,
           generatedAt: new Date().toISOString(),
         },
+        totalAmount: recomputedTotal,
+        balanceAmount: Math.max(0, recomputedTotal - paidSoFar),
         // Everything added on this Edit page, keyed by day number — kept
         // separate from the frozen itinerary so Original vs Updated always
         // has something to diff against. The backend only stamps

@@ -368,7 +368,7 @@ export interface CreateAmendmentPayload {
   reason?: string;
 }
 
-/** One posted comment on a booking's detail page (see BookingComment entity). */
+/** One comment on a booking's discussion thread — see BookingComment entity. */
 export interface BookingComment {
   id: string;
   bookingId: string;
@@ -377,7 +377,56 @@ export interface BookingComment {
   authorName: string | null;
   authorEmail: string | null;
   createdAt: string;
+}
+
+/** Task status / priority (see BookingTask entity). */
+export type BookingTaskStatus = 'todo' | 'in_progress' | 'done' | 'cancelled';
+export type BookingTaskPriority = 'low' | 'medium' | 'high' | 'urgent';
+
+/** One task on a booking's detail page (Communication tab) — see BookingTask entity. */
+export interface BookingTask {
+  id: string;
+  bookingId: string;
+  title: string;
+  description: string | null;
+  status: BookingTaskStatus;
+  priority: BookingTaskPriority;
+  dueDate: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  assigneeEmail: string | null;
+  authorId: string | null;
+  authorName: string | null;
+  authorEmail: string | null;
+  completedAt: string | null;
+  createdAt: string;
   updatedAt: string;
+}
+
+export interface BookingTaskSummary {
+  total: number;
+  todo: number;
+  inProgress: number;
+  done: number;
+  cancelled: number;
+  overdue: number;
+}
+
+export interface CreateTaskPayload {
+  title: string;
+  description?: string;
+  dueDate?: string;
+  priority?: BookingTaskPriority;
+  assigneeId?: string;
+}
+
+export interface UpdateTaskPayload {
+  title?: string;
+  description?: string;
+  dueDate?: string | null;
+  priority?: BookingTaskPriority;
+  status?: BookingTaskStatus;
+  assigneeId?: string | null;
 }
 
 /** One payment recorded against a booking (see BookingPayment entity). */
@@ -430,7 +479,7 @@ export const bookingApi = {
   createFromItinerary: (payload: CreateBookingFromItineraryPayload) =>
     apiClient.post<Booking>('/bookings/from-itinerary', payload).then((r) => r.data),
 
-  update: (id: string, payload: Partial<CreateBookingFromItineraryPayload> & { status?: BookingStatus; totalAmount?: number; paidAmount?: number }) =>
+  update: (id: string, payload: Partial<CreateBookingFromItineraryPayload> & { status?: BookingStatus; totalAmount?: number; paidAmount?: number; balanceAmount?: number }) =>
     apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
 
   remove: (id: string) =>
@@ -574,7 +623,7 @@ export const bookingApi = {
   createAmendment: (bookingId: string, payload: CreateAmendmentPayload) =>
     apiClient.post<{ booking: Booking; amendment: BookingAmendment }>(`/bookings/${bookingId}/amendments`, payload).then((r) => r.data),
 
-  // ── Comments (discussion thread on the booking detail page) ────────────
+  // ── Comments (discussion thread — used by BookingCommentsPanel) ─────────
 
   listComments: (bookingId: string) =>
     apiClient.get<BookingComment[]>(`/bookings/${bookingId}/comments`).then((r) => r.data),
@@ -584,6 +633,26 @@ export const bookingApi = {
 
   removeComment: (bookingId: string, id: string) =>
     apiClient.delete<{ success: true }>(`/bookings/${bookingId}/comments/${id}`).then((r) => r.data),
+
+  // ── Tasks (to-do list on the booking detail page's Communication tab) ───
+
+  listTasks: (bookingId: string) =>
+    apiClient.get<BookingTask[]>(`/bookings/${bookingId}/tasks`).then((r) => r.data),
+
+  taskSummary: (bookingId: string) =>
+    apiClient.get<BookingTaskSummary>(`/bookings/${bookingId}/tasks/summary`).then((r) => r.data),
+
+  createTask: (bookingId: string, payload: CreateTaskPayload) =>
+    apiClient.post<BookingTask>(`/bookings/${bookingId}/tasks`, payload).then((r) => r.data),
+
+  updateTask: (bookingId: string, id: string, payload: UpdateTaskPayload) =>
+    apiClient.patch<BookingTask>(`/bookings/${bookingId}/tasks/${id}`, payload).then((r) => r.data),
+
+  completeTask: (bookingId: string, id: string) =>
+    apiClient.patch<BookingTask>(`/bookings/${bookingId}/tasks/${id}/complete`, {}).then((r) => r.data),
+
+  removeTask: (bookingId: string, id: string) =>
+    apiClient.delete<{ success: true }>(`/bookings/${bookingId}/tasks/${id}`).then((r) => r.data),
 
   // ── Payments (Invoice tab on the booking detail page) ───────────────────
   // Backed by PaymentsController — note the URL shape is /bookings/payments

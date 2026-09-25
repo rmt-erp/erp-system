@@ -5,9 +5,12 @@ import { Plus, Trash2, Plane, Info, ChevronDown, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type {
   AirlineSectorV2, AirlineServiceType, AirlineType,
-  InventoryAirlineSector,
+  InventoryAirlineSector, CharterAircraftType,
 } from './Servicesharedairlinev2';
-import { calcAirlineSectorPrices } from './Servicesharedairlinev2';
+import {
+  calcAirlineSectorPrices, isFlatUsdAirline,
+  CHARTER_AIRCRAFT_OPTIONS, DEFAULT_FLAT_MARKUP_PCT,
+} from './Servicesharedairlinev2';
 
 interface AirlineV2StepProps {
   airlineType:      AirlineType;
@@ -204,9 +207,9 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   usdRate:     number | null;
   airlineType: AirlineType;
 }) {
-  // For international, use per-sector markupPct; otherwise use group markupPct
-  const effectiveMarkup = airlineType === 'international'
-    ? (sector.markupPct ?? 10)
+  // For international / charter, use per-sector markupPct; otherwise use group markupPct
+  const effectiveMarkup = isFlatUsdAirline(airlineType)
+    ? (sector.markupPct ?? DEFAULT_FLAT_MARKUP_PCT)
     : markupPct;
 
   const calc = useMemo(() => calcAirlineSectorPrices({
@@ -222,7 +225,7 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
     vatPct, effectiveMarkup, usdRate, airlineType,
   ]);
 
-  if (!sector.inventorySectorId) return null;
+  if (!sector.inventorySectorId && airlineType !== 'charter') return null;
 
   const isForeigner  = airlineType === 'foreigner';
   const isCommission = serviceType === 'commission';
@@ -232,7 +235,8 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
   const agentFinal   = isForeigner ? calc.agentPriceUSD : calc.agentPriceNPR;
   const fmtFinal     = isForeigner ? fmtUSD             : fmtNPR;
 
-  if (airlineType === 'international') {
+  if (isFlatUsdAirline(airlineType)) {
+    const isCharterType = airlineType === 'charter';
     const markupAmount = sector.baseFareRate * effectiveMarkup / 100;
     const sellingUSD   = Math.ceil(sector.baseFareRate + markupAmount);
 
@@ -241,7 +245,7 @@ function PriceBreakdown({ sector, serviceType, vatPct, markupPct, usdRate, airli
         <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
           Selling price breakdown
         </p>
-        <BLine label="Base fare (USD)" value={`$${sector.baseFareRate.toLocaleString('en-US')}`} color="text-stone-700" />
+        <BLine label={isCharterType ? 'Charter price (USD)' : 'Base fare (USD)'} value={`$${sector.baseFareRate.toLocaleString('en-US')}`} color="text-stone-700" />
         <BLine
           label="Markup"
           sub={`(${effectiveMarkup}% × $${sector.baseFareRate.toLocaleString('en-US')})`}
@@ -450,12 +454,13 @@ function SectorCard({
   onRemove:         () => void;
 }) {
   const isForeigner  = airlineType === 'foreigner';
-  const isIntl       = airlineType === 'international';
+  const isIntl       = isFlatUsdAirline(airlineType);   // international OR charter (flat USD + markup%)
+  const isCharter    = airlineType === 'charter';
   const isCommission = serviceType === 'commission';
   const currPrefix   = isForeigner ? '$' : 'NPR';
 
-  // For international, use per-sector markup; default to 10 if unset
-  const sectorMarkup = isIntl ? (sector.markupPct ?? 10) : markupPct;
+  // For international / charter, use per-sector markup; default to 10 if unset
+  const sectorMarkup = isIntl ? (sector.markupPct ?? DEFAULT_FLAT_MARKUP_PCT) : markupPct;
 
   const selectSector = (item: InventoryAirlineSector) => {
     onUpdate({ ...sector, inventorySectorId: item.id, sectorName: item.name });
@@ -473,17 +478,19 @@ function SectorCard({
             'font-mono text-xs font-semibold',
             sector.sectorName ? 'text-stone-800' : 'text-stone-400',
           )}>
-            {sector.sectorName || 'New sector'}
+            {sector.sectorName || (isCharter ? 'New charter flight' : 'New sector')}
           </span>
           <span className={cn(
             'text-[9px] font-semibold px-1.5 py-0.5 rounded border',
-            isIntl
+            isCharter
+              ? 'bg-amber-50 text-amber-700 border-amber-200'
+              : isIntl
               ? 'bg-sky-50 text-sky-700 border-sky-200'
               : isForeigner
                 ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                 : 'bg-sky-50 text-sky-700 border-sky-200',
           )}>
-            {isIntl ? 'International · USD' : isForeigner ? 'Foreigner · USD' : 'Local · NPR'}
+            {isCharter ? 'Charter · USD' : isIntl ? 'International · USD' : isForeigner ? 'Foreigner · USD' : 'Local · NPR'}
           </span>
           {isCommission && !isIntl && (
             <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
@@ -505,13 +512,45 @@ function SectorCard({
       </div>
 
       <div className="p-4 space-y-4">
-        {/* Row 1: Sector + validity */}
-        <div className="grid grid-cols-3 gap-3">
-          <SectorDropdown
-            items={inventorySectors}
-            selectedId={sector.inventorySectorId}
-            onSelect={selectSector}
-          />
+        {/* Row 1: Sector (or free-text charter route) + validity */}
+        {isCharter && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1.5">
+                Route / Sector
+              </label>
+              <input
+                type="text"
+                value={sector.sectorName}
+                placeholder="e.g. Kathmandu – Lukla – Kathmandu (Helicopter)"
+                onChange={e => onUpdate({ ...sector, sectorName: e.target.value })}
+                className="w-full h-9 px-3 rounded-lg border border-stone-200 bg-white text-xs font-mono font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-200 focus:border-stone-400 transition-all"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-1.5">
+                Aircraft
+              </label>
+              <select
+                value={sector.aircraftType ?? 'helicopter'}
+                onChange={e => onUpdate({ ...sector, aircraftType: e.target.value as CharterAircraftType })}
+                className="w-full h-9 px-2.5 rounded-lg border border-stone-200 bg-white text-xs text-stone-800 focus:outline-none focus:ring-2 focus:ring-stone-200 focus:border-stone-400 transition-all"
+              >
+                {CHARTER_AIRCRAFT_OPTIONS.map(o => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+        <div className={cn('grid gap-3', isCharter ? 'grid-cols-2' : 'grid-cols-3')}>
+          {!isCharter && (
+            <SectorDropdown
+              items={inventorySectors}
+              selectedId={sector.inventorySectorId}
+              onSelect={selectSector}
+            />
+          )}
           <DateInput
             label="Valid from"
             value={sector.validFrom}
@@ -527,11 +566,11 @@ function SectorCard({
         {/* Row 2: Rate inputs */}
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 mb-2">
-            Rates ({isIntl ? 'USD — enter base fare in $' : isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
+            Rates ({isCharter ? 'USD — enter the charter price quoted in $' : isIntl ? 'USD — enter base fare in $' : isForeigner ? 'USD — enter in $' : 'NPR — enter in NPR'})
           </p>
           <div className={cn('grid gap-3', isIntl ? 'grid-cols-1 max-w-xs' : 'grid-cols-3')}>
             <NumInput
-              label="Base fare"
+              label={isCharter ? 'Charter price' : 'Base fare'}
               value={sector.baseFareRate}
               onChange={v => onUpdate({ ...sector, baseFareRate: v })}
               prefix={isIntl ? '$' : currPrefix}
@@ -560,7 +599,7 @@ function SectorCard({
           )}
         </div>
 
-        {/* ── International-only: Markup % — per sector, below rates ── */}
+        {/* ── International / Charter: Markup % — per sector, below rates ── */}
         {isIntl && (
           <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl">
             <div className="grid grid-cols-2 gap-4">
@@ -581,7 +620,7 @@ function SectorCard({
                   <span className="absolute right-3 text-xs text-stone-400 pointer-events-none">%</span>
                 </div>
                 <p className="text-[10px] text-sky-500 mt-1">
-                  {'Selling = Base + '}{sectorMarkup}{'% → '}
+                  {isCharter ? 'Selling = Charter price + ' : 'Selling = Base + '}{sectorMarkup}{'% → '}
                   <span className="font-mono font-semibold text-sky-700">
                     {sector.baseFareRate
                       ? `$${Math.ceil(sector.baseFareRate + sector.baseFareRate * sectorMarkup / 100).toLocaleString('en-US')}`
@@ -608,7 +647,7 @@ function SectorCard({
           />
         </div>
 
-        {/* VAT badge — not shown for international */}
+        {/* VAT badge — not shown for international / charter */}
         {sector.inventorySectorId && !isIntl && (
           <div className="flex items-center gap-2">
             <span className="text-[10px] text-stone-400">Applied VAT:</span>
@@ -624,7 +663,7 @@ function SectorCard({
         )}
 
         {/* Breakdown — show once a sector is chosen and base fare > 0 */}
-        {sector.inventorySectorId && sector.baseFareRate > 0 && (
+        {(sector.inventorySectorId || isCharter) && sector.baseFareRate > 0 && (
           <PriceBreakdown
             sector={sector}
             serviceType={serviceType}
@@ -648,19 +687,23 @@ export function AirlineV2Step({
   const vat          = vatRate ?? 13;
   const isForeigner  = airlineType === 'foreigner';
   const isCommission = serviceType === 'commission';
-  const isIntl       = airlineType === 'international';
+  const isIntl       = isFlatUsdAirline(airlineType);   // international OR charter
+  const isCharter    = airlineType === 'charter';
+  // Charter routes are typed in freely, so no inventory sectors are needed.
+  const canAddSector = isCharter || inventorySectors.length > 0;
 
   const addSector = () => {
     onChange([...sectors, {
       id:                   uid(),
       inventorySectorId:    '',
       sectorName:           '',
+      aircraftType:         isCharter ? 'helicopter' : undefined,
       baseFareRate:         0,
       fuelSurchargeRate:    0,
       airportTaxRate:       0,
       validFrom:            null,
       validUntil:           null,
-      markupPct:            isIntl ? 10 : undefined,
+      markupPct:            isIntl ? DEFAULT_FLAT_MARKUP_PCT : undefined,
       termAndCondition:     null,
       vatRateSnapshot:      vat,
       routeType:            isIntl
@@ -690,12 +733,14 @@ export function AirlineV2Step({
           <p className="text-[11px] text-stone-600 font-semibold leading-none">
             {isForeigner
               ? 'USD Fare'
-              : isIntl
-                ? 'International Sector'
-                : 'NPR Fare'
+              : isCharter
+                ? 'Charter Flight'
+                : isIntl
+                  ? 'International Sector'
+                  : 'NPR Fare'
             }{' · '}
             {isIntl
-              ? <span className="text-sky-600">Base (USD) + Markup% = Selling (USD)</span>
+              ? <span className="text-sky-600">{isCharter ? 'Charter price (USD)' : 'Base (USD)'} + Markup% = Selling (USD)</span>
               : <span className={isCommission ? 'text-rose-600' : 'text-emerald-600'}>
                   {isCommission ? 'Commission' : 'Non-Commission'}
                 </span>
@@ -704,8 +749,10 @@ export function AirlineV2Step({
           <p className="text-[11px] text-stone-500 leading-relaxed">
             {isIntl
               ? <>
-                  <span className="font-medium text-stone-600">Formula:</span> Base fare (USD) + markup% → math.ceil = Selling price (USD). No VAT, no conversion.
-                  {' '}Markup % and terms &amp; conditions can be set per sector below.
+                  <span className="font-medium text-stone-600">Formula:</span> {isCharter ? 'Charter price' : 'Base fare'} (USD) + markup% → math.ceil = Selling price (USD). No VAT, no conversion.
+                  {' '}{isCharter
+                    ? 'Charter routes and prices are not fixed — type the route, pick the aircraft and enter the quoted price. Markup defaults to 10% and can be changed per flight.'
+                    : 'Markup % and terms & conditions can be set per sector below.'}
                 </>
               : <>
                   <span className="font-medium text-stone-600">Selling:</span>{' '}
@@ -738,21 +785,23 @@ export function AirlineV2Step({
           <div className="w-12 h-12 rounded-xl border border-stone-200 bg-stone-50 flex items-center justify-center mb-4">
             <Plane className="w-5 h-5 text-stone-400" />
           </div>
-          <p className="text-sm font-medium text-stone-600 mb-1">No sectors added</p>
+          <p className="text-sm font-medium text-stone-600 mb-1">{isCharter ? 'No charter flights added' : 'No sectors added'}</p>
           <p className="text-xs text-stone-400 mb-5 text-center max-w-xs">
-            Select a sector from inventory, then enter the fare rates manually.
+            {isCharter
+              ? 'Add a charter flight, type the route and enter the quoted price.'
+              : 'Select a sector from inventory, then enter the fare rates manually.'}
           </p>
-          {inventorySectors.length === 0 && (
+          {!canAddSector && (
             <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-4 text-center">
               No airline sectors in inventory. Add them first.
             </p>
           )}
           <button
             onClick={addSector}
-            disabled={inventorySectors.length === 0}
+            disabled={!canAddSector}
             className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-stone-900 text-white text-xs font-medium hover:bg-stone-700 disabled:opacity-40 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5" />Add sector
+            <Plus className="w-3.5 h-3.5" />{isCharter ? 'Add charter flight' : 'Add sector'}
           </button>
         </div>
       ) : (
@@ -774,10 +823,10 @@ export function AirlineV2Step({
           ))}
           <button
             onClick={addSector}
-            disabled={inventorySectors.length === 0}
+            disabled={!canAddSector}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border border-dashed border-stone-200 text-xs font-medium text-stone-500 hover:bg-stone-50 hover:border-stone-300 disabled:opacity-40 transition-colors"
           >
-            <Plus className="w-3.5 h-3.5" />Add another sector
+            <Plus className="w-3.5 h-3.5" />{isCharter ? 'Add another charter flight' : 'Add another sector'}
           </button>
         </div>
       )}

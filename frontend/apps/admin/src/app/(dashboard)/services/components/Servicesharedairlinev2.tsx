@@ -1,7 +1,27 @@
 // Servicesharedairlinev2.ts  (frontend shared file)
 'use client';
 
-export type AirlineType = 'local' | 'foreigner' | 'international';
+export type AirlineType = 'local' | 'foreigner' | 'international' | 'charter';
+
+/** Aircraft options for a charter flight (free-form route, price not fixed). */
+export type CharterAircraftType = 'helicopter' | 'fixed-wing' | 'other';
+export const CHARTER_AIRCRAFT_OPTIONS: { value: CharterAircraftType; label: string }[] = [
+  { value: 'helicopter', label: 'Helicopter'        },
+  { value: 'fixed-wing', label: 'Fixed-wing aircraft' },
+  { value: 'other',      label: 'Other'             },
+];
+
+/** Default margin (%) for International and Charter sectors — editable per sector. */
+export const DEFAULT_FLAT_MARKUP_PCT = 10;
+
+/**
+ * International + Charter share the same pricing model: base fare in USD +
+ * per-sector markup % = selling USD. No VAT, no fuel/airport charge, no
+ * partner group.
+ */
+export function isFlatUsdAirline(t: AirlineType | null | undefined): boolean {
+  return t === 'international' || t === 'charter';
+}
 export type AirlineServiceType = 'commission' | 'non-commission';
 export type AirlineRouteType   = 'national' | 'international';
 
@@ -31,8 +51,11 @@ export interface AirlineSectorV2 {
   validFrom?:        string | null;
   validUntil?:       string | null;
 
-  // Per-sector markup — used for international type (local/foreigner read from partner group)
+  // Per-sector markup — used for international + charter types (local/foreigner read from partner group)
   markupPct?:        number | null;
+  // Charter only — kind of aircraft (helicopter / fixed-wing / other). The route itself is
+  // typed freely into `sectorName` because charter routes are not predefined in inventory.
+  aircraftType?:     CharterAircraftType | null;
   // Per-sector terms & conditions — available for all airline types
   termAndCondition?: string | null;
 
@@ -68,7 +91,7 @@ export interface AirlineV2 {
   serviceType:       AirlineServiceType;
   sectors:           AirlineSectorV2[];
   vatRate:           number;
-  markupPct?:        number;          // default 10 for international (top-level fallback)
+  markupPct?:        number;          // default 10 for international / charter (top-level fallback)
 }
 
 // In calcAirlineSectorPrices, add international branch:
@@ -98,8 +121,8 @@ export function calcAirlineSectorPrices(opts: {
     vatPct, markupPct, usdRate, airlineType,
   } = opts;
 
-  // ── International sector: base (USD) + markup% = selling USD, no VAT, no conversion ──
-  if (airlineType === 'international') {
+  // ── International / Charter: base (USD) + markup% = selling USD, no VAT, no conversion ──
+  if (isFlatUsdAirline(airlineType)) {
     const markupAmount = baseFareRate * markupPct / 100;
     const sellingUSD   = Math.ceil(baseFareRate + markupAmount);
 
@@ -170,11 +193,17 @@ export function buildAirlineV2ServicePayload(opts: {
           airlineType, serviceType, sectors, vatRate, markupPct, usdRate } = opts;
 
   const processedSectors: AirlineSectorV2[] = sectors
-    .filter(s => s.inventorySectorId)
+    .filter(s => isAirlineSectorFilled(s, airlineType))
     .map(s => {
-      // For international, use the per-sector markupPct; for others use the group markupPct
-      const effectiveMarkup = airlineType === 'international'
-        ? (s.markupPct ?? 10)
+      // Charter routes are free-text, so they have no inventory sector. Give each one a
+      // stable synthetic id so everything downstream that keys on inventorySectorId still works.
+      const inventorySectorId = airlineType === 'charter'
+        ? (s.inventorySectorId || `charter-${s.id}`)
+        : s.inventorySectorId;
+
+      // For international / charter, use the per-sector markupPct; for others use the group markupPct
+      const effectiveMarkup = isFlatUsdAirline(airlineType)
+        ? (s.markupPct ?? DEFAULT_FLAT_MARKUP_PCT)
         : markupPct;
 
       const calc = calcAirlineSectorPrices({
@@ -188,10 +217,13 @@ export function buildAirlineV2ServicePayload(opts: {
       });
       return {
         ...s,
-        markupPct:            airlineType === 'international' ? effectiveMarkup : undefined,
+        inventorySectorId,
+        sectorName:           airlineType === 'charter' ? s.sectorName.trim() : s.sectorName,
+        aircraftType:         airlineType === 'charter' ? (s.aircraftType ?? 'helicopter') : undefined,
+        markupPct:            isFlatUsdAirline(airlineType) ? effectiveMarkup : undefined,
         termAndCondition:     s.termAndCondition ?? null,
         vatRateSnapshot:      vatRate,
-        currency: airlineType === 'foreigner' || airlineType === 'international' ? 'USD' : 'NPR',
+        currency: airlineType === 'local' ? 'NPR' : 'USD',
         economySellingNPR:    calc.sellingNPR,
         economySellingUSD:    calc.sellingUSD,
         businessSellingNPR:   calc.sellingNPR,
@@ -209,6 +241,16 @@ export function buildAirlineV2ServicePayload(opts: {
     name:             serviceName.trim() || 'Airline Service',
     airlineV2: { airlineType, serviceType, sectors: processedSectors, vatRate, markupPct } satisfies AirlineV2,
   };
+}
+
+/**
+ * A sector row is ready to save when:
+ *  - local / foreigner / international → an inventory sector has been chosen
+ *  - charter                            → a route has been typed in (no inventory sector)
+ */
+export function isAirlineSectorFilled(s: AirlineSectorV2, airlineType: AirlineType | null | undefined): boolean {
+  if (airlineType === 'charter') return !!s.sectorName?.trim();
+  return !!s.inventorySectorId;
 }
 
 export function hydrateAirlineV2Sectors(airlineV2: AirlineV2 | null | undefined): AirlineSectorV2[] {

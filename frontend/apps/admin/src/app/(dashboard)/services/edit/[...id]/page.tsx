@@ -29,6 +29,7 @@ import {
   type AirlineSectorV2, type AirlineServiceType, type AirlineV2, type AirlineType,
   type InventoryAirlineSector,
   buildAirlineV2ServicePayload, hydrateAirlineV2Sectors,
+  isFlatUsdAirline, isAirlineSectorFilled,
 } from '../../components/Servicesharedairlinev2';
 
 import { Step4Transport }  from '../../../vendors/components/TransportStep4';
@@ -128,14 +129,18 @@ function ClassificationReview({
   const meta            = CAT_META[catName];
   const Icon            = meta?.icon ?? Truck;
   const isInternational = isAirline && airlineType === 'international';
+  const isCharter       = isAirline && airlineType === 'charter';
+  const noGroup         = isInternational || isCharter;
 
   const visibleGroups = sortByCode(
-    isAirline && airlineType && !isInternational
+    isAirline && airlineType && !noGroup
       ? partnerGroups.filter(g => g.airlineType === airlineType)
       : partnerGroups
   );
 
-  const airlineTypeLabel = airlineType === 'international'
+  const airlineTypeLabel = airlineType === 'charter'
+    ? 'Charter Flight'
+    : airlineType === 'international'
     ? 'International Sector'
     : airlineType === 'local'
       ? 'NPR Fare'
@@ -167,9 +172,9 @@ function ClassificationReview({
           </div>
         </div>
 
-        {isInternational && (
+        {noGroup && (
           <p className="mt-3 text-[11px] text-sky-600 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
-            International sector services do not use a partner group. Markup % and terms &amp; conditions are configured per sector.
+            {isCharter ? 'Charter flight' : 'International sector'} services do not use a partner group. Markup % and terms &amp; conditions are configured per {isCharter ? 'flight' : 'sector'}.
           </p>
         )}
       </div>
@@ -221,7 +226,7 @@ function ClassificationReview({
       )}
 
       {/* ── Partner group selector ── */}
-      {!isInternational && !isActivities && (
+      {!noGroup && !isActivities && (
         <div>
           <h2 className="text-sm font-semibold text-stone-900 mb-1">Partner group</h2>
           <p className="text-xs text-stone-500 mb-4">
@@ -362,15 +367,19 @@ export default function EditServicePage() {
   const isActivities  = selectedCat?.name === 'Activities';
 
   const isInternational  = isAirline && airlineType === 'international';
-  const markupPct        = isInternational ? 0 : (selectedGroup?.markupPercentage ?? 0);
+  const isCharter        = isAirline && airlineType === 'charter';
+  const isFlatUsd        = isInternational || isCharter;   // no partner group, per-sector markup
+  const markupPct        = isFlatUsd ? 0 : (selectedGroup?.markupPercentage ?? 0);
   const isUsdGroup       = isPermit ? ((selectedGroup as any)?.isUsd ?? false) : false;
   const transportPartnerType = ((selectedGroup as any)?.partnerType ?? 'FLAT_RATE') as any;
-  const airlineServiceType: AirlineServiceType = isInternational
+  const airlineServiceType: AirlineServiceType = isFlatUsd
     ? 'non-commission'
     : ((selectedGroup?.serviceType as AirlineServiceType) ?? 'non-commission');
   const catName = selectedCat?.name ?? '';
 
-  const airlineTypeBadgeLabel = airlineType === 'international'
+  const airlineTypeBadgeLabel = airlineType === 'charter'
+    ? 'Charter Flight'
+    : airlineType === 'international'
     ? 'International Sector'
     : airlineType === 'local'
       ? 'Domestic Fare Base'
@@ -435,14 +444,14 @@ export default function EditServicePage() {
       if (svcCatName === 'Activities') {
         setPartnerGroups([]);
         setPartnerGrpId('');
-      } else if (catObj && resolvedAirlineType !== 'international') {
+      } else if (catObj && !isFlatUsdAirline(resolvedAirlineType)) {
         setGroupsLoading(true);
         const typeParam = svcCatName === 'Airline' ? resolvedAirlineType : null;
         const grps = await servicePartnerGroupApi.listByCat(catObj.id, typeParam).catch(() => []);
         setPartnerGroups(grps as AirlinePartnerGroup[]);
         if (svc.partnerGroupId) setPartnerGrpId(svc.partnerGroupId);
         setGroupsLoading(false);
-      } else if (catObj && resolvedAirlineType === 'international') {
+      } else if (catObj && isFlatUsdAirline(resolvedAirlineType)) {
         setPartnerGroups([]);
         setPartnerGrpId('');
       } else if (catObj) {
@@ -480,7 +489,7 @@ export default function EditServicePage() {
       return;
     }
 
-    if (isAirlineCat && airlineType === 'international') {
+    if (isAirlineCat && isFlatUsdAirline(airlineType)) {
       setPartnerGroups([]);
       setPartnerGrpId('');
       return;
@@ -525,7 +534,7 @@ export default function EditServicePage() {
     if (step === 1) {
       if (!catId) return false;
       if (isActivities) return true;
-      if (isAirline && airlineType === 'international') return true;
+      if (isAirline && isFlatUsdAirline(airlineType)) return true;
       return !!partnerGrpId;
     }
     return true;
@@ -577,18 +586,19 @@ export default function EditServicePage() {
           agentPricing:      agentPricingPayload,
         } as any);
       } else if (isAirline) {
-        const validSectors = airlineSectors.filter(s => s.inventorySectorId);
+        const validSectors = airlineSectors.filter(s => isAirlineSectorFilled(s, airlineType));
         if (!validSectors.length) {
-          setError('Please add at least one sector.'); setSaving(false); return;
+          setError(isCharter ? 'Please add at least one charter flight with a route.' : 'Please add at least one sector.');
+          setSaving(false); return;
         }
         await serviceApi.update(serviceId, {
           ...buildAirlineV2ServicePayload({
             catId,
-            partnerGroupId:   isInternational ? '' : partnerGrpId,
-            partnerGroupName: isInternational ? 'International' : (selectedGroup?.name ?? ''),
+            partnerGroupId:   isFlatUsd ? '' : partnerGrpId,
+            partnerGroupName: isCharter ? 'Charter' : isInternational ? 'International' : (selectedGroup?.name ?? ''),
             serviceName:
-              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName).join(' / ')
-              || (isInternational ? 'International Sector' : selectedGroup?.name)
+              airlineSectors.filter(s => s.sectorName).map(s => s.sectorName.trim()).join(' / ')
+              || (isCharter ? 'Charter Flight' : isInternational ? 'International Sector' : selectedGroup?.name)
               || 'Airline Service',
             airlineType:  airlineType!,
             serviceType:  airlineServiceType,
@@ -718,7 +728,7 @@ export default function EditServicePage() {
           </p>
         </div>
 
-        {selectedGroup && !isInternational && !isActivities && (
+        {selectedGroup && !isFlatUsd && !isActivities && (
           <div className="flex items-center gap-2 px-2.5 py-1 bg-stone-50 rounded-lg border border-stone-200 ml-2">
             <div className="w-2 h-2 rounded-full" style={{ background: (selectedGroup as any).color || '#78716c' }} />
             <span className="text-xs font-medium text-stone-600">{selectedGroup.name}</span>
@@ -730,7 +740,9 @@ export default function EditServicePage() {
             {isAirline && airlineTypeBadgeLabel && (
               <span className={cn(
                 'text-[10px] font-semibold px-2 py-0.5 rounded border',
-                airlineType === 'international'
+                airlineType === 'charter'
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : airlineType === 'international'
                   ? 'bg-sky-50 text-sky-700 border-sky-200'
                   : 'bg-indigo-50 text-indigo-700 border-indigo-200',
               )}>

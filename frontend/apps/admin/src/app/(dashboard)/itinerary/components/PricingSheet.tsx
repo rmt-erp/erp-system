@@ -548,7 +548,8 @@ export function buildPricing(
       // airlineType is costed as domestic (see airlineCostPerPax), so it is
       // treated as domestic here too.
       const airlinePricing = pricing as Extract<SelectionPricing, { type: "airline" }>;
-      const isIntl = airlinePricing.airlineType === "international";
+      // International + Charter share the same flat, hand-editable fare model.
+      const isIntl = airlinePricing.airlineType === "international" || airlinePricing.airlineType === "charter";
       const isAdditionalCost = airlinePricing.airlineType !== "foreigner";
 
       line.verify = [makeVerify({
@@ -558,7 +559,7 @@ export function buildPricing(
         sel: a,
         usedCosts: line.costs,
         paxList,
-        // Only international fares support a hand-typed override; a local
+        // Only international / charter fares support a hand-typed override; a local
         // sector's fare always comes from the rate card.
         isManual: isIntl && !!airlinePricing.isManualPrice,
         sourceNote: isIntl
@@ -2594,4 +2595,36 @@ export function buildCostingLinesFromPricing(
   }
 
   return lines;
+}
+
+/**
+ * Scales the flat per-person, pre-markup lines from buildCostingLinesFromPricing
+ * up to the actual amount the group is being charged for the whole trip —
+ * i.e. the same figure the sheet's own "Trip Total (All Pax)" row shows
+ * (Math.round(perPax * pax), where perPax already has markup folded in — see
+ * the "Markup → Final Quotes" block above).
+ *
+ * Without this, a booking's stored costing/totalAmount is left as a single
+ * traveller's pre-markup rate — correct for nobody's actual invoice once
+ * there's more than one pax and/or a markup configured, which is exactly
+ * the "515 shown, 606 actually owed" class of bug this fixes. Markup is
+ * folded into each line's unit price (rather than added as its own line)
+ * since a customer-facing invoice shouldn't expose the office's margin as
+ * a separate figure, and quantity is set to the group size so "Qty / Pax"
+ * on the invoice reads correctly.
+ */
+export function scaleCostingLinesToGroupTotal(
+  lines: FlatCostingLine[],
+  itinerary: any,
+  paxSize: number,
+): FlatCostingLine[] {
+  const hasMarkup = !!itinerary?.hasMarkup && Number(itinerary?.markupPercent) > 0;
+  const markupMultiplier = hasMarkup ? 1 + Number(itinerary.markupPercent) / 100 : 1;
+  const groupSize = Math.max(1, paxSize || 1);
+
+  return lines.map((l) => {
+    const unitPrice = Math.round(l.unitPrice * markupMultiplier * 100) / 100;
+    const quantity = l.quantity * groupSize;
+    return { ...l, unitPrice, quantity, total: Math.round(unitPrice * quantity * 100) / 100 };
+  });
 }

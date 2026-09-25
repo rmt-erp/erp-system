@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Receipt, CreditCard, Plus, CheckCircle2, Clock } from 'lucide-react';
+import { Receipt, CreditCard, Plus, CheckCircle2, Clock, LayoutList, Table2 } from 'lucide-react';
 import { Booking, bookingApi } from '@/lib/api/bookingApi';
 import { paymentsApi } from '@/lib/api/paymentsApi';
 import { Can } from '@/components/can';
 import { useToast } from '@/hooks/use-toast';
+import { BookingInvoiceTableView } from './BookingInvoiceTableView';
 
 const PAYMENT_METHODS = ['Bank Transfer', 'Credit Card', 'Cash', 'Cheque', 'Online Gateway'] as const;
 
@@ -25,6 +26,7 @@ function money(amount: number, currency: string) {
 export function BookingInvoicePanel({ booking }: { booking: Booking }) {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const [view, setView] = useState<'short' | 'table'>('short');
   const [showForm, setShowForm] = useState(false);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<string>(PAYMENT_METHODS[0]);
@@ -81,59 +83,87 @@ export function BookingInvoicePanel({ booking }: { booking: Booking }) {
 
   return (
     <div className="space-y-5">
-      {/* Totals */}
-      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
-          <Receipt className="w-4 h-4" />
-          <span className="text-xs font-semibold uppercase tracking-wide">Costing Summary</span>
-        </div>
-
-        {lines.length === 0 ? (
-          <div className="px-5 py-8 text-center text-sm text-slate-400">No costing lines were captured for this booking.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wide text-slate-400 border-b border-slate-100">
-                  <th className="px-5 py-2.5 font-medium">Day</th>
-                  <th className="px-5 py-2.5 font-medium">Item</th>
-                  <th className="px-5 py-2.5 font-medium text-right">Qty</th>
-                  <th className="px-5 py-2.5 font-medium text-right">Unit Price</th>
-                  <th className="px-5 py-2.5 font-medium text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((l, i) => (
-                  <tr key={i} className="border-b border-slate-50 last:border-0">
-                    <td className="px-5 py-2.5 text-slate-400">{l.dayNumber ?? '—'}</td>
-                    <td className="px-5 py-2.5 text-slate-700 font-medium">{l.label}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-500">{l.quantity}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-500">{money(l.unitPrice, l.currency)}</td>
-                    <td className="px-5 py-2.5 text-right text-slate-800 font-semibold">{money(l.total, l.currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50">
-          <div>
-            <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Total</p>
-            <p className="text-sm font-bold text-slate-900">{money(booking.totalAmount, currency)}</p>
-          </div>
-          <div>
-            <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Paid</p>
-            <p className="text-sm font-bold text-emerald-600">{money(booking.paidAmount, currency)}</p>
-          </div>
-          <div>
-            <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Balance Due</p>
-            <p className={`text-sm font-bold ${booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-              {money(booking.balanceAmount, currency)}
-            </p>
-          </div>
+      {/* Short / Table view toggle */}
+      <div className="flex items-center justify-end">
+        <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium">
+          <button
+            onClick={() => setView('short')}
+            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${
+              view === 'short' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <LayoutList className="w-3.5 h-3.5" />
+            Short View
+          </button>
+          <button
+            onClick={() => setView('table')}
+            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 transition-colors ${
+              view === 'table' ? 'bg-slate-900 text-white' : 'text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            <Table2 className="w-3.5 h-3.5" />
+            Table View
+          </button>
         </div>
       </div>
+
+      {view === 'table' ? (
+        <BookingInvoiceTableView booking={booking} />
+      ) : (
+        /* Totals */
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
+            <Receipt className="w-4 h-4" />
+            <span className="text-xs font-semibold uppercase tracking-wide">Costing Summary</span>
+          </div>
+
+          {lines.length === 0 ? (
+            <div className="px-5 py-8 text-center text-sm text-slate-400">No costing lines were captured for this booking.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-[10px] uppercase tracking-wide text-slate-400 border-b border-slate-100">
+                    <th className="px-5 py-2.5 font-medium">Day</th>
+                    <th className="px-5 py-2.5 font-medium">Item</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Qty</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Unit Price</th>
+                    <th className="px-5 py-2.5 font-medium text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l, i) => (
+                    <tr key={i} className="border-b border-slate-50 last:border-0">
+                      <td className="px-5 py-2.5 text-slate-400">{l.dayNumber ?? '—'}</td>
+                      <td className="px-5 py-2.5 text-slate-700 font-medium">{l.label}</td>
+                      <td className="px-5 py-2.5 text-right text-slate-500">{l.quantity}</td>
+                      <td className="px-5 py-2.5 text-right text-slate-500">{money(l.unitPrice, l.currency)}</td>
+                      <td className="px-5 py-2.5 text-right text-slate-800 font-semibold">{money(l.total, l.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50">
+            <div>
+              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Total</p>
+              <p className="text-sm font-bold text-slate-900">{money(booking.totalAmount, currency)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Paid</p>
+              <p className="text-sm font-bold text-emerald-600">{money(booking.paidAmount, currency)}</p>
+            </div>
+            <div>
+              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Balance Due</p>
+              <p className={`text-sm font-bold ${booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                {money(booking.balanceAmount, currency)}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Payment history */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">

@@ -15,19 +15,26 @@ export interface SelectOption {
 }
 
 // Airline partner group (Service > Partner Group > Airline module).
-// "international" is a synthetic entry (see fetchAirlinePartnerGroups) —
-// international airline services have no real Partner Group record, so
+// "international" and "charter" are synthetic entries (see fetchAirlinePartnerGroups) —
+// international / charter airline services have no real Partner Group record, so
 // there's no backing row for it; it's always shown so those services stay
 // reachable from the picker.
 export interface AirlinePartnerGroup {
   id: string;
   name: string;
-  airlineType: "local" | "foreigner" | "international";
+  airlineType: "local" | "foreigner" | "international" | "charter";
   code?: string | null;
 }
 
 /** Synthetic group id used for the always-present "International" tile. */
 export const INTERNATIONAL_AIRLINE_GROUP_ID = "__international__";
+
+/** Synthetic group id used for the always-present "Charter Flight" tile. */
+export const CHARTER_AIRLINE_GROUP_ID = "__charter__";
+
+/** International + Charter airlines have no partner group and share the same flat-USD, editable-fare model. */
+export const isFlatFareAirlineType = (t?: string | null): boolean =>
+  t === "international" || t === "charter";
 
 // Hotel room types resolved from inventory
 export interface ResolvedRoomType {

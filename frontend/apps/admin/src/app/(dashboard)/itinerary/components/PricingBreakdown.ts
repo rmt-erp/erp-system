@@ -300,13 +300,14 @@ function breakdownAirline(
   if (pricing.airlineType === "foreigner") {
     return ["Foreigner sector — never priced/used, always $0 for this row."];
   }
-  if (pricing.airlineType === "international") {
+  if (pricing.airlineType === "international" || pricing.airlineType === "charter") {
     const margin = pricing.marginPerPerson ?? 0;
     const base = pricing.basePricePerPerson ?? pricing.pricePerPerson;
+    const fareLabel = pricing.airlineType === "charter" ? "Charter fare" : "International fare";
     return [
       pricing.isManualPrice
-        ? `International fare — manually entered: ${fmtUSD(base)} per person`
-        : `International fare — indicative service price (not yet confirmed): ${fmtUSD(base)} per person`,
+        ? `${fareLabel} — manually entered: ${fmtUSD(base)} per person`
+        : `${fareLabel} — indicative service price (not yet confirmed): ${fmtUSD(base)} per person`,
       ...(margin > 0 ? [`+ margin: ${fmtUSD(margin)} per person → total ${fmtUSD(pricing.pricePerPerson)} per person`] : []),
       `Charged per person, not split across pax → ${fmtUSD(pricing.pricePerPerson)} for this column`,
     ];

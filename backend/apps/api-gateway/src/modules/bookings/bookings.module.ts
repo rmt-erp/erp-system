@@ -13,7 +13,7 @@ import { BookingPdfService } from './services/booking-pdf.service';
 import { BookingSupplierStatusService } from './services/booking-supplier-status.service';
 import { BookingVoucherService } from './services/booking-voucher.service';
 import { BookingAmendmentService } from './services/booking-amendment.service';
-import { BookingCommentService } from './services/booking-comment.service';
+import { BookingTaskService } from './services/booking-task.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -23,7 +23,7 @@ import { PaymentSchedule } from './entities/payment-schedule.entity';
 import { BookingSupplierStatus } from './entities/booking-supplier-status.entity';
 import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
-import { BookingComment } from './entities/booking-comment.entity';
+import { BookingTask } from './entities/booking-task.entity';
 
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
@@ -42,7 +42,7 @@ import { NotificationsModule } from '@app/notification';
             BookingSupplierStatus,
             BookingVoucher,
             BookingAmendment,
-            BookingComment,
+            BookingTask,
             User,
         ]),
         ItineraryModule,
@@ -56,7 +56,18 @@ import { NotificationsModule } from '@app/notification';
         // CrmModule doesn't import BookingsModule.
         CrmModule,
     ],
-    controllers: [BookingsController, PaymentsController, BookingFulfillmentController],
+    // PaymentsController ('bookings/payments', a static one-segment path)
+    // MUST be registered before BookingsController: Nest/Express matches
+    // routes in registration order, and BookingsController's `GET
+    // bookings/:id` is also a one-segment pattern that matches
+    // "/bookings/payments" just as well (with id = "payments"), swallowing
+    // it first if BookingsController comes first — which is exactly what
+    // was happening, throwing ParseUUIDPipe's "Validation failed (uuid is
+    // expected)" for every GET /bookings/payments call instead of ever
+    // reaching PaymentsController#findAll. BookingFulfillmentController's
+    // routes are all two-plus segments ('bookings/:bookingId/...') so it
+    // doesn't collide with anything here and its position doesn't matter.
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -64,7 +75,7 @@ import { NotificationsModule } from '@app/notification';
         BookingSupplierStatusService,
         BookingVoucherService,
         BookingAmendmentService,
-        BookingCommentService,
+        BookingTaskService,
     ],
     exports: [BookingsService, PaymentsService],
 })
