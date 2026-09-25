@@ -20,7 +20,7 @@ import React, { useState } from "react";
 import { addDays, format } from "date-fns";
 import {
   ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
-  FileText, Activity, MapPin, CalendarDays, Package,
+  FileText, Activity, MapPin, CalendarDays, Package, Trash2,
 } from "lucide-react";
 
 const DAY_COLORS = [
@@ -109,9 +109,18 @@ interface BookingDayAccordionProps {
   departureDate: string | null;
   /** yyyy-MM-dd */
   returnDate: string | null;
+  /**
+   * When provided, a delete button is shown on every day and calls this
+   * with the day that was clicked (so the caller can key off whatever
+   * identity it needs — e.g. the day's pre-renumbering original day number
+   * — rather than just the currently-displayed dayNumber). Omit to render
+   * this as the plain read-only recap it always was (e.g. the service-only
+   * booking path, which already has its own editable day list).
+   */
+  onDeleteDay?: (day: any) => void;
 }
 
-export function BookingDayAccordion({ days, departureDate, returnDate }: BookingDayAccordionProps) {
+export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteDay }: BookingDayAccordionProps) {
   const sortedDays = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
   const [openDays, setOpenDays] = useState<Record<number, boolean>>({ 1: true });
 
@@ -173,7 +182,7 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
               {day._packageTitle || "Package"}
             </div>
           )}
-          <div style={{ border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
+          <div style={{ position: "relative", border: "1px solid #F1F5F9", borderRadius: 12, overflow: "hidden", background: "#fff" }}>
             <button
               type="button"
               onClick={() => toggle(day.dayNumber)}
@@ -230,6 +239,27 @@ export function BookingDayAccordion({ days, departureDate, returnDate }: Booking
               </div>
               {isOpen ? <ChevronDown size={16} color="#94A3B8" /> : <ChevronRight size={16} color="#94A3B8" />}
             </button>
+
+            {onDeleteDay && sortedDays.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  // Stop this from also toggling the accordion open/closed
+                  // via the header button it sits on top of.
+                  e.stopPropagation();
+                  onDeleteDay(day);
+                }}
+                title={`Delete Day ${day.dayNumber}`}
+                style={{
+                  position: "absolute", top: 10, right: 40, zIndex: 5,
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: 26, height: 26, borderRadius: 8, border: "1px solid #FEE2E2",
+                  background: "#FFF1F2", color: "#E11D48", cursor: "pointer",
+                }}
+              >
+                <Trash2 size={12} />
+              </button>
+            )}
 
             {isOpen && (
               <div style={{ padding: "0 14px 14px" }}>

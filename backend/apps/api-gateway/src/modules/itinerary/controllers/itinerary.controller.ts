@@ -100,6 +100,21 @@ export class ItineraryController {
     return this.itineraryService.savePlan(id, body.days, body.agentOverride, user ?? undefined);
   }
 
+  /**
+   * Deletes a single day out of the plan (renumbering the rest and
+   * adjusting the trip length/end date) — Super Admin / Admin /
+   * Administrator only. See ItineraryService#deleteDay and #canDeleteDay.
+   */
+  @Delete(':id/days/:dayNumber')
+  @RequirePermission('itinerary.deleteDay')
+  deleteDay(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('dayNumber') dayNumber: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.itineraryService.deleteDay(id, Number(dayNumber), user ?? undefined);
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequirePermission('itinerary.delete')

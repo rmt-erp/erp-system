@@ -28,6 +28,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { addDays, format } from "date-fns";
 import { PackagePlus, CalendarPlus, Trash2 } from "lucide-react";
 import { ItineraryDay } from "@/lib/api/itineraryApi";
+import { usePermission } from "@/hooks/use-permission";
 import { DayAccordion } from "../../../../itinerary/plan/[id]/components/DayAccordion";
 import {
   fetchInventoryVehicleTypes,
@@ -125,6 +126,10 @@ export function BookingAddedServicesAccordion({
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const dragDayRef = useRef<number | null>(null);
   const dayRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  // Removing a (manually added) trailing day is Super Admin / Admin /
+  // Administrator only, same rule as the itinerary plan page's per-day
+  // delete — see ADMIN_TIER_IMPLIED_PERMISSIONS in store/auth.store.ts.
+  const canDeleteDay = usePermission("itinerary.deleteDay");
 
   // Same inventory (vehicle types, guide roles, room types) the itinerary
   // plan page fetches for its own DayAccordion instances — needed so the
@@ -288,7 +293,7 @@ export function BookingAddedServicesAccordion({
           Items added here are new — they're kept separate from what was originally booked, so you can compare both below.
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {canRemoveLastDay && (
+          {canDeleteDay && canRemoveLastDay && (
             <button
               type="button"
               onClick={onRemoveLastDay}

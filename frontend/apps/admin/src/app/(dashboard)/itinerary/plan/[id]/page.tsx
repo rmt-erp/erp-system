@@ -480,8 +480,16 @@ export default function PlanItineraryPage() {
   const [lockError, setLockError] = useState<string | null>(null);
   const [requestLockBusy, setRequestLockBusy] = useState(false);
   const [lockRequested, setLockRequested] = useState(false);
+  const [deletingDay, setDeletingDay] = useState<number | null>(null);
+  const [deleteDayError, setDeleteDayError] = useState<string | null>(null);
 
   const canUnlock = usePermission("itinerary.unlock");
+  // Deleting a specific day (not just trimming the last one via the
+  // numberOfDays stepper) is Super Admin / Admin / Administrator only —
+  // see ADMIN_TIER_IMPLIED_PERMISSIONS in store/auth.store.ts and
+  // ItineraryService#canDeleteDay on the backend, which enforces the same
+  // rule again server-side.
+  const canDeleteDay = usePermission("itinerary.deleteDay");
 
   const pendingRef    = useRef<Itinerary | null>(null);
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
@@ -661,6 +669,36 @@ export default function PlanItineraryPage() {
     });
   }, [mutate]);
 
+  // Deletes one specific day (as opposed to the numberOfDays stepper, which
+  // only ever trims/adds at the END of the list). Goes straight to the
+  // dedicated /days/:dayNumber endpoint and replaces the whole itinerary
+  // with what the backend returns (it already has the days renumbered and
+  // numberOfDays/totalDays/totalNights/endDate recalculated) rather than
+  // going through mutate()/mutateHeader() — those two share one debounce
+  // timer and would race each other here, since a delete touches both the
+  // days array and several header fields at once.
+  const handleDeleteDay = useCallback(async (dayNumber: number) => {
+    if (!itinerary || itinerary.isLocked || deletingDay !== null) return;
+    setDeletingDay(dayNumber);
+    setDeleteDayError(null);
+    try {
+      const updated = await itineraryApi.deleteDay(itinerary.id, dayNumber);
+      // Any pending auto-save from an edit made just before the delete is
+      // now stale (it still refers to the old day numbering) — drop it so
+      // it can't clobber the fresh, already-saved state a moment later.
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+      pendingRef.current = null;
+      setIsDirty(false);
+      setItinerary(updated);
+      setOpenDays({ 1: true });
+      setActiveDay(1);
+    } catch (e: any) {
+      setDeleteDayError(e?.response?.data?.message ?? e?.message ?? `Failed to delete Day ${dayNumber}`);
+    } finally {
+      setDeletingDay(null);
+    }
+  }, [itinerary, deletingDay]);
+
   const mutateHeader = useCallback((patch: Partial<Itinerary>) => {
     setItinerary(prev => {
       if (!prev || prev.isLocked) return prev;
@@ -747,6 +785,14 @@ export default function PlanItineraryPage() {
       {lockError && (
         <div style={{ padding: "8px 16px", background: "#FEF2F2", borderBottom: "1px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
           {lockError}
+        </div>
+      )}
+      {deleteDayError && (
+        <div style={{ padding: "8px 16px", background: "#FEF2F2", borderBottom: "1px solid #FECACA", color: "#991B1B", fontSize: 12, fontWeight: 600, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <span>{deleteDayError}</span>
+          <button onClick={() => setDeleteDayError(null)} style={{ background: "none", border: "none", cursor: "pointer", color: "#991B1B", display: "flex", padding: 0 }}>
+            <X size={13} />
+          </button>
         </div>
       )}
 
@@ -1091,6 +1137,8 @@ export default function PlanItineraryPage() {
                         selectedAgentNames={agents
                           .filter(a => (itinerary.selectedAgentIds ?? []).includes(a.id))
                           .map(a => a.name)}
+                        canDelete={canDeleteDay && !itinerary.isLocked && days.length > 1 && deletingDay === null}
+                        onDeleteDay={handleDeleteDay}
                       />
                     ))}
                   </div>

@@ -179,6 +179,15 @@ permissions:
     displayName: Verify, Lock & Unlock Itineraries
     module: itinerary
     action: unlock
+  # Deletes a single day out of an itinerary's plan (renumbering the days
+  # after it and adjusting the trip length/end date to match) — distinct
+  # from itinerary.delete, which removes the whole itinerary record.
+  # Admin-tier only (Super Admin, Admin, Administrator) — see
+  # ADMIN_TIER_IMPLIED_PERMISSIONS in libs/auth/src/utils/role-access.ts.
+  - name: itinerary.deleteDay
+    displayName: Delete Itinerary Day
+    module: itinerary
+    action: deleteDay
   # Combine two or more itineraries the caller can view into one new
   # itinerary. Access to each individual source is still enforced by the
   # normal itinerary.view ownership rules — this only gates the ability to
@@ -1067,6 +1076,7 @@ roles:
       - itinerary.delete
       - itinerary.import
       - itinerary.unlock
+      - itinerary.deleteDay
       - itinerary.merge
       - services.view
       - services.create

@@ -76,6 +76,23 @@ function mergeOverlapDayInto(target: any, incomingDay: ItineraryDay, prefix: str
   target._overlapPackageTitle = src.title;
 }
 
+/**
+ * Drops the given day numbers out of `days` — as combineBookingItineraryDays
+ * numbered them, i.e. BEFORE this filtering runs — and renumbers whatever's
+ * left 1..N, exactly the same renumbering rule ItineraryService#deleteDay
+ * applies when a day is deleted from a single itinerary's own plan. A no-op
+ * when `deletedDayNumbers` is empty, so every existing caller that never
+ * passes it keeps behaving exactly as before.
+ */
+export function applyDeletedDayNumbers(days: any[], deletedDayNumbers: number[] = []): any[] {
+  if (!deletedDayNumbers.length) return days;
+  const drop = new Set(deletedDayNumbers);
+  return days
+    .filter((d) => !drop.has(d.dayNumber))
+    .sort((a, b) => a.dayNumber - b.dayNumber)
+    .map((d, i) => ({ ...d, dayNumber: i + 1 }));
+}
+
 export function combineBookingItineraryDays(
   sources: Itinerary[],
   overlapWithPrevious: boolean[] = [],
