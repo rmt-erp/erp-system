@@ -20,6 +20,20 @@ const ROUTE_PERMISSIONS: Record<string, string> = {
 
 const PUBLIC_ROUTES = ["/login", "/forgot-password", "/reset-password", "/register"];
 
+// Role names can come back from the API as "super_admin", "Super Admin",
+// "super-admin", "SuperAdmin", etc. depending on how the role was created/
+// displayed. Normalising (lower-case, strip everything but a-z0-9) before
+// comparing means the bypass below can't silently miss a real super admin
+// just because their role name isn't spelled exactly "super_admin".
+// Mirrors backend/libs/auth/src/utils/role-access.ts#normalizeRoleName.
+function normalizeRoleName(name: string | null | undefined): string {
+  return (name ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function isSuperAdminRole(roles: string[]): boolean {
+  return roles.some((r) => normalizeRoleName(r) === "superadmin");
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -45,7 +59,6 @@ export function proxy(request: NextRequest) {
   }
 
   // ── Permission check for protected modules ─────────────────────
-  // ── Permission check for protected modules ─────────────────────
   if (token) {
     const matched = Object.entries(ROUTE_PERMISSIONS).find(([route]) =>
       pathname.startsWith(route),
@@ -58,19 +71,19 @@ export function proxy(request: NextRequest) {
         const authCookie = request.cookies.get("auth-store")?.value;
 
         // No auth-store yet (still hydrating) → allow through, let client handle it
-        if (!authCookie) return NextResponse.next(); // ← was redirecting to /login
+        if (!authCookie) return NextResponse.next();
 
         const { state } = JSON.parse(decodeURIComponent(authCookie));
         const roles: string[] = state?.user?.roles ?? [];
         const permissions: string[] = state?.user?.permissions ?? [];
 
-        if (roles.includes("super_admin")) return NextResponse.next();
+        if (isSuperAdminRole(roles)) return NextResponse.next();
 
         if (!permissions.includes(requiredPermission)) {
           return NextResponse.redirect(new URL("/403", request.url));
         }
       } catch {
-        return NextResponse.next(); // ← was redirecting to /login
+        return NextResponse.next();
       }
     }
   }

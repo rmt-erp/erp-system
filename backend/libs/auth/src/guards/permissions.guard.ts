@@ -12,7 +12,7 @@ import { UserRole } from '../entities/user-role.entity';
 import { Permission } from '../entities/permission.entity';
 import { PERMISSIONS_KEY, OWNER_CHECK_KEY } from '../decorators/permissions.decorator';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { withImpliedPermissions } from '../utils/role-access';
+import { withImpliedPermissions, hasSuperAdminRole } from '../utils/role-access';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -48,7 +48,7 @@ export class PermissionsGuard implements CanActivate {
         if (!user) throw new ForbiddenException('Not authenticated');
 
         // Super admins bypass all permission checks
-        if (user.roles?.includes('super_admin')) return true;
+        if (hasSuperAdminRole(user.roles)) return true;
 
         // Resolve all permission names granted to this user: whatever their
         // roles have ticked in the DB, PLUS the permissions that admin-tier
