@@ -27,9 +27,13 @@
 import { apiClient } from "@/lib/api/client";
 import {
   buildHotelPricing,
+  computeHotelSingleSupplementContribution,
   pickVehiclesForPax,
   resolveTransportAgentNettUsd,
+  type GitFitType,
   type SelectionPricing,
+  type SingleSupplementBreakdown,
+  type SingleSupplementHotelResult,
   type VehicleRate,
 } from "./ResolvePricing";
 
@@ -570,6 +574,132 @@ export function buildHotelInventoryFromVendor(
   }
 
   return [{ name: "Standard", quantity: 1, seasons: fallbackSeasons, roomTypes: resolvedRoomTypes }];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Single Supplement
+//
+// The Single Supplement row totals one contribution per hotel selection (see
+// computeHotelSingleSupplementContribution / buildSingleSupplementBreakdown in
+// ResolvePricing.ts — Case 1: a predefined "Single Supplement" room type used
+// directly; Case 2: single room price − half the double room price). Verifying
+// it means re-running that SAME per-hotel logic against each contributing
+// hotel's CURRENT vendor rate card — the exact same vendor fetch + inventory
+// rebuild fetchLivePricing's "hotel" case already does above — and comparing
+// the result to the contribution the sheet is actually using.
+//
+// Package-priced hotels (case "package-predefined" / "package-calculated")
+// have no vendor-side rate card behind their contribution — it comes from
+// `_assignedPackages`, frozen on the selection — so, same as
+// fetchLivePricing's hotel branch, there is nothing to compare there; that is
+// reported as "no-rate-card", not silently skipped.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Recomputes ONE hotel's Single Supplement contribution against the vendor's
+ * CURRENT rate card. Returns the same shape as
+ * computeHotelSingleSupplementContribution — `included: false` (with a
+ * `reason`) when this hotel doesn't, or no longer, contribute; `included:
+ * true` with the fresh contribution otherwise.
+ *
+ * Throws VerifyUnavailableError when the current rate can't be established at
+ * all (no vendor reference, vendor deleted, network/permission failure, or a
+ * package-priced hotel with no vendor rate card to re-check).
+ */
+export async function fetchLiveSingleSupplementContribution(
+  h: any,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): Promise<SingleSupplementHotelResult> {
+  try {
+    if (!h?.vendorId) throw new VerifyUnavailableError("no-reference");
+
+    // Same precedence computeHotelSingleSupplementContribution itself uses to
+    // decide package vs. room pricing — a package-priced hotel's supplement
+    // comes from `_assignedPackages`, frozen on the selection, so there's no
+    // vendor-side rate card to re-fetch and compare it against.
+    const assignedPackages: any[] = h._assignedPackages ?? [];
+    const hasAssignedPackages = assignedPackages.some(
+      (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+    );
+    if (hasAssignedPackages) {
+      throw new VerifyUnavailableError(
+        "no-rate-card",
+        "This hotel's supplement comes from an assigned package, which has no separate vendor-side rate card to re-check.",
+      );
+    }
+
+    const [v, roomTypes] = await Promise.all([fetchVendor(h.vendorId), fetchRoomTypes()]);
+    const freshInventory = buildHotelInventoryFromVendor(v, roomTypes);
+    if (!freshInventory) throw new VerifyUnavailableError("no-rate-card");
+
+    const freshSel = {
+      ...h,
+      hotelInventory: freshInventory,
+      vendorCurrency: v.currency ?? h.vendorCurrency ?? "NPR",
+      agentPricing: v.agentPricing ?? h.agentPricing ?? null,
+      _nprPerUsd: nprPerUsd,
+      _pricing: undefined,
+    };
+    return computeHotelSingleSupplementContribution(freshSel, nprPerUsd, gitFitType, selectedAgentNames);
+  } catch (e) {
+    if (e instanceof VerifyUnavailableError) throw e;
+    // Anything else is the pricing maths tripping over an unexpected record shape.
+    throw new VerifyUnavailableError("calc-error", e instanceof Error ? e.message : undefined);
+  }
+}
+
+/**
+ * Builds one VerifyEntry per hotel that actually contributes to the Single
+ * Supplement total (`breakdown.rows` where `included === true` and there's a
+ * vendor reference to check). Excluded rows carry no entry — there's nothing
+ * to fetch for a hotel that isn't contributing; the popover shows those
+ * straight from `breakdown.rows` instead (see SingleSupplementVerifyPopover
+ * in PricingSheet.tsx).
+ *
+ * `days` is needed alongside `breakdown` because a SingleSupplementBreakdownRow
+ * only carries the hotel's name/id/position — not the hotel selection object
+ * itself (`hotelInventory`, `_assignedPackages`, etc.) that
+ * fetchLiveSingleSupplementContribution needs to recompute against;
+ * `_dayIndex`/`_selIndex` point back into `days` to find it.
+ *
+ * Each entry's `usedCosts`/`realCosts` is a single-element array — the
+ * contribution is one flat number per hotel, not a per-pax-column figure —
+ * so the Single Supplement row reads `usedCosts[0]`/`realCosts[0]` directly
+ * rather than using the generic per-pax table other rows render.
+ */
+export function buildSingleSupplementVerifyEntries(
+  days: any[],
+  breakdown: SingleSupplementBreakdown,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): VerifyEntry[] {
+  const agentKey = (selectedAgentNames ?? []).join("\u0001");
+  return breakdown.rows
+    .filter((r) => r.included && !!r.vendorId)
+    .map((r) => {
+      const h = days[r._dayIndex]?.hotelSelections?.[r._selIndex];
+      return {
+        key: `singlesupp:${r.vendorId}:${r._dayIndex}:${r._selIndex}`,
+        label: `Day ${r.dayNumber} — ${r.vendorName}`,
+        usedCosts: [r.contribution],
+        paxList: [1],
+        isManual: false,
+        sourceNote:
+          r.case === "predefined"
+            ? "Predefined Single Supplement room rate on this hotel's current rate card."
+            : "This hotel's current single room rate minus half its current double room rate.",
+        fingerprint: `${r.contribution.toFixed(2)}|${nprPerUsd}|${gitFitType}|${agentKey}`,
+        fetchReal: async () => {
+          if (!h) throw new VerifyUnavailableError("no-reference");
+          const real = await fetchLiveSingleSupplementContribution(h, nprPerUsd, gitFitType, selectedAgentNames);
+          if (!real.included) throw new VerifyUnavailableError("no-rate-card", real.reason);
+          return [real.contribution];
+        },
+      };
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

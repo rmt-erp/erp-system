@@ -298,7 +298,10 @@ function breakdownAirline(
   pax: number,
 ): string[] {
   if (pricing.airlineType === "foreigner") {
-    return ["Foreigner sector — never priced/used, always $0 for this row."];
+    return [
+      `Foreigner sector fare: ${fmtUSD(pricing.pricePerPerson)} per person`,
+      `Charged per person, not split across pax → ${fmtUSD(pricing.pricePerPerson)} for this column`,
+    ];
   }
   if (pricing.airlineType === "international" || pricing.airlineType === "charter") {
     const margin = pricing.marginPerPerson ?? 0;
