@@ -88,6 +88,14 @@ interface DayAccordionProps {
   canDelete?: boolean;
   /** Deletes this day. Only ever called when `canDelete` is true. */
   onDeleteDay?: (dayNumber: number) => void;
+  /**
+   * Optional override for the confirm() prompt shown before calling
+   * `onDeleteDay`. Defaults to the itinerary-plan-page wording ("...the days
+   * after it will shift up..."), which isn't accurate for a caller that only
+   * ever allows deleting a trailing day with nothing after it (see
+   * BookingAddedServicesAccordion) — such callers can pass their own message.
+   */
+  deleteConfirmMessage?: string;
 }
 
 export function DayAccordion({
@@ -109,6 +117,7 @@ export function DayAccordion({
   selectedAgentNames,
   canDelete = false,
   onDeleteDay,
+  deleteConfirmMessage,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1094,7 +1103,10 @@ export function DayAccordion({
               title={`Delete Day ${day.dayNumber}`}
               onClick={(e) => {
                 e.stopPropagation();
-                if (window.confirm(`Delete Day ${day.dayNumber}? Every item added to this day will be removed, and the days after it will shift up to fill the gap. This can't be undone.`)) {
+                const message =
+                  deleteConfirmMessage ??
+                  `Delete Day ${day.dayNumber}? Every item added to this day will be removed, and the days after it will shift up to fill the gap. This can't be undone.`;
+                if (window.confirm(message)) {
                   onDeleteDay(day.dayNumber);
                 }
               }}

@@ -283,6 +283,21 @@ export function BookingAddedServicesAccordion({
               dayWrapRef={dayRefs}
               nprPerUsd={nprPerUsd}
               selectedAgentNames={selectedAgentNames}
+              // A trash icon directly on the accordion header, in addition
+              // to the "Remove Day N" button below — only ever shown on the
+              // trailing day, and only when it's purely a manual addition
+              // (canRemoveLastDay), exactly the same rule the bottom button
+              // already enforces. Removing a day that isn't last would
+              // desync it from the real day numbers used elsewhere (room
+              // assignments, the original itinerary recap, etc.), so this is
+              // intentionally never offered for any other day.
+              canDelete={canDeleteDay && canRemoveLastDay && dayNumber === lastDayNumber}
+              onDeleteDay={
+                canRemoveLastDay && dayNumber === lastDayNumber
+                  ? () => onRemoveLastDay()
+                  : undefined
+              }
+              deleteConfirmMessage={`Remove Day ${dayNumber}? Any items added to this day will be removed. This can't be undone.`}
             />
           </div>
         );

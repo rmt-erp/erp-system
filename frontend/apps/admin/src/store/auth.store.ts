@@ -40,8 +40,20 @@ const ADMIN_TIER_ROLE_KEYS = new Set([
 ]);
 const ADMIN_TIER_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock", "itinerary.deleteDay"]);
 
+const normalizeRoleName = (role: string) =>
+  (role ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
 const isAdminTierRole = (role: string) =>
-  ADMIN_TIER_ROLE_KEYS.has((role ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""));
+  ADMIN_TIER_ROLE_KEYS.has(normalizeRoleName(role));
+
+// Full-bypass check. Was previously `roles.includes("super_admin")` — an
+// exact, case-sensitive match that silently fails (and falls through to the
+// user's granular permission list) whenever the role name isn't spelled
+// exactly "super_admin", e.g. "Super Admin", "super-admin", "SuperAdmin".
+// Normalizing here mirrors proxy.ts and backend/libs/auth/src/utils/role-access.ts,
+// so a genuine super admin can never be blocked by casing/formatting alone.
+const isSuperAdminRole = (roles: string[]) =>
+  roles.some((r) => normalizeRoleName(r) === "superadmin");
 
 // Cookie-based storage — SSR-safe (returns null on server)
 const cookieStorage = createJSONStorage(() => ({
@@ -93,7 +105,7 @@ export const useAuthStore = create<AuthState>()(
         const { user } = get();
         if (!user) return false;
         const roles = user.roles ?? [];
-        if (roles.includes("super_admin")) return true;
+        if (isSuperAdminRole(roles)) return true;
         if (
           ADMIN_TIER_IMPLIED_PERMISSIONS.has(permission) &&
           roles.some(isAdminTierRole)
@@ -111,7 +123,7 @@ export const useAuthStore = create<AuthState>()(
 
       isSuperAdmin: () => {
         const { user } = get();
-        return (user?.roles ?? []).includes("super_admin");
+        return isSuperAdminRole(user?.roles ?? []);
       },
     }),
     {

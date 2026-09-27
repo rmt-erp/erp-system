@@ -68,6 +68,25 @@ export function isAdminTierRole(name: string | null | undefined): boolean {
     return ADMIN_TIER_ROLE_KEYS.has(normalizeRoleName(name));
 }
 
+/**
+ * True if this single role name is the full-bypass super_admin role.
+ * Normalised the same way as isAdminTierRole, so "Super Admin",
+ * "super-admin" and "SuperAdmin" are all recognised — not just the exact
+ * literal string "super_admin". PermissionsGuard previously did
+ * `user.roles?.includes('super_admin')` directly, which meant a real super
+ * admin whose role name wasn't spelled exactly that way fell through to the
+ * granular permission check and got a false "Missing required permission"
+ * 403 (e.g. on GET /bookings).
+ */
+export function isSuperAdminRole(name: string | null | undefined): boolean {
+    return normalizeRoleName(name) === 'superadmin';
+}
+
+/** True if ANY of the given role names is the full-bypass super_admin role. */
+export function hasSuperAdminRole(roles: readonly string[] | null | undefined): boolean {
+    return !!roles && roles.some((r) => isSuperAdminRole(r));
+}
+
 /** True if ANY of the given role names is an admin-tier role. */
 export function hasAdminTierRole(roles: readonly string[] | null | undefined): boolean {
     return !!roles && roles.some((r) => isAdminTierRole(r));
