@@ -495,13 +495,23 @@ function buildAirlinePricing(
     rawService?.partnerGroupAirlineType ??
     "local";
 
-  // Foreigner groups: never fetch/use pricing — show 0 and skip costing.
-  if (airlineType === "foreigner") {
-    return { type: "airline", pricePerPerson: 0, airlineType: "foreigner" };
-  }
-
   const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
   const sector         = sectors[0];
+
+  // Foreigner groups: priced exactly like International/Charter — a flat,
+  // already-computed PER-PERSON USD fare (see calcAirlineSectorPrices /
+  // buildAirlineV2ServicePayload — foreigner sectors always store their
+  // fare in economySellingUSD, currency USD, never NPR). Math.ceil guards
+  // against a fractional dollar slipping through from a stale/partial
+  // snapshot, so the sheet always shows a whole-dollar real fare instead of
+  // the old hardcoded $0.
+  if (airlineType === "foreigner") {
+    const foreignerPricePerPerson =
+      sector?.economySellingUSD    != null && Number(sector.economySellingUSD)    > 0 ? Number(sector.economySellingUSD) :
+      sector?.commissionSellingUSD != null && Number(sector.commissionSellingUSD) > 0 ? Number(sector.commissionSellingUSD) :
+      0;
+    return { type: "airline", pricePerPerson: Math.ceil(foreignerPricePerPerson), airlineType: "foreigner" };
+  }
 
   // International fares fluctuate booking-to-booking, so the office can
   // type in the actual fare quoted for this itinerary — that manual figure
@@ -554,7 +564,9 @@ function buildAirlinePricing(
 
 /**
  * Airline cost per pax:
- *  - Foreigner groups: pricing is never fetched/used → always 0.
+ *  - Foreigner groups: the resolved fare is already a PER-PERSON USD ticket
+ *    price (see buildAirlinePricing) — every pax column shows the same
+ *    figure, it is not divided across the group, same as International/Charter.
  *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
  *    the booking, divided evenly across the group size — 2 pax → /2,
  *    3 pax → /3, and so on.
@@ -566,7 +578,7 @@ function airlineCostPerPax(
   pricing: Extract<SelectionPricing, { type: "airline" }>,
   pax: number,
 ): number {
-  if (pricing.airlineType === "foreigner") return 0;
+  if (pricing.airlineType === "foreigner") return pricing.pricePerPerson;
   if (pricing.airlineType === "international" || pricing.airlineType === "charter") return pricing.pricePerPerson;
   if (pax <= 0) return 0;
   return pricing.pricePerPerson / pax;
@@ -1784,6 +1796,222 @@ function packageSingleSupplementContribution(
 }
 
 /**
+ * Single Supplement — per-hotel breakdown.
+ *
+ * `computeHotelSingleSupplementContribution` runs the exact same per-hotel
+ * logic `computeSingleSupplement` always has, but returns a structured
+ * result for ONE hotel instead of silently adding into running totals — this
+ * is what powers the "Compare" popover on the Single Supplement row (see
+ * PriceVerify.ts / PricingSheet.tsx), which needs to show exactly which
+ * hotels were used, which were left out (and why), and whether each one's
+ * contribution still matches the item's current price.
+ */
+export type SingleSupplementCase = "predefined" | "calculated" | "package-predefined" | "package-calculated";
+
+export interface SingleSupplementHotelResult {
+  /** False when this hotel/day contributed nothing to the supplement — see `reason`. */
+  included: boolean;
+  /** Only set when included === false — plain-English reason this row was left out. */
+  reason?: string;
+  /** Only set when included === true — which of the two supplement rules applied. */
+  case?: SingleSupplementCase;
+  /** "calculated" / "package-calculated" only — the single-occupancy amount used. */
+  singleAmount?: number;
+  /** "calculated" / "package-calculated" only — the double-occupancy PER-PERSON (÷2) amount used. */
+  doubleHalfAmount?: number;
+  /**
+   * This hotel's own contribution toward the sheet-wide total:
+   *  - "predefined" / "package-predefined": the supplement room/row price itself.
+   *  - "calculated" / "package-calculated": singleAmount − doubleHalfAmount, UNFLOORED
+   *    (can be negative) — the sheet only floors the grand total at $0 once,
+   *    across every "calculated" hotel combined, never per hotel (see
+   *    buildSingleSupplementBreakdown).
+   */
+  contribution: number;
+}
+
+export function computeHotelSingleSupplementContribution(
+  h: any,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): SingleSupplementHotelResult {
+  if (!h.vendorId) {
+    return { included: false, reason: "No vendor selected for this hotel row.", contribution: 0 };
+  }
+  // Trekking lodges/teahouses don't price single-vs-double occupancy the
+  // way hotels do — single supplement never applies to them.
+  if (h.isTrekkingLodge) {
+    return { included: false, reason: "Trekking lodge/teahouse — single supplement doesn't apply.", contribution: 0 };
+  }
+
+  const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const nprRate = pricing.nprPerUsd ?? nprPerUsd ?? 134;
+
+  const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+  const agentMarkupPct: number | null =
+    selectedAgentNames?.length
+      ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
+      : null;
+
+  // ── Package-priced hotels ──────────────────────────────────────────
+  // Mirrors hotelCostPerPax's own precedence exactly (hasAssignedPackages
+  // && (_usePackagePricing || !hasRoomPrices)) so the supplement pulled
+  // from a package's pricing rows lines up with whichever rate the
+  // Accommodation section itself is actually charging.
+  const assignedPackages: any[] = h._assignedPackages ?? [];
+  const hasAssignedPackages = assignedPackages.some(
+    (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
+  );
+  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+  if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
+    const { predefined, single, double } = packageSingleSupplementContribution(
+      h, isGit, isFit, nprRate, agentMarkupPct,
+    );
+    if (predefined > 0) {
+      return { included: true, case: "package-predefined", contribution: predefined };
+    }
+    if (single > 0 || double > 0) {
+      return {
+        included: true, case: "package-calculated",
+        singleAmount: single, doubleHalfAmount: double, contribution: single - double,
+      };
+    }
+    return {
+      included: false,
+      reason: "Assigned package has no Single Supplement, or Single + Twin/Double, pricing rows selected.",
+      contribution: 0,
+    };
+  }
+
+  const allLines = Object.values(pricing.roomPrices);
+  if (!allLines.length) {
+    return { included: false, reason: "No room prices configured for this hotel.", contribution: 0 };
+  }
+
+  const vendorCurrency: string = (pricing as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
+  const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+
+  // ── Case 1: hotel has a predefined single supplement room type ──
+  // Use the supplement room price DIRECTLY — it is the supplement amount, not a room to stay in.
+  const supplementLine = allLines.find(r =>
+    r.roomTypeName.toLowerCase().includes("single supplement")
+  );
+
+  if (supplementLine) {
+    const amount = resolveRoomUsdPrice(supplementLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+    return { included: true, case: "predefined", contribution: amount };
+  }
+
+  // ── Case 2: no predefined supplement — single vs. double/2 ──
+  // Exclude extra-bed and supplement-named room types from the single/double lookup.
+  const usableLines = allLines.filter(r => {
+    const lower = r.roomTypeName.toLowerCase();
+    return !lower.includes("extra") && !lower.includes("single supplement");
+  });
+  const effectiveLines = usableLines.length ? usableLines : allLines;
+
+  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+    h._assignedRoomTypes ?? h._assignedRooms ?? [];
+  const assignedSingleName = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
+  const assignedDoubleName = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
+
+  // Only contribute if a true capacity-1 room exists — no fallback to cap-2.
+  const singleLine: RoomPriceLine | null =
+    (assignedSingleName && pricing.roomPrices[assignedSingleName]?.capacity === 1
+      ? pricing.roomPrices[assignedSingleName]
+      : null) ??
+    effectiveLines.find(r => r.capacity === 1) ??
+    null;
+
+  if (!singleLine) {
+    return { included: false, reason: "No single-occupancy (capacity-1) room type found for this hotel.", contribution: 0 };
+  }
+
+  const doubleLine: RoomPriceLine =
+    (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
+    effectiveLines.find(r => r.capacity === 2) ??
+    effectiveLines.find(r => r.capacity >= 2) ??
+    effectiveLines[0];
+
+  const singleAmount = resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+  const doubleHalfAmount = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) / 2;
+
+  return { included: true, case: "calculated", singleAmount, doubleHalfAmount, contribution: singleAmount - doubleHalfAmount };
+}
+
+/** One hotel/day's Single Supplement result, plus which selection it came from. */
+export interface SingleSupplementBreakdownRow extends SingleSupplementHotelResult {
+  dayNumber: number;
+  vendorName: string;
+  vendorId?: string | null;
+  /** Index into `days` / that day's `hotelSelections` — lets the UI locate the underlying selection. */
+  _dayIndex: number;
+  _selIndex: number;
+}
+
+export interface SingleSupplementBreakdown {
+  /** The exact figure the sheet shows for Single Supplement — same as computeSingleSupplement(). */
+  total: number;
+  predefinedTotal: number;
+  /** Sum of `singleAmount` across every "calculated"/"package-calculated" hotel, BEFORE flooring. */
+  calculatedSingleTotal: number;
+  /** Sum of `doubleHalfAmount` across every "calculated"/"package-calculated" hotel, BEFORE flooring. */
+  calculatedDoubleTotal: number;
+  /** One row per hotel selection on the itinerary — both included and left-out. */
+  rows: SingleSupplementBreakdownRow[];
+}
+
+/**
+ * Full, itemized version of computeSingleSupplement — every contributing (and
+ * excluded) hotel selection, plus the running totals the final figure is built
+ * from. `computeSingleSupplement` below is just `.total` off of this.
+ */
+export function buildSingleSupplementBreakdown(
+  days: any[],
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+): SingleSupplementBreakdown {
+  const rows: SingleSupplementBreakdownRow[] = [];
+  let predefinedTotal = 0;
+  let calculatedSingleTotal = 0;
+  let calculatedDoubleTotal = 0;
+
+  days.forEach((day, dayIndex) => {
+    (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
+      const r = computeHotelSingleSupplementContribution(h, nprPerUsd, gitFitType, selectedAgentNames);
+      rows.push({
+        ...r,
+        dayNumber: day.dayNumber,
+        vendorName: h.vendorName ?? "Unnamed hotel",
+        vendorId: h.vendorId ?? null,
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
+      });
+      if (r.included) {
+        if (r.case === "predefined" || r.case === "package-predefined") {
+          predefinedTotal += r.contribution;
+        } else {
+          calculatedSingleTotal += r.singleAmount ?? 0;
+          calculatedDoubleTotal += r.doubleHalfAmount ?? 0;
+        }
+      }
+    });
+  });
+
+  // predefined: sum of all supplement room type prices (used directly)
+  // calculated: sum of single prices minus sum of double/2 prices — floored
+  // ONCE across every calculated hotel combined, not hotel-by-hotel (see
+  // SingleSupplementHotelResult.contribution doc comment above).
+  const total = predefinedTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
+  return { total, predefinedTotal, calculatedSingleTotal, calculatedDoubleTotal, rows };
+}
+
+/**
  * Compute the single supplement for an itinerary.
  *
  * Two cases per hotel:
@@ -1802,6 +2030,10 @@ function packageSingleSupplementContribution(
  * Final result:
  *   SUM(predefined supplement prices)
  *   + ( SUM(single prices of hotels without supplement) − SUM(double per-pax prices of those hotels) )
+ *
+ * This is just the `.total` of `buildSingleSupplementBreakdown` — see that
+ * function for the itemized, per-hotel version (used/left-out list + reasons)
+ * that powers the Single Supplement row's Compare popover.
  */
 export function computeSingleSupplement(
   days: any[],
@@ -1809,111 +2041,7 @@ export function computeSingleSupplement(
   gitFitType: GitFitType,
   selectedAgentNames?: string[] | null,
 ): number {
-  let predefinedSupplementTotal = 0;
-  let calculatedSingleTotal = 0;
-  let calculatedDoubleTotal = 0;
-
-  for (const day of days) {
-    for (const h of day.hotelSelections ?? []) {
-      if (!h.vendorId) continue;
-      // Trekking lodges/teahouses don't price single-vs-double occupancy the
-      // way hotels do — single supplement never applies to them.
-      if (h.isTrekkingLodge) continue;
-
-      const pricing = buildHotelPricing({ ...h, _nprPerUsd: nprPerUsd }, nprPerUsd);
-      const isGit = gitFitType === "git";
-      const isFit = gitFitType === "fit";
-      const nprRate = pricing.nprPerUsd ?? nprPerUsd ?? 134;
-
-      const agentPricingArr = h.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
-      const agentMarkupPct: number | null =
-        selectedAgentNames?.length
-          ? (agentPricingArr?.find(ap => selectedAgentNames!.includes(ap.agent))?.markup ?? null)
-          : null;
-
-      // ── Package-priced hotels ──────────────────────────────────────────
-      // Mirrors hotelCostPerPax's own precedence exactly (hasAssignedPackages
-      // && (_usePackagePricing || !hasRoomPrices)) so the supplement pulled
-      // from a package's pricing rows lines up with whichever rate the
-      // Accommodation section itself is actually charging.
-      const assignedPackages: any[] = h._assignedPackages ?? [];
-      const hasAssignedPackages = assignedPackages.some(
-        (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
-      );
-      const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
-
-      if (hasAssignedPackages && (h._usePackagePricing || !hasRoomPrices)) {
-        const { predefined, single, double } = packageSingleSupplementContribution(
-          h, isGit, isFit, nprRate, agentMarkupPct,
-        );
-        predefinedSupplementTotal += predefined;
-        calculatedSingleTotal += single;
-        // Package single/twin/double rows are already per-person (unlike
-        // room prices, which are per-room and need /2) — add directly.
-        calculatedDoubleTotal += double;
-        continue;
-      }
-
-      const allLines = Object.values(pricing.roomPrices);
-      if (!allLines.length) continue;
-
-      const vendorCurrency: string = (pricing as any).vendorCurrency ?? h.vendorCurrency ?? "NPR";
-      const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
-
-      // ── Case 1: hotel has a predefined single supplement room type ──
-      // Use the supplement room price DIRECTLY — it is the supplement amount, not a room to stay in.
-      const supplementLine = allLines.find(r =>
-        r.roomTypeName.toLowerCase().includes("single supplement")
-      );
-
-      if (supplementLine) {
-        predefinedSupplementTotal += resolveRoomUsdPrice(
-          supplementLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
-        );
-        continue;
-      }
-
-      // ── Case 2: no predefined supplement — accumulate single and double/2 separately ──
-      // Exclude extra-bed and supplement-named room types from the single/double lookup.
-      const usableLines = allLines.filter(r => {
-        const lower = r.roomTypeName.toLowerCase();
-        return !lower.includes("extra") && !lower.includes("single supplement");
-      });
-      const effectiveLines = usableLines.length ? usableLines : allLines;
-
-      const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
-        h._assignedRoomTypes ?? h._assignedRooms ?? [];
-      const assignedSingleName = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
-      const assignedDoubleName = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
-
-      // Only contribute if a true capacity-1 room exists — no fallback to cap-2.
-      const singleLine: RoomPriceLine | null =
-        (assignedSingleName && pricing.roomPrices[assignedSingleName]?.capacity === 1
-          ? pricing.roomPrices[assignedSingleName]
-          : null) ??
-        effectiveLines.find(r => r.capacity === 1) ??
-        null;
-
-      if (!singleLine) continue;
-
-      const doubleLine: RoomPriceLine =
-        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
-        effectiveLines.find(r => r.capacity === 2) ??
-        effectiveLines.find(r => r.capacity >= 2) ??
-        effectiveLines[0];
-
-      calculatedSingleTotal += resolveRoomUsdPrice(
-        singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
-      );
-      calculatedDoubleTotal += resolveRoomUsdPrice(
-        doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
-      ) / 2;
-    }
-  }
-
-  // predefined: sum of all supplement room type prices (used directly)
-  // calculated: sum of single prices minus sum of double/2 prices, for hotels without a supplement room type
-  return predefinedSupplementTotal + Math.max(calculatedSingleTotal - calculatedDoubleTotal, 0);
+  return buildSingleSupplementBreakdown(days, nprPerUsd, gitFitType, selectedAgentNames).total;
 }
 
 /**
@@ -1933,6 +2061,14 @@ export function computeSingleSupplement(
  *   2. Multiply by the configured quantity for that tier and sum across all
  *      configured tiers for that hotel/day.
  *
+ * Some properties instead charge a fixed, separately negotiated rate for a
+ * Nepalese Tour Leader ("NTL") rather than pricing off the group's own room
+ * tiers — `h._tourLeaderManualRoomPrice` (set from the pricing sheet's Tour
+ * Leader row — see PricingSheet.tsx's TourLeaderPriceOverridePopover / the
+ * itinerary pricing page's onSetTourLeaderRoomPrice handler) overrides steps
+ * 1–2 above entirely for that hotel: the number entered there becomes the
+ * hotel's whole Tour Leader accommodation charge for the day.
+ *
  * This is a FLAT operator cost (tour leaders don't pay, the operator does),
  * but it is still spread across every pax column on the costing sheet — each
  * column represents a different group-size scenario, so the column's share
@@ -1940,7 +2076,8 @@ export function computeSingleSupplement(
  * zeroed out (via `_tourLeaderColumnOverrides`, parallel to `paxList`)
  * without affecting any other column, mirroring how guide-cost cells work.
  * Excluding the whole row (`_tourLeaderExcluded`) removes it from every
- * column at once.
+ * column at once. Both apply the same way whether the row's total came from
+ * the auto room-price calculation or a manual override.
  */
 export interface TourLeaderHotelLine {
   dayNumber: number;
@@ -1952,6 +2089,8 @@ export interface TourLeaderHotelLine {
   _dayIndex: number;
   /** Index into that day's `hotelSelections` — lets the UI locate the underlying hotel selection. */
   _selIndex: number;
+  /** True when `totalUsd` came from `h._tourLeaderManualRoomPrice` rather than the auto room-price calculation. */
+  isManualPrice?: boolean;
 }
 
 /** Builds the per-column `costs` array for a Tour Leader line: `totalUsd / pax`
@@ -2032,6 +2171,36 @@ export function computeTourLeaderHotelCosting(
       if (!h.vendorId) return;
       // "Remove whole row" — this hotel is excluded from tour leader costing entirely.
       if (h._tourLeaderExcluded) return;
+
+      // ── Manual "Nepalese Tour Leader" room price override ────────────────
+      // Some properties charge a separately negotiated, fixed rate for a
+      // Nepalese Tour Leader instead of pricing their room off the group's
+      // own room-price tiers (the auto behaviour below). When set, this
+      // REPLACES the entire auto-derived total for this hotel — the figure
+      // entered here is meant to be the hotel's own all-in Tour Leader
+      // accommodation charge for the day, not one more thing to add the
+      // room-price/meals calculation on top of. It still gets divided across
+      // pax columns exactly like the auto total does (buildTourLeaderColumnCosts
+      // doesn't care where totalUsd came from), and `_tourLeaderZeroed` /
+      // `_tourLeaderColumnOverrides` still apply on top of it unchanged.
+      const manualPrice = h._tourLeaderManualRoomPrice;
+      if (manualPrice != null && Number.isFinite(Number(manualPrice))) {
+        let hotelTotal = Math.max(Number(manualPrice), 0);
+        if (h._tourLeaderZeroed) hotelTotal = 0;
+
+        if (hotelTotal > 0 || h._tourLeaderZeroed || (h._tourLeaderColumnOverrides?.length ?? 0) > 0) {
+          lines.push({
+            dayNumber: day.dayNumber,
+            vendorName: h.vendorName,
+            totalUsd: hotelTotal,
+            costs: buildTourLeaderColumnCosts(h, hotelTotal, paxList),
+            _dayIndex: dayIndex,
+            _selIndex: selIndex,
+            isManualPrice: true,
+          });
+        }
+        return;
+      }
 
       // Prefer the pricing snapshot that was already resolved and persisted
       // for this hotel selection (h._pricing, saved by the plan editor at
@@ -2252,8 +2421,9 @@ export function computeTourLeaderItemsCosting(
       });
     });
 
-    // Airline — only "local" (domestic) sectors carry a real price;
-    // foreigner sectors are never priced/used (mirrors airlineCostPerPax).
+    // Airline — Tour Leader costing intentionally excludes "foreigner"
+    // sectors here (unlike the main Pricing Sheet, which now shows the
+    // foreigner sector's real per-person USD fare — see airlineCostPerPax).
     (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
       if (!a.vendorId || !a._pricing) return;
       if (a._tourLeaderExcluded) return;

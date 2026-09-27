@@ -452,13 +452,23 @@ function buildAirlinePricing(
     rawService?.partnerGroupAirlineType ??
     "local";
 
-  // Foreigner groups: never fetch/use pricing — show 0 and skip costing.
-  if (airlineType === "foreigner") {
-    return { type: "airline", pricePerPerson: 0, airlineType: "foreigner" };
-  }
-
   const sectors: any[] = rawService?.airlineV2?.sectors ?? [];
   const sector         = sectors[0];
+
+  // Foreigner groups: priced exactly like International/Charter — a flat,
+  // already-computed PER-PERSON USD fare (see calcAirlineSectorPrices /
+  // buildAirlineV2ServicePayload — foreigner sectors always store their
+  // fare in economySellingUSD, currency USD, never NPR). Math.ceil guards
+  // against a fractional dollar slipping through from a stale/partial
+  // snapshot, so the sheet always shows a whole-dollar real fare instead of
+  // the old hardcoded $0.
+  if (airlineType === "foreigner") {
+    const foreignerPricePerPerson =
+      sector?.economySellingUSD    != null && Number(sector.economySellingUSD)    > 0 ? Number(sector.economySellingUSD) :
+      sector?.commissionSellingUSD != null && Number(sector.commissionSellingUSD) > 0 ? Number(sector.commissionSellingUSD) :
+      0;
+    return { type: "airline", pricePerPerson: Math.ceil(foreignerPricePerPerson), airlineType: "foreigner" };
+  }
 
   // International fares fluctuate booking-to-booking, so the office can
   // type in the actual fare quoted for this itinerary — that manual figure
@@ -501,7 +511,9 @@ function buildAirlinePricing(
 
 /**
  * Airline cost per pax:
- *  - Foreigner groups: pricing is never fetched/used → always 0.
+ *  - Foreigner groups: the resolved fare is already a PER-PERSON USD ticket
+ *    price (see buildAirlinePricing) — every pax column shows the same
+ *    figure, it is not divided across the group, same as International/Charter.
  *  - Local (domestic) groups: the fetched price is treated as a TOTAL for
  *    the booking, divided evenly across the group size — 2 pax → /2,
  *    3 pax → /3, and so on.
@@ -513,7 +525,7 @@ function airlineCostPerPax(
   pricing: Extract<SelectionPricing, { type: "airline" }>,
   pax: number,
 ): number {
-  if (pricing.airlineType === "foreigner") return 0;
+  if (pricing.airlineType === "foreigner") return pricing.pricePerPerson;
   if (pricing.airlineType === "international" || pricing.airlineType === "charter") return pricing.pricePerPerson;
   if (pax <= 0) return 0;
   return pricing.pricePerPerson / pax;
@@ -1708,6 +1720,8 @@ export interface TourLeaderHotelLine {
   _dayIndex: number;
   /** Index into that day's `hotelSelections` — lets the UI locate the underlying hotel selection. */
   _selIndex: number;
+  /** True when `totalUsd` came from `h._tourLeaderManualRoomPrice` rather than the auto room-price calculation. */
+  isManualPrice?: boolean;
 }
 
 /** Builds the per-column `costs` array for a Tour Leader line: `totalUsd / pax`
@@ -1788,6 +1802,33 @@ export function computeTourLeaderHotelCosting(
       if (!h.vendorId) return;
       // "Remove whole row" — this hotel is excluded from tour leader costing entirely.
       if (h._tourLeaderExcluded) return;
+
+      // ── Manual "Nepalese Tour Leader" room price override ────────────────
+      // Some properties charge a separately negotiated, fixed rate for a
+      // Nepalese Tour Leader instead of pricing their room off the group's
+      // own room-price tiers (the auto behaviour below). When set, this
+      // REPLACES the entire auto-derived total for this hotel — see the
+      // matching block in the frontend's ResolvePricing.ts for the full
+      // rationale. Kept in lock-step with that copy so the Land Package PDF
+      // (built from this file) always matches the Pricing page's own total.
+      const manualPrice = h._tourLeaderManualRoomPrice;
+      if (manualPrice != null && Number.isFinite(Number(manualPrice))) {
+        let hotelTotal = Math.max(Number(manualPrice), 0);
+        if (h._tourLeaderZeroed) hotelTotal = 0;
+
+        if (hotelTotal > 0 || h._tourLeaderZeroed || (h._tourLeaderColumnOverrides?.length ?? 0) > 0) {
+          lines.push({
+            dayNumber: day.dayNumber,
+            vendorName: h.vendorName,
+            totalUsd: hotelTotal,
+            costs: buildTourLeaderColumnCosts(h, hotelTotal, paxList),
+            _dayIndex: dayIndex,
+            _selIndex: selIndex,
+            isManualPrice: true,
+          });
+        }
+        return;
+      }
 
       // Prefer the pricing snapshot that was already resolved and persisted
       // for this hotel selection (h._pricing, saved by the plan editor at
