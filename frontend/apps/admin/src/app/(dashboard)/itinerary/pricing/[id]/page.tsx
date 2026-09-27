@@ -212,6 +212,47 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Set (or clear) the manual "Nepalese Tour Leader" room price for one
+  // hotel/day — see TourLeaderPriceOverridePopover in PricingSheet.tsx and
+  // ResolvePricing.ts's computeTourLeaderHotelCosting. Passing `null` clears
+  // the override and reverts that hotel back to the auto room-price
+  // calculation.
+  const handleSetTourLeaderRoomPrice = useCallback(async (
+    line: TourLeaderHotelLine,
+    value: number | null,
+  ) => {
+    if (!itinerary) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const day = newDays[line._dayIndex];
+    const target = day?.hotelSelections?.[line._selIndex];
+    if (!target) return;
+
+    if (value == null) {
+      delete target._tourLeaderManualRoomPrice;
+    } else {
+      target._tourLeaderManualRoomPrice = value;
+    }
+
+    // Materialize before persisting — see handleDeleteGuideCell above.
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+
+    // Optimistic update
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    // Persist to backend
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save tour leader room price override", e);
+      // Revert on failure
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#E8E8E8" }}>
       <div style={{ textAlign: "center" }}>
@@ -336,6 +377,7 @@ export default function PricingPage() {
           onDeleteGuideCell={handleDeleteGuideCell}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
+          onSetTourLeaderRoomPrice={handleSetTourLeaderRoomPrice}
         />
       </div>
     </>

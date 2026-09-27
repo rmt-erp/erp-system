@@ -20,11 +20,12 @@ import {
   buildGuidePricing,
   buildSelectionPricing,
   buildActivitySupplierRatePricing,
-  computeSingleSupplement,
+  buildSingleSupplementBreakdown,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
   GitFitType,
   SelectionPricing,
+  SingleSupplementBreakdownRow,
   TourLeaderHotelLine,
   TourLeaderItemLine,
   PackageBasisLite,
@@ -32,6 +33,7 @@ import {
 import {
   fetchLivePricing,
   fetchLiveTransport,
+  buildSingleSupplementVerifyEntries,
   explainTransportCost,
   clearVerifyCache,
   classify,
@@ -53,7 +55,7 @@ import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
 import { buildCostBreakdown } from "./PricingBreakdown";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Scale, AlertTriangle, CheckCircle2, HelpCircle, Loader2 } from "lucide-react";
+import { Scale, AlertTriangle, CheckCircle2, HelpCircle, Loader2, Pencil } from "lucide-react";
 
 // Re-exported so existing importers of PricingSheet keep working unchanged.
 export type { VerifyEntry, VerifyResult, VerifyStatus } from "./PriceVerify";
@@ -273,13 +275,20 @@ export interface PricingData {
   permits: LineItem[];
   airlines: LineItem[];
   /**
-   * Domestic (local) AND international airline selections. Flight fares are
-   * quoted apart from the land package, so they are kept out of `airlines`
-   * (and therefore out of Sub Total / QUOTE / grandTotals) entirely — these
-   * are shown in their own "Additional Costing" block just above Single
-   * Supplement instead of the normal Flights section, same treatment as the
-   * "Additional Cost" block on the PDF (see itinerary-pdf.service.ts).
-   * `airlines` now only holds foreigner-group selections (always $0).
+   * International (USD), Charter, AND Foreigner-group airline selections.
+   * All three are quoted apart from the land package as a flat, already-
+   * computed per-person USD figure (see buildAirlinePricing in
+   * ResolvePricing.ts — Foreigner sectors now resolve to their real
+   * economySellingUSD fare, rounded up with Math.ceil, instead of $0).
+   * All three are kept out of `airlines` (and therefore out of Sub Total /
+   * QUOTE / grandTotals) entirely — these are shown in their own "Additional
+   * Costing" block just above Single Supplement instead of the normal
+   * Flights section, same treatment as the "Additional Cost" block on the
+   * PDF (see itinerary-pdf.service.ts).
+   * `airlines` now holds ONLY domestic (local, NPR) selections — the
+   * domestic fare is a rate-card total divided evenly across pax, so it
+   * belongs in the normal per-pax Flights rows, showing the correctly
+   * divided figure in every pax column.
    */
   additionalAirlines: LineItem[];
   activities: LineItem[];
@@ -540,17 +549,21 @@ export function buildPricing(
         // re-adding the exact same service still merges into one "× N" row.
         _mergeKey: `${a.partnerGroupId ?? "no-group"}::${a.vendorId}::${a.sectorId ?? "no-sector"}`,
       };
-      // Domestic (local) and international selections are priced/shown
-      // completely apart from the land-package costing (see
+      // International (USD), Charter, and Foreigner-group selections are all
+      // priced/shown completely apart from the land-package costing (see
       // PricingData.additionalAirlines) — they never land in the normal
-      // Flights rows or its Sub Total. Only foreigner-group selections
-      // (always $0) stay in `airlines`. A legacy snapshot with no
-      // airlineType is costed as domestic (see airlineCostPerPax), so it is
-      // treated as domestic here too.
+      // Flights rows or its Sub Total. Only Domestic (local, NPR) selections
+      // stay in `airlines` — its fare is a rate-card TOTAL that
+      // airlineCostPerPax() already divides across the group, so it belongs
+      // in the normal per-pax Flights rows just like every other costed
+      // line, showing the correct divided figure in every pax column. A
+      // legacy snapshot with no airlineType is costed as domestic (see
+      // airlineCostPerPax), so it is treated as domestic here too.
       const airlinePricing = pricing as Extract<SelectionPricing, { type: "airline" }>;
-      // International + Charter share the same flat, hand-editable fare model.
+      // International + Charter share the same flat, hand-editable USD fare model.
       const isIntl = airlinePricing.airlineType === "international" || airlinePricing.airlineType === "charter";
-      const isAdditionalCost = airlinePricing.airlineType !== "foreigner";
+      const isForeigner = airlinePricing.airlineType === "foreigner";
+      const isAdditionalCost = isIntl || isForeigner;
 
       line.verify = [makeVerify({
         key: `airline-${dayIndex}-${selIndex}`,
@@ -584,8 +597,9 @@ export function buildPricing(
         );
       }
 
-      // Domestic + international → "Additional Costing" block; foreigner
-      // (always $0) → normal Flights rows.
+      // International/Charter (USD) + Foreigner (real per-person USD fare) →
+      // "Additional Costing" block; domestic (NPR) → normal Flights rows,
+      // divided per pax.
       if (isAdditionalCost) additionalAirlines.push(line);
       else airlines.push(line);
     });
@@ -1347,6 +1361,276 @@ function PriceVerifyPopover({ entries }: { entries: VerifyEntry[] }) {
 }
 
 /**
+ * The Single Supplement row's Verify icon + popover.
+ *
+ * Not PriceVerifyPopover: that popover's body (VerifyEntryBlock) renders a
+ * per-pax-column table ("Pax" / "1 pax" / "2 pax" …), which fits a row whose
+ * cost scales with group size. Single Supplement isn't that — it's one flat
+ * contribution per hotel — so this renders "Used" vs. "Current rate" per
+ * hotel directly, plus the hotels that were left out and why. It still shares
+ * the same VerifyStoreContext (cache, concurrency limit, retry, "Check
+ * Pricing" sweep) as every other row — only the rendering differs.
+ */
+function SingleSupplementVerifyPopover({
+  entries, excludedRows,
+}: { entries: VerifyEntry[]; excludedRows: SingleSupplementBreakdownRow[] }) {
+  const store = React.useContext(VerifyStoreContext);
+  const [open, setOpen] = useState(false);
+
+  const status = useSyncExternalStore<VerifyStatus>(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    () => (store ? rowStatusOf(entries, store) : "idle"),
+    () => "idle",
+  );
+
+  // Resolve on open rather than on mount — see PriceVerifyPopover.
+  useEffect(() => {
+    if (open && store) store.resolve(entries);
+  }, [open, store, entries]);
+
+  const hasAnything = entries.length > 0 || excludedRows.length > 0;
+  if (!hasAnything) return null;
+
+  const title =
+    entries.length === 0
+      ? "No hotel currently contributes to the Single Supplement — click for details"
+      : STATUS_UI[status].title;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={title}
+          style={{
+            background: "none", border: "none", cursor: "pointer", padding: 0,
+            display: "inline-flex", alignItems: "center", flexShrink: 0,
+          }}
+        >
+          <VerifyIcon status={entries.length > 0 ? status : "unavailable"} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" style={{ width: 420, maxWidth: "94vw", padding: 12, maxHeight: 460, overflowY: "auto" }}>
+        <SingleSupplementVerifyBody entries={entries} excludedRows={excludedRows} store={store} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The popover's contents — only mounted while open, so only then does it subscribe to results. */
+function SingleSupplementVerifyBody({
+  entries, excludedRows, store,
+}: { entries: VerifyEntry[]; excludedRows: SingleSupplementBreakdownRow[]; store: VerifyStoreApi | null }) {
+  useVerifyVersion(store);
+
+  return (
+    <>
+      <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 2 }}>
+        Verify Single Supplement
+      </div>
+      <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8 }}>
+        Each contributing hotel's supplement, against that hotel's rate card as it stands right now.
+      </div>
+
+      {entries.length === 0 && (
+        <div style={{ fontSize: 11, color: "#64748B", marginBottom: excludedRows.length > 0 ? 10 : 0 }}>
+          No hotel currently contributes to the Single Supplement.
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {entries.map((e) => {
+          const result = store?.getResult(e);
+          const loading = !!store?.isPending(e.key);
+          const status: VerifyStatus = loading ? "loading" : result?.status ?? "idle";
+          const mismatch = status === "mismatch";
+          const used = e.usedCosts[0] ?? 0;
+          const real = result?.realCosts?.[0] ?? null;
+
+          return (
+            <div
+              key={e.key}
+              style={{
+                border: `1px solid ${mismatch ? "#FCA5A5" : status === "unavailable" ? "#FDE68A" : "#E2E8F0"}`,
+                borderRadius: 8,
+                background: mismatch ? "#FEF2F2" : status === "unavailable" ? "#FFFBEB" : "#F8FAFC",
+                padding: 8,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: "#334155" }}>{e.label}</div>
+                <VerifyIcon status={status} />
+              </div>
+              <div style={{ fontSize: 9.5, color: "#64748B", marginTop: 2, marginBottom: 6 }}>
+                {e.sourceNote}
+              </div>
+
+              {status === "loading" && (
+                <div style={{ fontSize: 11, color: "#64748B", display: "flex", alignItems: "center", gap: 6 }}>
+                  <Loader2 size={12} style={{ animation: "spin 1s linear infinite" }} />
+                  Reading this hotel's current rate…
+                </div>
+              )}
+
+              {status === "unavailable" && (
+                <div style={{ fontSize: 10.5, color: "#92400E" }}>
+                  <div>
+                    <strong>Couldn't compare:</strong> {UNAVAILABLE_REASON_TEXT[result?.reason ?? "calc-error"]}
+                  </div>
+                  <div style={{ marginTop: 4 }}>
+                    This is <strong>not</strong> a mismatch — the sheet's own figure is unchanged.
+                  </div>
+                  {result && RETRYABLE_REASONS.has(result.reason ?? "calc-error") && (
+                    <button
+                      type="button"
+                      onClick={() => store?.recheck([e])}
+                      style={{
+                        marginTop: 6, fontSize: 10.5, fontWeight: 700, color: "#1D4ED8",
+                        background: "none", border: "none", padding: 0, cursor: "pointer", textDecoration: "underline",
+                      }}
+                    >
+                      Try again
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {(status === "match" || status === "mismatch") && real != null && (
+                <div style={{ display: "flex", alignItems: "baseline", gap: 12, fontSize: 11, flexWrap: "wrap" }}>
+                  <span>Used: <strong style={{ color: "#0F172A" }}>{fmtUSD(used)}</strong></span>
+                  <span>Current rate: <strong style={{ color: "#0F172A" }}>{fmtUSD(real)}</strong></span>
+                  <span style={{ fontWeight: 700, color: mismatch ? "#DC2626" : "#16A34A", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                    {mismatch ? (
+                      <>
+                        <AlertTriangle size={12} />
+                        Off by {fmtUSD(Math.abs(used - real))}
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={12} />
+                        Matches
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {excludedRows.length > 0 && (
+        <>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#0F172A", marginTop: entries.length > 0 ? 10 : 0, marginBottom: 4 }}>
+            Left out ({excludedRows.length})
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {excludedRows.map((r) => (
+              <div key={`${r._dayIndex}-${r._selIndex}`} style={{ fontSize: 10.5, color: "#64748B" }}>
+                <strong style={{ color: "#0F172A" }}>Day {r.dayNumber} — {r.vendorName}:</strong> {r.reason}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * The Tour Leader Hotel row's "manual Nepalese Tour Leader room price"
+ * control (pencil icon + popover). Some properties charge a fixed,
+ * separately negotiated rate for a Nepalese Tour Leader instead of the
+ * group's own room-price tiers — this lets someone type that rate in for a
+ * specific hotel/day, overriding computeTourLeaderHotelCosting's normal
+ * room-tier lookup for that one row (see ResolvePricing.ts). Clearing it
+ * reverts to the auto calculation.
+ */
+function TourLeaderPriceOverridePopover({
+  value, onSave,
+}: { value: number | null; onSave: (value: number | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string>(value != null ? String(value) : "");
+  const isOverridden = value != null;
+
+  // Re-seed the draft from the current value every time the popover opens,
+  // so a previous unsaved edit never leaks into the next time it's opened.
+  useEffect(() => {
+    if (open) setDraft(value != null ? String(value) : "");
+  }, [open, value]);
+
+  const parsed = draft.trim() === "" ? null : Number(draft);
+  const canSave = draft.trim() === "" ? false : Number.isFinite(parsed) && (parsed as number) >= 0;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={
+            isOverridden
+              ? `Nepalese Tour Leader room price manually set to ${fmtUSD(value!)} — click to change or clear`
+              : "Set a fixed Nepalese Tour Leader room price for this hotel (overrides the auto room-price calculation)"
+          }
+          style={{
+            background: "none", border: "none", cursor: "pointer", padding: 0,
+            display: "inline-flex", alignItems: "center", flexShrink: 0,
+          }}
+        >
+          <Pencil size={12} style={{ color: isOverridden ? "#B45309" : "#94A3B8" }} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" style={{ width: 270, maxWidth: "94vw", padding: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 4 }}>
+          Nepalese Tour Leader Room Price
+        </div>
+        <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
+          Some properties charge a fixed rate for a Nepalese Tour Leader instead of the group's own room rate.
+          Set it here to override the auto-calculated price for this hotel — it's still split across the
+          group's pax columns the same way.
+        </div>
+        <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: 12, color: "#475569" }}>$</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Auto (room price)"
+            style={{ flex: 1, fontSize: 12, padding: "4px 6px", border: "1px solid #CBD5E1", borderRadius: 4 }}
+          />
+        </label>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 10 }}>
+          {isOverridden && (
+            <button
+              type="button"
+              onClick={() => { onSave(null); setOpen(false); }}
+              style={{ fontSize: 11, fontWeight: 600, color: "#64748B", background: "none", border: "none", cursor: "pointer" }}
+            >
+              Clear (use auto)
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { if (canSave) { onSave(parsed as number); setOpen(false); } }}
+            disabled={!canSave}
+            style={{
+              fontSize: 11, fontWeight: 700, color: "#fff",
+              background: canSave ? "#2563EB" : "#94A3B8",
+              border: "none", borderRadius: 4, padding: "4px 12px",
+              cursor: canSave ? "pointer" : "default",
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
  * Title-bar "Check Pricing" button + summary. A component of its own so the
  * sweep's progress re-renders THIS and nothing else on the sheet.
  */
@@ -1442,7 +1726,7 @@ function DataRow({
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
   comment, extraCols = 0, breakdowns, verify,
-  soloFirstColumn,
+  soloFirstColumn, priceOverride,
 }: {
   label: string;
   costs: number[];
@@ -1488,6 +1772,15 @@ function DataRow({
   comment?: { itineraryId: string; itemType: ItineraryCommentItemType; itemKey: string; itemLabel: string; readOnly?: boolean };
   /** Optional: shows the "Verify Pricing" icon/popover on this row — see PriceVerifyPopover. */
   verify?: VerifyEntry[];
+  /**
+   * Optional: shows the Tour Leader manual room-price override control
+   * (pencil icon) on this row's label cell — see TourLeaderPriceOverridePopover.
+   * `onSave` present = editable popover; `onSave` omitted (read-only sheet) =
+   * a static, non-interactive indicator shown only when `value` is set, so a
+   * read-only viewer can still see a hotel has a manual price without being
+   * able to change it.
+   */
+  priceOverride?: { value: number | null; onSave?: (value: number | null) => void };
 }) {
   const s = alt ? STYLE.alt : STYLE.white;
 
@@ -1515,6 +1808,18 @@ function DataRow({
         <span title={label} style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {verify && verify.length > 0 && <PriceVerifyPopover entries={verify} />}
+          {priceOverride && (
+            priceOverride.onSave ? (
+              <TourLeaderPriceOverridePopover value={priceOverride.value} onSave={priceOverride.onSave} />
+            ) : priceOverride.value != null ? (
+              <span
+                title={`Nepalese Tour Leader room price manually set to ${fmtUSD(priceOverride.value)}`}
+                style={{ display: "inline-flex", alignItems: "center" }}
+              >
+                <Pencil size={12} style={{ color: "#B45309" }} />
+              </span>
+            ) : null
+          )}
           {comment && (
             <CommentPopover
               itineraryId={comment.itineraryId}
@@ -1743,9 +2048,18 @@ export interface PricingSheetProps {
     line: TourLeaderHotelLine | TourLeaderItemLine,
     paxIdx: number,
   ) => void;
+  /**
+   * Sets (or, passed `null`, clears) a manual Nepalese Tour Leader room price
+   * for the hotel behind a Tour Leader Hotel row, overriding the auto
+   * room-price calculation for that hotel/day — see
+   * TourLeaderPriceOverridePopover and computeTourLeaderHotelCosting's
+   * `_tourLeaderManualRoomPrice`. Omit (or pass nothing) to render the
+   * control read-only.
+   */
+  onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
   // Tour Leader rows now behave like every other cost row: hovering a single
   // column shows a "0" button that only zeroes that column (hoveredTourLeaderCell),
@@ -1808,10 +2122,25 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     storedGitFit === "git" || storedGitFit === "fit" || storedGitFit === "nett"
       ? (storedGitFit as GitFitType)
       : (groupSize > 6 ? "git" : "fit");
-  const singleSup = useMemo(
-    () => computeSingleSupplement(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames),
+  // buildSingleSupplementBreakdown() is the itemized version of the old
+  // computeSingleSupplement() — same `.total`, plus one row per hotel
+  // selection (included or not, with why) so the row's Verify icon can show
+  // exactly which hotels were used, compare each against its current rate,
+  // and list what was left out.
+  const singleSupBreakdown = useMemo(
+    () => buildSingleSupplementBreakdown(itinerary.days ?? [], nprPerUsd, gitFitType, agentNames),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [itinerary, nprPerUsd, gitFitType, agentKey],
+  );
+  const singleSup = singleSupBreakdown.total;
+  const singleSupVerifyEntries = useMemo(
+    () => buildSingleSupplementVerifyEntries(itinerary.days ?? [], singleSupBreakdown, nprPerUsd, gitFitType, agentNames),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, singleSupBreakdown, nprPerUsd, gitFitType, agentKey],
+  );
+  const singleSupExcludedRows = useMemo(
+    () => singleSupBreakdown.rows.filter((r) => !r.included),
+    [singleSupBreakdown],
   );
 
   // ── Markup → Final Quotes ────────────────────────────────────────────────
@@ -1875,8 +2204,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
         ...pricing.permits,
         ...pricing.activities,
         ...pricing.activitySuppliers,
-      ].flatMap((item) => item.verify ?? []),
-    [pricing],
+      ].flatMap((item) => item.verify ?? []).concat(singleSupVerifyEntries),
+    [pricing, singleSupVerifyEntries],
   );
 
   const hasTransport = pricing.transport.length > 0;
@@ -2199,16 +2528,21 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   {tourLeaderHotelLines.map((line, i) => {
                     const rowKey = `hotel-${i}`;
                     // Tour Leader hotel cost is a flat operator cost (room + meals
-                    // for however many tour leaders stay there), then apportioned
-                    // into each pax column below — unless that column's own value
-                    // was manually zeroed/overridden (in which case costs[paxIdx]
-                    // already reflects that and this note wouldn't match, so we
-                    // only show the plain division here).
+                    // for however many tour leaders stay there, or a manually
+                    // entered Nepalese Tour Leader rate — see isManualPrice),
+                    // then apportioned into each pax column below — unless that
+                    // column's own value was manually zeroed/overridden (in
+                    // which case costs[paxIdx] already reflects that and this
+                    // note wouldn't match, so we only show the plain division here).
                     const tlBreakdowns = paxList.map((pax) => [
-                      `Flat operator cost for this day's Tour Leader room(s): ${fmtUSD(line.totalUsd)}`,
+                      line.isManualPrice
+                        ? `Manual Nepalese Tour Leader room price for this day: ${fmtUSD(line.totalUsd)}`
+                        : `Flat operator cost for this day's Tour Leader room(s): ${fmtUSD(line.totalUsd)}`,
                       `÷ ${pax} pax in this column = ${fmtUSD(pax > 0 ? line.totalUsd / pax : 0)}`,
                       "(Unless this column was individually zeroed — hover the ✕ button to change it.)",
                     ]);
+                    const currentManualPrice: number | null =
+                      itinerary.days?.[line._dayIndex]?.hotelSelections?.[line._selIndex]?._tourLeaderManualRoomPrice ?? null;
                     return (
                       <DataRow
                         key={`tl-hotel-${i}`}
@@ -2225,6 +2559,12 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         rowHovered={!readOnly && hoveredTourLeaderRowRemove === rowKey}
                         onRowHover={(v) => setHoveredTourLeaderRowRemove(v ? rowKey : null)}
                         onRemoveRow={readOnly || !onDeleteTourLeaderLine ? undefined : () => onDeleteTourLeaderLine("hotel", line, "remove")}
+                        priceOverride={{
+                          value: currentManualPrice,
+                          onSave: readOnly || !onSetTourLeaderRoomPrice
+                            ? undefined
+                            : (value) => onSetTourLeaderRoomPrice(line, value),
+                        }}
                       />
                     );
                   })}
@@ -2305,7 +2645,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               )}
 
 
-              {/* ── ADDITIONAL COSTING (domestic + international airline selections) ──
+              {/* ── ADDITIONAL COSTING (international/charter USD + foreigner-group airline selections) ──
+                   Domestic (NPR) fares now live in the normal Flights rows
+                   above instead of here — see PricingData.additionalAirlines.
                    Shown here, separate from the normal Flights rows above and
                    excluded from Sub Total/QUOTE (see PricingData.additionalAirlines),
                    same treatment as the PDF's "Additional Cost" block. */}
@@ -2329,11 +2671,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       extraCols={extraCols}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                       verify={item.verify}
-                      // Domestic/international fares are a flat per-person
-                      // figure, not divided by group size, so the same
-                      // number sits in every pax column — only show it once,
-                      // in the 1-pax column, rather than repeating it across
-                      // the whole row.
+                      // International/charter USD fares and foreigner-group
+                      // fares are all a flat per-person figure, not divided
+                      // by group size, so the same number sits in every pax
+                      // column — only show it once, in the 1-pax column,
+                      // rather than repeating it across the whole row.
                       soloFirstColumn
                     />
                   ))}
@@ -2374,7 +2716,10 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               <tr>
                 <td style={{ height: ROW_H, padding: "0 8px 0 20px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, border: "1px solid #D0D0D0", verticalAlign: "middle" }}>
-                  Single Supplement
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, width: "100%", minWidth: 0 }}>
+                    <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>Single Supplement</span>
+                    <SingleSupplementVerifyPopover entries={singleSupVerifyEntries} excludedRows={singleSupExcludedRows} />
+                  </div>
                 </td>
                 <td style={{ height: ROW_H, padding: "0 5px", background: "#fff", color: "#000", fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: "1px solid #D0D0D0", textAlign: "right", verticalAlign: "middle" }}>
                   ${singleSup.toFixed(2)}
