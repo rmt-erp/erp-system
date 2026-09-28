@@ -375,7 +375,14 @@ export default function EditBookingPage() {
    * matter how many other days have been deleted before it.
    */
   function handleDeleteItineraryDay(day: ItineraryDay & { _originalDayNumber?: number }) {
-    if (!canDeleteItineraryDay || displayItineraryDays.length <= 1) return;
+    if (!canDeleteItineraryDay) return;
+    deleteOriginalItineraryDay(day);
+  }
+
+  // Permission-free core of the above — also used by the "Add Services to
+  // This Booking" list's per-day trash icon (handleDeleteAddedServicesDay).
+  function deleteOriginalItineraryDay(day: ItineraryDay & { _originalDayNumber?: number }) {
+    if (displayItineraryDays.length <= 1) return;
     const original = (day as any)._originalDayNumber ?? day.dayNumber;
     const removedDisplayNumber = day.dayNumber;
 
@@ -405,6 +412,57 @@ export default function EditBookingPage() {
       const d = String(ret.getDate()).padStart(2, "0");
       return `${y}-${m}-${d}`;
     });
+  }
+
+  /**
+   * Deletes any one day from the "Add Services to This Booking" list (the
+   * trash icon on its accordion header) and keeps the Travel Dates calendar
+   * in sync:
+   *  - a day that exists on the booking's original itinerary is removed
+   *    through handleDeleteItineraryDay (same as deleting it from the
+   *    "Itinerary Days" recap above) — its additions go with it, later days
+   *    shift up and the return date is pulled back a day;
+   *  - a brand-new day (past the original itinerary) has its additions
+   *    discarded, later added days shift up, and either the return date is
+   *    pulled back a day (when the calendar range covers that day) or the
+   *    manual "+ Add Day" count is reduced (when it doesn't).
+   * Either way the day's accordion disappears, because `dayNumbers` is
+   * derived from the same state.
+   */
+  function handleDeleteAddedServicesDay(dayNumber: number) {
+    if (dayNumbers.length <= 1) return;
+
+    if (dayNumber <= originalMaxDay) {
+      const target = displayItineraryDays.find((d: ItineraryDay) => d.dayNumber === dayNumber);
+      if (target) deleteOriginalItineraryDay(target);
+      return;
+    }
+
+    setAddedDays((prev) => {
+      const next: Record<number, ItineraryDay> = {};
+      for (const [key, value] of Object.entries(prev)) {
+        const n = Number(key);
+        if (n === dayNumber) continue;
+        const shifted = n > dayNumber ? n - 1 : n;
+        next[shifted] = { ...value, dayNumber: shifted };
+      }
+      return next;
+    });
+
+    if (dayNumber <= dateSpanDays && departureDate && returnDate) {
+      // Day is covered by the calendar range — shrink the range by one day.
+      const ret = new Date(returnDate + "T00:00:00");
+      const dep = new Date(departureDate + "T00:00:00");
+      if (ret > dep) {
+        ret.setDate(ret.getDate() - 1);
+        const y = ret.getFullYear();
+        const m = String(ret.getMonth() + 1).padStart(2, "0");
+        const d = String(ret.getDate()).padStart(2, "0");
+        setReturnDate(`${y}-${m}-${d}`);
+      }
+    } else {
+      setManualExtraDays((n) => Math.max(0, n - 1));
+    }
   }
 
   const totalAddedCount = useMemo(
@@ -863,6 +921,7 @@ export default function EditBookingPage() {
                 onChange={handleAddedDayChange}
                 onAddDay={handleAddDay}
                 onRemoveLastDay={handleRemoveLastDay}
+                onDeleteDay={handleDeleteAddedServicesDay}
                 canRemoveLastDay={canRemoveLastDay}
                 groupSize={paxSize}
                 hasTourLeader={!!itinerary.hasTourLeader}
