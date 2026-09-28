@@ -87,6 +87,8 @@ interface BookingAddedServicesAccordionProps {
   onRemoveLastDay: () => void;
   /** Whether the trailing day is a pure manual addition (not implied by the travel dates) and can safely be removed. */
   canRemoveLastDay: boolean;
+  /** Deletes any single day (trash icon on the accordion header) and syncs the travel-dates calendar. */
+  onDeleteDay?: (dayNumber: number) => void;
   groupSize: number;
   hasTourLeader?: boolean;
   tourLeaderCount?: number;
@@ -108,6 +110,7 @@ export function BookingAddedServicesAccordion({
   onAddDay,
   onRemoveLastDay,
   canRemoveLastDay,
+  onDeleteDay,
   groupSize,
   hasTourLeader = false,
   tourLeaderCount = 0,
@@ -242,30 +245,60 @@ export function BookingAddedServicesAccordion({
 
         return (
           <div key={dayNumber} style={{ position: "relative" }}>
-            {isNewDay && (
-              <span
-                style={{
-                  position: "absolute", top: 10, right: addedCount > 0 ? 116 : 44, zIndex: 5,
-                  fontSize: 9, fontWeight: 800, background: "#EDE9FE", color: "#6D28D9",
-                  padding: "3px 8px", borderRadius: 999, textTransform: "uppercase",
-                  letterSpacing: "0.04em", pointerEvents: "none",
-                }}
-              >
-                New day
-              </span>
-            )}
-            {addedCount > 0 && (
-              <span
-                style={{
-                  position: "absolute", top: 10, right: 44, zIndex: 5,
-                  fontSize: 9, fontWeight: 800, background: "#DCFCE7", color: "#15803D",
-                  padding: "3px 8px", borderRadius: 999, textTransform: "uppercase",
-                  letterSpacing: "0.04em", pointerEvents: "none",
-                }}
-              >
-                +{addedCount} added
-              </span>
-            )}
+            {/* Badges + delete button, right-aligned on the accordion header
+                (left of the chevron). The trash button is rendered here — not
+                inside DayAccordion — so it always shows, on every day. */}
+            <div
+              style={{
+                position: "absolute", top: 8, right: 44, zIndex: 5,
+                display: "flex", alignItems: "center", gap: 8, pointerEvents: "none",
+              }}
+            >
+              {isNewDay && (
+                <span
+                  style={{
+                    fontSize: 9, fontWeight: 800, background: "#EDE9FE", color: "#6D28D9",
+                    padding: "3px 8px", borderRadius: 999, textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                  }}
+                >
+                  New day
+                </span>
+              )}
+              {addedCount > 0 && (
+                <span
+                  style={{
+                    fontSize: 9, fontWeight: 800, background: "#DCFCE7", color: "#15803D",
+                    padding: "3px 8px", borderRadius: 999, textTransform: "uppercase",
+                    letterSpacing: "0.04em",
+                  }}
+                >
+                  +{addedCount} added
+                </span>
+              )}
+              {onDeleteDay && dayNumbers.length > 1 && (
+                <button
+                  type="button"
+                  title={`Delete Day ${dayNumber}`}
+                  aria-label={`Delete Day ${dayNumber}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const message = isNewDay
+                      ? `Remove Day ${dayNumber}? Any items added to this day will be removed and the travel dates will be updated. This can't be undone.`
+                      : `Remove Day ${dayNumber} from this booking? The day, any items added to it and its date on the calendar will be removed. This can't be undone.`;
+                    if (window.confirm(message)) onDeleteDay(dayNumber);
+                  }}
+                  style={{
+                    pointerEvents: "auto",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 26, height: 26, borderRadius: 8, border: "1px solid #FEE2E2",
+                    background: "#FFF1F2", color: "#E11D48", cursor: "pointer", flexShrink: 0,
+                  }}
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
             <DayAccordion
               day={labeledDay}
               itinerary={syntheticItinerary}
@@ -283,21 +316,6 @@ export function BookingAddedServicesAccordion({
               dayWrapRef={dayRefs}
               nprPerUsd={nprPerUsd}
               selectedAgentNames={selectedAgentNames}
-              // A trash icon directly on the accordion header, in addition
-              // to the "Remove Day N" button below — only ever shown on the
-              // trailing day, and only when it's purely a manual addition
-              // (canRemoveLastDay), exactly the same rule the bottom button
-              // already enforces. Removing a day that isn't last would
-              // desync it from the real day numbers used elsewhere (room
-              // assignments, the original itinerary recap, etc.), so this is
-              // intentionally never offered for any other day.
-              canDelete={canDeleteDay && canRemoveLastDay && dayNumber === lastDayNumber}
-              onDeleteDay={
-                canRemoveLastDay && dayNumber === lastDayNumber
-                  ? () => onRemoveLastDay()
-                  : undefined
-              }
-              deleteConfirmMessage={`Remove Day ${dayNumber}? Any items added to this day will be removed. This can't be undone.`}
             />
           </div>
         );
