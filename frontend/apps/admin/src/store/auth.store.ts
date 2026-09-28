@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { ALL_SETTINGS_AREA_PREFIXES } from "@/app/(dashboard)/settings/settings-access";
 
 export interface AuthUser {
   id: string;
@@ -55,29 +56,126 @@ const isAdminTierRole = (role: string) =>
 const isSuperAdminRole = (roles: string[]) =>
   roles.some((r) => normalizeRoleName(r) === "superadmin");
 
-// Cookie-based storage — SSR-safe (returns null on server)
+// ── Where the persisted auth state lives ─────────────────────────────────────
+// The full user (all permissions) used to be written into the `auth-store`
+// cookie. Once encodeURIComponent() is applied (every quote/comma/colon in the
+// JSON becomes %22/%2C/%3A) that cookie is far bigger than the browser's 4KB
+// per-cookie limit, so the browser SILENTLY REJECTS the write. A normal
+// (non-private) window then keeps an OLD, stale cookie with outdated
+// permissions — the proxy reads that and redirects to /403 — while a private
+// window has no old cookie at all, so it "works". Fix:
+//   • full user (all permissions)  → localStorage (client-side gating)
+//   • small cookie                 → only what proxy.ts / settings layout read
+//     on the SERVER (roles + the few route-gate permissions), always < 4KB.
+const COOKIE_SAFE_LIMIT = 3800; // measured AFTER URL-encoding
+
+// Permissions proxy.ts checks (ROUTE_PERMISSIONS) + the settings blanket ones.
+// Keep in sync with proxy.ts.
+const SERVER_ROUTE_PERMISSIONS = new Set([
+  "settings.view",
+  "settings.manage",
+  "finance.view",
+  "reports.view",
+  "vendors.view",
+  "crm.leads.view",
+  "bookings.view",
+  "guides.view",
+  "documents.view",
+  "operations.view",
+]);
+
+function toCompactCookieValue(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    const user = parsed?.state?.user;
+    if (!user) return raw;
+    const perms: string[] = user.permissions ?? [];
+    const keep = new Set<string>();
+    for (const p of perms) if (SERVER_ROUTE_PERMISSIONS.has(p)) keep.add(p);
+    // settings/layout.tsx only needs to know the user has AT LEAST ONE
+    // permission under each settings prefix, so keep one match per prefix.
+    for (const prefix of ALL_SETTINGS_AREA_PREFIXES) {
+      const hit = perms.find((p) => (prefix.endsWith(".") ? p.startsWith(prefix) : p === prefix));
+      if (hit) keep.add(hit);
+    }
+    parsed.state.user = {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      avatarUrl: null, // can be huge (data URLs) — the full copy is in localStorage
+      roles: user.roles ?? [],
+      permissions: Array.from(keep),
+    };
+    return JSON.stringify(parsed);
+  } catch {
+    return raw;
+  }
+}
+
+function readCookie(key: string): string | null {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${key}=([^;]*)`));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+function userIdOf(json: string | null): string | null {
+  if (!json) return null;
+  try {
+    return JSON.parse(json)?.state?.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Cookie (small, for the server) + localStorage (full, for the client) —
+// SSR-safe (returns null on server)
 const cookieStorage = createJSONStorage(() => ({
   getItem: (key: string): string | null => {
     if (typeof document === "undefined") return null;
-    const match = document.cookie.match(
-      new RegExp(`(?:^|; )${key}=([^;]*)`)
-    );
-    return match ? decodeURIComponent(match[1]) : null;
+    const cookieValue = readCookie(key);
+    // Cookie gone (logout / 401 handlers delete it) → signed out, ignore any
+    // leftover localStorage copy.
+    if (!cookieValue) return null;
+    try {
+      const full = window.localStorage.getItem(key);
+      // Only trust the full copy if it belongs to the same user as the cookie.
+      if (full && userIdOf(full) === userIdOf(cookieValue)) return full;
+    } catch {
+      /* localStorage unavailable — fall back to the cookie below */
+    }
+    // No full copy: use the compact cookie. AuthProvider refetches
+    // /auth/profile on every load and repopulates the full permissions.
+    return cookieValue;
   },
   setItem: (key: string, value: string): void => {
     if (typeof document === "undefined") return;
-    // Guard against cookie exceeding 4KB (browsers silently drop it)
-    if (value.length > 3800) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      /* private mode / quota — cookie still carries the essentials */
+    }
+    const compact = toCompactCookieValue(value);
+    const encoded = encodeURIComponent(compact);
+    if (encoded.length > COOKIE_SAFE_LIMIT) {
       console.warn(
-        `[ERP] auth-store cookie is ${value.length} bytes — approaching 4KB limit. ` +
-          "Consider trimming permissions stored in the cookie."
+        `[ERP] auth-store cookie is ${encoded.length} bytes (encoded) — over the safe limit even after trimming.`
       );
     }
     const maxAge = 7 * 24 * 60 * 60; // 7 days
-    document.cookie = `${key}=${encodeURIComponent(value)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+    document.cookie = `${key}=${encoded}; path=/; max-age=${maxAge}; SameSite=Lax`;
   },
   removeItem: (key: string): void => {
     if (typeof document === "undefined") return;
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
     document.cookie = `${key}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax`;
   },
 }));
