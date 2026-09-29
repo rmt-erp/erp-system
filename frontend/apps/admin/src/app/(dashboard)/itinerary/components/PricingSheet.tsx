@@ -21,6 +21,7 @@ import {
   buildSelectionPricing,
   buildActivitySupplierRatePricing,
   buildSingleSupplementBreakdown,
+  hotelCostParts,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
   GitFitType,
@@ -52,10 +53,11 @@ import {
 } from "./PriceVerify";
 import { CommentPopover } from "../components/CommentPopover";
 import type { ItineraryCommentItemType } from "@/lib/api/itineraryCommentApi";
-import { buildCostBreakdown } from "./PricingBreakdown";
+import { buildCostBreakdown, buildHotelPartBreakdown } from "./PricingBreakdown";
+import { useAuthStore } from "@/store/auth.store";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Scale, AlertTriangle, CheckCircle2, HelpCircle, Loader2, Pencil } from "lucide-react";
+import { Scale, AlertTriangle, CheckCircle2, HelpCircle, Loader2, Pencil, Trash2 } from "lucide-react";
 
 // Re-exported so existing importers of PricingSheet keep working unchanged.
 export type { VerifyEntry, VerifyResult, VerifyStatus } from "./PriceVerify";
@@ -85,7 +87,43 @@ const LABEL_W_MAX = 640;
  * "× N" row, a Tour Leader line, etc.) is never clipped, and the column
  * doesn't stay artificially wide when every label is short.
  */
-const LAYOUT: { labelW: number } = { labelW: LABEL_W_MIN };
+const LAYOUT: { labelW: number; actionCols: number } = { labelW: LABEL_W_MIN, actionCols: 0 };
+
+/** Width of the admin-only "Action" column (see PricingSheet's `showActionCol`). */
+const ACTION_W = 64;
+
+// Admin-tier roles — MUST match ADMIN_TIER_ROLE_KEYS in store/auth.store.ts
+// (Super Admin / Admin, however the role name is spelled or cased).
+const ADMIN_TIER_ROLE_KEYS = new Set(["superadmin", "superadministrator", "admin", "administrator"]);
+
+/** True for Super Admin / Admin users only — false until the auth cookie has hydrated. */
+function useIsAdminTier(): boolean {
+  const hasHydrated = useAuthStore((s) => s._hasHydrated);
+  const roles = useAuthStore((s) => s.user?.roles);
+  return (
+    hasHydrated &&
+    (roles ?? []).some((r) => ADMIN_TIER_ROLE_KEYS.has((r ?? "").toLowerCase().replace(/[^a-z0-9]/g, "")))
+  );
+}
+
+/** True for Super Admin ONLY (not plain Admin) — false until the auth cookie has hydrated. */
+function useIsSuperAdmin(): boolean {
+  const hasHydrated = useAuthStore((s) => s._hasHydrated);
+  const roles = useAuthStore((s) => s.user?.roles);
+  return (
+    hasHydrated &&
+    (roles ?? []).some((r) => (r ?? "").toLowerCase().replace(/[^a-z0-9]/g, "") === "superadmin")
+  );
+}
+
+/**
+ * A guide selection is a "guide transport" when its service was flagged so in
+ * Services → Guide / Staff (the flag is stored on the service's guideStaffRates
+ * and copied onto the selection along with them).
+ */
+function isGuideTransportSelection(g: any): boolean {
+  return Array.isArray(g?.guideStaffRates) && g.guideStaffRates.some((r: any) => !!r?.isGuideTransport);
+}
 
 const CHAR_WIDTH_PX = 6.5; // rough average glyph width for 11px Calibri/Arial
 const LABEL_CELL_PADDING_PX = 90; // left/right padding + indent + comment-icon + verify-icon allowance + safety margin
@@ -174,6 +212,10 @@ export interface LineItem {
   _selIndex?: number;
   // for merged guide rows: all contributing day/sel pairs
   _sources?: Array<{ _dayIndex: number; _selIndex: number }>;
+  /** Guide rows only: this guide's service is flagged "guide transport" → cells are editable (see PricingSheet). */
+  _guideTransport?: boolean;
+  /** Guide-transport rows only: parallel to `costs` — true where that column holds a manual price override. */
+  _editedCols?: boolean[];
   // Optional identity key used by consolidateItems() to decide what counts as
   // "the same item" for merging/×N purposes. When omitted, the display label
   // itself is used (existing behavior for hotels/transport/permits/etc).
@@ -183,6 +225,12 @@ export interface LineItem {
   // are never collapsed into one row, while the SAME service added twice
   // still merges correctly.
   _mergeKey?: string;
+  /**
+   * Marks a row that is an add-on to the row above it rather than a
+   * standalone item — e.g. a hotel's meal/extra or package, shown on its own
+   * row under the hotel. Purely presentational: it indents the label further.
+   */
+  _addOn?: boolean;
   /**
    * Optional: lets the row show a "Verify Pricing" popover comparing the
    * price actually being used for costing against the system's own
@@ -315,7 +363,7 @@ function buildCommentItemKey(item: LineItem): string {
 function consolidateItems(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; verify: VerifyEntry[] }
+    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; _addOn?: boolean; verify: VerifyEntry[] }
   >();
   for (const item of items) {
     const key = item._mergeKey ?? item.label;
@@ -333,11 +381,12 @@ function consolidateItems(items: LineItem[]): LineItem[] {
         count: 1,
         _dayIndex: item._dayIndex,
         _selIndex: item._selIndex,
+        _addOn: item._addOn,
         verify: [...(item.verify ?? [])],
       });
     }
   }
-  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, verify }) => ({
+  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, _addOn, verify }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
     // When multiple identical selections were merged into one "× N" row,
@@ -351,6 +400,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
     ),
     _dayIndex,
     _selIndex,
+    _addOn,
     verify: verify.length ? verify : undefined,
   }));
 }
@@ -362,7 +412,7 @@ function consolidateItems(items: LineItem[]): LineItem[] {
 function consolidateGuides(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }>; verify: VerifyEntry[] }
+    { costs: number[]; blocksPerPax: string[][][]; sources: Array<{ _dayIndex: number; _selIndex: number }>; verify: VerifyEntry[]; transport: boolean; edited: boolean[] }
   >();
 
   for (const item of items) {
@@ -371,6 +421,8 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
       existing.verify.push(...(item.verify ?? []));
+      existing.transport = existing.transport || !!item._guideTransport;
+      existing.edited = existing.edited.map((e, i) => e || !!item._editedCols?.[i]);
       if (item._dayIndex !== undefined && item._selIndex !== undefined) {
         existing.sources.push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
       }
@@ -379,6 +431,8 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
         costs: [...item.costs],
         blocksPerPax: item.costs.map((_, i) => [item.breakdowns?.[i] ?? []]),
         verify: [...(item.verify ?? [])],
+        transport: !!item._guideTransport,
+        edited: item.costs.map((_, i) => !!item._editedCols?.[i]),
         sources:
           item._dayIndex !== undefined && item._selIndex !== undefined
             ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
@@ -387,7 +441,7 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
     }
   }
 
-  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources, verify }]) => {
+  return Array.from(map.entries()).map(([label, { costs, blocksPerPax, sources, verify, transport, edited }]) => {
     const count = sources.length;
     const mergedLabel = count > 1 ? `${label} × ${count} (${count} Days)` : label;
     return {
@@ -406,6 +460,8 @@ function consolidateGuides(items: LineItem[]): LineItem[] {
       _selIndex: sources[0]?._selIndex,
       // only set _sources when there are multiple entries to merge
       _sources: count > 1 ? sources : undefined,
+      _guideTransport: transport || undefined,
+      _editedCols: transport ? edited : undefined,
       verify: verify.length ? verify : undefined,
     };
   });
@@ -526,6 +582,14 @@ export function buildPricing(
    * exactly the booking's own headcount.
    */
   forcePax?: number,
+  /**
+   * Live "guide transport" flag per guide service id (from Services → Guide / Staff).
+   * When a service id is present here it WINS over the rate snapshot copied onto
+   * the selection at add-time — so turning the toggle on/off in Services takes
+   * effect on itineraries that already contain that guide. Omitted / id missing
+   * → falls back to the snapshot.
+   */
+  guideTransportById?: Record<string, boolean>,
 ): PricingData {
   const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   // Honor an explicitly stored GIT/FIT/NETT override the same way every
@@ -684,20 +748,21 @@ export function buildPricing(
       // International/Charter (USD) + Foreigner (real per-person USD fare) →
       // "Additional Costing" block; domestic (NPR) → normal Flights rows,
       // divided per pax.
-      if (isAdditionalCost) additionalAirlines.push(line);
-      else {
-        // Domestic tickets are kept as SEPARATE rows (never merged into
-        // "× 2") so each ticket — e.g. the guide's and the assistant
-        // guide's — has its own cost that can be told apart and removed
-        // individually. The first ticket keeps the original merge key (so
-        // existing comment threads still attach to it); later identical
-        // tickets get a numbered key so consolidateItems() leaves them alone.
+      //
+      // Tickets are ALWAYS kept as SEPARATE rows (never merged into "× 2"),
+      // in both blocks — e.g. the guide's and the assistant guide's ticket on
+      // the same sector — so each has its own cost that can be told apart and
+      // removed individually. The first ticket keeps the original merge key
+      // (so existing comment threads still attach to it); later identical
+      // tickets get a numbered key so consolidateItems() leaves them alone.
+      {
         const baseKey = line._mergeKey as string;
         const n = (domesticTicketCount.get(baseKey) ?? 0) + 1;
         domesticTicketCount.set(baseKey, n);
         if (n > 1) line._mergeKey = `${baseKey}#${n}`;
-        airlines.push(line);
       }
+      if (isAdditionalCost) additionalAirlines.push(line);
+      else airlines.push(line);
     });
 
     (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
@@ -706,42 +771,94 @@ export function buildPricing(
         { ...h, _nprPerUsd: nprPerUsd },
         nprPerUsd,
       );
-      let label = h.vendorName;
-      if (h._usePackagePricing && Array.isArray(h._assignedPackages) && h._assignedPackages.length > 0) {
-        const pkgNames = (h._assignedPackages as Array<{ packageName: string }>)
-          .map(p => p.packageName)
-          .join(", ");
-        label = `${h.vendorName} – ${pkgNames}`;
-      } else {
-        const roomTypeLabel = hotelRoomTypeLabel(h, pricing as Extract<SelectionPricing, { type: "hotel" }>);
-        if (roomTypeLabel) label = `${h.vendorName} – ${roomTypeLabel}`;
-      }
-      // Surface which price basis this row is actually charged at — agent
+      const hotelPricing = pricing as Extract<SelectionPricing, { type: "hotel" }>;
+      // Surface which price basis each row is actually charged at — agent
       // markup, or the plain FIT/GIT/nett selling price — right next to the
       // accommodation name, so it's visible on the sheet itself rather than
       // only inferable from which agent is selected elsewhere on the page.
-      label = `${label} · ${hotelUsesAgentPrice(h, resolvedAgentNames) ? "Agent Price" : "Selling Price"}`;
-      const usedCosts = paxList.map(pax => costPerPax(pricing, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases));
-      hotels.push({
-        label,
-        costs: usedCosts,
-        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, h, pax, gitFitType, resolvedAgentNames)),
-        // The room rates this row prices off were copied onto the selection
-        // when the hotel was added (h.hotelInventory). If the hotel's rate
-        // card has been edited since, the sheet is quoting the old season
-        // prices — re-derive the inventory from the vendor to check.
-        verify: [makeVerify({
-          key: `hotel-${dayIndex}-${selIndex}`,
-          label: `Day ${dayIndex + 1} — ${label}`,
-          type: "hotel",
-          sel: h,
-          usedCosts,
-          paxList,
-          sourceNote: "Hotel's current room rate card",
-          nprPerUsd,
-          vatPercentage,
-          toCosts: (fresh) => paxList.map(pax => costPerPax(fresh, h, pax, gitFitType, resolvedAgentNames, undefined, packageBases)),
-        })],
+      const basisSuffix = hotelUsesAgentPrice(h, resolvedAgentNames) ? "Agent Price" : "Selling Price";
+
+      // A hotel selection is no longer shown as ONE summed row. hotelCostPerPax()
+      // still gives the exact total, but hotelCostParts() splits that same
+      // total into its components so each selected item gets its own row:
+      //   • the room (or, for a package-priced hotel, each assigned package)
+      //   • each selected meal / extra
+      // The parts always add up to the old single-row figure, so section
+      // totals, Sub Total and booking totals are unchanged.
+      const partsByPax = paxList.map(pax =>
+        hotelCostParts(hotelPricing, h, pax, gitFitType, resolvedAgentNames, packageBases),
+      );
+      const partCostAt = (paxIdx: number, key: string) =>
+        partsByPax[paxIdx]?.find(x => x.key === key)?.cost ?? 0;
+      // Which parts exist doesn't depend on pax — only their amounts do.
+      const templateParts = partsByPax[0] ?? [];
+
+      // Room row: skip it when rooms were deliberately deselected (meals/
+      // extras-only) or the hotel is package-priced — it would just be a
+      // $0 line. If that leaves nothing at all, still show the hotel itself.
+      const visibleParts = templateParts.filter(part => {
+        if (part.kind !== "room") return true;
+        const hasAmount = paxList.some((_, paxIdx) => Math.abs(partCostAt(paxIdx, part.key)) > 1e-9);
+        return hasAmount || templateParts.length === 1;
+      });
+
+      const roomTypeLabel = hotelRoomTypeLabel(h, hotelPricing);
+      let firstPricedPart = true;
+      visibleParts.forEach(part => {
+        let label: string;
+        if (part.kind === "package") {
+          label = `${h.vendorName} – Package: ${part.label} · ${basisSuffix}`;
+        } else if (part.kind === "meal") {
+          label = `${h.vendorName} – ${part.label} (Meal/Extra) · ${basisSuffix}`;
+        } else {
+          label = `${h.vendorName}${roomTypeLabel ? ` – ${roomTypeLabel}` : ""} · ${basisSuffix}`;
+        }
+        const usedCosts = paxList.map((_, paxIdx) => partCostAt(paxIdx, part.key));
+
+        // Verify Pricing compares the room/package figure against the hotel's
+        // current rate card. Meals/extras aren't part of that rate card, so
+        // they get no verify icon. The first priced row keeps the original
+        // key (`hotel-day-sel`) so nothing that already refers to it changes.
+        let verify: VerifyEntry[] | undefined;
+        if (part.kind !== "meal") {
+          const verifyKey = firstPricedPart
+            ? `hotel-${dayIndex}-${selIndex}`
+            : `hotel-${dayIndex}-${selIndex}-${part.key.replace(":", "-")}`;
+          firstPricedPart = false;
+          // The room rates this row prices off were copied onto the selection
+          // when the hotel was added (h.hotelInventory). If the hotel's rate
+          // card has been edited since, the sheet is quoting the old season
+          // prices — re-derive the inventory from the vendor to check.
+          verify = [makeVerify({
+            key: verifyKey,
+            label: `Day ${dayIndex + 1} — ${label}`,
+            type: "hotel",
+            sel: h,
+            usedCosts,
+            paxList,
+            sourceNote: "Hotel's current room rate card",
+            nprPerUsd,
+            vatPercentage,
+            toCosts: (fresh) => paxList.map(pax =>
+              hotelCostParts(fresh as Extract<SelectionPricing, { type: "hotel" }>, h, pax, gitFitType, resolvedAgentNames, packageBases)
+                .find(x => x.key === part.key)?.cost ?? 0,
+            ),
+          })];
+        }
+
+        hotels.push({
+          label,
+          costs: usedCosts,
+          breakdowns: paxList.map((pax, paxIdx) =>
+            buildHotelPartBreakdown(
+              hotelPricing, h, pax, gitFitType, resolvedAgentNames,
+              { ...part, cost: usedCosts[paxIdx] }, packageBases,
+            ),
+          ),
+          // Meals/extras hang off the room/package row above, so indent them.
+          _addOn: part.kind === "meal",
+          verify,
+        });
       });
     });
 
@@ -769,6 +886,11 @@ export function buildPricing(
         ),
         _dayIndex: dayIndex,
         _selIndex: selIndex,
+        _guideTransport:
+          guideTransportById && g.serviceId in guideTransportById
+            ? !!guideTransportById[g.serviceId]
+            : isGuideTransportSelection(g),
+        _editedCols: paxList.map((_, paxIdx) => overrides[paxIdx] !== undefined && overrides[paxIdx] !== null),
         // Compares what's shown (including any per-column manual override)
         // against the guide/staff service's CURRENT rate table — catches
         // both a mistyped override and a rate that changed since this row
@@ -878,15 +1000,21 @@ export function buildPricing(
 
   // Identical domestic tickets are no longer merged, so give repeated ones a
   // numbered label ("… (1)", "… (2)") — otherwise two rows would read the same.
-  const domesticLabelTotals = new Map<string, number>();
-  for (const l of airlines) domesticLabelTotals.set(l.label, (domesticLabelTotals.get(l.label) ?? 0) + 1);
-  const domesticLabelSeen = new Map<string, number>();
-  const numberedAirlines = airlines.map((l) => {
-    if ((domesticLabelTotals.get(l.label) ?? 0) <= 1) return l;
-    const n = (domesticLabelSeen.get(l.label) ?? 0) + 1;
-    domesticLabelSeen.set(l.label, n);
-    return { ...l, label: `${l.label} (${n})` };
-  });
+  // Same numbering for the Additional Costing (international / charter /
+  // foreigner) tickets, which used to be merged into a single "× 2" row.
+  const numberDuplicateLabels = (list: LineItem[]): LineItem[] => {
+    const totals = new Map<string, number>();
+    for (const l of list) totals.set(l.label, (totals.get(l.label) ?? 0) + 1);
+    const seen = new Map<string, number>();
+    return list.map((l) => {
+      if ((totals.get(l.label) ?? 0) <= 1) return l;
+      const n = (seen.get(l.label) ?? 0) + 1;
+      seen.set(l.label, n);
+      return { ...l, label: `${l.label} (${n})` };
+    });
+  };
+  const numberedAirlines = numberDuplicateLabels(airlines);
+  const numberedAdditionalAirlines = numberDuplicateLabels(additionalAirlines);
 
   return {
     transport: consolidateItems(transport),
@@ -894,7 +1022,7 @@ export function buildPricing(
     guides: consolidateGuides(guides),
     permits: consolidateItems(permits),
     airlines: consolidateItems(numberedAirlines),
-    additionalAirlines: consolidateItems(additionalAirlines),
+    additionalAirlines: consolidateItems(numberedAdditionalAirlines),
     activities: consolidateItems(activities),
     activitySuppliers: consolidateItems(activitySuppliers),
     paxList,
@@ -1829,19 +1957,139 @@ function VerifyToolbar({ store, entries }: { store: VerifyStoreApi; entries: Ver
   );
 }
 
+/**
+ * One editable price cell — used for "guide transport" rows. Click the amount
+ * to type a new per-person price for THIS pax column (saved as a manual
+ * override, same mechanism as the guide/flight cell overrides). "Reset" clears
+ * the override so the column goes back to the calculated price.
+ */
+function EditableCostCell({
+  value, paxLabel, edited, breakdown, onSave,
+}: {
+  value: number;
+  paxLabel: number;
+  edited: boolean;
+  breakdown?: string[];
+  onSave: (value: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string>(String(value ?? 0));
+
+  // Re-seed from the current value each time the popover opens so an
+  // abandoned edit never leaks into the next one.
+  useEffect(() => {
+    if (open) setDraft(String(Number.isFinite(value) ? Math.round(value * 100) / 100 : 0));
+  }, [open, value]);
+
+  const parsed = draft.trim() === "" ? NaN : Number(draft);
+  const canSave = Number.isFinite(parsed) && parsed >= 0;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          title={edited ? "Manually edited — click to change or reset" : "Click to edit this price"}
+          style={{
+            background: edited ? "#FEF3C7" : "transparent",
+            border: "none",
+            borderBottom: `1px dashed ${edited ? "#B45309" : "#94A3B8"}`,
+            borderRadius: 2,
+            color: "inherit",
+            cursor: "pointer",
+            font: "inherit",
+            padding: "0 2px",
+            width: "100%",
+            textAlign: "right",
+          }}
+        >
+          {fmtUSD(value ?? 0)}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" style={{ width: 260, maxWidth: "94vw", padding: 12 }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#0F172A", marginBottom: 4 }}>
+          Edit price — {paxLabel} pax
+        </div>
+        <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
+          Guide transport price per person for the {paxLabel}-pax column. This replaces the calculated rate for this column only.
+        </div>
+        {breakdown && breakdown.length > 0 && (
+          <div style={{ fontSize: 10, color: "#64748B", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 4, padding: "4px 6px", marginBottom: 8, lineHeight: 1.4 }}>
+            {breakdown.map((line, li) => <div key={li}>{line}</div>)}
+          </div>
+        )}
+        <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: 12, color: "#475569" }}>$</span>
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && canSave) { onSave(parsed); setOpen(false); } }}
+            style={{ flex: 1, fontSize: 12, padding: "4px 6px", border: "1px solid #CBD5E1", borderRadius: 4 }}
+          />
+        </label>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 10 }}>
+          {edited && (
+            <button
+              type="button"
+              onClick={() => { onSave(null); setOpen(false); }}
+              style={{ fontSize: 11, fontWeight: 600, color: "#64748B", background: "none", border: "none", cursor: "pointer" }}
+            >
+              Reset (use calculated)
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => { if (canSave) { onSave(parsed); setOpen(false); } }}
+            disabled={!canSave}
+            style={{
+              fontSize: 11, fontWeight: 700, color: "#fff",
+              background: canSave ? "#2563EB" : "#94A3B8",
+              border: "none", borderRadius: 4, padding: "4px 12px",
+              cursor: canSave ? "pointer" : "default",
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function DataRow({
   label, costs, paxList, alt, indent,
   onDeleteCell, hoveredCellIdx, onHoverCell,
   onRemoveRow, rowHovered, onRowHover,
   comment, extraCols = 0, breakdowns, verify,
-  soloFirstColumn, priceOverride,
+  soloFirstColumn, priceOverride, subIndent, actionSlot,
+  onEditCell, editedCols,
 }: {
   label: string;
   costs: number[];
   paxList: number[];
   alt?: boolean;
   indent?: boolean;
+  /** Indents the label one level further — for a row that is an add-on to the row above it (a hotel's meal/extra). */
+  subIndent?: boolean;
+  /**
+   * Admin-only "Action" column. `undefined` = this row has no action cell
+   * (the column isn't shown, or the row isn't editable); anything else
+   * (including `null`) renders the trailing cell, with `null` leaving it empty.
+   */
+  actionSlot?: React.ReactNode;
   onDeleteCell?: (paxIdx: number) => void;
+  /**
+   * Optional: makes every pax cell of this row click-to-edit (guide-transport
+   * rows). `value` is the new per-person price for that column, or `null` to
+   * clear the manual override and fall back to the calculated price.
+   */
+  onEditCell?: (paxIdx: number, value: number | null) => void;
+  /** Parallel to `costs`: true where the column currently holds a manual override (highlighted in the editable cell). */
+  editedCols?: boolean[];
   hoveredCellIdx?: number | null;
   onHoverCell?: (paxIdx: number | null) => void;
   /** Optional: shows a trash button on the label cell that removes the whole row (affects every column). */
@@ -1899,7 +2147,7 @@ function DataRow({
         onMouseLeave={() => onRemoveRow && onRowHover?.(false)}
         style={{
           width: LAYOUT.labelW, minWidth: LAYOUT.labelW, height: ROW_H, minHeight: ROW_H,
-          padding: `0 5px 0 ${5 + (indent ? 16 : 4)}px`,
+          padding: `0 5px 0 ${5 + (subIndent ? 32 : indent ? 16 : 4)}px`,
           border: `1px solid ${s.border}`,
           background: s.bg, color: s.text,
           fontSize: 11, fontFamily: "Calibri, Arial, sans-serif",
@@ -1915,6 +2163,14 @@ function DataRow({
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6, width: "100%", minWidth: 0 }}>
         <span title={label} style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+          {onEditCell && (
+            <span
+              title="Guide transport — click any price in this row to edit it"
+              style={{ display: "inline-flex", alignItems: "center", color: "#2563EB" }}
+            >
+              <Pencil size={12} />
+            </span>
+          )}
           {verify && verify.length > 0 && <PriceVerifyPopover entries={verify} />}
           {priceOverride && (
             priceOverride.onSave ? (
@@ -1986,7 +2242,15 @@ function DataRow({
             transition: "background 0.1s",
           }}
         >
-          {soloFirstColumn && i !== 0 ? null : hoveredCellIdx === i && onDeleteCell ? (
+          {soloFirstColumn && i !== 0 ? null : onEditCell ? (
+            <EditableCostCell
+              value={costs[i] ?? 0}
+              paxLabel={paxList[i]}
+              edited={!!editedCols?.[i]}
+              breakdown={breakdowns?.[i]}
+              onSave={(v) => onEditCell(i, v)}
+            />
+          ) : hoveredCellIdx === i && onDeleteCell ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
               <span style={{ fontSize: 11, color: "#999" }}>{fmtUSD(costs[i] ?? 0)}</span>
               <button
@@ -2034,6 +2298,18 @@ function DataRow({
         </td>
       ))}
       <FillerCells count={extraCols} />
+      {actionSlot !== undefined && (
+        <td
+          className="print:hidden"
+          style={{
+            width: ACTION_W, minWidth: ACTION_W, height: ROW_H, minHeight: ROW_H,
+            padding: "0 4px", border: `1px solid ${s.border}`, background: s.bg,
+            textAlign: "center", verticalAlign: "middle", boxSizing: "border-box",
+          }}
+        >
+          {actionSlot}
+        </td>
+      )}
     </tr>
   );
 }
@@ -2080,7 +2356,7 @@ function SectionHeader({
   return (
     <tr>
       <td
-        colSpan={colCount + 1 + extraCols}
+        colSpan={colCount + 1 + extraCols + LAYOUT.actionCols}
         style={{
           height: ROW_H + 2, padding: "0 8px",
           background: STYLE.section.bg, color: STYLE.section.text,
@@ -2133,8 +2409,24 @@ export interface PricingSheetProps {
    */
   forcePax?: number;
   onDeleteGuideCell?: (item: LineItem, paxIdx: number) => void;
+  /**
+   * Guide-transport rows: set (or, with `null`, clear) the manual price of one pax column.
+   * Only offered on an editable (non-readOnly) sheet.
+   */
+  onSetGuideCellPrice?: (item: LineItem, paxIdx: number, value: number | null) => void;
+  /** Guide-transport rows: remove the whole guide from the itinerary. Only offered to Super Admin on an editable sheet. */
+  onRemoveGuide?: (item: LineItem) => void;
+  /** Live guide-transport flag per guide service id — see buildPricing's `guideTransportById`. */
+  guideTransportById?: Record<string, boolean>;
   /** Flights: hover a cost and click ✕ to set that pax column to $0 (persisted as `_pricingOverrides` on the airline selection). */
   onDeleteAirlineCell?: (item: LineItem, paxIdx: number) => void;
+  /**
+   * Flights: removes one flight ticket (one row) from the itinerary entirely.
+   * Only offered to Super Admin / Admin users on an editable sheet — it adds
+   * an "Action" column next to the Flights / Additional Costing rows. Omit to
+   * hide the column for everyone.
+   */
+  onRemoveAirline?: (item: LineItem) => void;
   /**
    * Tour Leader rows (hotel + permit/airline/activity-supplier) are now
    * shown per-pax-column, same as every other cost row. `mode: "remove"`
@@ -2169,8 +2461,11 @@ export interface PricingSheetProps {
   onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteAirlineCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+  const isAdminTier = useIsAdminTier();
+  const isSuperAdmin = useIsSuperAdmin();
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
+  const [hoveredGuideRowRemove, setHoveredGuideRowRemove] = useState<number | null>(null);
   const [hoveredAirlineCell, setHoveredAirlineCell] = useState<[number, number] | null>(null);
   // Tour Leader rows now behave like every other cost row: hovering a single
   // column shows a "0" button that only zeroes that column (hoveredTourLeaderCell),
@@ -2205,9 +2500,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // immutably on every edit, so its identity is a safe cache key.
   const agentKey = agentNames.join("\u0001");
   const pricing = useMemo(
-    () => buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax),
+    () => buildPricing(itinerary, nprPerUsd, agentNames, undefined, vatRate ?? 13, forcePax, guideTransportById),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itinerary, nprPerUsd, agentKey, vatRate, forcePax],
+    [itinerary, nprPerUsd, agentKey, vatRate, forcePax, guideTransportById],
   );
   const groupSize = forcePax ?? (itinerary.groupSize ?? 1);
   const { paxList } = pricing;
@@ -2339,6 +2634,33 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   const hasActivitySuppliers = pricing.activitySuppliers.length > 0;
   const hasAny = hasTransport || hasAirlines || hasAdditionalAirlines || hasHotels || hasGuides || hasPermits || hasActivities || hasActivitySuppliers;
 
+  // Admin-only "Action" column (remove a flight ticket). Never shown on a
+  // read-only sheet (booking pages, locked itineraries) or to non-admins, and
+  // hidden when printing.
+  const canRemoveFlights = !readOnly && isAdminTier && !!onRemoveAirline;
+  const showActionCol = canRemoveFlights && (hasAirlines || hasAdditionalAirlines);
+  LAYOUT.actionCols = showActionCol ? 1 : 0;
+  const flightActionSlot = (item: LineItem): React.ReactNode =>
+    !showActionCol ? undefined : (
+      <button
+        type="button"
+        onClick={() => {
+          if (window.confirm(`Remove this flight from the itinerary?\n\n${item.label}\n\nThis deletes the ticket from the plan itself, not just from this sheet.`)) {
+            onRemoveAirline?.(item);
+          }
+        }}
+        title="Remove this flight (Super Admin / Admin only)"
+        style={{
+          background: "#FEE2E2", border: "1px solid #FCA5A5", borderRadius: 4, color: "#B91C1C",
+          cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center",
+          gap: 3, padding: "1px 6px", fontSize: 10, fontWeight: 700, fontFamily: "Calibri, Arial, sans-serif",
+        }}
+      >
+        <Trash2 size={10} />
+        Delete
+      </button>
+    );
+
   // Recompute the item-name column's width from every label this render is
   // about to show (see LAYOUT/computeLabelColumnWidth above) — must happen
   // before the JSX below, which reads LAYOUT.labelW for the <colgroup>/<th>
@@ -2354,7 +2676,6 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     ...pricing.activitySuppliers.map(i => i.label),
     ...tourLeaderHotelLines.map(l => `Day ${l.dayNumber} — ${l.vendorName}`),
     ...tourLeaderItemLines.map(l => `Day ${l.dayNumber} — [${l.category}] ${l.label} (${fmtUSD(l.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`),
-    ...tourLeaderVehicleLines.map(l => l.label),
     "Sub Total",
     "Total",
     "Markup",
@@ -2397,6 +2718,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               <col style={{ width: LAYOUT.labelW }} />
               {paxList.map(p => <col key={p} style={{ width: CELL_W }} />)}
               {Array.from({ length: extraCols }).map((_, i) => <col key={`extra-col-${i}`} style={{ width: CELL_W }} />)}
+              {showActionCol && <col className="print:hidden" style={{ width: ACTION_W }} />}
             </colgroup>
 
             <thead>
@@ -2411,6 +2733,11 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                 ))}
                 {/* Blank cosmetic columns beyond the real pax count — same idea as the unused columns to the right of the data in a real spreadsheet. */}
                 <FillerCells count={extraCols} h={ROW_H + 4} />
+                {showActionCol && (
+                  <th className="print:hidden" style={{ width: ACTION_W, height: ROW_H + 4, background: STYLE.header.bg, color: STYLE.header.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.header.border}`, textAlign: "center", verticalAlign: "middle" }}>
+                    Action
+                  </th>
+                )}
               </tr>
               <tr>
                 <td style={{ height: ROW_H - 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 10, fontWeight: 600, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle" }}>
@@ -2422,13 +2749,16 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                   </td>
                 ))}
                 <FillerCells count={extraCols} h={ROW_H - 2} />
+                {showActionCol && (
+                  <td className="print:hidden" style={{ height: ROW_H - 2, background: STYLE.section.bg, border: `1px solid ${STYLE.section.border}` }} />
+                )}
               </tr>
             </thead>
 
             <tbody>
               {!hasAny && (
                 <tr>
-                  <td colSpan={colCount + 1 + extraCols} style={{ padding: "24px 16px", textAlign: "center", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 12 }}>
+                  <td colSpan={colCount + 1 + extraCols + LAYOUT.actionCols} style={{ padding: "24px 16px", textAlign: "center", color: "#888", fontFamily: "Calibri, Arial, sans-serif", fontSize: 12 }}>
                     No items with pricing data found. Make sure items were added after the pricing fix was deployed.
                   </td>
                 </tr>
@@ -2483,6 +2813,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       onDeleteCell={readOnly || !onDeleteAirlineCell ? undefined : (paxIdx) => onDeleteAirlineCell(item, paxIdx)}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                       verify={item.verify}
+                      actionSlot={flightActionSlot(item)}
                     />
                   ))}
                   <TotalRow label="Total Flight Charge – Per Person" items={pricing.airlines} paxList={paxList} extraCols={extraCols} />
@@ -2507,6 +2838,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       alt={i % 2 === 1}
                       indent
                       extraCols={extraCols}
+                      subIndent={item._addOn}
                       comment={{ itineraryId: itinerary.id, itemType: "hotel", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                       verify={item.verify}
                     />
@@ -2523,23 +2855,37 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     extraCols={extraCols}
                     comment={{ itineraryId: itinerary.id, itemType: "guide", itemLabel: "Guide & Staff" }}
                   />
-                  {pricing.guides.map((item, i) => (
-                    <DataRow
-                      key={i}
-                      label={item.label}
-                      costs={item.costs}
-                      breakdowns={item.breakdowns}
-                      paxList={paxList}
-                      alt={i % 2 === 1}
-                      indent
-                      extraCols={extraCols}
-                      hoveredCellIdx={!readOnly && hoveredGuideCell?.[0] === i ? hoveredGuideCell[1] : null}
-                      onHoverCell={readOnly ? undefined : (paxIdx) => setHoveredGuideCell(paxIdx === null ? null : [i, paxIdx])}
-                      onDeleteCell={readOnly || !onDeleteGuideCell ? undefined : (paxIdx) => onDeleteGuideCell(item, paxIdx)}
-                      comment={{ itineraryId: itinerary.id, itemType: "guide", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
-                      verify={item.verify}
-                    />
-                  ))}
+                  {pricing.guides.map((item, i) => {
+                    // "Guide transport" rows (flagged in Services → Guide / Staff):
+                    // every pax column is click-to-edit, and only a Super Admin
+                    // can delete the row. Every other guide row keeps the
+                    // original hover-✕ "set to $0" behaviour, untouched.
+                    const isTransport = !!item._guideTransport;
+                    const canEditTransport = isTransport && !readOnly && !!onSetGuideCellPrice;
+                    const canRemoveTransport = isTransport && !readOnly && isSuperAdmin && !!onRemoveGuide;
+                    return (
+                      <DataRow
+                        key={i}
+                        label={item.label}
+                        costs={item.costs}
+                        breakdowns={item.breakdowns}
+                        paxList={paxList}
+                        alt={i % 2 === 1}
+                        indent
+                        extraCols={extraCols}
+                        hoveredCellIdx={!readOnly && !isTransport && hoveredGuideCell?.[0] === i ? hoveredGuideCell[1] : null}
+                        onHoverCell={readOnly || isTransport ? undefined : (paxIdx) => setHoveredGuideCell(paxIdx === null ? null : [i, paxIdx])}
+                        onDeleteCell={readOnly || isTransport || !onDeleteGuideCell ? undefined : (paxIdx) => onDeleteGuideCell(item, paxIdx)}
+                        onEditCell={canEditTransport ? (paxIdx, value) => onSetGuideCellPrice!(item, paxIdx, value) : undefined}
+                        editedCols={item._editedCols}
+                        rowHovered={canRemoveTransport && hoveredGuideRowRemove === i}
+                        onRowHover={(v) => setHoveredGuideRowRemove(v ? i : null)}
+                        onRemoveRow={canRemoveTransport ? () => onRemoveGuide!(item) : undefined}
+                        comment={{ itineraryId: itinerary.id, itemType: "guide", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                        verify={item.verify}
+                      />
+                    );
+                  })}
                   <TotalRow label="Total Staff Charge – Per Person" items={pricing.guides} paxList={paxList} extraCols={extraCols} />
                 </>
               )}
@@ -2624,7 +2970,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
 
               {hasAny && (
                 <tr style={{ height: 5 }}>
-                  <td colSpan={colCount + 1 + extraCols} style={{ background: "#EBEBEB", border: "none" }} />
+                  <td colSpan={colCount + 1 + extraCols + LAYOUT.actionCols} style={{ background: "#EBEBEB", border: "none" }} />
                 </tr>
               )}
 
@@ -2646,7 +2992,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0 || tourLeaderVehicleLines.length > 0) && (
                 <>
                   <tr>
-                    <td colSpan={colCount + 1 + extraCols} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                    <td colSpan={colCount + 1 + extraCols + LAYOUT.actionCols} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
                       Tour Leader Costing — {itinerary.tourLeaderCount ?? 0} Leader{(itinerary.tourLeaderCount ?? 0) !== 1 ? "s" : ""} (Split Per Column)
                     </td>
                   </tr>
@@ -2720,18 +3066,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       />
                     );
                   })}
-                  {tourLeaderVehicleLines.map((line, i) => (
-                    <DataRow
-                      key={`tl-vehicle-${i}`}
-                      label={line.label}
-                      costs={line.costs}
-                      breakdowns={line.breakdowns}
-                      paxList={paxList}
-                      alt={(tourLeaderHotelLines.length + tourLeaderItemLines.length + i) % 2 === 1}
-                      indent
-                      extraCols={extraCols}
-                    />
-                  ))}
+                  {/* The visible "Tour Leader Vehicle" row was removed on request. Its cost is
+                      still part of "Total Tour Leader Cost" below (tourLeaderTotalPerPaxByCol)
+                      and every downstream total, so no quoted price changes. */}
                   <tr>
                     <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }}>
                       Total Tour Leader Cost (Per Person)
@@ -2814,6 +3151,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       // column — only show it once, in the 1-pax column,
                       // rather than repeating it across the whole row.
                       soloFirstColumn
+                      actionSlot={flightActionSlot(item)}
                     />
                   ))}
                 </>
