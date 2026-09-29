@@ -67,6 +67,8 @@ export interface GuideStaffRate {
   vatRateSnapshot?: number | null;
   /** NPR VAT amount applied at save time. Absent on rows saved before VAT support existed. */
   vatAmount?:       number | null;
+  /** True when this guide service is a "guide transport" — its price is editable per pax column on the itinerary Pricing Sheet. */
+  isGuideTransport?: boolean;
 }
 
 export interface PermitRate {

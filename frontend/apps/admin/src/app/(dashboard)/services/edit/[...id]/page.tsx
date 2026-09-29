@@ -21,7 +21,7 @@ import {
 import {
   type ServicePartnerGroup,
   type S4GuideStaff, EMPTY_S4_GUIDE_STAFF, scrollToTop,
-  hydrateGuideStaffRows, buildTransportServicePayload, buildGuideStaffServicePayload,
+  hydrateGuideStaffRows, hydrateGuideTransportFlag, buildTransportServicePayload, buildGuideStaffServicePayload,
   type S4Permit, EMPTY_S4_PERMIT, buildPermitServicePayload, hydratePermitRows,
 } from '../../components/ServiceShared';
 
@@ -433,7 +433,7 @@ export default function EditServicePage() {
       }
 
       if (svcCatName === 'Transport')     setTransportRates((svc.transportVendorRates ?? []) as any[]);
-      if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []) });
+      if (svcCatName === 'Guide / Staff') setS4Guide({ rows: hydrateGuideStaffRows((svc as any).guideStaffRates ?? []), isGuideTransport: hydrateGuideTransportFlag((svc as any).guideStaffRates ?? []) });
       if (svcCatName === 'Permit')        setS4Permit({ rows: hydratePermitRows((svc as any).permitRates ?? []) });
       if (svcCatName === 'Activities') {
         const existing = (svc as any).serviceActivities;

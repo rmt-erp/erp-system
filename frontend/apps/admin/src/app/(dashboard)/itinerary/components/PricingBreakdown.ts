@@ -32,6 +32,7 @@ import {
   permitCostPerPax,
   activitySupplierCostPerPax,
   isPorterSelection,
+  type HotelCostPart,
 } from "./ResolvePricing";
 import { fmtUSD } from "./PricingSheet";
 import { resolveAgentMarkup } from "./PricingUtils";
@@ -289,6 +290,49 @@ function breakdownHotel(
     ...mealLine,
     `= ${fmtUSD(doubleRoomPrice / 2 + extraMealCostPerPerson)} for this column.`,
   ];
+}
+
+/**
+ * Tooltip lines for ONE separately-shown hotel row (room / package / meal) —
+ * see hotelCostParts() in ResolvePricing.ts. The room and package rows reuse
+ * breakdownHotel() on a copy of the selection with the meals/extras removed
+ * (and, for a package row, only that one package), so the working shown is
+ * exactly that row's own figure instead of the combined hotel total.
+ */
+export function buildHotelPartBreakdown(
+  pricing: Extract<SelectionPricing, { type: "hotel" }>,
+  sel: any,
+  pax: number,
+  gitFitType: GitFitType,
+  selectedAgentNames: string[] | null | undefined,
+  part: HotelCostPart,
+  packageBases?: PackageBasisLite[] | null,
+): string[] {
+  if (pax <= 0) return ["No pax in this column — nothing to price."];
+
+  if (part.kind === "meal") {
+    const agentMarkupPct = resolveAgentMarkup(sel.agentPricing, selectedAgentNames ?? []);
+    const basisLabel = priceBasisLabel(selectedAgentNames, agentMarkupPct != null);
+    const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
+    const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+    const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+    return [
+      `Meal / extra "${part.label}" — ${basisLabel} rate${isVendorNPR ? ` (vendor rate in NPR ÷ ${nprRate})` : ""}.`,
+      `= ${fmtUSD(part.cost)} per person (same for every pax column, not divided by pax).`,
+    ];
+  }
+
+  const withoutMeals = { ...sel, _selectedMealExtraIds: [] as string[] };
+  if (part.kind === "package") {
+    const idx = Number(part.key.split(":")[1]);
+    const pkg = (sel._assignedPackages ?? [])[idx];
+    return breakdownHotel(
+      pricing,
+      pkg ? { ...withoutMeals, _assignedPackages: [pkg] } : withoutMeals,
+      pax, gitFitType, selectedAgentNames, packageBases,
+    );
+  }
+  return breakdownHotel(pricing, withoutMeals, pax, gitFitType, selectedAgentNames, packageBases);
 }
 
 // ── Airline ──────────────────────────────────────────────────────────────

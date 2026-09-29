@@ -106,6 +106,13 @@ export interface GuideStaffRow {
 
 export interface S4GuideStaff {
   rows: GuideStaffRow[];
+  /**
+   * "Guide transport" toggle. When ON, this guide service is a guide-transport
+   * service: on the itinerary Pricing Sheet its per-pax price cells become
+   * editable (and Super Admin can delete the row). Saved as `isGuideTransport`
+   * on every entry of `guideStaffRates` (JSONB — no DB migration needed).
+   */
+  isGuideTransport?: boolean;
 }
 
 export const EMPTY_S4_GUIDE_STAFF: S4GuideStaff = { rows: [] };
@@ -304,6 +311,7 @@ export function buildGuideStaffServicePayload(opts: {
         validFrom:  r.validFrom  ?? null,
         validUntil: r.validUntil ?? null,
         pax:        r.pax        ?? null,
+        isGuideTransport: !!s4Guide.isGuideTransport,
       };
     });
 
@@ -355,6 +363,11 @@ export function hydrateGuideStaffRows(guideStaffRates: any[]): GuideStaffRow[] {
     validUntil:    r.validUntil    ?? null,
     pax:           r.pax != null ? Number(r.pax) : null,
   }));
+}
+
+/** True when a saved guide service was flagged as "guide transport" (any rate row carries the flag). */
+export function hydrateGuideTransportFlag(guideStaffRates: any[]): boolean {
+  return Array.isArray(guideStaffRates) && guideStaffRates.some(r => !!r?.isGuideTransport);
 }
 
 export function hydrateTransportVendorRates(vendorRates: any[]): TransportVendorRate[] {

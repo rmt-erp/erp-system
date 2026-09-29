@@ -18,6 +18,8 @@ export interface GuideStaffRateRecord {
   vatRateSnapshot?:   number | null;
   /** NPR VAT amount applied at save time. Absent on rows saved before VAT support existed. */
   vatAmount?:         number | null;
+  /** Guide-transport flag — the itinerary Pricing Sheet lets these rows' prices be edited per pax column. */
+  isGuideTransport?:  boolean;
 }
 
 export interface PermitRateRecord {
