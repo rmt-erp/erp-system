@@ -21,6 +21,11 @@ export default function PricingPage() {
   const [error, setError] = useState<string | null>(null);
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
   const [agentNames, setAgentNames] = useState<string[]>([]);
+  // Live "guide transport" flag per guide service (Services → Guide / Staff).
+  // Read from the service itself rather than the rate snapshot stored on each
+  // guide selection, so a guide added BEFORE the toggle was switched on is
+  // still editable here.
+  const [guideTransportById, setGuideTransportById] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const canEdit = usePermission("itinerary.edit");
   // Same "HOD" permission that gates verifying & unlocking on the plan page
@@ -45,6 +50,30 @@ export default function PricingPage() {
           .filter((a: any) => selectedIds.includes(a.id))
           .map((a: any) => a.name);
         setAgentNames(names);
+
+        // Best-effort: any failure just leaves that guide on its stored snapshot.
+        const guideServiceIds = Array.from(new Set<string>(
+          (itData?.days ?? [])
+            .flatMap((d: any) => d?.guideSelections ?? [])
+            .map((g: any) => g?.serviceId)
+            .filter(Boolean),
+        ));
+        if (guideServiceIds.length > 0) {
+          const entries = await Promise.all(
+            guideServiceIds.map(async (sid): Promise<[string, boolean] | null> => {
+              try {
+                const r = await apiClient.get<any>(`/services/${sid}`);
+                const rates: any[] = r.data?.guideStaffRates ?? [];
+                return [sid, rates.some((x) => !!x?.isGuideTransport)];
+              } catch {
+                return null;
+              }
+            }),
+          );
+          const map: Record<string, boolean> = {};
+          for (const e of entries) if (e) map[e[0]] = e[1];
+          setGuideTransportById(map);
+        }
       } catch (e: any) {
         setError(e?.message ?? "Failed to load");
       } finally {
@@ -105,6 +134,92 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Guide TRANSPORT rows only (flagged in Services → Guide / Staff): set — or,
+  // with `null`, clear — the manual price of one pax column. Same
+  // `_pricingOverrides` mechanism as handleDeleteGuideCell (which writes 0),
+  // so the sheet, the land-package PDF and the backend all already honour it.
+  // For a row merged across several days the typed value is the row's TOTAL,
+  // so it's split across the underlying day entries (last one takes the
+  // rounding remainder) and the merged row still shows exactly what was typed.
+  const handleSetGuideCellPrice = useCallback(async (item: LineItem, paxIdx: number, value: number | null) => {
+    if (!itinerary) return;
+
+    const targets: Array<{ _dayIndex: number; _selIndex: number }> =
+      item._sources ??
+      (item._dayIndex !== undefined && item._selIndex !== undefined
+        ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+        : []);
+    if (targets.length === 0) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+
+    let allocated = 0;
+    targets.forEach(({ _dayIndex, _selIndex }, ti) => {
+      const guide = newDays[_dayIndex]?.guideSelections?.[_selIndex];
+      if (!guide) return;
+      if (!Array.isArray(guide._pricingOverrides)) guide._pricingOverrides = [];
+      if (value === null) {
+        guide._pricingOverrides[paxIdx] = null;
+        return;
+      }
+      const isLast = ti === targets.length - 1;
+      const share = isLast
+        ? Math.round((value - allocated) * 100) / 100
+        : Math.round((value / targets.length) * 100) / 100;
+      allocated += share;
+      guide._pricingOverrides[paxIdx] = share;
+    });
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save guide transport price", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
+  // Remove a guide TRANSPORT row from the itinerary (Super Admin only — the
+  // sheet only offers the button to them). For a merged multi-day row this
+  // removes every underlying day entry. Indexes are spliced highest-first per
+  // day so earlier removals don't shift the ones still to do.
+  const handleRemoveGuide = useCallback(async (item: LineItem) => {
+    if (!itinerary) return;
+
+    const targets: Array<{ _dayIndex: number; _selIndex: number }> =
+      item._sources ??
+      (item._dayIndex !== undefined && item._selIndex !== undefined
+        ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+        : []);
+    if (targets.length === 0) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    [...targets]
+      .sort((a, b) => b._dayIndex - a._dayIndex || b._selIndex - a._selIndex)
+      .forEach(({ _dayIndex, _selIndex }) => {
+        const selections = newDays[_dayIndex]?.guideSelections;
+        if (Array.isArray(selections) && selections[_selIndex]) selections.splice(_selIndex, 1);
+      });
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to remove guide transport", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   // Persist a zero override for a specific Flights (domestic ticket) cell —
   // same mechanism as handleDeleteGuideCell, stored on the airline selection.
   // Domestic tickets are never merged into one row, so a Flights row maps to
@@ -127,6 +242,32 @@ export default function PricingPage() {
       await itineraryApi.savePlan(id, { days: materializedDays });
     } catch (e) {
       console.error("Failed to save flight cost override", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
+  // Remove ONE flight ticket from the itinerary (Super Admin / Admin only —
+  // the sheet only offers the button to them). Tickets are one row each and
+  // never merged, so _dayIndex/_selIndex point at exactly that ticket.
+  const handleRemoveAirline = useCallback(async (item: LineItem) => {
+    if (!itinerary) return;
+    if (item._dayIndex === undefined || item._selIndex === undefined) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const selections = newDays[item._dayIndex]?.airlineSelections;
+    if (!Array.isArray(selections) || !selections[item._selIndex]) return;
+    selections.splice(item._selIndex, 1);
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to remove flight", e);
       setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
     } finally {
       setSaving(false);
@@ -403,7 +544,11 @@ export default function PricingPage() {
           agentNames={agentNames}
           readOnly={!canEdit || (!!itinerary.isLocked && !canUnlock)}
           onDeleteGuideCell={handleDeleteGuideCell}
+          onSetGuideCellPrice={handleSetGuideCellPrice}
+          onRemoveGuide={handleRemoveGuide}
+          guideTransportById={guideTransportById}
           onDeleteAirlineCell={handleDeleteAirlineCell}
+          onRemoveAirline={handleRemoveAirline}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
           onSetTourLeaderRoomPrice={handleSetTourLeaderRoomPrice}

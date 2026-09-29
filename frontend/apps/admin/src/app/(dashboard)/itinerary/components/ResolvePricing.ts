@@ -1339,6 +1339,107 @@ function hotelCostPerPax(
   return doubleRoomPrice / 2 + extraMealCostPerPerson;
 }
 
+/**
+ * One separately-shown component of a hotel selection's per-person cost.
+ *
+ * hotelCostPerPax() returns ONE number that already has the room (or the
+ * assigned package(s)) AND every selected meal/extra folded into it. The
+ * Pricing Sheet now shows each of those as its own row, so this splits the
+ * exact same total back into its parts:
+ *
+ *   - "room"    → the room cost (everything that isn't a package or a meal)
+ *   - "package" → one part per assigned package that is actually priced
+ *   - "meal"    → one part per selected, non-auto-included meal/extra
+ *
+ * The parts ALWAYS add up to hotelCostPerPax() for the same arguments (the
+ * room/package side is derived as `total − meals`, so nothing can drift), so
+ * splitting the display never changes a total.
+ */
+export interface HotelCostPart {
+  /** Stable within one selection: "room" | "package:<index>" | "meal:<id>". */
+  key: string;
+  kind: "room" | "package" | "meal";
+  /** Package name / meal name. Empty for "room" (the caller labels it). */
+  label: string;
+  /** Per-person USD cost of just this component. */
+  cost: number;
+}
+
+export function hotelCostParts(
+  pricing: Extract<SelectionPricing, { type: "hotel" }>,
+  sel: any,
+  pax: number,
+  gitFitType: GitFitType,
+  selectedAgentNames?: string[] | null,
+  packageBases?: PackageBasisLite[] | null,
+): HotelCostPart[] {
+  // Same inputs hotelCostPerPax() derives — kept identical on purpose.
+  const isGit = gitFitType === "git";
+  const isFit = gitFitType === "fit";
+  const nprRate: number = pricing.nprPerUsd ?? sel._nprPerUsd ?? 134;
+  const agentPricingArr = sel.agentPricing as Array<{ agent: string; currency: string; markup: number }> | null | undefined;
+  const agentMarkupPct: number | null =
+    selectedAgentNames?.length
+      ? (agentPricingArr?.find(ap => selectedAgentNames.includes(ap.agent))?.markup ?? null)
+      : null;
+  const vendorCurrency: string = (pricing as any).vendorCurrency ?? sel.vendorCurrency ?? "NPR";
+  const isVendorNPR = vendorCurrency.toUpperCase() !== "USD";
+  const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
+    sel._assignedRoomTypes ?? sel._assignedRooms ?? [];
+
+  const total = hotelCostPerPax(pricing, sel, pax, gitFitType, selectedAgentNames, packageBases);
+
+  // ── Meals / extras: one part per selected item ─────────────────────────
+  // Each item is priced by re-running the SAME resolver on a copy of the
+  // selection that has only that one item selected, so FIT/GIT/agent-nett
+  // rate choice, NPR→USD conversion and auto-included-meal detection are
+  // exactly what the combined total used. Auto-included meals (already in
+  // the room plan) resolve to 0 and are skipped — they cost nothing extra.
+  const selectedIds: string[] = sel._selectedMealExtraIds ?? [];
+  const meals: HotelCostPart[] = [];
+  for (const m of (sel._vendorMealExtras ?? []) as any[]) {
+    const id = m.id ?? m.name;
+    if (!selectedIds.includes(id)) continue;
+    const cost = resolveExtraMealCostPerPerson(
+      { ...sel, _vendorMealExtras: [m], _selectedMealExtraIds: [id] },
+      assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
+    );
+    if (!cost) continue;
+    meals.push({ key: `meal:${id}`, kind: "meal", label: String(m.name ?? "Meal / Extra"), cost });
+  }
+  const mealsSum = meals.reduce((sum, m) => sum + m.cost, 0);
+  let base = total - mealsSum;
+  if (Math.abs(base) < 1e-9) base = 0;
+
+  // ── Package-priced hotel: one part per priced package ──────────────────
+  const assignedPackages: any[] = sel._assignedPackages ?? [];
+  const isPricedPackage = (pkg: any) => pkg?.selectedPricingRowIds?.length > 0 && pkg?.pricingRows?.length > 0;
+  const hasAssignedPackages = assignedPackages.some(isPricedPackage);
+  const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
+
+  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+    const pkgParts: HotelCostPart[] = [];
+    assignedPackages.forEach((pkg: any, idx: number) => {
+      if (!isPricedPackage(pkg)) return;
+      const cost = packageCostPerPax(
+        { ...sel, _assignedPackages: [pkg] },
+        pax, isGit, isFit, nprRate, agentMarkupPct, packageBases,
+      );
+      pkgParts.push({ key: `package:${idx}`, kind: "package", label: String(pkg.packageName ?? "Package"), cost });
+    });
+    if (pkgParts.length) {
+      // packageCostPerPax is a plain sum over packages, so this residual is
+      // ~0; folding any float dust into the first package keeps the parts
+      // adding up to the hotel total exactly.
+      const residual = base - pkgParts.reduce((sum, p) => sum + p.cost, 0);
+      if (Math.abs(residual) > 1e-9) pkgParts[0].cost += residual;
+      return [...pkgParts, ...meals];
+    }
+  }
+
+  return [{ key: "room", kind: "room", label: "", cost: base }, ...meals];
+}
+
 /** A pax-group size or range encoded in a pricing-row label, e.g.
  *  "01 pax" → {min:1,max:1}; "05 - 09 pax" → {min:5,max:9};
  *  "10 pax and above" → {min:10,max:Infinity}. */

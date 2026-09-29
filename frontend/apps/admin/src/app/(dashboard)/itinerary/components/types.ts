@@ -92,6 +92,8 @@ export interface GuideStaffRate {
   totalUsd: number;
   roleId?: string | null;
   roleName?: string | null;
+  /** Guide-transport flag from the Services module — price editable per pax column on the Pricing Sheet. */
+  isGuideTransport?: boolean;
 }
 
 export interface PermitRate {

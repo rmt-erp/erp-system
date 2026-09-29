@@ -327,6 +327,8 @@ function GuideRow({
 
 export interface SimpleS4GuideStaff {
   rows: SimpleGuideRow[];
+  /** "Guide transport" toggle — see S4GuideStaff.isGuideTransport in ServiceShared. */
+  isGuideTransport?: boolean;
 }
 
 export const EMPTY_SIMPLE_GUIDE_STAFF: SimpleS4GuideStaff = { rows: [] };
@@ -376,6 +378,38 @@ export function GuideStaffStep({
             <span className="ml-1 text-amber-600 font-medium">{markupPercentage}% markup applied.</span>
           )}
         </p>
+      </div>
+
+      {/* Guide transport toggle */}
+      <div className={cn(
+        'flex items-start justify-between gap-4 px-4 py-3.5 rounded-xl border transition-colors',
+        data.isGuideTransport ? 'bg-amber-50 border-amber-200' : 'bg-white border-stone-200',
+      )}>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-stone-900">Guide transport</p>
+          <p className="text-xs text-stone-500 mt-0.5">
+            Turn on if this guide service is a guide transport. In an itinerary&apos;s pricing sheet,
+            the price of a guide transport can be edited in every pax column
+            (and deleted by a Super Admin).
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!!data.isGuideTransport}
+          aria-label="Guide transport"
+          onClick={() => onChange({ ...data, isGuideTransport: !data.isGuideTransport })}
+          className={cn(
+            'relative shrink-0 inline-flex h-6 w-11 items-center rounded-full border border-transparent transition-colors',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300',
+            data.isGuideTransport ? 'bg-amber-500' : 'bg-stone-300',
+          )}
+        >
+          <span className={cn(
+            'inline-block h-5 w-5 rounded-full bg-white shadow transition-transform',
+            data.isGuideTransport ? 'translate-x-5' : 'translate-x-0.5',
+          )} />
+        </button>
       </div>
 
       {/* Expiry banners */}
