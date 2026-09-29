@@ -444,6 +444,73 @@ function hotelUsesAgentPrice(h: any, selectedAgentNames?: string[] | null): bool
   return !!agentPricingArr?.some((ap) => selectedAgentNames.includes(ap.agent));
 }
 
+/**
+ * "Tour Leader Vehicle" costing.
+ *
+ * The tour leader(s) travel with the group, so the vehicle(s) picked for a
+ * transport selection must seat pax + tour leaders. The Transportation rows
+ * show the paying-pax-only figure; THIS row shows exactly what the
+ * Transportation row used to show when tour leaders were auto-added — the
+ * vehicle(s) sized for pax + tour leaders, cost ÷ pax — summed over every
+ * transport selection.
+ *
+ * `costs` is that displayed figure. `extraCosts` is only the part on top of
+ * the pax-only Transportation rows (with-TL minus without-TL). Sub Total
+ * already contains the pax-only part, so totals (Total Tour Leader Cost,
+ * Total, Final Quotes, booking lines) add `extraCosts` — never `costs` — to
+ * avoid counting the pax portion twice and keep every total identical to
+ * before.
+ *
+ * Returns [] when there are no tour leaders or no costed transport.
+ */
+export interface TourLeaderVehicleLine {
+  label: string;
+  /** Displayed per-column value: vehicle sized for pax + tour leaders, ÷ pax (what transport used to show). */
+  costs: number[];
+  /** Per-column amount actually added to totals (with tour leaders − pax only). */
+  extraCosts: number[];
+  /** Parallel to `costs` — hover-tooltip workings per pax column. */
+  breakdowns: string[][];
+}
+
+export function computeTourLeaderVehicleCosting(
+  days: any[],
+  tourLeaderCount: number,
+  nprPerUsd: number,
+  gitFitType: GitFitType,
+  agentNames: string[],
+  paxList: number[],
+): TourLeaderVehicleLine[] {
+  if (!tourLeaderCount || tourLeaderCount <= 0) return [];
+
+  const costs: number[] = paxList.map(() => 0);
+  const extraCosts: number[] = paxList.map(() => 0);
+  const breakdowns: string[][] = paxList.map(() => []);
+  let anyTransport = false;
+
+  (days ?? []).forEach((day: any) => {
+    (day.transportSelections ?? []).forEach((t: any) => {
+      if (!t.vendorId) return;
+      anyTransport = true;
+      const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
+      paxList.forEach((pax, paxIdx) => {
+        const withTl = costPerPax(pricing, t, pax, gitFitType, agentNames, tourLeaderCount);
+        const withoutTl = costPerPax(pricing, t, pax, gitFitType, agentNames);
+        costs[paxIdx] += withTl;
+        extraCosts[paxIdx] += withTl - withoutTl;
+        breakdowns[paxIdx].push(
+          `Day ${day.dayNumber} — ${t.vendorName}:`,
+          ...buildCostBreakdown(pricing, t, pax, gitFitType, agentNames, tourLeaderCount),
+        );
+      });
+    });
+  });
+
+  if (!anyTransport || costs.every((c) => Math.abs(c) < 1e-9)) return [];
+
+  return [{ label: "Tour Leader Vehicle", costs, extraCosts, breakdowns }];
+}
+
 export function buildPricing(
   itinerary: any,
   nprPerUsd: number,
@@ -479,10 +546,11 @@ export function buildPricing(
       : ((groupSize > 6 ? "git" : "fit") as GitFitType);
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
-  // Tour leader(s) always travel with the group — bump the pax considered when
-  // auto-selecting which vehicle fits everyone (does NOT change per-pax division
-  // or add extra columns to the sheet — see transportCostPerPax for details).
-  const tourLeaderCount: number = itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0;
+  // NOTE: Transport rows below are costed for the paying pax ONLY (no tour
+  // leader seats). The extra vehicle cost caused by the tour leader(s)
+  // travelling with the group is shown separately, in the Tour Leader Costing
+  // section, as the "Tour Leader Vehicle" row — see
+  // computeTourLeaderVehicleCosting().
 
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
@@ -493,6 +561,7 @@ export function buildPricing(
   const permits: LineItem[] = [];
   const airlines: LineItem[] = [];
   const additionalAirlines: LineItem[] = [];
+  const domesticTicketCount = new Map<string, number>();
   const activities: LineItem[] = [];
   const activitySuppliers: LineItem[] = [];
 
@@ -504,18 +573,18 @@ export function buildPricing(
       // agent nett calculation depends on the current exchange rate, and reusing an
       // old snapshot is how this page and the Service Detail → Agent tab could drift.
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
-      const usedCosts = paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount));
+      const usedCosts = paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames));
       transport.push({
         label: t.vendorName,
         costs: usedCosts,
-        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
+        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames)),
         // Transport rates are frozen onto the selection as a rate-table
         // snapshot (t.allVehicleRates) taken when this vehicle was picked. If
         // the vendor's rate for it has changed since, this row is still
         // costing off the old table — re-fetch to find out.
         //
         // The check re-runs the same auto-fit calculation the sheet uses —
-        // pick the smallest vehicle that seats pax (+ tour leaders), take its
+        // pick the smallest vehicle that seats the pax, take its
         // price, divide by pax — on the vendor's CURRENT rates and vehicle
         // capacities, and shows both workings side by side.
         verify: [makeVerify({
@@ -528,9 +597,9 @@ export function buildPricing(
           sourceNote: "Vendor's current vehicle prices + Inventory vehicle capacities, run through the sheet's own vehicle-pick ÷ pax formula",
           nprPerUsd,
           vatPercentage,
-          toCosts: (fresh, freshSel) => paxList.map(pax => costPerPax(fresh, freshSel, pax, gitFitType, resolvedAgentNames, tourLeaderCount)),
-          usedWorkings: paxList.map(pax => explainTransportCost(pricing as Extract<SelectionPricing, { type: "transport" }>, t, pax, resolvedAgentNames, tourLeaderCount)),
-          explainReal: (fresh, freshSel) => paxList.map(pax => explainTransportCost(fresh as Extract<SelectionPricing, { type: "transport" }>, freshSel, pax, resolvedAgentNames, tourLeaderCount)),
+          toCosts: (fresh, freshSel) => paxList.map(pax => costPerPax(fresh, freshSel, pax, gitFitType, resolvedAgentNames)),
+          usedWorkings: paxList.map(pax => explainTransportCost(pricing as Extract<SelectionPricing, { type: "transport" }>, t, pax, resolvedAgentNames)),
+          explainReal: (fresh, freshSel) => paxList.map(pax => explainTransportCost(fresh as Extract<SelectionPricing, { type: "transport" }>, freshSel, pax, resolvedAgentNames)),
         })],
       });
     });
@@ -538,10 +607,25 @@ export function buildPricing(
     (day.airlineSelections ?? []).forEach((a: any, selIndex: number) => {
       if (!a.vendorId || !a._pricing) return;
       const pricing = a._pricing as SelectionPricing;
+      // Per-column manual overrides (the ✕ button on a Flights cost — sets
+      // that pax column to $0, same mechanism as the Guide/Staff rows).
+      const airlineOverrides: (number | null)[] = a._pricingOverrides ?? [];
+      const hasAirlineOverride = (paxIdx: number) =>
+        airlineOverrides[paxIdx] !== undefined && airlineOverrides[paxIdx] !== null;
       const line: LineItem = {
         label: `${a.vendorName}${a.sectorName ? ` – ${a.sectorName}` : ""}`,
-        costs: paxList.map(pax => costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)),
-        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, a, pax, gitFitType, resolvedAgentNames)),
+        costs: paxList.map((pax, paxIdx) =>
+          hasAirlineOverride(paxIdx)
+            ? (airlineOverrides[paxIdx] as number)
+            : costPerPax(pricing, a, pax, gitFitType, resolvedAgentNames)
+        ),
+        breakdowns: paxList.map((pax, paxIdx) =>
+          hasAirlineOverride(paxIdx)
+            ? [`Manually removed/overridden to ${fmtUSD(airlineOverrides[paxIdx] as number)} — replaces the calculated fare for this column`]
+            : buildCostBreakdown(pricing, a, pax, gitFitType, resolvedAgentNames)
+        ),
+        _dayIndex: dayIndex,
+        _selIndex: selIndex,
         // Identity for merging: same partner group + same service (vendorId
         // is the Service's own id) + same sector. Two airline services from
         // DIFFERENT partner groups that happen to share a display name will
@@ -574,7 +658,7 @@ export function buildPricing(
         paxList,
         // Only international / charter fares support a hand-typed override; a local
         // sector's fare always comes from the rate card.
-        isManual: isIntl && !!airlinePricing.isManualPrice,
+        isManual: (isIntl && !!airlinePricing.isManualPrice) || airlineOverrides.some((o) => o !== undefined && o !== null),
         sourceNote: isIntl
           ? "Airline's current rate-card fare (ignoring any manual fare)"
           : "Sector's current selling fare in Services",
@@ -601,7 +685,19 @@ export function buildPricing(
       // "Additional Costing" block; domestic (NPR) → normal Flights rows,
       // divided per pax.
       if (isAdditionalCost) additionalAirlines.push(line);
-      else airlines.push(line);
+      else {
+        // Domestic tickets are kept as SEPARATE rows (never merged into
+        // "× 2") so each ticket — e.g. the guide's and the assistant
+        // guide's — has its own cost that can be told apart and removed
+        // individually. The first ticket keeps the original merge key (so
+        // existing comment threads still attach to it); later identical
+        // tickets get a numbered key so consolidateItems() leaves them alone.
+        const baseKey = line._mergeKey as string;
+        const n = (domesticTicketCount.get(baseKey) ?? 0) + 1;
+        domesticTicketCount.set(baseKey, n);
+        if (n > 1) line._mergeKey = `${baseKey}#${n}`;
+        airlines.push(line);
+      }
     });
 
     (day.hotelSelections ?? []).forEach((h: any, selIndex: number) => {
@@ -780,12 +876,24 @@ export function buildPricing(
     });
   });
 
+  // Identical domestic tickets are no longer merged, so give repeated ones a
+  // numbered label ("… (1)", "… (2)") — otherwise two rows would read the same.
+  const domesticLabelTotals = new Map<string, number>();
+  for (const l of airlines) domesticLabelTotals.set(l.label, (domesticLabelTotals.get(l.label) ?? 0) + 1);
+  const domesticLabelSeen = new Map<string, number>();
+  const numberedAirlines = airlines.map((l) => {
+    if ((domesticLabelTotals.get(l.label) ?? 0) <= 1) return l;
+    const n = (domesticLabelSeen.get(l.label) ?? 0) + 1;
+    domesticLabelSeen.set(l.label, n);
+    return { ...l, label: `${l.label} (${n})` };
+  });
+
   return {
     transport: consolidateItems(transport),
     hotels: consolidateItems(hotels),
     guides: consolidateGuides(guides),
     permits: consolidateItems(permits),
-    airlines: consolidateItems(airlines),
+    airlines: consolidateItems(numberedAirlines),
     additionalAirlines: consolidateItems(additionalAirlines),
     activities: consolidateItems(activities),
     activitySuppliers: consolidateItems(activitySuppliers),
@@ -2025,6 +2133,8 @@ export interface PricingSheetProps {
    */
   forcePax?: number;
   onDeleteGuideCell?: (item: LineItem, paxIdx: number) => void;
+  /** Flights: hover a cost and click ✕ to set that pax column to $0 (persisted as `_pricingOverrides` on the airline selection). */
+  onDeleteAirlineCell?: (item: LineItem, paxIdx: number) => void;
   /**
    * Tour Leader rows (hotel + permit/airline/activity-supplier) are now
    * shown per-pax-column, same as every other cost row. `mode: "remove"`
@@ -2059,8 +2169,9 @@ export interface PricingSheetProps {
   onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onDeleteAirlineCell, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
+  const [hoveredAirlineCell, setHoveredAirlineCell] = useState<[number, number] | null>(null);
   // Tour Leader rows now behave like every other cost row: hovering a single
   // column shows a "0" button that only zeroes that column (hoveredTourLeaderCell),
   // while hovering the row label shows a "Remove row" trash button that drops
@@ -2171,6 +2282,15 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     [itinerary, hasTourLeaderCount, agentKey, paxList],
   );
   const tourLeaderItemsTotal = tourLeaderItemLines.reduce((sum, l) => sum + l.totalUsd, 0);
+  // Extra vehicle cost of carrying the tour leader(s) — shown here instead of
+  // inside the Transportation rows (see computeTourLeaderVehicleCosting).
+  const tourLeaderVehicleLines: TourLeaderVehicleLine[] = useMemo(
+    () => hasTourLeaderCount
+      ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxList)
+      : [],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [itinerary, hasTourLeaderCount, nprPerUsd, gitFitType, agentKey, paxList],
+  );
   const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
   // "Total Tour Leader Cost" is shown split across the group, per pax.
   // Each column represents a different pax-size scenario (1, 2, 3, ... up to
@@ -2182,7 +2302,8 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // which is computed independently.
   const tourLeaderTotalPerPaxByCol = paxList.map((_, i) =>
     tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
-    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0)
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
+    tourLeaderVehicleLines.reduce((sum, l) => sum + (l.extraCosts[i] ?? 0), 0)
   );
   // Kept for the info panel below, which reflects the actual group-size scenario
   // (the last column represents the full groupSize pax count).
@@ -2233,6 +2354,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     ...pricing.activitySuppliers.map(i => i.label),
     ...tourLeaderHotelLines.map(l => `Day ${l.dayNumber} — ${l.vendorName}`),
     ...tourLeaderItemLines.map(l => `Day ${l.dayNumber} — [${l.category}] ${l.label} (${fmtUSD(l.unitPrice)} × ${itinerary.tourLeaderCount ?? 0})`),
+    ...tourLeaderVehicleLines.map(l => l.label),
     "Sub Total",
     "Total",
     "Markup",
@@ -2356,6 +2478,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       alt={i % 2 === 1}
                       indent
                       extraCols={extraCols}
+                      hoveredCellIdx={!readOnly && hoveredAirlineCell?.[0] === i ? hoveredAirlineCell[1] : null}
+                      onHoverCell={readOnly ? undefined : (paxIdx) => setHoveredAirlineCell(paxIdx === null ? null : [i, paxIdx])}
+                      onDeleteCell={readOnly || !onDeleteAirlineCell ? undefined : (paxIdx) => onDeleteAirlineCell(item, paxIdx)}
                       comment={{ itineraryId: itinerary.id, itemType: "airline", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
                       verify={item.verify}
                     />
@@ -2518,7 +2643,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               )}
 
               {/* ── TOUR LEADER COSTING (Hotel + Permit / Airline / Activity Supplier) ── */}
-              {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0) && (
+              {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0 || tourLeaderVehicleLines.length > 0) && (
                 <>
                   <tr>
                     <td colSpan={colCount + 1 + extraCols} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
@@ -2595,6 +2720,18 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       />
                     );
                   })}
+                  {tourLeaderVehicleLines.map((line, i) => (
+                    <DataRow
+                      key={`tl-vehicle-${i}`}
+                      label={line.label}
+                      costs={line.costs}
+                      breakdowns={line.breakdowns}
+                      paxList={paxList}
+                      alt={(tourLeaderHotelLines.length + tourLeaderItemLines.length + i) % 2 === 1}
+                      indent
+                      extraCols={extraCols}
+                    />
+                  ))}
                   <tr>
                     <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }}>
                       Total Tour Leader Cost (Per Person)
@@ -2767,6 +2904,9 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         ["Tour Leaders", `${itinerary.tourLeaderCount ?? 0}`],
                         ["Tour Leader Hotel Cost", `$${tourLeaderHotelTotal.toFixed(2)}`],
                         ["Tour Leader Permit/Airline/Activity Supplier Cost", `$${tourLeaderItemsTotal.toFixed(2)}`],
+                        ...(tourLeaderVehicleLines.length > 0
+                          ? [["Tour Leader Vehicle Cost (Per Person)", `$${(tourLeaderVehicleLines[0].extraCosts[tourLeaderVehicleLines[0].extraCosts.length - 1] ?? 0).toFixed(2)}`]]
+                          : []),
                         ["Total Tour Leader Cost (Per Person)", `$${tourLeaderTotalPerPax.toFixed(2)}`],
                       ]
                     : []),
@@ -2839,9 +2979,14 @@ export function grandTotalForPax(
     ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxListForTL)
     : [];
 
+  const tourLeaderVehicleLines = hasTourLeaderCount
+    ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxListForTL)
+    : [];
+
   const tourLeaderTotalPerPax =
     tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0) +
-    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0);
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0) +
+    tourLeaderVehicleLines.reduce((sum, l) => sum + (l.extraCosts[effectivePaxIdx] ?? 0), 0);
 
   return subTotal + tourLeaderTotalPerPax;
 }
@@ -2937,6 +3082,14 @@ export function buildCostingLinesFromPricing(
     const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
     lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total });
+  }
+  const tourLeaderVehicleLines = hasTourLeaderCount
+    ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxListForTL)
+    : [];
+  for (const l of tourLeaderVehicleLines) {
+    const total = l.extraCosts[effectivePaxIdx] ?? 0;
+    if (!total) continue;
+    lines.push({ category: 'custom', label: l.label, currency, unitPrice: total, quantity: 1, total });
   }
 
   return lines;

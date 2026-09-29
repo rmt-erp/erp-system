@@ -105,6 +105,34 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Persist a zero override for a specific Flights (domestic ticket) cell —
+  // same mechanism as handleDeleteGuideCell, stored on the airline selection.
+  // Domestic tickets are never merged into one row, so a Flights row maps to
+  // exactly one day/selection pair.
+  const handleDeleteAirlineCell = useCallback(async (item: LineItem, paxIdx: number) => {
+    if (!itinerary) return;
+    if (item._dayIndex === undefined || item._selIndex === undefined) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+    const airline = newDays[item._dayIndex]?.airlineSelections?.[item._selIndex];
+    if (!airline) return;
+    if (!Array.isArray(airline._pricingOverrides)) airline._pricingOverrides = [];
+    airline._pricingOverrides[paxIdx] = 0;
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save flight cost override", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   // Zero out or remove a Tour Leader costing row.
   // "zero"   -> sets the underlying selection's `_tourLeaderZeroed` flag so the
   //             row still shows but its value is forced to $0.
@@ -375,6 +403,7 @@ export default function PricingPage() {
           agentNames={agentNames}
           readOnly={!canEdit || (!!itinerary.isLocked && !canUnlock)}
           onDeleteGuideCell={handleDeleteGuideCell}
+          onDeleteAirlineCell={handleDeleteAirlineCell}
           onDeleteTourLeaderLine={handleDeleteTourLeaderLine}
           onDeleteTourLeaderCell={handleDeleteTourLeaderCell}
           onSetTourLeaderRoomPrice={handleSetTourLeaderRoomPrice}
