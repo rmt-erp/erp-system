@@ -24,6 +24,8 @@ import { BookingSupplierStatus } from './entities/booking-supplier-status.entity
 import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
 import { BookingTask } from './entities/booking-task.entity';
+import { BookingTaskReply } from './entities/booking-task-reply.entity';
+import { Department } from '../departments/entities/department.entity';
 
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
@@ -43,6 +45,8 @@ import { NotificationsModule } from '@app/notification';
             BookingVoucher,
             BookingAmendment,
             BookingTask,
+            BookingTaskReply,
+            Department,
             User,
         ]),
         ItineraryModule,

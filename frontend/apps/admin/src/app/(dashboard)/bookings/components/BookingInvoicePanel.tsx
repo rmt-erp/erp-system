@@ -41,7 +41,6 @@ export function BookingInvoicePanel({ booking }: { booking: Booking }) {
     enabled: !!booking.id,
   });
 
-  const lines = booking.costing?.lines ?? [];
   const currency = booking.currency;
 
   async function handleRecordPayment() {
@@ -117,50 +116,9 @@ export function BookingInvoicePanel({ booking }: { booking: Booking }) {
             <span className="text-xs font-semibold uppercase tracking-wide">Costing Summary</span>
           </div>
 
-          {lines.length === 0 ? (
-            <div className="px-5 py-8 text-center text-sm text-slate-400">No costing lines were captured for this booking.</div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-left text-[10px] uppercase tracking-wide text-slate-400 border-b border-slate-100">
-                    <th className="px-5 py-2.5 font-medium">Day</th>
-                    <th className="px-5 py-2.5 font-medium">Item</th>
-                    <th className="px-5 py-2.5 font-medium text-right">Qty</th>
-                    <th className="px-5 py-2.5 font-medium text-right">Unit Price</th>
-                    <th className="px-5 py-2.5 font-medium text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((l, i) => (
-                    <tr key={i} className="border-b border-slate-50 last:border-0">
-                      <td className="px-5 py-2.5 text-slate-400">{l.dayNumber ?? '—'}</td>
-                      <td className="px-5 py-2.5 text-slate-700 font-medium">{l.label}</td>
-                      <td className="px-5 py-2.5 text-right text-slate-500">{l.quantity}</td>
-                      <td className="px-5 py-2.5 text-right text-slate-500">{money(l.unitPrice, l.currency)}</td>
-                      <td className="px-5 py-2.5 text-right text-slate-800 font-semibold">{money(l.total, l.currency)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 px-5 py-4 border-t border-slate-100 bg-slate-50">
-            <div>
-              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Total</p>
-              <p className="text-sm font-bold text-slate-900">{money(booking.totalAmount, currency)}</p>
-            </div>
-            <div>
-              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Paid</p>
-              <p className="text-sm font-bold text-emerald-600">{money(booking.paidAmount, currency)}</p>
-            </div>
-            <div>
-              <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-0.5">Balance Due</p>
-              <p className={`text-sm font-bold ${booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                {money(booking.balanceAmount, currency)}
-              </p>
-            </div>
+          <div className="px-5 py-5">
+            <p className="text-[10px] text-slate-400 uppercase tracking-wide mb-1">Total Cost</p>
+            <p className="text-2xl font-bold text-slate-900">{money(booking.totalAmount, currency)}</p>
           </div>
         </div>
       )}
