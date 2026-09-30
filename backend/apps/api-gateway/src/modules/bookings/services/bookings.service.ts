@@ -597,8 +597,79 @@ export class BookingsService {
       }
     }
 
-    Object.assign(booking, dto);
-    return this.bookingRepository.save(booking);
+    // ── Add / merge / reorder itinerary packages (Edit page) ────────────────
+    // The Edit page sends itineraryIds (+ overlapWithPrevious) whenever the
+    // office has added a package or changed the order of the packages
+    // (first / middle / last). Assigning itineraryIds alone would leave
+    // itinerarySnapshot pointing at the OLD arrangement, so the snapshot,
+    // package metadata and title are rebuilt here from the source itineraries
+    // — same combineBookingItineraryDays rulebook creation uses.
+    let arrangementRebuilt = false;
+    const { itineraryIds: newIds, overlapWithPrevious: newOverlaps, ...restDto } = dto as any;
+    if (Array.isArray(newIds) && newIds.length) {
+      if (new Set(newIds).size !== newIds.length) {
+        throw new BadRequestException('The same itinerary package cannot be added to a booking twice');
+      }
+      const currentIds: string[] = booking.itineraryIds?.length
+        ? booking.itineraryIds
+        : booking.itineraryId
+          ? [booking.itineraryId]
+          : [];
+      if (!currentIds.length) {
+        throw new BadRequestException('This booking has no itinerary packages (service-only booking) — there is nothing to merge or reorder');
+      }
+      const currentOverlaps = currentIds.map((_, i) => i > 0 && !!booking.packages?.[i]?.overlapsWithPrevious);
+      const nextOverlaps = newIds.map((_: string, i: number) => i > 0 && !!(newOverlaps ?? [])[i]);
+      const changed =
+        newIds.length !== currentIds.length ||
+        newIds.some((id: string, i: number) => id !== currentIds[i]) ||
+        nextOverlaps.some((v: boolean, i: number) => v !== currentOverlaps[i]);
+
+      if (changed) {
+        const sources = await Promise.all(newIds.map((id: string) => this.itineraryService.findOne(id, currentUser)));
+
+        // Only packages being ADDED must be Verified & Locked — packages
+        // already on the booking were checked when it was created, and
+        // re-ordering them must not be blocked by a later unlock.
+        const unlockedNew = sources.filter((it) => !it.isLocked && !currentIds.includes(it.id));
+        if (unlockedNew.length) {
+          const names = unlockedNew.map((it) => `"${it.title}"`).join(', ');
+          throw new BadRequestException(
+            `${names} ${unlockedNew.length === 1 ? 'has' : 'have'} not been verified and locked yet. Ask an admin, sales manager or super admin to verify & lock ${unlockedNew.length === 1 ? 'it' : 'them'} before adding to a booking.`,
+          );
+        }
+
+        const { days, packages } = combineBookingItineraryDays(sources, nextOverlaps);
+        if (!days.length) {
+          throw new BadRequestException('The selected packages have no days to book');
+        }
+
+        // Deleting days is permission-gated, same as on creation.
+        if (restDto.deletedDayNumbers?.length && !(await this.itineraryService.canUserDeleteDay(currentUser))) {
+          throw new ForbiddenException(
+            'Only a super admin, admin or administrator can delete a day from a combined itinerary booking',
+          );
+        }
+
+        const destinations = Array.from(new Set(sources.map((s) => s.destination).filter((d): d is string => !!d)));
+        booking.itineraryId = newIds[0];
+        booking.itineraryIds = newIds;
+        booking.packages = packages;
+        booking.itinerarySnapshot = days; // raw combined days — deletions live in deletedDayNumbers
+        booking.itineraryTitle = sources.map((s) => s.title).join(' + ');
+        booking.destination = (destinations.length ? destinations.join(', ') : booking.destination) as any;
+        // Day numbers changed, so anything keyed by the old numbering is stale.
+        booking.deletedDayNumbers = restDto.deletedDayNumbers ?? [];
+        booking.addedItems = restDto.addedItems ?? {};
+        booking.pdfDayOverrides = {};
+        booking.pdfBodyHtml = null; // rebuilt from the new snapshot; the office can re-edit in "Edit PDF"
+        arrangementRebuilt = true;
+      }
+    }
+
+    Object.assign(booking, restDto);
+    const saved = await this.bookingRepository.save(booking);
+    return arrangementRebuilt ? this.regeneratePdfHtml(saved.id, currentUser) : saved;
   }
 
   // ── One-click "accepted quotation" → confirmed booking ──────────────────────

@@ -307,6 +307,13 @@ export interface SendBookingEmailPayload {
 export type SupplierType = 'hotel' | 'transport' | 'guide' | 'flight';
 export type SupplierBookingStatusValue = 'pending' | 'confirmed' | 'cancelled';
 
+/** One booked vehicle's assignment on a transport row (array index = vehicle slot). */
+export interface VehicleAssignment {
+  vehicleNumber: string;
+  roadCaptainId: string | null;
+  roadCaptainName: string | null;
+}
+
 export interface BookingSupplierStatus {
   id: string;
   bookingId: string;
@@ -318,6 +325,10 @@ export interface BookingSupplierStatus {
   status: SupplierBookingStatusValue;
   confirmationNumber: string | null;
   notes: string | null;
+    /** Flights — ticketing time limit date (YYYY-MM-DD). */
+  ttlDate?: string | null;
+  /** Transport — vehicle number + road captain per booked vehicle. */
+  vehicleAssignments?: VehicleAssignment[] | null;
   confirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -336,6 +347,8 @@ export interface UpdateSupplierStatusPayload {
   status?: SupplierBookingStatusValue;
   confirmationNumber?: string;
   notes?: string;
+  ttlDate?: string | null;
+  vehicleAssignments?: VehicleAssignment[] | null;
 }
 
 export interface SupplierStatusSummary {

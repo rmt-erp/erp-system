@@ -1,34 +1,35 @@
-import { IsNotEmpty, IsString, IsOptional, IsEnum, IsDateString, MaxLength } from 'class-validator';
+import {
+  IsNotEmpty, IsString, IsOptional, IsEnum, IsDateString, MaxLength,
+  IsArray, ArrayNotEmpty, ArrayUnique, IsUUID,
+} from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingTaskStatus, BookingTaskPriority } from '../entities/booking-task.entity';
 
 export class CreateTaskDto {
-  @ApiProperty({ description: 'Task title', example: 'Reconfirm hotel rooms for Day 3' })
+  @ApiProperty({ description: 'Department ids (Settings → Departments) this task is routed to — at least one', type: [String] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  departmentIds: string[];
+
+  @ApiProperty({ description: 'What needs to be done — becomes the first message of the task', example: 'Please reconfirm hotel rooms for Day 3.' })
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
-  title: string;
-
-  @ApiPropertyOptional({ description: 'Extra detail / notes for the task', example: 'Vendor asked us to call back after 5pm.' })
-  @IsOptional()
-  @IsString()
   @MaxLength(4000)
-  description?: string;
-
-  @ApiPropertyOptional({ description: 'Due date (yyyy-MM-dd)', example: '2026-04-05' })
-  @IsOptional()
-  @IsDateString()
-  dueDate?: string;
+  description: string;
 
   @ApiPropertyOptional({ enum: BookingTaskPriority, default: BookingTaskPriority.MEDIUM })
   @IsOptional()
   @IsEnum(BookingTaskPriority)
   priority?: BookingTaskPriority;
 
-  @ApiPropertyOptional({ description: 'User id to assign this task to' })
+  @ApiPropertyOptional({ description: 'User ids to assign this task to (they are all notified)', type: [String] })
   @IsOptional()
-  @IsString()
-  assigneeId?: string;
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  assigneeIds?: string[];
 }
 
 export class UpdateTaskDto {
@@ -59,8 +60,31 @@ export class UpdateTaskDto {
   @IsEnum(BookingTaskStatus)
   status?: BookingTaskStatus;
 
-  @ApiPropertyOptional({ description: 'User id to (re)assign this task to, or null to unassign' })
+  @ApiPropertyOptional({ description: 'Replace the departments this task is routed to', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  departmentIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Replace the assigned users (newly added users are notified)', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  assigneeIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Legacy single-assignee field — prefer assigneeIds. User id, or null to unassign' })
   @IsOptional()
   @IsString()
   assigneeId?: string | null;
+}
+
+export class CreateTaskReplyDto {
+  @ApiProperty({ description: 'Chat message on the task', example: 'Done — rooms reconfirmed for Day 3.' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4000)
+  message: string;
 }
