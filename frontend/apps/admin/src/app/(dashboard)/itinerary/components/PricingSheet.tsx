@@ -500,73 +500,6 @@ function hotelUsesAgentPrice(h: any, selectedAgentNames?: string[] | null): bool
   return !!agentPricingArr?.some((ap) => selectedAgentNames.includes(ap.agent));
 }
 
-/**
- * "Tour Leader Vehicle" costing.
- *
- * The tour leader(s) travel with the group, so the vehicle(s) picked for a
- * transport selection must seat pax + tour leaders. The Transportation rows
- * show the paying-pax-only figure; THIS row shows exactly what the
- * Transportation row used to show when tour leaders were auto-added — the
- * vehicle(s) sized for pax + tour leaders, cost ÷ pax — summed over every
- * transport selection.
- *
- * `costs` is that displayed figure. `extraCosts` is only the part on top of
- * the pax-only Transportation rows (with-TL minus without-TL). Sub Total
- * already contains the pax-only part, so totals (Total Tour Leader Cost,
- * Total, Final Quotes, booking lines) add `extraCosts` — never `costs` — to
- * avoid counting the pax portion twice and keep every total identical to
- * before.
- *
- * Returns [] when there are no tour leaders or no costed transport.
- */
-export interface TourLeaderVehicleLine {
-  label: string;
-  /** Displayed per-column value: vehicle sized for pax + tour leaders, ÷ pax (what transport used to show). */
-  costs: number[];
-  /** Per-column amount actually added to totals (with tour leaders − pax only). */
-  extraCosts: number[];
-  /** Parallel to `costs` — hover-tooltip workings per pax column. */
-  breakdowns: string[][];
-}
-
-export function computeTourLeaderVehicleCosting(
-  days: any[],
-  tourLeaderCount: number,
-  nprPerUsd: number,
-  gitFitType: GitFitType,
-  agentNames: string[],
-  paxList: number[],
-): TourLeaderVehicleLine[] {
-  if (!tourLeaderCount || tourLeaderCount <= 0) return [];
-
-  const costs: number[] = paxList.map(() => 0);
-  const extraCosts: number[] = paxList.map(() => 0);
-  const breakdowns: string[][] = paxList.map(() => []);
-  let anyTransport = false;
-
-  (days ?? []).forEach((day: any) => {
-    (day.transportSelections ?? []).forEach((t: any) => {
-      if (!t.vendorId) return;
-      anyTransport = true;
-      const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
-      paxList.forEach((pax, paxIdx) => {
-        const withTl = costPerPax(pricing, t, pax, gitFitType, agentNames, tourLeaderCount);
-        const withoutTl = costPerPax(pricing, t, pax, gitFitType, agentNames);
-        costs[paxIdx] += withTl;
-        extraCosts[paxIdx] += withTl - withoutTl;
-        breakdowns[paxIdx].push(
-          `Day ${day.dayNumber} — ${t.vendorName}:`,
-          ...buildCostBreakdown(pricing, t, pax, gitFitType, agentNames, tourLeaderCount),
-        );
-      });
-    });
-  });
-
-  if (!anyTransport || costs.every((c) => Math.abs(c) < 1e-9)) return [];
-
-  return [{ label: "Tour Leader Vehicle", costs, extraCosts, breakdowns }];
-}
-
 export function buildPricing(
   itinerary: any,
   nprPerUsd: number,
@@ -611,10 +544,7 @@ export function buildPricing(
   const selectedAgentIds: string[] = itinerary.selectedAgentIds ?? [];
   const resolvedAgentNames: string[] = agentNames.length > 0 ? agentNames : selectedAgentIds;
   // NOTE: Transport rows below are costed for the paying pax ONLY (no tour
-  // leader seats). The extra vehicle cost caused by the tour leader(s)
-  // travelling with the group is shown separately, in the Tour Leader Costing
-  // section, as the "Tour Leader Vehicle" row — see
-  // computeTourLeaderVehicleCosting().
+  // leader seats). No extra tour-leader vehicle cost is charged anywhere.
 
   const days: any[] = itinerary.days ?? [];
   const paxList = Array.from({ length: groupSize }, (_, i) => i + 1);
@@ -2577,15 +2507,6 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
     [itinerary, hasTourLeaderCount, agentKey, paxList],
   );
   const tourLeaderItemsTotal = tourLeaderItemLines.reduce((sum, l) => sum + l.totalUsd, 0);
-  // Extra vehicle cost of carrying the tour leader(s) — shown here instead of
-  // inside the Transportation rows (see computeTourLeaderVehicleCosting).
-  const tourLeaderVehicleLines: TourLeaderVehicleLine[] = useMemo(
-    () => hasTourLeaderCount
-      ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxList)
-      : [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [itinerary, hasTourLeaderCount, nprPerUsd, gitFitType, agentKey, paxList],
-  );
   const tourLeaderTotalCost = tourLeaderHotelTotal + tourLeaderItemsTotal;
   // "Total Tour Leader Cost" is shown split across the group, per pax.
   // Each column represents a different pax-size scenario (1, 2, 3, ... up to
@@ -2597,8 +2518,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
   // which is computed independently.
   const tourLeaderTotalPerPaxByCol = paxList.map((_, i) =>
     tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
-    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0) +
-    tourLeaderVehicleLines.reduce((sum, l) => sum + (l.extraCosts[i] ?? 0), 0)
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[i] ?? 0), 0)
   );
   // Kept for the info panel below, which reflects the actual group-size scenario
   // (the last column represents the full groupSize pax count).
@@ -2989,7 +2909,7 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
               )}
 
               {/* ── TOUR LEADER COSTING (Hotel + Permit / Airline / Activity Supplier) ── */}
-              {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0 || tourLeaderVehicleLines.length > 0) && (
+              {(hasTourLeader || hasTourLeaderCount) && (tourLeaderHotelLines.length > 0 || tourLeaderItemLines.length > 0) && (
                 <>
                   <tr>
                     <td colSpan={colCount + 1 + extraCols + LAYOUT.actionCols} style={{ height: ROW_H + 2, padding: "0 8px", background: STYLE.section.bg, color: STYLE.section.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.section.border}`, verticalAlign: "middle", textTransform: "uppercase", letterSpacing: "0.04em" }}>
@@ -3066,9 +2986,6 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                       />
                     );
                   })}
-                  {/* The visible "Tour Leader Vehicle" row was removed on request. Its cost is
-                      still part of "Total Tour Leader Cost" below (tourLeaderTotalPerPaxByCol)
-                      and every downstream total, so no quoted price changes. */}
                   <tr>
                     <td style={{ height: ROW_H, padding: "0 8px", background: STYLE.cyan.bg, color: STYLE.cyan.text, fontFamily: "Calibri, Arial, sans-serif", fontSize: 11, fontWeight: 700, border: `1px solid ${STYLE.cyan.border}`, verticalAlign: "middle" }}>
                       Total Tour Leader Cost (Per Person)
@@ -3242,9 +3159,6 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                         ["Tour Leaders", `${itinerary.tourLeaderCount ?? 0}`],
                         ["Tour Leader Hotel Cost", `$${tourLeaderHotelTotal.toFixed(2)}`],
                         ["Tour Leader Permit/Airline/Activity Supplier Cost", `$${tourLeaderItemsTotal.toFixed(2)}`],
-                        ...(tourLeaderVehicleLines.length > 0
-                          ? [["Tour Leader Vehicle Cost (Per Person)", `$${(tourLeaderVehicleLines[0].extraCosts[tourLeaderVehicleLines[0].extraCosts.length - 1] ?? 0).toFixed(2)}`]]
-                          : []),
                         ["Total Tour Leader Cost (Per Person)", `$${tourLeaderTotalPerPax.toFixed(2)}`],
                       ]
                     : []),
@@ -3317,14 +3231,9 @@ export function grandTotalForPax(
     ? computeTourLeaderItemsCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, agentNames, paxListForTL)
     : [];
 
-  const tourLeaderVehicleLines = hasTourLeaderCount
-    ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxListForTL)
-    : [];
-
   const tourLeaderTotalPerPax =
     tourLeaderHotelLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0) +
-    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0) +
-    tourLeaderVehicleLines.reduce((sum, l) => sum + (l.extraCosts[effectivePaxIdx] ?? 0), 0);
+    tourLeaderItemLines.reduce((sum, l) => sum + (l.costs[effectivePaxIdx] ?? 0), 0);
 
   return subTotal + tourLeaderTotalPerPax;
 }
@@ -3420,14 +3329,6 @@ export function buildCostingLinesFromPricing(
     const total = l.costs[effectivePaxIdx] ?? 0;
     if (!total) continue;
     lines.push({ category: 'custom', label: `Tour Leader — ${l.label}`, currency, unitPrice: total, quantity: 1, total });
-  }
-  const tourLeaderVehicleLines = hasTourLeaderCount
-    ? computeTourLeaderVehicleCosting(itinerary.days ?? [], itinerary.tourLeaderCount ?? 0, nprPerUsd, gitFitType, agentNames, paxListForTL)
-    : [];
-  for (const l of tourLeaderVehicleLines) {
-    const total = l.extraCosts[effectivePaxIdx] ?? 0;
-    if (!total) continue;
-    lines.push({ category: 'custom', label: l.label, currency, unitPrice: total, quantity: 1, total });
   }
 
   return lines;
