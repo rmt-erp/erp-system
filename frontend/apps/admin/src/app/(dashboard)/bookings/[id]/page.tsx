@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
+import { useIsAdmin } from '@/hooks/use-is-admin';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
   draft:          { label: 'Draft',          icon: <FileText className="w-3 h-3" />,     className: 'bg-slate-100 text-slate-600' },
@@ -55,7 +56,15 @@ export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
   const bookingId = params.id;
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<Tab>('Pax Detail');
+  // Notifications deep-link here with ?tab=communication&task=<id> — open that tab straight away.
+  const searchParams = useSearchParams();
+  const linkedTab = searchParams?.get('tab')?.toLowerCase();
+  const [activeTab, setActiveTab] = useState<Tab>(linkedTab === 'communication' ? 'Communication' : 'Pax Detail');
+  useEffect(() => {
+    if (linkedTab === 'communication') setActiveTab('Communication');
+  }, [linkedTab]);
+  // Editing a booking is restricted to Super Admin / Admin.
+  const isAdmin = useIsAdmin();
 
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
@@ -142,14 +151,16 @@ export default function BookingDetailPage() {
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Can permission="bookings.edit">
-              <Link href={`/bookings/${booking.id}/edit`}>
-                <button className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors">
-                  <Pencil className="w-3.5 h-3.5" />
-                  Edit
-                </button>
-              </Link>
-            </Can>
+            {isAdmin && (
+              <Can permission="bookings.edit">
+                <Link href={`/bookings/${booking.id}/edit`}>
+                  <button className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors">
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                </Link>
+              </Can>
+            )}
             <ConfirmBookingButton booking={booking} />
             <SendItineraryPdfDialog booking={booking} />
           </div>
@@ -359,7 +370,7 @@ export default function BookingDetailPage() {
         {activeTab === 'Communication' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Communication</h1>
-            <p className="text-slate-500 text-sm mb-6">The team's to-do list for this booking — create, assign, prioritize and track tasks through to done.</p>
+            <p className="text-slate-500 text-sm mb-6">Route tasks to departments and assign teammates — everyone on a task can reply in its thread until it's marked resolved.</p>
             <BookingTasksPanel bookingId={booking.id} />
           </div>
         )}

@@ -28,6 +28,12 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'itinerary_comment_reopened',
       'itinerary_comment_mentioned',
       'booking_comment_commented',
+      // Booking task chat (Communication tab) — assignment, replies, resolve/reopen.
+      'booking_task_assigned',
+      'booking_task_reply',
+      'booking_task_resolved',
+      'booking_task_reopened',
+      'booking_task_completed',
     ],
   },
   {
@@ -70,4 +76,9 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   itinerary_comment_reopened: 'bg-amber-500',
   itinerary_comment_mentioned: 'bg-violet-500',
   booking_comment_commented: 'bg-blue-500',
+  booking_task_assigned: 'bg-violet-500',
+  booking_task_reply: 'bg-blue-500',
+  booking_task_resolved: 'bg-emerald-500',
+  booking_task_reopened: 'bg-amber-500',
+  booking_task_completed: 'bg-emerald-500',
 };

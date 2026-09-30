@@ -1,62 +1,5 @@
 "use client";
 
-// ─────────────────────────────────────────────────────────────────────────────
-// BookingItineraryTable
-//
-// Table view of the booking's itinerary for the booking DETAIL page — one row
-// per day (Date / Program / Accommodation / Transport / Airline / Guide /
-// Permit / Activities / Activity Suppliers), styled after the office's
-// existing trip-sheet spreadsheet. Each of the four supplier-backed columns
-// (Accommodation, Transport, Airline, Guide) gets its own status dropdown
-// (Pending / Confirmed / Cancelled) — backed by the same booking-supplier-status
-// API and cache key the "Supplier Booking Status" panel already uses elsewhere
-// on this page (bookingApi.listSuppliers/updateSupplier, queryKey
-// ['booking-suppliers', bookingId]), so both views always agree and a status
-// changed here shows up there too, and vice versa.
-//
-// What's different from the previous version:
-//
-//  • Accommodation shows the hotel name + only the room type(s) actually
-//    SELECTED for that stay (the itinerary's `_assignedRoomTypes` /
-//    `_assignedRooms`) — not every room type the hotel offers.
-//
-//  • The status dropdowns are only editable by the booking's creator, a
-//    Super Admin, or an Admin. Everyone else sees the same status as a
-//    read-only badge.
-//
-//  • The flight columns are Airline · Sector · PNR · Flight Date · Flight
-//    Status. Airline is the carrier, Sector is the route (with the flight
-//    number underneath), Flight Date is the day's date, and PNR is typed in
-//    right in the cell (saved as the flight's confirmation number, so it also
-//    shows in the Supplier Booking Status panel; editable by the same people
-//    who can change statuses).
-//
-//  • Columns are colour-coded by group (Day, Stay, Transport, Flight, Guide,
-//    Permit, Activities, Suppliers) with a coloured group banner above the
-//    column headings.
-//
-//  • Right after the flight columns there are three guide columns:
-//      – Guide Role   the role chosen for that guide on the itinerary
-//                     (Guide, Tour Leader, Porter, …) — read-only.
-//      – Guide        a dropdown of the guide/staff members from the
-//                     inventory (Inventory → Guide Staff, GET
-//                     /inventory/guide-staff) who belong to that guide — linked
-//                     to its Guide / Staff service, or holding its role. The
-//                     choice is saved onto the guide's supplier-status row
-//                     (its supplierName), so it also shows up in the
-//                     Supplier Booking Status panel.
-//      – Guide Status Pending / Confirmed / Cancelled (see above).
-//    A guide already picked for a date is hidden from the other Guide
-//    dropdowns on that same date, so one person can't be double-booked.
-//    The "Filter by guide role" control above the table only shows the days
-//    that have a guide slot of the chosen role.
-//
-// Permit / Activities / Activity Suppliers have no status field on the
-// backend (BookingSupplierStatus only tracks hotel/transport/guide/flight),
-// so those three columns are shown as plain read-only text — exactly the
-// data already captured on the itinerary, just laid out as a column.
-// ─────────────────────────────────────────────────────────────────────────────
-
 import { useEffect, useMemo, useState } from "react";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -72,12 +15,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { DatePickerInput } from "@/components/ui/date-picker-input";
 import { apiClient } from "@/lib/api/client";
+import { vendorApi } from "@/lib/api/vendorApi";
 import {
   bookingApi,
   type BookingSupplierStatus,
   type SupplierBookingStatusValue,
   type SupplierType,
+  type VehicleAssignment,
 } from "@/lib/api/bookingApi";
 
 // ── Row item shape ──────────────────────────────────────────────────────────
@@ -97,6 +43,11 @@ interface RowItem {
   /** Airline items only — the route and flight number. */
   sector?: string | null;
   flightNumber?: string | null;
+  /** Transport items only — the vendor, the vehicle type booked and how many of that vehicle. */
+  vendorId?: string | null;
+  vehicleTypeId?: string | null;
+  vehicleTypeName?: string | null;
+  vehicleQty?: number;
 }
 
 interface DayRow {
@@ -110,6 +61,29 @@ interface DayRow {
   permit: RowItem[];
   activities: RowItem[];
   activitySuppliers: RowItem[];
+}
+
+/** A road captain from the inventory (GET /inventory/road-captains). */
+interface RoadCaptainOpt {
+  id: string;
+  name: string;
+  phone: string | null;
+}
+
+/** A vehicle registered under a transport vendor (Vendors → Vehicle Details). */
+interface TransportVehicle {
+  vehicleNumber: string;
+  vehicleTypeId: string | null;
+  vehicleTypeName: string | null;
+  roadCaptainId: string | null;
+  roadCaptainName: string | null;
+}
+
+/** One option in a PickerCell dropdown. */
+interface PickerOption {
+  id: string;
+  label: string;
+  sub?: string | null;
 }
 
 /** A guide / staff member from the inventory (GET /inventory/guide-staff). */
@@ -141,7 +115,15 @@ const ADMIN_ROLE_KEYS = new Set(["superadmin", "superadministrator", "admin", "a
 const normalizeRoleName = (role: string) => (role ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 const ALL_ROLES = "__all_roles__";
+/** Upper bound on vehicle slots shown for one transport selection (guards against a bad quantity value). */
+const MAX_VEHICLE_SLOTS = 20;
+const EMPTY_ASSIGNMENT: VehicleAssignment = { vehicleNumber: "", roadCaptainId: null, roadCaptainName: null };
+const clampQty = (v: unknown): number => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_VEHICLE_SLOTS) : 1;
+};
 const SLOT = "flex min-h-8 items-center";
+
 /** Comparison key for role / service names: "Trekking Guide", "trekking-guide" and "TREKKING  GUIDE" all match. */
 const looseKey = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const uniqStrings = (vals: Array<string | null | undefined>): string[] =>
@@ -193,6 +175,10 @@ function buildRows(days: any[]): DayRow[] {
         name: t.vendorName,
         detail: t.vehicleTypeName ?? undefined,
         matchKey: `transport:${day.dayNumber}:${i}`,
+        vendorId: t.vendorId ? String(t.vendorId) : null,
+        vehicleTypeId: t.vehicleTypeId ? String(t.vehicleTypeId) : null,
+        vehicleTypeName: t.vehicleTypeName ?? null,
+        vehicleQty: clampQty(t._vehicleQty),
       })),
       airline: (day?.airlineSelections ?? []).map((a: any, i: number) => ({
         name: a.vendorName,
@@ -267,6 +253,63 @@ async function fetchGuideStaff(): Promise<GuideStaff[]> {
     }))
     .filter((m) => m.name)
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Every active road captain in the inventory, A→Z. */
+async function fetchRoadCaptains(): Promise<RoadCaptainOpt[]> {
+  const res = await apiClient.get<any>("/inventory/road-captains");
+  const raw = res.data;
+  const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+  return list
+    .filter((r) => r?.isActive !== false)
+    .map((r) => ({
+      id: String(r.id),
+      name: String(r.name ?? "").trim(),
+      phone: r.phone ? String(r.phone) : null,
+    }))
+    .filter((r) => r.name)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The vehicles registered on a transport vendor (multi-vehicle `vehicles[]`, or the legacy single vehicle). */
+function vehiclesFromVendor(vendor: any): TransportVehicle[] {
+  const v = vendor && !Array.isArray(vendor.vehicles) && vendor.data && typeof vendor.data === "object" ? vendor.data : vendor;
+  const list: any[] =
+    Array.isArray(v?.vehicles) && v.vehicles.length > 0
+      ? v.vehicles
+      : v?.vehicleNumber
+        ? [v]
+        : [];
+  const seen = new Set<string>();
+  const out: TransportVehicle[] = [];
+  for (const x of list) {
+    const vehicleNumber = String(x?.vehicleNumber ?? "").trim();
+    if (!vehicleNumber || seen.has(normName(vehicleNumber))) continue;
+    seen.add(normName(vehicleNumber));
+    out.push({
+      vehicleNumber,
+      vehicleTypeId: x?.vehicleTypeId ? String(x.vehicleTypeId) : null,
+      vehicleTypeName: x?.vehicleTypeName ? String(x.vehicleTypeName) : null,
+      roadCaptainId: x?.roadCaptainId ? String(x.roadCaptainId) : null,
+      roadCaptainName: x?.roadCaptainName ? String(x.roadCaptainName) : null,
+    });
+  }
+  return out;
+}
+
+/** vendorId → its registered vehicles (null when that vendor couldn't be loaded). */
+async function fetchTransportVehicles(ids: string[]): Promise<Record<string, TransportVehicle[] | null>> {
+  const out: Record<string, TransportVehicle[] | null> = {};
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        out[id] = vehiclesFromVendor(await vendorApi.get(id));
+      } catch {
+        out[id] = null;
+      }
+    }),
+  );
+  return out;
 }
 
 /**
@@ -428,6 +471,174 @@ function PnrCell({
       spellCheck={false}
       className="h-8 w-full min-w-[120px] max-w-[150px] rounded-md border border-amber-200 bg-white px-2 font-mono text-xs font-semibold uppercase tracking-widest text-slate-700 shadow-xs outline-none placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-200"
     />
+  );
+}
+
+/**
+ * TTL (ticketing time limit) date cell — DD-MM-YYYY input with a calendar
+ * button (the app's shared DatePickerInput). Saved on the flight's
+ * supplier-status row as YYYY-MM-DD; clearing the box clears it. Read-only text
+ * for anyone who can't change statuses.
+ */
+function TtlDateCell({
+  supplier,
+  canEdit,
+  onSave,
+}: {
+  supplier: BookingSupplierStatus | undefined;
+  canEdit: boolean;
+  onSave: (id: string, ttlDate: string | null) => void;
+}) {
+  if (!supplier) return <span className="text-[10px] text-slate-300 italic">Not synced</span>;
+
+  const saved = (supplier.ttlDate ?? "").slice(0, 10);
+
+  if (!canEdit) {
+    if (!saved) return <span className="text-slate-300">—</span>;
+    const d = new Date(saved + "T00:00:00");
+    return (
+      <span className="font-medium text-slate-700">{Number.isNaN(d.getTime()) ? saved : format(d, "d MMM yyyy")}</span>
+    );
+  }
+
+  return (
+    <DatePickerInput
+      value={saved}
+      onChange={(next) => {
+        if ((next || "") !== saved) onSave(supplier.id, next || null);
+      }}
+      className="h-8 rounded-md border-amber-200 bg-white px-2 pr-8 text-xs shadow-xs"
+    />
+  );
+}
+
+/**
+ * Generic searchable dropdown (popover list) used for Vehicle Number and Road
+ * Captain. Same approach as GuideCell — a popover anchored to the button, so
+ * it works with an empty selection — but not tied to guide/staff data.
+ *
+ * The currently saved value is always kept in the list, even if it has since
+ * been removed from the inventory, so it never disappears from its own dropdown.
+ */
+function PickerCell({
+  valueLabel,
+  selectedId,
+  options,
+  placeholder,
+  searchPlaceholder,
+  notice,
+  emptyText,
+  onSelect,
+  onClear,
+  disabled,
+  loading,
+  loadingText,
+}: {
+  valueLabel: string;
+  selectedId: string | null;
+  options: PickerOption[];
+  placeholder: string;
+  searchPlaceholder: string;
+  notice?: string;
+  emptyText: string;
+  onSelect: (id: string) => void;
+  onClear?: () => void;
+  disabled?: boolean;
+  loading?: boolean;
+  loadingText: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const list =
+    selectedId && !options.some((o) => o.id === selectedId)
+      ? [{ id: selectedId, label: valueLabel || selectedId }, ...options]
+      : options;
+  const q = query.trim().toLowerCase();
+  const shown = q ? list.filter((o) => o.label.toLowerCase().includes(q) || (o.sub ?? "").toLowerCase().includes(q)) : list;
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setQuery("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled || loading}
+          className="flex h-8 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-slate-200 bg-white px-2 text-left text-xs shadow-xs transition-colors hover:border-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span className={`truncate ${valueLabel ? "font-medium text-slate-700" : "text-slate-400"}`}>
+            {loading ? loadingText : valueLabel || placeholder}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" sideOffset={4} className="z-[60] w-64 overflow-hidden p-0">
+        <div className="flex items-center gap-2 border-b border-slate-100 px-2.5 py-2">
+          <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={searchPlaceholder}
+            className="w-full bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+          />
+        </div>
+        {notice && (
+          <div className="border-b border-amber-100 bg-amber-50 px-2.5 py-1.5 text-[10px] leading-snug text-amber-700">
+            {notice}
+          </div>
+        )}
+        <div className="max-h-64 overflow-y-auto p-1">
+          {onClear && selectedId && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+                onClear();
+              }}
+              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-xs text-rose-500 hover:bg-rose-50"
+            >
+              Clear selection
+            </button>
+          )}
+          {shown.length === 0 ? (
+            <div className="px-2 py-3 text-center text-xs text-slate-400">
+              {list.length === 0 ? emptyText : "No results match your search"}
+            </div>
+          ) : (
+            shown.map((o) => {
+              const selected = selectedId === o.id;
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    setQuery("");
+                    onSelect(o.id);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-100 ${
+                    selected ? "bg-slate-50 font-semibold text-slate-800" : "text-slate-700"
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate">{o.label}</span>
+                    {o.sub && <span className="block truncate text-[10px] text-slate-400">{o.sub}</span>}
+                  </span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -659,6 +870,18 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
 
+  // Every active road captain in the inventory (Transport → Road Captain dropdown).
+  const {
+    data: roadCaptains = [],
+    isLoading: roadCaptainsLoading,
+    isError: roadCaptainsError,
+  } = useQuery({
+    queryKey: ["booking-itinerary-road-captains"],
+    queryFn: fetchRoadCaptains,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
   // Status changes: booking creator, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
   const canEditStatus = useMemo(() => {
@@ -729,8 +952,62 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onSettled: invalidate,
   });
 
+  // TTL date → the flight's ttlDate. Optimistic, rolled back on failure.
+  const ttlMutation = useMutation({
+    mutationFn: ({ id, ttlDate }: { id: string; ttlDate: string | null }) =>
+      bookingApi.updateSupplier(bookingId, id, { ttlDate }),
+    onMutate: async ({ id, ttlDate }) => {
+      await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
+      const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);
+      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
+        (old ?? []).map((s) => (s.id === id ? { ...s, ttlDate } : s)),
+      );
+      return { previous };
+    },
+    onError: (e: any, _vars, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["booking-suppliers", bookingId], ctx.previous);
+      toast({ title: "Could not save TTL date", description: e?.message, variant: "destructive" });
+    },
+    onSettled: invalidate,
+  });
+
+  // Vehicle number / road captain for a booked vehicle → the transport row's
+  // vehicleAssignments (whole array is sent). Optimistic, rolled back on failure.
+  const vehicleMutation = useMutation({
+    mutationFn: ({ id, assignments }: { id: string; assignments: VehicleAssignment[] }) =>
+      bookingApi.updateSupplier(bookingId, id, { vehicleAssignments: assignments }),
+    onMutate: async ({ id, assignments }) => {
+      await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
+      const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);
+      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
+        (old ?? []).map((s) => (s.id === id ? { ...s, vehicleAssignments: assignments } : s)),
+      );
+      return { previous };
+    },
+    onError: (e: any, _vars, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["booking-suppliers", bookingId], ctx.previous);
+      toast({ title: "Could not save vehicle details", description: e?.message, variant: "destructive" });
+    },
+    onSettled: invalidate,
+  });
+
   const rows = useMemo(() => buildRows(days), [days]);
   const suppliersByTypeDay = useMemo(() => groupSuppliersByTypeAndDay(suppliers), [suppliers]);
+
+  // The vehicles registered under every transport vendor used on this itinerary.
+  const transportVendorIds = useMemo(
+    () => uniqStrings(rows.flatMap((r) => r.transport.map((t) => t.vendorId))).sort(),
+    [rows],
+  );
+  const { data: vehiclesByVendorData, isLoading: vehiclesQueryLoading } = useQuery({
+    queryKey: ["booking-itinerary-transport-vehicles", transportVendorIds.join(",")],
+    queryFn: () => fetchTransportVehicles(transportVendorIds),
+    enabled: transportVendorIds.length > 0,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const vehiclesByVendor: Record<string, TransportVehicle[] | null> = vehiclesByVendorData ?? {};
+  const vehiclesLoading = transportVendorIds.length > 0 && vehiclesQueryLoading;
 
   const dep = departureDate ? new Date(departureDate + "T00:00:00") : null;
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
@@ -816,6 +1093,146 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     if (normName(supplier.supplierName) === normName(guide.name)) return;
     assignGuideMutation.mutate({ id: supplier.id, guideName: guide.name });
+  }
+
+  // ── Transport: vehicle number + road captain ──────────────────────────────
+
+  /** What's saved for vehicle slot `k` of the `index`th transport selection on a day. */
+  function assignmentFor(dayNumber: number, index: number, k: number): VehicleAssignment {
+    const a = supplierFor("transport" as SupplierType, dayNumber, index)?.vehicleAssignments?.[k];
+    return {
+      vehicleNumber: (a?.vehicleNumber ?? "").trim(),
+      roadCaptainId: a?.roadCaptainId ?? null,
+      roadCaptainName: a?.roadCaptainName ?? null,
+    };
+  }
+
+  // date → (slot → value) for every vehicle number / road captain already picked,
+  // so one vehicle or one captain can't be put on two vehicles on the same date.
+  const assignmentsTakenByDate = useMemo(() => {
+    const vehicles = new Map<string, Map<string, string>>();
+    const captains = new Map<string, Map<string, string>>();
+    for (const row of rows) {
+      const dk = dateKeyForDay(row.dayNumber);
+      if (!vehicles.has(dk)) vehicles.set(dk, new Map());
+      if (!captains.has(dk)) captains.set(dk, new Map());
+      row.transport.forEach((item, i) => {
+        const saved = supplierFor("transport" as SupplierType, row.dayNumber, i)?.vehicleAssignments ?? [];
+        const slots = Math.max(item.vehicleQty ?? 1, saved.length);
+        for (let k = 0; k < slots; k++) {
+          const a = assignmentFor(row.dayNumber, i, k);
+          const slot = `${row.dayNumber}:${i}:${k}`;
+          if (a.vehicleNumber) vehicles.get(dk)!.set(slot, normName(a.vehicleNumber));
+          if (a.roadCaptainId) captains.get(dk)!.set(slot, a.roadCaptainId);
+        }
+      });
+    }
+    return { vehicles, captains };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, suppliersByTypeDay, departureDate, returnDate]);
+
+  /** Values picked in OTHER slots on the same date. */
+  function takenElsewhere(kind: "vehicles" | "captains", dayNumber: number, index: number, k: number): Set<string> {
+    const used = new Set<string>();
+    const slot = `${dayNumber}:${index}:${k}`;
+    assignmentsTakenByDate[kind].get(dateKeyForDay(dayNumber))?.forEach((val, s) => {
+      if (s !== slot) used.add(val);
+    });
+    return used;
+  }
+
+  /**
+   * Vehicle Number options for one slot: the vehicles registered under this
+   * selection's transport vendor, narrowed to the booked vehicle type when the
+   * vendor has any of that type (otherwise all of the vendor's vehicles, with a
+   * heads-up), minus numbers already picked in other slots on the same date.
+   */
+  function vehicleOptionsFor(dayNumber: number, index: number, k: number, item: RowItem) {
+    const registered = item.vendorId ? vehiclesByVendor[item.vendorId] : undefined;
+    const failed = registered === null;
+    const all = registered ?? [];
+    const wantsType = !!(item.vehicleTypeId || item.vehicleTypeName);
+    const typed = wantsType
+      ? all.filter(
+          (v) =>
+            (!!item.vehicleTypeId && v.vehicleTypeId === item.vehicleTypeId) ||
+            (!!item.vehicleTypeName && looseKey(v.vehicleTypeName) === looseKey(item.vehicleTypeName)),
+        )
+      : all;
+    const fallback = wantsType && typed.length === 0 && all.length > 0;
+    const pool = fallback ? all : typed;
+
+    const used = takenElsewhere("vehicles", dayNumber, index, k);
+    const options: PickerOption[] = pool
+      .filter((v) => !used.has(normName(v.vehicleNumber)))
+      .map((v) => ({ id: v.vehicleNumber, label: v.vehicleNumber, sub: v.vehicleTypeName }));
+
+    return {
+      options,
+      failed,
+      notice: fallback
+        ? `No “${item.vehicleTypeName ?? "matching"}” vehicle is registered under ${item.name || "this vendor"} — showing all its vehicles.`
+        : undefined,
+      emptyText: failed
+        ? "Couldn’t load this vendor’s vehicles"
+        : pool.length > 0
+          ? "Every matching vehicle is already assigned on this date"
+          : "No vehicles are registered under this transport vendor",
+    };
+  }
+
+  /** Road Captain options: every active captain in the inventory, minus those already picked on the same date. */
+  function captainOptionsFor(dayNumber: number, index: number, k: number) {
+    const used = takenElsewhere("captains", dayNumber, index, k);
+    const options: PickerOption[] = roadCaptains
+      .filter((r) => !used.has(r.id))
+      .map((r) => ({ id: r.id, label: r.name, sub: r.phone }));
+    return {
+      options,
+      emptyText:
+        roadCaptains.length > 0
+          ? "Every road captain is already assigned on this date"
+          : "No road captains found in the inventory",
+    };
+  }
+
+  /** Merge `patch` into vehicle slot `k` of a transport selection and save the whole assignments array. */
+  function saveVehicleSlot(dayNumber: number, index: number, k: number, patch: Partial<VehicleAssignment>) {
+    // Read the newest cached rows (not the render's copy) so two quick edits don't overwrite each other.
+    const latest = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]) ?? suppliers;
+    const supplier = groupSuppliersByTypeAndDay(latest).get(`transport:${dayNumber}`)?.[index];
+    if (!supplier) {
+      toast({
+        title: "Sync statuses first",
+        description: "Use “Sync statuses from itinerary” so this vehicle can be saved.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const next: VehicleAssignment[] = (supplier.vehicleAssignments ?? []).map((a) => ({
+      vehicleNumber: a?.vehicleNumber ?? "",
+      roadCaptainId: a?.roadCaptainId ?? null,
+      roadCaptainName: a?.roadCaptainName ?? null,
+    }));
+    while (next.length <= k) next.push({ ...EMPTY_ASSIGNMENT });
+    next[k] = { ...next[k], ...patch };
+    vehicleMutation.mutate({ id: supplier.id, assignments: next });
+  }
+
+  function handlePickVehicle(dayNumber: number, index: number, k: number, item: RowItem, vehicleNumber: string) {
+    const patch: Partial<VehicleAssignment> = { vehicleNumber };
+    // Convenience: if this slot has no road captain yet and the vendor's record
+    // names one for this vehicle, pre-fill it (still changeable afterwards).
+    if (!assignmentFor(dayNumber, index, k).roadCaptainId) {
+      const reg = item.vendorId ? vehiclesByVendor[item.vendorId] : null;
+      const rcId = reg?.find((v) => v.vehicleNumber === vehicleNumber)?.roadCaptainId;
+      const rc = rcId ? roadCaptains.find((r) => r.id === rcId) : undefined;
+      if (rc && !takenElsewhere("captains", dayNumber, index, k).has(rc.id)) {
+        patch.roadCaptainId = rc.id;
+        patch.roadCaptainName = rc.name;
+      }
+    }
+    saveVehicleSlot(dayNumber, index, k, patch);
   }
 
   // Roles present on this itinerary's guide slots — drives the filter above the table.
@@ -914,13 +1331,13 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className="w-full border-collapse min-w-[2100px]">
+        <table className="w-full border-collapse min-w-[2900px]">
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
-              <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
-              <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>Flight</th>
+              <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
+              <th colSpan={6} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>Flight</th>
               <th colSpan={3} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>Guide</th>
               <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>Permit</th>
               <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>Activities</th>
@@ -932,11 +1349,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("stay", true)}>Accommodation</th>
               <th className={thc("stay")}>Accommodation Status</th>
               <th className={thc("transport", true)}>Transport</th>
+              <th className={thc("transport")}>Vehicle Booked</th>
+              <th className={thc("transport")}>Vehicle Number</th>
+              <th className={thc("transport")}>Road Captain</th>
               <th className={thc("transport")}>Transport Status</th>
               <th className={thc("flight", true)}>Airline</th>
               <th className={thc("flight")}>Sector</th>
               <th className={thc("flight")}>PNR</th>
               <th className={thc("flight")}>Flight Date</th>
+              <th className={thc("flight")}>TTL Date</th>
               <th className={thc("flight")}>Flight Status</th>
               <th className={thc("guide", true)}>Guide Role</th>
               <th className={thc("guide")}>Guide</th>
@@ -960,8 +1381,130 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
 
-                  <td className={tdc("transport", odd, "min-w-[150px]", true)}><ItemCell items={row.transport} /></td>
-                  <td className={tdc("transport", odd)}>{renderStatusCells("transport" as SupplierType, row.dayNumber, row.transport.length)}</td>
+                  {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Status.
+                      One aligned line per booked vehicle (a selection with quantity 2 has two). */}
+                  {(() => {
+                    const slots = row.transport.flatMap((item, i) =>
+                      Array.from({ length: item.vehicleQty ?? 1 }, (_, k) => ({ item, i, k })),
+                    );
+                    const empty = <span className="text-slate-300">—</span>;
+                    return (
+                      <>
+                        <td className={tdc("transport", odd, "min-w-[150px]", true)}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ item, k }, n) => (
+                                <div key={n} className={`${SLOT} font-medium text-slate-700`}>{k === 0 ? item.name || "—" : ""}</div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className={tdc("transport", odd, "min-w-[140px]")}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ item, k }, n) => (
+                                <div key={n} className={`${SLOT} font-medium text-slate-700`}>
+                                  {item.vehicleTypeName ? (
+                                    <>
+                                      {item.vehicleTypeName}
+                                      {(item.vehicleQty ?? 1) > 1 && (
+                                        <span className="ml-1 text-sky-700">({k + 1} of {item.vehicleQty})</span>
+                                      )}
+                                    </>
+                                  ) : (
+                                    "—"
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className={tdc("transport", odd, "min-w-[180px]")}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ item, i, k }, n) => {
+                                const a = assignmentFor(row.dayNumber, i, k);
+                                const vo = vehicleOptionsFor(row.dayNumber, i, k, item);
+                                return (
+                                  <div key={n} className={SLOT}>
+                                    <PickerCell
+                                      valueLabel={a.vehicleNumber}
+                                      selectedId={a.vehicleNumber || null}
+                                      options={vo.options}
+                                      placeholder="Select vehicle"
+                                      searchPlaceholder="Search vehicle number…"
+                                      notice={vo.notice}
+                                      emptyText={vo.emptyText}
+                                      onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
+                                      onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
+                                      loading={vehiclesLoading}
+                                      loadingText="Loading vehicles…"
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className={tdc("transport", odd, "min-w-[180px]")}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ i, k }, n) => {
+                                const a = assignmentFor(row.dayNumber, i, k);
+                                const co = captainOptionsFor(row.dayNumber, i, k);
+                                const rcLabel =
+                                  a.roadCaptainName ||
+                                  (a.roadCaptainId ? roadCaptains.find((r) => r.id === a.roadCaptainId)?.name ?? "" : "");
+                                return (
+                                  <div key={n} className={SLOT}>
+                                    <PickerCell
+                                      valueLabel={rcLabel}
+                                      selectedId={a.roadCaptainId}
+                                      options={co.options}
+                                      placeholder="Select captain"
+                                      searchPlaceholder="Search road captains…"
+                                      emptyText={co.emptyText}
+                                      onSelect={(id) => {
+                                        const rc = roadCaptains.find((r) => r.id === id);
+                                        if (!rc) return;
+                                        saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: rc.id, roadCaptainName: rc.name });
+                                      }}
+                                      onClear={() =>
+                                        saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
+                                      }
+                                      loading={roadCaptainsLoading}
+                                      loadingText="Loading captains…"
+                                    />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </td>
+                        <td className={tdc("transport", odd)}>
+                          {slots.length === 0 ? empty : (
+                            <div className="flex flex-col gap-2">
+                              {slots.map(({ i, k }, n) => (
+                                <div key={n} className={SLOT}>
+                                  {k === 0 ? (
+                                    <StatusCell
+                                      supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
+                                      onChange={(id, status) => {
+                                        if (!canEditStatus) return;
+                                        updateMutation.mutate({ id, status });
+                                      }}
+                                      disabled={updateMutation.isPending}
+                                      canEdit={canEditStatus}
+                                    />
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                      </>
+                    );
+                  })()}
 
                   {/* Flight: Airline · Sector · PNR · Flight Date · Flight Status */}
                   <td className={tdc("flight", odd, "min-w-[140px]", true)}>
@@ -1016,6 +1559,23 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {row.airline.map((_, i) => (
                           <div key={i} className={`${SLOT} font-medium text-slate-700`}>
                             {date ? format(date, "d MMM yyyy") : `Day ${row.dayNumber}`}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className={tdc("flight", odd, "min-w-[150px]")}>
+                    {row.airline.length === 0 ? (
+                      <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {row.airline.map((_, i) => (
+                          <div key={i} className={SLOT}>
+                            <TtlDateCell
+                              supplier={supplierFor("flight" as SupplierType, row.dayNumber, i)}
+                              canEdit={canEditStatus}
+                              onSave={(id, ttlDate) => ttlMutation.mutate({ id, ttlDate })}
+                            />
                           </div>
                         ))}
                       </div>
@@ -1079,7 +1639,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             })}
             {visibleRows.length === 0 && (
               <tr>
-                <td colSpan={17} className="px-3 py-8 text-center text-xs text-slate-400">
+                <td colSpan={21} className="px-3 py-8 text-center text-xs text-slate-400">
                   No days have a guide with the role “{roleFilter}”.
                 </td>
               </tr>
@@ -1094,9 +1654,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         </div>
       )}
 
-      {(isLoading || guidesLoading) && (
+      {roadCaptainsError && (
+        <div className="text-center text-xs text-rose-500 py-1">
+          Couldn’t load road captains from the inventory, so the Road Captain dropdowns are empty. You may not have access to Inventory → Road Captains.
+        </div>
+      )}
+
+      {(isLoading || guidesLoading || roadCaptainsLoading || vehiclesLoading) && (
         <div className="text-center text-xs text-slate-400 py-1">
-          {isLoading ? "Loading statuses…" : "Loading guides…"}
+          {isLoading
+            ? "Loading statuses…"
+            : guidesLoading
+              ? "Loading guides…"
+              : roadCaptainsLoading
+                ? "Loading road captains…"
+                : "Loading vehicles…"}
         </div>
       )}
     </div>

@@ -12,10 +12,15 @@ import { DeleteBookingDialog } from './components/DeleteBookingDailog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Can } from '@/components/can';
+import { useIsAdmin } from '@/hooks/use-is-admin';
+import { useToast } from '@/hooks/use-toast';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
+} from '@/components/ui/dialog';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
-  Calendar, Users, FileText, Send,
+  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -118,6 +123,10 @@ export default function BookingsPage() {
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<BookingStatus | ''>('');
   const [search, setSearch] = useState('');
+  const [quickViewBooking, setQuickViewBooking] = useState<Booking | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const isAdmin = useIsAdmin(); // Delete is restricted to Super Admin / Admin
+  const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
     queryKey: ['bookings', page, statusFilter],
@@ -186,6 +195,36 @@ export default function BookingsPage() {
   // page used a different (hardcoded) VAT assumption.
   const { data: financialPolicy } = useFinancialPolicy();
   const vatRate = financialPolicy?.vatRate ?? 13;
+
+  // Total shown for a booking — live Pricing Sheet figure when the itinerary
+  // has loaded, otherwise the frozen snapshot. Shared by the table and Quick View.
+  const bookingTotalLabel = (b: Booking): string => {
+    const live = liveBookingGroupTotal(
+      b,
+      itineraryById.get(b.itineraryId),
+      nprPerUsd,
+      vatRate,
+      agentNamesByItineraryId.get(b.itineraryId ?? '') ?? [],
+    );
+    return live != null
+      ? `$${live.toLocaleString()}`
+      : fmtUsd(frozenBookingGroupTotal(b), b.currency, nprPerUsd);
+  };
+
+  const handleDownloadPdf = async (b: Booking) => {
+    setDownloadingId(b.id);
+    try {
+      await bookingApi.downloadPdf(b.id, `${b.bookingNumber}.pdf`);
+    } catch (e: any) {
+      toast({
+        title: 'Could not download PDF',
+        description: e?.response?.data?.message ?? 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   const filtered = search
     ? data?.data.filter((b) =>
@@ -334,18 +373,7 @@ export default function BookingsPage() {
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <p className="text-sm font-semibold text-slate-900">
-                            {(() => {
-                              const live = liveBookingGroupTotal(
-                                b,
-                                itineraryById.get(b.itineraryId),
-                                nprPerUsd,
-                                vatRate,
-                                agentNamesByItineraryId.get(b.itineraryId ?? '') ?? [],
-                              );
-                              return live != null
-                                ? `$${live.toLocaleString()}`
-                                : fmtUsd(frozenBookingGroupTotal(b), b.currency, nprPerUsd);
-                            })()}
+                            {bookingTotalLabel(b)}
                           </p>
                           {b.paidAmount > 0 && (
                             <p className="text-[10px] text-slate-400">
@@ -371,7 +399,32 @@ export default function BookingsPage() {
                           )}
                         </td>
                         <td className="px-4 py-3.5 text-right">
-                          <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
+                          <div className="flex items-center justify-end gap-0.5">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                              title="Quick view"
+                              onClick={() => setQuickViewBooking(b)}
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-slate-400 hover:text-sky-600 hover:bg-sky-50"
+                              title="Download PDF"
+                              disabled={downloadingId === b.id}
+                              onClick={() => handleDownloadPdf(b)}
+                            >
+                              {downloadingId === b.id
+                                ? <Loader2 className="w-4 h-4 animate-spin" />
+                                : <Download className="w-4 h-4" />}
+                            </Button>
+                            {isAdmin && (
+                              <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -412,6 +465,65 @@ export default function BookingsPage() {
         )}
       </div>
     </div>
+    {/* Quick view */}
+    <Dialog open={!!quickViewBooking} onOpenChange={(o) => { if (!o) setQuickViewBooking(null); }}>
+      <DialogContent className="sm:max-w-md">
+        {quickViewBooking && (() => {
+          const q = quickViewBooking;
+          const qsc = STATUS_CONFIG[q.status];
+          const rows: [string, React.ReactNode][] = [
+            ['Booking File', q.bookingFileName || '—'],
+            ['Destination', q.destination || '—'],
+            ['Customer', q.customerName || '—'],
+            ['Dates', `${new Date(q.departureDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${new Date(q.returnDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`],
+            ['Travellers', `${q.adultsCount + q.childrenCount} pax`],
+            ['Total', bookingTotalLabel(q)],
+            ['Paid', q.paidAmount > 0 ? fmtUsd(Number(q.paidAmount), q.currency, nprPerUsd) : '—'],
+            ['Status', (
+              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${qsc.className}`}>
+                {qsc.label}
+              </span>
+            )],
+            ['PDF', q.pdfSentAt ? `Sent${q.pdfSendCount > 1 ? ` ×${q.pdfSendCount}` : ''}` : 'Not sent'],
+          ];
+          return (
+            <>
+              <DialogHeader>
+                <DialogTitle>{q.bookingNumber}</DialogTitle>
+                <DialogDescription>
+                  Created {new Date(q.createdAt).toLocaleDateString()}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-2.5 py-1">
+                {rows.map(([label, value]) => (
+                  <div key={label} className="flex items-center justify-between gap-4 text-sm">
+                    <span className="text-slate-400 shrink-0">{label}</span>
+                    <span className="text-right text-slate-800 font-medium truncate">{value}</span>
+                  </div>
+                ))}
+              </div>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  className="gap-1.5"
+                  disabled={downloadingId === q.id}
+                  onClick={() => handleDownloadPdf(q)}
+                >
+                  {downloadingId === q.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                  Download PDF
+                </Button>
+                <Link href={`/bookings/${q.id}`}>
+                  <Button className="gap-1.5 bg-slate-900 hover:bg-slate-700 text-white">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Open booking
+                  </Button>
+                </Link>
+              </DialogFooter>
+            </>
+          );
+        })()}
+      </DialogContent>
+    </Dialog>
     </Can>
   );
 }

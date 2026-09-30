@@ -10,7 +10,7 @@ import { BookingTaskService } from '../services/booking-task.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
-import { CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
+import { CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -183,10 +183,10 @@ export class BookingFulfillmentController {
     return this.amendmentService.apply(booking, dto, user?.id);
   }
 
-  // ── Tasks (to-do list on the booking detail page's Communication tab) ───
+  // ── Tasks (department-routed, multi-assignee task chat on the booking detail page's Communication tab) ───
 
   @Get('tasks')
-  @ApiOperation({ summary: 'Full task list for this booking, oldest first' })
+  @ApiOperation({ summary: 'Full task list for this booking, oldest first (with reply counts)' })
   @RequirePermission('bookings.view')
   async listTasks(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
@@ -201,8 +201,16 @@ export class BookingFulfillmentController {
     return this.taskService.summary(bookingId);
   }
 
+  @Get('tasks/options')
+  @ApiOperation({ summary: 'Active departments and users to pick from when creating a task' })
+  @RequirePermission('bookings.view')
+  async taskOptions(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.options();
+  }
+
   @Post('tasks')
-  @ApiOperation({ summary: 'Create a new task on this booking, optionally assigned to a teammate' })
+  @ApiOperation({ summary: 'Create a task routed to one or more departments and assigned to one or more users' })
   @RequirePermission('bookings.edit')
   async createTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
@@ -214,7 +222,7 @@ export class BookingFulfillmentController {
   }
 
   @Patch('tasks/:id')
-  @ApiOperation({ summary: 'Update a task (title, description, due date, priority, status, assignee)' })
+  @ApiOperation({ summary: 'Update a task (departments, description, priority, status, assignees)' })
   @RequirePermission('bookings.edit')
   async updateTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
@@ -239,7 +247,7 @@ export class BookingFulfillmentController {
   }
 
   @Delete('tasks/:id')
-  @ApiOperation({ summary: 'Delete a task' })
+  @ApiOperation({ summary: 'Delete a task (and its chat thread)' })
   @RequirePermission('bookings.edit')
   async removeTask(
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
@@ -248,5 +256,58 @@ export class BookingFulfillmentController {
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.taskService.remove(bookingId, id);
+  }
+
+  // Task chat. These need only bookings.view — the people a task is assigned
+  // to often can't edit bookings — and BookingTaskService itself restricts
+  // them to the assigner, the assignees and admin-tier roles.
+
+  @Get('tasks/:id/replies')
+  @ApiOperation({ summary: 'Chat thread for a task, oldest first' })
+  @RequirePermission('bookings.view')
+  async listTaskReplies(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.listReplies(bookingId, id);
+  }
+
+  @Post('tasks/:id/replies')
+  @ApiOperation({ summary: 'Reply on a task (notifies everyone else on it)' })
+  @RequirePermission('bookings.view')
+  async addTaskReply(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateTaskReplyDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.addReply(bookingId, id, dto.message, user ?? undefined);
+  }
+
+  @Patch('tasks/:id/resolve')
+  @ApiOperation({ summary: 'Mark a task resolved (assigner, assignees or admin)' })
+  @RequirePermission('bookings.view')
+  async resolveTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.resolve(bookingId, id, user ?? undefined);
+  }
+
+  @Patch('tasks/:id/reopen')
+  @ApiOperation({ summary: 'Reopen a resolved task so the conversation can continue' })
+  @RequirePermission('bookings.view')
+  async reopenTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.reopen(bookingId, id, user ?? undefined);
   }
 }
