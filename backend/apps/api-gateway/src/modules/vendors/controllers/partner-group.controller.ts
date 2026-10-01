@@ -36,8 +36,10 @@ export class PartnerGroupController {
     private readonly repo: Repository<VendorPartnerGroup>,
   ) {}
 
+  // Lookup roles need this list too: the itinerary/booking airline picker groups
+  // airline services by partner group (and pricing uses its margins).
   @Get()
-  @RequirePermission('vendors.view')
+  @RequirePermission('vendors.view', 'vendors.lookup', 'services.lookup')
   async findAll(
     @Query('categoryId') categoryId?: string,
     @Query('airlineType') airlineType?: string,

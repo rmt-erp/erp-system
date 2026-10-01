@@ -130,6 +130,67 @@ const uniqStrings = (vals: Array<string | null | undefined>): string[] =>
   Array.from(new Set(vals.filter((v): v is string => typeof v === "string" && v.trim() !== "")));
 const normName = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
+// ── Department-based visibility ─────────────────────────────────────────────
+// Roles that always see every section of the table (the admin tier plus the
+// sales-side roles). Names are normalised, so "Sales Admin", "sales_admin" and
+// "SalesAdmin" all match.
+const FULL_ACCESS_ROLE_KEYS = new Set([
+  ...Array.from(ADMIN_ROLE_KEYS),
+  "salesadmin",
+  "travelconsultant",
+]);
+
+/** The table's column groups (Day is always shown). Activities covers both the Activities and Activity Suppliers columns. */
+type SectionKey = "stay" | "transport" | "flight" | "guide" | "permit" | "activities";
+type SectionAccess = Record<SectionKey, boolean>;
+
+const ALL_SECTIONS: SectionAccess = {
+  stay: true,
+  transport: true,
+  flight: true,
+  guide: true,
+  permit: true,
+  activities: true,
+};
+const NO_SECTIONS: SectionAccess = {
+  stay: false,
+  transport: false,
+  flight: false,
+  guide: false,
+  permit: false,
+  activities: false,
+};
+
+/**
+ * Which single section a department may see, matched loosely on the
+ * department's code and name (HOTEL / "Accommodation", TRANSPORT, TICKETING /
+ * "Airline", GUIDE, PERMIT, ACTIVITY_SUPPLIER / "Activities"). Returns null
+ * for a department we don't recognise, so it is never locked out by accident.
+ */
+function sectionForDepartment(dept: { code?: string | null; name?: string | null } | null | undefined): SectionKey | null {
+  const keys = [looseKey(dept?.code), looseKey(dept?.name)].filter(Boolean);
+  const has = (...needles: string[]) => keys.some((k) => needles.some((n) => k.includes(n)));
+  // Deliberately forgiving about spelling: "Accomodation" / "Accommodation" / "Accomodations" all count.
+  if (has("hotel", "accom", "acom", "lodg", "stay")) return "stay";
+  if (has("transport", "transfer", "vehicle")) return "transport";
+  if (has("ticket", "airline", "flight", "air")) return "flight";
+  if (has("guide")) return "guide";
+  if (has("permit")) return "permit";
+  if (has("activit", "supplier")) return "activities";
+  return null;
+}
+
+/** Approximate widths (px) of each column group — they add up to the table's original 2900px minimum. */
+const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
+  day: 340,
+  stay: 320,
+  transport: 700,
+  flight: 700,
+  guide: 430,
+  permit: 120,
+  activities: 290,
+};
+
 /**
  * Room type(s) actually SELECTED for a hotel stay — same source the itinerary
  * and cost breakdown use (`_assignedRoomTypes` / `_assignedRooms`), never the
@@ -845,6 +906,24 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { user, hasHydrated, isSuperAdmin } = useAuth();
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
 
+  // Which table sections this user may see. Admin-tier / sales-side roles see
+  // everything; a user whose department is Hotel / Transport / Ticketing /
+  // Guide / Activity Supplier (/ Permit) sees Day plus only their own section.
+  // Anyone else (no department, unrecognised department) keeps the full table.
+  // `ready` is false until the auth store has hydrated, so a restricted user
+  // never gets a flash of the full table.
+  const { sections, ready } = useMemo<{ sections: SectionAccess; ready: boolean }>(() => {
+    if (!hasHydrated) return { sections: NO_SECTIONS, ready: false };
+    if (!user) return { sections: ALL_SECTIONS, ready: true };
+    const roles = user.roles ?? [];
+    if (isSuperAdmin || roles.some((r) => FULL_ACCESS_ROLE_KEYS.has(normalizeRoleName(r)))) {
+      return { sections: ALL_SECTIONS, ready: true };
+    }
+    const only = sectionForDepartment(user.department);
+    if (!only) return { sections: ALL_SECTIONS, ready: true };
+    return { sections: { ...NO_SECTIONS, [only]: true }, ready: true };
+  }, [hasHydrated, user, isSuperAdmin]);
+
   const { data: suppliers = [], isLoading } = useQuery({
     queryKey: ["booking-suppliers", bookingId],
     queryFn: () => bookingApi.listSuppliers(bookingId),
@@ -861,11 +940,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // Every guide/staff member in the inventory.
   const {
     data: guides = [],
-    isLoading: guidesLoading,
+    isLoading: guidesQueryLoading,
     isError: guidesError,
   } = useQuery({
     queryKey: ["booking-itinerary-guide-staff"],
     queryFn: fetchGuideStaff,
+    enabled: sections.guide,
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -873,14 +953,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // Every active road captain in the inventory (Transport → Road Captain dropdown).
   const {
     data: roadCaptains = [],
-    isLoading: roadCaptainsLoading,
+    isLoading: roadCaptainsQueryLoading,
     isError: roadCaptainsError,
   } = useQuery({
     queryKey: ["booking-itinerary-road-captains"],
     queryFn: fetchRoadCaptains,
+    enabled: sections.transport,
     staleTime: 5 * 60_000,
     retry: false,
   });
+
+  // A disabled query can still report "loading" on some react-query versions — only count it while it's actually wanted.
+  const guidesLoading = sections.guide && guidesQueryLoading;
+  const roadCaptainsLoading = sections.transport && roadCaptainsQueryLoading;
 
   // Status changes: booking creator, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
@@ -1002,12 +1087,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { data: vehiclesByVendorData, isLoading: vehiclesQueryLoading } = useQuery({
     queryKey: ["booking-itinerary-transport-vehicles", transportVendorIds.join(",")],
     queryFn: () => fetchTransportVehicles(transportVendorIds),
-    enabled: transportVendorIds.length > 0,
+    enabled: sections.transport && transportVendorIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
   });
   const vehiclesByVendor: Record<string, TransportVehicle[] | null> = vehiclesByVendorData ?? {};
-  const vehiclesLoading = transportVendorIds.length > 0 && vehiclesQueryLoading;
+  const vehiclesLoading = sections.transport && transportVendorIds.length > 0 && vehiclesQueryLoading;
 
   const dep = departureDate ? new Date(departureDate + "T00:00:00") : null;
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
@@ -1238,22 +1323,51 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // Roles present on this itinerary's guide slots — drives the filter above the table.
   const roleOptions = useMemo(() => {
     const seen = new Map<string, string>();
+    if (!sections.guide) return [];
     for (const r of rows) for (const g of r.guide) if (g.roleName) seen.set(normName(g.roleName), g.roleName);
     return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
-  }, [rows]);
+  }, [rows, sections.guide]);
 
   const visibleRows = useMemo(
     () =>
-      roleFilter === ALL_ROLES
+      roleFilter === ALL_ROLES || !sections.guide
         ? rows
         : rows.filter((r) => r.guide.some((g) => normName(g.roleName) === normName(roleFilter))),
-    [rows, roleFilter],
+    [rows, roleFilter, sections.guide],
   );
 
   const hasAnyTrackableItems = rows.some(
-    (r) => r.accommodation.length || r.transport.length || r.airline.length || r.guide.length,
+    (r) =>
+      (sections.stay && r.accommodation.length) ||
+      (sections.transport && r.transport.length) ||
+      (sections.flight && r.airline.length) ||
+      (sections.guide && r.guide.length),
   );
-  const confirmedCount = suppliers.filter((s) => s.status === "confirmed").length;
+  // Only count the supplier-status rows belonging to the sections this user can see.
+  const shownSuppliers = suppliers.filter(
+    (s) =>
+      (s.supplierType === "hotel" && sections.stay) ||
+      (s.supplierType === "transport" && sections.transport) ||
+      (s.supplierType === "flight" && sections.flight) ||
+      (s.supplierType === "guide" && sections.guide),
+  );
+  const confirmedCount = shownSuppliers.filter((s) => s.status === "confirmed").length;
+  const visibleColumnCount =
+    2 +
+    (sections.stay ? 2 : 0) +
+    (sections.transport ? 5 : 0) +
+    (sections.flight ? 6 : 0) +
+    (sections.guide ? 3 : 0) +
+    (sections.permit ? 1 : 0) +
+    (sections.activities ? 2 : 0);
+  const tableMinWidth = (Object.keys(SECTION_MIN_WIDTH) as Array<"day" | SectionKey>).reduce(
+    (sum, k) => sum + (k === "day" || sections[k as SectionKey] ? SECTION_MIN_WIDTH[k] : 0),
+    0,
+  );
+
+  if (!ready) {
+    return <div className="py-10 text-center text-sm text-slate-400">Loading…</div>;
+  }
 
   if (rows.length === 0) {
     return (
@@ -1293,7 +1407,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         <div className="flex items-center gap-1.5 text-xs text-slate-400">
           <CalendarClock className="w-3.5 h-3.5" />
           {rows.length} day{rows.length !== 1 ? "s" : ""}
-          {suppliers.length > 0 && <span>· {confirmedCount}/{suppliers.length} confirmed</span>}
+          {shownSuppliers.length > 0 && <span>· {confirmedCount}/{shownSuppliers.length} confirmed</span>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1331,40 +1445,78 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200">
-        <table className="w-full border-collapse min-w-[2900px]">
+        <table className="w-full border-collapse" style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
-              <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
-              <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
-              <th colSpan={6} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>Flight</th>
-              <th colSpan={3} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>Guide</th>
-              <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>Permit</th>
-              <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>Activities</th>
-              <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>Suppliers</th>
+              {sections.stay && (
+                <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
+              )}
+              {sections.transport && (
+                <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
+              )}
+              {sections.flight && (
+                <th colSpan={6} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>Flight</th>
+              )}
+              {sections.guide && (
+                <th colSpan={3} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>Guide</th>
+              )}
+              {sections.permit && (
+                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>Permit</th>
+              )}
+              {sections.activities && (
+                <>
+                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>Activities</th>
+                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>Suppliers</th>
+                </>
+              )}
             </tr>
             <tr>
               <th className={thc("day")}>Date</th>
               <th className={thc("day")}>Program / Activity of the Day</th>
+              {sections.stay && (
+                <>
               <th className={thc("stay", true)}>Accommodation</th>
               <th className={thc("stay")}>Accommodation Status</th>
+                </>
+              )}
+              {sections.transport && (
+                <>
               <th className={thc("transport", true)}>Transport</th>
               <th className={thc("transport")}>Vehicle Booked</th>
               <th className={thc("transport")}>Vehicle Number</th>
               <th className={thc("transport")}>Road Captain</th>
               <th className={thc("transport")}>Transport Status</th>
+                </>
+              )}
+              {sections.flight && (
+                <>
               <th className={thc("flight", true)}>Airline</th>
               <th className={thc("flight")}>Sector</th>
               <th className={thc("flight")}>PNR</th>
               <th className={thc("flight")}>Flight Date</th>
               <th className={thc("flight")}>TTL Date</th>
               <th className={thc("flight")}>Flight Status</th>
+                </>
+              )}
+              {sections.guide && (
+                <>
               <th className={thc("guide", true)}>Guide Role</th>
               <th className={thc("guide")}>Guide</th>
               <th className={thc("guide")}>Guide Status</th>
+                </>
+              )}
+              {sections.permit && (
+                <>
               <th className={thc("permit", true)}>Permit</th>
+                </>
+              )}
+              {sections.activities && (
+                <>
               <th className={thc("activities", true)}>Activities</th>
               <th className={thc("suppliers", true)}>Activity Suppliers</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -1378,9 +1530,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   </td>
                   <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>{row.title}</td>
 
+                  {sections.stay && (
+                    <>
                   <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} /></td>
                   <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
+                    </>
+                  )}
 
+                  {sections.transport && (
+                    <>
                   {/* Transport: Transport · Vehicle Booked · Vehicle Number · Road Captain · Status.
                       One aligned line per booked vehicle (a selection with quantity 2 has two). */}
                   {(() => {
@@ -1505,7 +1663,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                       </>
                     );
                   })()}
+                    </>
+                  )}
 
+                  {sections.flight && (
+                    <>
                   {/* Flight: Airline · Sector · PNR · Flight Date · Flight Status */}
                   <td className={tdc("flight", odd, "min-w-[140px]", true)}>
                     {row.airline.length === 0 ? (
@@ -1582,7 +1744,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     )}
                   </td>
                   <td className={tdc("flight", odd)}>{renderStatusCells("flight" as SupplierType, row.dayNumber, row.airline.length, true)}</td>
+                    </>
+                  )}
 
+                  {sections.guide && (
+                    <>
                   {/* Guide: Guide Role · Guide · Guide Status */}
                   <td className={tdc("guide", odd, "min-w-[150px]", true)}>
                     {row.guide.length === 0 ? (
@@ -1630,16 +1796,26 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                     )}
                   </td>
                   <td className={tdc("guide", odd)}>{renderStatusCells("guide" as SupplierType, row.dayNumber, row.guide.length, true)}</td>
+                    </>
+                  )}
 
+                  {sections.permit && (
+                    <>
                   <td className={tdc("permit", odd, "min-w-[140px]", true)}><ItemCell items={row.permit} /></td>
+                    </>
+                  )}
+                  {sections.activities && (
+                    <>
                   <td className={tdc("activities", odd, "min-w-[150px]", true)}><ItemCell items={row.activities} /></td>
                   <td className={tdc("suppliers", odd, "min-w-[160px]", true)}><ItemCell items={row.activitySuppliers} /></td>
+                    </>
+                  )}
                 </tr>
               );
             })}
             {visibleRows.length === 0 && (
               <tr>
-                <td colSpan={21} className="px-3 py-8 text-center text-xs text-slate-400">
+                <td colSpan={visibleColumnCount} className="px-3 py-8 text-center text-xs text-slate-400">
                   No days have a guide with the role “{roleFilter}”.
                 </td>
               </tr>

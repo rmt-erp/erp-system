@@ -56,6 +56,8 @@ export interface UserProfile {
   createdAt: Date;
   roles: string[];
   permissions: string[];
+  /** The user's assigned department (Settings → Departments), or null when none. */
+  department: { id: string; name: string; code: string } | null;
 }
 
 @Injectable()
@@ -157,7 +159,7 @@ export class AuthService {
   async getProfile(userId: string): Promise<UserProfile> {
     const user = await this.userRepository.findOne({
       where: { id: userId },
-      relations: ['userRoles', 'userRoles.role'],
+      relations: ['userRoles', 'userRoles.role', 'department'],
     });
 
     if (!user) throw new UnauthorizedException('User not found');
@@ -189,6 +191,9 @@ export class AuthService {
       createdAt: user.createdAt,
       roles: roleNames,
       permissions,
+      department: user.department
+        ? { id: user.department.id, name: user.department.name, code: user.department.code }
+        : null,
     };
   }
 

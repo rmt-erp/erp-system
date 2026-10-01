@@ -40,9 +40,15 @@ export class VendorController {
 
   // ── Static collection routes ───────────────────────────────────────────────
 
+  // `vendors.lookup` = "use vendors inside other screens" (itinerary planner,
+  // pricing, bookings…) WITHOUT the Vendors menu / pages. It only unlocks the
+  // two read endpoints those screens call — GET /vendors and GET /vendors/:id.
+  // Everything else here (stats, with-group, change-logs, create/edit/delete…)
+  // stays behind `vendors.view` / the write permissions, i.e. the "full page"
+  // experience.
   @Get()
   @ApiOperation({ summary: 'List all vendors with optional filters' })
-  @RequirePermission('vendors.view')
+  @RequirePermission('vendors.view', 'vendors.lookup')
   list(@Query() query: VendorQueryDto) {
     return this.svc.list(query);
   }
@@ -139,7 +145,7 @@ export class VendorController {
   // ── Bare :id routes LAST ───────────────────────────────────────────────────
 
   @Get(':id')
-  @RequirePermission('vendors.view')
+  @RequirePermission('vendors.view', 'vendors.lookup')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.svc.findOne(id);
   }
