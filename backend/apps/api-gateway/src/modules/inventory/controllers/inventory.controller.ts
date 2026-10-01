@@ -43,7 +43,7 @@ export class InventoryController {
     constructor(private readonly svc: InventoryService) {}
 
     // ── Vendor Categories ─────────────────────────────────────────────────────
-    @Get('vendor-categories')    @RequirePermission('inventory.lookups.vendorCategories.view', 'settings.view')
+    @Get('vendor-categories')    @RequirePermission('inventory.lookups.vendorCategories.view', 'settings.view', 'vendors.lookup', 'services.lookup')
     getVendorCategories() { return this.svc.vendorCategories.findAll(); }
 
     @Post('vendor-categories')   @RequirePermission('inventory.lookups.vendorCategories.manage', 'settings.manage')
@@ -69,7 +69,7 @@ export class InventoryController {
     // deleteRoomType(@Param('id', UUID) id: string) { return this.svc.roomTypes.remove(id); }
 
     // ── Room Types ────────────────────────────────────────────────────────────────
-    @Get('room-types')    @RequirePermission('inventory.lookups.roomTypes.view', 'settings.view')
+    @Get('room-types')    @RequirePermission('inventory.lookups.roomTypes.view', 'settings.view', 'vendors.lookup', 'services.lookup')
     getRoomTypes() { return this.svc.getRoomTypes(); }
 
     @Post('room-types')   @RequirePermission('inventory.lookups.roomTypes.manage', 'settings.manage')
@@ -82,7 +82,7 @@ export class InventoryController {
     deleteRoomType(@Param('id', UUID) id: string) { return this.svc.deleteRoomType(id); }
 
     // ── Vehicle Types ─────────────────────────────────────────────────────────
-    @Get('vehicle-types')    @RequirePermission('inventory.lookups.vehicleTypes.view', 'settings.view')
+    @Get('vehicle-types')    @RequirePermission('inventory.lookups.vehicleTypes.view', 'settings.view', 'vendors.lookup', 'services.lookup')
     getVehicleTypes() { return this.svc.getVehicleTypes(); }
 
     @Post('vehicle-types')   @RequirePermission('inventory.lookups.vehicleTypes.manage', 'settings.manage')
@@ -267,7 +267,7 @@ export class InventoryController {
     deleteVehicleConsultant(@Param('id', UUID) id: string) { return this.svc.deleteVehicleConsultant(id); }
 
     // ── Guide Roles ───────────────────────────────────────────────────────────────
-    @Get('guide-roles')    @RequirePermission('inventory.lookups.guideRoles.view', 'settings.view')
+    @Get('guide-roles')    @RequirePermission('inventory.lookups.guideRoles.view', 'settings.view', 'vendors.lookup', 'services.lookup')
     getGuideRoles() { return this.svc.getGuideRoles(); }
 
     @Post('guide-roles')   @RequirePermission('inventory.lookups.guideRoles.manage', 'settings.manage')
@@ -293,7 +293,7 @@ export class InventoryController {
     deleteGuideStaffMember(@Param('id', UUID) id: string) { return this.svc.deleteGuideStaffMember(id); }
 
     // ── Activities ────────────────────────────────────────────────────────────────
-    @Get('activities')    @RequirePermission('inventory.activities.view', 'settings.view')
+    @Get('activities')    @RequirePermission('inventory.activities.view', 'settings.view', 'vendors.lookup', 'services.lookup')
     getActivities() { return this.svc.getActivities(); }
 
     @Post('activities')   @RequirePermission('inventory.activities.manage', 'settings.manage')

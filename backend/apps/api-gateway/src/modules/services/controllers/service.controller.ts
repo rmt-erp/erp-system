@@ -13,8 +13,12 @@ import { RequirePermission } from '@app/auth';
 export class ServiceController {
   constructor(private readonly svc: ServiceService) {}
 
+  // `services.lookup` = "use services inside other screens" (itinerary planner,
+  // pricing, bookings…) WITHOUT the Services menu / pages. It only unlocks the
+  // two read endpoints those screens call — GET /services and GET /services/:id.
+  // stats / history / writes stay behind `services.view` + the write permissions.
   @Get()
-  @RequirePermission('services.view')
+  @RequirePermission('services.view', 'services.lookup')
   list(@Query() query: ServiceQueryDto) { return this.svc.list(query); }
 
   @Get('stats')
@@ -22,7 +26,7 @@ export class ServiceController {
   stats() { return this.svc.stats(); }
 
   @Get(':id')
-  @RequirePermission('services.view')
+  @RequirePermission('services.view', 'services.lookup')
   findOne(@Param('id', new ParseUUIDPipe()) id: string) { return this.svc.findOne(id); }
 
   @Get(':id/history')

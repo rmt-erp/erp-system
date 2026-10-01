@@ -10,6 +10,8 @@ export interface AuthUser {
   avatarUrl: string | null;
   roles: string[];
   permissions: string[];
+  /** Assigned department (Settings → Departments). Drives which itinerary-table sections the user sees. */
+  department?: { id: string; name: string; code: string } | null;
 }
 
 interface AuthState {
@@ -106,6 +108,7 @@ function toCompactCookieValue(raw: string): string {
       avatarUrl: null, // can be huge (data URLs) — the full copy is in localStorage
       roles: user.roles ?? [],
       permissions: Array.from(keep),
+      department: user.department ?? null,
     };
     return JSON.stringify(parsed);
   } catch {
