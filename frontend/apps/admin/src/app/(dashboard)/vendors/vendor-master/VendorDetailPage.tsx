@@ -16,7 +16,7 @@ import { useCurrencyConverter } from '@/app/(dashboard)/vendors/components/vendo
 import { serviceApi } from '@/lib/api/serviceApi';
 import { apiClient } from '@/lib/api/client';
 import type { Vendor, VendorChangeLog } from '../../../types/vendor';
-import { ActivityRatesTab } from '../components/ActivityTab';
+import { ActivityRatesTab, ActivityPackagesTab } from '../components/ActivityTab';
 import { usePermission } from '@/hooks/use-permission';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
@@ -70,6 +70,7 @@ const AIRLINE_TABS: readonly Tab[] = [
 const ACTIVITY_TABS: readonly Tab[] = [
   { id: 'dashboard',       label: 'Dashboard',       icon: LayoutDashboard },
   { id: 'activity_rates',  label: 'Activity Rates',  icon: Activity        },
+  { id: 'packages',        label: 'Packages',        icon: Package         },
   { id: 'financial',       label: 'Financial',        icon: CreditCard      },
   { id: 'policies',        label: 'Policies',         icon: ShieldCheck     },
   { id: 'docs',            label: 'Documents',        icon: FileText        },
@@ -399,13 +400,22 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
           )}
 
           {activeTab === 'packages' && (
-            <PackagesTab
-              vendor={vendor}
-              fitMargin={fitMargin}
-              gitMargin={gitMargin}
-              toUsd={toUsd}
-              currency={currency}
-            />
+            catName === 'Activity Supplier' ? (
+              <ActivityPackagesTab
+                vendor={vendor}
+                markupPct={Number((group as any)?.markupPercentage ?? 0)}
+                toUsd={toUsd}
+                currency={currency}
+              />
+            ) : (
+              <PackagesTab
+                vendor={vendor}
+                fitMargin={fitMargin}
+                gitMargin={gitMargin}
+                toUsd={toUsd}
+                currency={currency}
+              />
+            )
           )}
 
           {activeTab === 'transport_pricing' && (

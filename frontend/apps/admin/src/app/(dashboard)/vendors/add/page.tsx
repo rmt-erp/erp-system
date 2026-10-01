@@ -20,7 +20,7 @@ import { AgentPricingSection, Step4Hotel } from '../components/HotelStep4';
 import { Step4Airline } from '../components/AirlineStep4';
 import { Step4Transport } from '../components/TransportStep4';
 import { ServiceSelectorStep } from '../components/ServiceSelector';
-import { Step4Activity, type ActivityVendorRate } from '../components/ActivityStep4';
+import { Step4Activity, serializeActivityPackages, type ActivityVendorRate } from '../components/ActivityStep4';
 import { usePermission } from '@/hooks/use-permission';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
@@ -45,6 +45,8 @@ export default function AddVendorPage() {
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
   const [activityAgentPricing, setActivityAgentPricing] = useState<import('../components/ActivityStep4').ActivityAgentPricing[]>([]);
+  const [activityPackages, setActivityPackages] = useState<import('../components/vendorShared').VendorPackage[]>([]);
+  const [activityPackagesEnabled, setActivityPackagesEnabled] = useState(false);
   const [transportRates, setTransportRates] = useState<import('../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../components/TransportStep4').TransportServiceOption[]>([]);
@@ -180,6 +182,11 @@ export default function AddVendorPage() {
           .filter(a => a.agent.trim())
           .map(({ id: _id, ...rest }) => rest);
       }
+      // Activity packages (only when the Packages toggle is on)
+      if (isActivities && activityPackagesEnabled) {
+        const pkgs = serializeActivityPackages(activityPackages);
+        if (pkgs.length > 0) (payload as any).additionalProducts = pkgs;
+      }
       const created = await vendorApi.create(payload);
       if (isTransport && created?.id)
         await inventoryApi.replaceTransportVendorRates(created.id, transportRates);
@@ -278,6 +285,12 @@ export default function AddVendorPage() {
               markupPct={markupPct}
               agentPricing={activityAgentPricing}
               onAgentPricingChange={setActivityAgentPricing}
+              packages={activityPackages}
+              onPackagesChange={setActivityPackages}
+              packagesEnabled={activityPackagesEnabled}
+              onPackagesEnabledChange={setActivityPackagesEnabled}
+              inventoryPackageBases={inventoryPackageBases}
+              mealPlanCodes={mealPlanCodes}
             />
           ) : (
             <Step4Hotel data={s4Hotel}
