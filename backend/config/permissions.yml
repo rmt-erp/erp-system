@@ -198,8 +198,15 @@ permissions:
     action: merge
 
   # ── Services (airline/product service pricing sheet) ──────────────────────────
+  # `services.lookup` — use services inside Itinerary / Bookings / pricing, etc.
+  # WITHOUT the Services menu or pages. `services.view` = the full Services page
+  # (menu + pages) and also covers lookup, so a role never needs both ticked.
+  - name: services.lookup
+    displayName: Use Services in Forms (no menu / page access)
+    module: services
+    action: lookup
   - name: services.view
-    displayName: View Services
+    displayName: View Services — Full Page & Menu
     module: services
     action: view
   - name: services.create
@@ -430,8 +437,15 @@ permissions:
     action: activities.manage
 
   # ── Vendors ───────────────────────────────────────────────────────────────────
+  # `vendors.lookup` — use vendors inside Itinerary / Bookings / pricing, etc.
+  # WITHOUT the Vendors menu or pages. `vendors.view` = the full Vendors pages
+  # (menu + pages) and also covers lookup, so a role never needs both ticked.
+  - name: vendors.lookup
+    displayName: Use Vendors in Forms (no menu / page access)
+    module: vendors
+    action: lookup
   - name: vendors.view
-    displayName: View Vendors
+    displayName: View Vendors — Full Page & Menu
     module: vendors
     action: view
   - name: vendors.create

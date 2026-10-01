@@ -53,7 +53,10 @@ export const PERMISSIONS = {
 
   // 🔹 M1 — VENDORS
   VENDORS: {
+    // Full Vendors menu + pages. Also satisfies LOOKUP on the read endpoints.
     VIEW: "vendors.view",
+    // Use vendors inside other screens (itinerary, bookings…) — no menu/pages.
+    LOOKUP: "vendors.lookup",
     CREATE: "vendors.create",
     UPDATE: "vendors.edit",
     DELETE: "vendors.delete",
@@ -151,7 +154,10 @@ export const PERMISSIONS = {
 
   // 🔹 Services — airline/product service pricing sheet
   SERVICES: {
+    // Full Services menu + pages. Also satisfies LOOKUP on the read endpoints.
     VIEW: "services.view",
+    // Use services inside other screens (itinerary, bookings…) — no menu/pages.
+    LOOKUP: "services.lookup",
     CREATE: "services.create",
     UPDATE: "services.edit",
     DELETE: "services.delete",
