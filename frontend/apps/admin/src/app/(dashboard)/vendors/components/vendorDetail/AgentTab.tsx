@@ -720,6 +720,8 @@ export function AgentTab({
   // ── Activity Supplier ────────────────────────────────────────────────────────
   if (catName === 'Activity Supplier') {
     const rates = ((vendor as any).activityVendorRates ?? []) as any[];
+    const activityPkgs = (((vendor as any).additionalProducts ?? []) as any[])
+      .filter((p: any) => p.unit === '__package__' && Array.isArray(p.pricing) && p.pricing.length > 0);
 
     if (agentPricing.length === 0) {
       return (
@@ -735,7 +737,7 @@ export function AgentTab({
       );
     }
 
-    if (rates.length === 0) {
+    if (rates.length === 0 && activityPkgs.length === 0) {
       return (
         <div className="flex items-start gap-3 px-4 py-3.5 bg-amber-50 border border-amber-200 rounded-xl">
           <Package className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -768,6 +770,7 @@ export function AgentTab({
                   </span>
                 </div>
               </div>
+              {rates.length > 0 && (
               <div
                 className="grid gap-0 px-4 py-2.5 bg-stone-50 border-b border-stone-100"
                 style={{ gridTemplateColumns: '1fr 130px 130px' }}
@@ -776,6 +779,7 @@ export function AgentTab({
                 <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
                 <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Agent Price</span>
               </div>
+              )}
               {rates.map((row: any, rIdx: number) => {
                 const baseNpr = Number(row.baseRate ?? 0);
                 const agentCurrency = (agent.currency || currency || '').toUpperCase();
@@ -810,6 +814,55 @@ export function AgentTab({
                         </span>
                       </div>
                     </div>
+                  </div>
+                );
+              })}
+
+              {/* Packages — same agent-price logic as activities (base → optional USD → markup) */}
+              {activityPkgs.map((pkg: any, pIdx: number) => {
+                const agentCurrency = (agent.currency || currency || '').toUpperCase();
+                const useUsd = agentCurrency === 'USD';
+                const agentSym = useUsd ? '$' : sym;
+                return (
+                  <div key={`pkg-${pIdx}`} className="border-t border-stone-100">
+                    <div className="flex items-center gap-2 px-4 py-2 bg-stone-50/60 border-b border-stone-100">
+                      <Package className="w-3.5 h-3.5 text-stone-400" />
+                      <span className="text-xs font-semibold text-stone-700">{pkg.name}</span>
+                      {pkg.duration && (
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600">
+                          {pkg.duration}
+                        </span>
+                      )}
+                    </div>
+                    {pkg.pricing.map((row: any, rIdx: number) => {
+                      const baseNpr = Number(row.nett ?? 0);
+                      const baseForCalc = useUsd ? (toUsd(baseNpr) ?? 0) : baseNpr;
+                      const agentPrice = calcAgentPrice(baseForCalc, markupPct);
+                      return (
+                        <div
+                          key={rIdx}
+                          className={cn(
+                            'grid gap-0 px-4 py-2.5 items-center',
+                            rIdx < pkg.pricing.length - 1 && 'border-b border-stone-100',
+                          )}
+                          style={{ gridTemplateColumns: '1fr 130px 130px' }}
+                        >
+                          <span className="text-sm text-stone-700 truncate pr-4">{row.label || '—'}</span>
+                          <div className="flex items-center justify-end">
+                            <span className="text-xs font-semibold text-stone-500 tabular-nums">
+                              NPR {baseNpr.toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-end">
+                            <div className="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-lg">
+                              <span className="text-sm font-bold text-violet-700 tabular-nums">
+                                {agentSym}{agentPrice.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}

@@ -29,7 +29,7 @@ import { Step4Transport } from '../../components/TransportStep4';
 import { serviceApi } from '@/lib/api/serviceApi';
 import type { InventoryServiceItem } from '../../components/vendorShared';
 import { ServiceSelectorStep } from '../../components/ServiceSelector';
-import { Step4Activity, type ActivityVendorRate } from '../../components/ActivityStep4';
+import { Step4Activity, serializeActivityPackages, type ActivityVendorRate } from '../../components/ActivityStep4';
 import { usePermission } from '@/hooks/use-permission';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
@@ -142,6 +142,21 @@ function hydratePackages(rawAdditional: any[]): VendorPackage[] {
   }));
 }
 
+/** Activity-supplier packages: same shape as hotel packages, but no hotel room-basis defaults. */
+function hydrateActivityPackages(rawAdditional: any[]): VendorPackage[] {
+  return (Array.isArray(rawAdditional) ? rawAdditional : [])
+    .filter((p: any) => p.unit === '__package__')
+    .map((p: any) => ({
+      id: uid(), name: p.name || '', duration: p.duration || '', description: p.description || '',
+      inclusions: Array.isArray(p.inclusions) ? p.inclusions : [],
+      pricing: Array.isArray(p.pricing)
+        ? p.pricing.map((r: any) => ({ id: uid(), label: r.label || '', nett: Number(r.nett ?? 0), fit: Number(r.fit ?? 0), git: Number(r.git ?? r.fit ?? 0) }))
+        : [],
+      days: (p.days ?? []).map((d: any) => ({ ...d, id: d.id || uid(), activities: Array.isArray(d.activities) && d.activities.length ? d.activities : [''] })),
+      validFrom: p.validFrom || '', validUntil: p.validUntil || '',
+    }));
+}
+
 function hydrateChildPolicies(raw: any[]): ChildBracket[] {
   if (!Array.isArray(raw)) return [];
   return raw.map(c => ({
@@ -209,6 +224,8 @@ export default function EditVendorPage() {
   const [s4Airline, setS4Airline] = useState<S4Airline>({ ...EMPTY_S4_AIRLINE });
   const [activityRates, setActivityRates] = useState<ActivityVendorRate[]>([]);
   const [activityAgentPricing, setActivityAgentPricing] = useState<import('../../components/ActivityStep4').ActivityAgentPricing[]>([]);
+  const [activityPackages, setActivityPackages] = useState<VendorPackage[]>([]);
+  const [activityPackagesEnabled, setActivityPackagesEnabled] = useState(false);
   const [transportRates, setTransportRates] = useState<import('../../components/TransportStep4').TransportRateRow[]>([]);
   const [inventoryVehicleTypes, setInventoryVehicleTypes] = useState<import('../../components/TransportStep4').VehicleTypeOption[]>([]);
   const [inventoryTransportServices, setInventoryTransportServices] = useState<import('../../components/TransportStep4').TransportServiceOption[]>([]);
@@ -319,6 +336,9 @@ export default function EditVendorPage() {
         const savedRates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
         setActivityRates(savedRates);
         setActivityAgentPricing(hydrateAgentPricing((vendor as any).agentPricing ?? []));
+        const savedPackages = hydrateActivityPackages(rawAdditional);
+        setActivityPackages(savedPackages);
+        setActivityPackagesEnabled(savedPackages.length > 0);
       } else {
         const hydratedAgent = hydrateAgentPricing((vendor as any).agentPricing ?? []);
         setS4Hotel({
@@ -456,6 +476,10 @@ export default function EditVendorPage() {
         (payload as any).agentPricing = activityAgentPricing
           .filter(a => a.agent.trim())
           .map(({ id: _id, ...rest }) => rest);
+        // Always send an array so removing/disabling packages actually clears them
+        (payload as any).additionalProducts = activityPackagesEnabled
+          ? serializeActivityPackages(activityPackages)
+          : [];
       }
       await vendorApi.update(vendorId, payload);
       if (isTransport) await inventoryApi.replaceTransportVendorRates(vendorId, transportRates);
@@ -590,6 +614,12 @@ export default function EditVendorPage() {
               markupPct={markupPct}
               agentPricing={activityAgentPricing}
               onAgentPricingChange={setActivityAgentPricing}
+              packages={activityPackages}
+              onPackagesChange={setActivityPackages}
+              packagesEnabled={activityPackagesEnabled}
+              onPackagesEnabledChange={setActivityPackagesEnabled}
+              inventoryPackageBases={inventoryPackageBases}
+              mealPlanCodes={mealPlanCodes}
             />
           ) : (
             <Step4Hotel data={s4Hotel}
