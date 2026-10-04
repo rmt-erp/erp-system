@@ -93,6 +93,17 @@ export interface BookingPackageInfo {
 export interface Booking {
   id: string;
   bookingNumber: string;
+  /** User id of whoever created this booking (null on very old rows). Drives who may edit it. */
+  createdBy?: string | null;
+  /**
+   * Freeze (edit lock). While true the booking is read-only for everyone —
+   * including admins — until a Super Admin / Admin / Administrator / Sales
+   * Admin unfreezes it. Enforced by the API on every mutating endpoint.
+   */
+  isFrozen?: boolean;
+  frozenAt?: string | null;
+  frozenBy?: string | null;
+  frozenByName?: string | null;
   /** Primary (first-selected) itinerary id — kept for backward compatibility. See itineraryIds for every selected package. */
   itineraryId: string;
   /** Every itinerary costing package folded into this booking, in the order they were selected. Just `[itineraryId]` for a single-package booking. */
@@ -498,7 +509,7 @@ export interface CreateBookingPaymentPayload {
 // ── API calls ────────────────────────────────────────────────────────────────
 
 export const bookingApi = {
-  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number }) =>
+  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number; sortBy?: 'arrival' }) =>
     apiClient.get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings', { params }).then((r) => r.data),
 
   getOne: (id: string) =>
@@ -600,6 +611,14 @@ export const bookingApi = {
 
   sendEmail: (id: string, payload: SendBookingEmailPayload) =>
     apiClient.post<Booking>(`/bookings/${id}/send-email`, payload).then((r) => r.data),
+
+  /** Freeze a booking (read-only for everyone). Super Admin / Admin / Administrator / Sales Admin only. */
+  freeze: (id: string) =>
+    apiClient.post<Booking>(`/bookings/${id}/freeze`).then((r) => r.data),
+
+  /** Lift a freeze so the booking can be edited again. Super Admin / Admin / Administrator / Sales Admin only. */
+  unfreeze: (id: string) =>
+    apiClient.post<Booking>(`/bookings/${id}/unfreeze`).then((r) => r.data),
 
   /** One-click convert an accepted (draft/tentative) booking into a confirmed booking — no re-entry required. */
   confirm: (id: string) =>

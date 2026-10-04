@@ -346,6 +346,24 @@ export class Booking {
     @Column({ name: 'pdf_send_count', type: 'int', default: 0 })
     pdfSendCount: number;
 
+    // ── Freeze (edit lock) ───────────────────────────────────────────────────
+    // A frozen booking is read-only for EVERYONE (including admins) until a
+    // Super Admin / Admin / Administrator / Sales Admin unfreezes it. Enforced
+    // server-side by BookingsService#assertNotFrozen on every mutating path.
+    @Column({ name: 'is_frozen', type: 'boolean', default: false })
+    isFrozen: boolean;
+
+    @Column({ name: 'frozen_at', type: 'timestamptz', nullable: true })
+    frozenAt: Date | null;
+
+    /** User id of whoever last froze this booking. */
+    @Column({ name: 'frozen_by', type: 'uuid', nullable: true })
+    frozenBy: string | null;
+
+    /** Display name of whoever last froze it (denormalised so the UI needs no user lookup). */
+    @Column({ name: 'frozen_by_name', type: 'varchar', nullable: true })
+    frozenByName: string | null;
+
     @Column({ type: 'text', nullable: true })
     notes: string | null;
 

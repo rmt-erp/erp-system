@@ -52,10 +52,27 @@ const ADMIN_TIER_ROLE_KEYS: ReadonlySet<string> = new Set([
     'administrator',
 ]);
 
+/**
+ * Normalised role names for "Sales Admin" ("Sales Admin", "sales_admin",
+ * "sales-admin", "SalesAdmin" all → "salesadmin").
+ *
+ * Sales Admin is deliberately NOT admin-tier: it does not get
+ * itinerary.deleteDay, and is not treated as a full admin anywhere else.
+ * It is, however, a verifier — it can Verify & Lock / Unlock / Decline
+ * itineraries (itinerary.unlock), can see every itinerary (needed to
+ * review someone else's work), and can edit any booking.
+ */
+const SALES_ADMIN_ROLE_KEYS: ReadonlySet<string> = new Set(['salesadmin']);
+
 /** Permissions every admin-tier role implicitly holds. */
 const ADMIN_TIER_IMPLIED_PERMISSIONS: readonly string[] = [
     ITINERARY_UNLOCK_PERMISSION,
     ITINERARY_DELETE_DAY_PERMISSION,
+];
+
+/** Permissions a Sales Admin implicitly holds (not stored in the DB). */
+const SALES_ADMIN_IMPLIED_PERMISSIONS: readonly string[] = [
+    ITINERARY_UNLOCK_PERMISSION,
 ];
 
 /** "Super Admin" / "super_admin" / "super-admin" / "SuperAdmin" → "superadmin". */
@@ -92,9 +109,49 @@ export function hasAdminTierRole(roles: readonly string[] | null | undefined): b
     return !!roles && roles.some((r) => isAdminTierRole(r));
 }
 
+/** True if this single role name is the Sales Admin role. */
+export function isSalesAdminRole(name: string | null | undefined): boolean {
+    return SALES_ADMIN_ROLE_KEYS.has(normalizeRoleName(name));
+}
+
+/** True if ANY of the given role names is the Sales Admin role. */
+export function hasSalesAdminRole(roles: readonly string[] | null | undefined): boolean {
+    return !!roles && roles.some((r) => isSalesAdminRole(r));
+}
+
+/**
+ * True for roles that may review other people's itineraries: admin-tier
+ * roles plus Sales Admin. Used for "can see every itinerary" and for the
+ * Verify & Lock reviewer pool.
+ */
+export function hasItineraryReviewerRole(roles: readonly string[] | null | undefined): boolean {
+    return hasAdminTierRole(roles) || hasSalesAdminRole(roles);
+}
+
+/**
+ * True for roles that may edit ANY booking (not just ones they created):
+ * super admin / admin / administrator, plus Sales Admin.
+ */
+export function hasBookingEditorRole(roles: readonly string[] | null | undefined): boolean {
+    return hasAdminTierRole(roles) || hasSalesAdminRole(roles);
+}
+
+/**
+ * True for roles that may FREEZE / UNFREEZE a booking: super admin / admin /
+ * administrator, plus Sales Admin. (Same pool as hasBookingEditorRole, but
+ * deliberately WITHOUT the "creator" fallback — a booking's creator can edit
+ * it, yet cannot lift a freeze an admin put on it.)
+ */
+export function hasBookingFreezeRole(roles: readonly string[] | null | undefined): boolean {
+    return hasAdminTierRole(roles) || hasSalesAdminRole(roles);
+}
+
 /** Permissions the given role names are implicitly granted (not stored in the DB). */
 export function getImpliedPermissions(roles: readonly string[] | null | undefined): string[] {
-    return hasAdminTierRole(roles) ? [...ADMIN_TIER_IMPLIED_PERMISSIONS] : [];
+    const implied = new Set<string>();
+    if (hasAdminTierRole(roles)) ADMIN_TIER_IMPLIED_PERMISSIONS.forEach((p) => implied.add(p));
+    if (hasSalesAdminRole(roles)) SALES_ADMIN_IMPLIED_PERMISSIONS.forEach((p) => implied.add(p));
+    return [...implied];
 }
 
 /**

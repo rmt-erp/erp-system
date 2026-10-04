@@ -140,7 +140,9 @@ export const navLinks: NavLink[] = [
   {
     id: "bookings",
     name: "Bookings",
-    href: "/bookings",
+    // Clicking "Bookings" in the navbar lands on the Department Dashboard;
+    // the full table is still one click away via "All Bookings" below.
+    href: "/department-dashboard",
     requiredPermission: "bookings.view",
     subLinks: [
       // Department Dashboard used to be its own top-level navbar item
@@ -258,4 +260,15 @@ export const navLinks: NavLink[] = [
   },
 
   { id: "docs", name: "Docs", href: "/docs" },
+
+  // ── MY TASKS ─────────────────────────────────────────────────────────────
+  // Per-user task inbox (tasks you created or are assigned to). The navbar
+  // item shows the open-task count and blinks while any task has activity
+  // you haven't looked at yet — see NavLinks.tsx / use-my-task-summary.ts.
+  {
+    id: "my-tasks",
+    name: "My Tasks",
+    href: "/my-tasks",
+    requiredPermission: "bookings.view",
+  },
 ];

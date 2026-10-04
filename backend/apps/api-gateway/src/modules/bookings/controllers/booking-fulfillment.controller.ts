@@ -55,6 +55,7 @@ export class BookingFulfillmentController {
   @RequirePermission('bookings.edit')
   async autoSeedSuppliers(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotFrozen(booking);
     return this.supplierStatusService.autoSeedFromItinerary(booking);
   }
 
@@ -66,7 +67,8 @@ export class BookingFulfillmentController {
     @Body() dto: CreateSupplierStatusDto,
     @CurrentUser() user: RequestUser | null,
   ) {
-    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotFrozen(booking);
     return this.supplierStatusService.create(bookingId, dto);
   }
 
@@ -79,7 +81,8 @@ export class BookingFulfillmentController {
     @Body() dto: UpdateSupplierStatusDto,
     @CurrentUser() user: RequestUser | null,
   ) {
-    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotFrozen(booking);
     return this.supplierStatusService.update(bookingId, id, dto, user?.id);
   }
 
@@ -91,7 +94,8 @@ export class BookingFulfillmentController {
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: RequestUser | null,
   ) {
-    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotFrozen(booking);
     return this.supplierStatusService.remove(bookingId, id);
   }
 
@@ -180,6 +184,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    this.bookingsService.assertNotFrozen(booking);
     return this.amendmentService.apply(booking, dto, user?.id);
   }
 
@@ -190,7 +195,7 @@ export class BookingFulfillmentController {
   @RequirePermission('bookings.view')
   async listTasks(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.taskService.history(bookingId);
+    return this.taskService.history(bookingId, user ?? undefined);
   }
 
   @Get('tasks/summary')
@@ -198,7 +203,7 @@ export class BookingFulfillmentController {
   @RequirePermission('bookings.view')
   async taskSummary(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.taskService.summary(bookingId);
+    return this.taskService.summary(bookingId, user ?? undefined);
   }
 
   @Get('tasks/options')
@@ -255,12 +260,13 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.taskService.remove(bookingId, id);
+    return this.taskService.remove(bookingId, id, user ?? undefined);
   }
 
   // Task chat. These need only bookings.view — the people a task is assigned
   // to often can't edit bookings — and BookingTaskService itself restricts
-  // them to the assigner, the assignees and admin-tier roles.
+  // every task endpoint (list, summary, chat, update, resolve, delete…) to the
+  // task's creator and the users it is assigned to. Nobody else can see it.
 
   @Get('tasks/:id/replies')
   @ApiOperation({ summary: 'Chat thread for a task, oldest first' })
@@ -271,7 +277,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
-    return this.taskService.listReplies(bookingId, id);
+    return this.taskService.listReplies(bookingId, id, user ?? undefined);
   }
 
   @Post('tasks/:id/replies')

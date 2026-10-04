@@ -43,7 +43,8 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
-  const canConfirm = booking.status === 'draft' || booking.status === 'tentative';
+  // A frozen booking can't change status — unfreeze it first.
+  const canConfirm = (booking.status === 'draft' || booking.status === 'tentative') && !booking.isFrozen;
 
   const mutation = useMutation({
     mutationFn: () => bookingApi.confirm(booking.id),

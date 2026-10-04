@@ -11,6 +11,7 @@ import {
   buildTransportPricing,
   buildActivitySupplierRatePricing,
   activitySupplierCostPerPax,
+  syncActivitySupplierPackages,
 } from "../../../components/ResolvePricing";
 import {
   LocalDayItem,
@@ -357,6 +358,19 @@ export function DayAccordion({
       }
       updatedDay.guideSelections = (day.guideSelections ?? []).map((g) =>
         g === item.selectionData ? merged : g,
+      );
+    } else if (item.type === "activitySupplier") {
+      // Ticking / un-ticking packages changes what this row is called and what
+      // it costs — keep activityName, _pricing and totalUsd in step with
+      // _assignedPackages (and restore the original activity when none left).
+      const merged = syncActivitySupplierPackages(
+        { ...item.selectionData, ...updated, _nprPerUsd: nprPerUsd },
+        groupSize,
+        nprPerUsd,
+        selectedAgentNames,
+      );
+      updatedDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((s: any) =>
+        s === item.selectionData ? merged : s,
       );
     } else if (item.type === "airline") {
       // International fare edits arrive with `_manualPricePerPerson` and a
@@ -894,6 +908,12 @@ export function DayAccordion({
         };
         supSel._pricing = buildSelectionPricing("activitySupplier", supSel, v, nprPerUsd);
         supSel.totalUsd = supSel._pricing.pricePerPerson;
+        // Vendor packages (if any) — the row becomes a dropdown on the plan
+        // page and ticked packages are costed on the pricing sheet.
+        supSel.packages = extractVendorPackages(v);
+        supSel.vendorCurrency = v.currency ?? "NPR";
+        supSel._assignedPackages = [];
+        supSel._nprPerUsd = nprPerUsd;
         updated.activitySupplierSelections = [...(day.activitySupplierSelections ?? []), supSel];
       } catch {
         const fallbackInstanceKey = genInstanceKey();
@@ -938,6 +958,7 @@ export function DayAccordion({
     if (!pendingActivitySupplier) return;
     const { vendorId, vendorName, vendor } = pendingActivitySupplier;
     const existing = day.activitySupplierSelections ?? [];
+    const vendorPackages = extractVendorPackages(vendor);
     const newSelections: any[] = [];
     const newItemIds: string[] = [];
 
@@ -954,6 +975,11 @@ export function DayAccordion({
         currency: "USD",
         agentPricing: vendor.agentPricing ?? null,
         _rateKey: rate.key,
+        // Same package dropdown as the single-activity path above.
+        packages: vendorPackages,
+        vendorCurrency: vendor.currency ?? "NPR",
+        _assignedPackages: [],
+        _nprPerUsd: nprPerUsd,
       };
       // Keep the full pricing snapshot (agentPrices map, etc.) so costing
       // stays correct later if the itinerary's selected agent changes.
@@ -1181,6 +1207,7 @@ export function DayAccordion({
                 onDragEnd={handleItemDragEnd}
                 selectedAgentNames={selectedAgentNames}
                 tourLeaderCount={itinerary.hasTourLeader ? (itinerary.tourLeaderCount ?? 0) : 0}
+                nprPerUsd={nprPerUsd}
               />
             ))}
 

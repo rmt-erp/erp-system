@@ -5,6 +5,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { BookingsController } from './controllers/bookings.controller';
 import { PaymentsController } from './controllers/payments.controller';
 import { BookingFulfillmentController } from './controllers/booking-fulfillment.controller';
+import { MyTasksController } from './controllers/my-tasks.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -25,6 +26,7 @@ import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
+import { BookingTaskView } from './entities/booking-task-view.entity';
 import { Department } from '../departments/entities/department.entity';
 
 // Cross-module dependencies
@@ -46,6 +48,7 @@ import { NotificationsModule } from '@app/notification';
             BookingAmendment,
             BookingTask,
             BookingTaskReply,
+            BookingTaskView,
             Department,
             User,
         ]),
@@ -71,7 +74,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, MyTasksController],
     providers: [
         BookingsService,
         PaymentsService,

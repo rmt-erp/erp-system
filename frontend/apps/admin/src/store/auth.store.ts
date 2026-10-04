@@ -46,6 +46,16 @@ const ADMIN_TIER_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock", "itinerary.d
 const normalizeRoleName = (role: string) =>
   (role ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
+// ── Sales Admin ──────────────────────────────────────────────────────────────
+// MUST mirror SALES_ADMIN_* in backend/libs/auth/src/utils/role-access.ts.
+// Not admin-tier (no itinerary.deleteDay etc.), but always allowed to
+// Verify & Lock / Unlock itineraries, so the real "Verify & Lock" button shows
+// for them instead of "Request Verify & Lock".
+const SALES_ADMIN_ROLE_KEYS = new Set(["salesadmin"]);
+const SALES_ADMIN_IMPLIED_PERMISSIONS = new Set(["itinerary.unlock"]);
+const isSalesAdminRole = (role: string) =>
+  SALES_ADMIN_ROLE_KEYS.has(normalizeRoleName(role));
+
 const isAdminTierRole = (role: string) =>
   ADMIN_TIER_ROLE_KEYS.has(normalizeRoleName(role));
 
@@ -210,6 +220,12 @@ export const useAuthStore = create<AuthState>()(
         if (
           ADMIN_TIER_IMPLIED_PERMISSIONS.has(permission) &&
           roles.some(isAdminTierRole)
+        ) {
+          return true;
+        }
+        if (
+          SALES_ADMIN_IMPLIED_PERMISSIONS.has(permission) &&
+          roles.some(isSalesAdminRole)
         ) {
           return true;
         }

@@ -542,7 +542,20 @@ function syncScrollByContent(
  * live page preview (cover page merged right into it, editable in place) on
  * the right. Scrolling either panel scrolls the other in sync.
  */
-export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
+export function ItineraryPdfEditor({
+  itineraryId,
+  initialDetailLevel,
+}: {
+  itineraryId: string;
+  /**
+   * When set (e.g. by the booking's Itinerary tab → "Edit Short Detail"), the
+   * editor opens with a fresh Full / Short Detail body already built from the
+   * itinerary — exactly what Regenerate from Itinerary → Full/Short Detail
+   * does — instead of the last saved body. Nothing is saved until the user
+   * clicks Save. Omit to open the saved document as-is.
+   */
+  initialDetailLevel?: 'full' | 'short';
+}) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -797,10 +810,21 @@ export function ItineraryPdfEditor({ itineraryId }: { itineraryId: string }) {
   // Defaults to Full Detail — same as the old persistent selector's default.
   useEffect(() => {
     if (data && !data.bodyHtml && !regenerateMutation.isPending) {
-      regenerateMutation.mutate('full');
+      regenerateMutation.mutate(initialDetailLevel ?? 'full');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.itinerary.id, data?.bodyHtml]);
+
+  // Opened with ?detail=full|short (see initialDetailLevel above): build that
+  // version once on load. Skipped when the document is empty, since the
+  // safety net above already builds it (at the same level) in that case.
+  const initialDetailApplied = useRef(false);
+  useEffect(() => {
+    if (!initialDetailLevel || !data || !data.bodyHtml || initialDetailApplied.current) return;
+    initialDetailApplied.current = true;
+    regenerateMutation.mutate(initialDetailLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data?.itinerary.id, initialDetailLevel]);
 
   // ── Synced scrolling between the CKEditor content panel and the live
   // preview panel — see the SYNC_BLOCK_SELECTOR doc comment near the top of
