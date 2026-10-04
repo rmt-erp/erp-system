@@ -252,6 +252,107 @@ function TravelDateCells({ arrival, departure }: { arrival?: string | null; depa
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Service date + "not confirmed yet" alert — used by the Transport and
+// Ticketing tables. A line's service date is the day of the trip it belongs
+// to (booking start date + Day N − 1), i.e. the date the transfer / flight
+// actually has to be arranged for — not the booking file's own travel date.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Start flagging unconfirmed services this many days before the service date. */
+const SERVICE_ALERT_DAYS = 5;
+
+/** Statuses that mean the service is locked in — no alert needed. */
+const SERVICE_CONFIRMED_STATUSES = new Set(["confirmed", "partially_paid", "fully_paid", "in_progress", "completed"]);
+
+/** "YYYY-MM-DD" → local-midnight Date (avoids the UTC off-by-one you get from new Date("YYYY-MM-DD")). */
+function parseYmd(d?: string | null): Date | null {
+  if (!d) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+  if (!m) return null;
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Booking start date + (dayNumber − 1) days, as a Date. Null when the booking has no start date. */
+function serviceDateOf(arrival?: string | null, dayNumber?: number | null): Date | null {
+  const start = parseYmd(arrival);
+  if (!start) return null;
+  const offset = Math.max((dayNumber ?? 1) - 1, 0);
+  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
+}
+
+interface ServiceAlert {
+  level: "overdue" | "soon";
+  label: string;
+}
+
+/** Whole days from today until the service date (negative = already passed). */
+function daysUntilDate(date: Date): number {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((date.getTime() - today.getTime()) / 86_400_000);
+}
+
+/** Alert when the service isn't confirmed and is within SERVICE_ALERT_DAYS of its date (or already past it). */
+function getServiceAlert(date: Date | null, status: string): ServiceAlert | null {
+  if (!date) return null;
+  const s = status?.toLowerCase();
+  if (s === "cancelled" || SERVICE_CONFIRMED_STATUSES.has(s)) return null;
+  const days = daysUntilDate(date);
+  if (days < 0) return { level: "overdue", label: `Overdue by ${-days} day${days === -1 ? "" : "s"}` };
+  if (days === 0) return { level: "soon", label: "Due today" };
+  if (days <= SERVICE_ALERT_DAYS) return { level: "soon", label: `Due in ${days} day${days === 1 ? "" : "s"}` };
+  return null;
+}
+
+const SERVICE_ALERT_STYLE: Record<ServiceAlert["level"], { bg: string; text: string; border: string }> = {
+  overdue: { bg: "#FEF2F2", text: "#DC2626", border: "#FECACA" },
+  soon:    { bg: "#FFFBEB", text: "#D97706", border: "#FDE68A" },
+};
+
+/** The "Service Date" cell: the date the service is needed on, plus an alert chip while it's still unconfirmed and close. */
+function ServiceDateCell({ arrival, dayNumber, status }: { arrival?: string | null; dayNumber?: number | null; status: string }) {
+  const date = serviceDateOf(arrival, dayNumber);
+  const alert = getServiceAlert(date, status);
+  const c = alert ? SERVICE_ALERT_STYLE[alert.level] : null;
+  return (
+    <Td>
+      <div style={{ whiteSpace: "nowrap" }}>{date ? date.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" }) : "—"}</div>
+      {alert && c && (
+        <span
+          title={`Not confirmed yet — needs to be booked for this date (alerts start ${SERVICE_ALERT_DAYS} days before)`}
+          style={{ display: "inline-flex", alignItems: "center", gap: 4, marginTop: 4, padding: "2px 8px", borderRadius: 20, background: c.bg, color: c.text, border: `1px solid ${c.border}`, fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap" }}
+        >
+          <AlertTriangle size={10} /> {alert.label}
+        </span>
+      )}
+    </Td>
+  );
+}
+
+/** Summary strip above a table: how many unconfirmed services are overdue / coming up within the alert window. */
+function ServiceAlertBanner({ items, noun }: { items: { departureDate: string | null; dayNumber: number; status: string }[]; noun: string }) {
+  let overdue = 0;
+  let soon = 0;
+  items.forEach((it) => {
+    const a = getServiceAlert(serviceDateOf(it.departureDate, it.dayNumber), it.status);
+    if (a?.level === "overdue") overdue++;
+    else if (a?.level === "soon") soon++;
+  });
+  if (overdue === 0 && soon === 0) return null;
+  const c = overdue > 0 ? SERVICE_ALERT_STYLE.overdue : SERVICE_ALERT_STYLE.soon;
+  const parts: string[] = [];
+  if (overdue > 0) parts.push(`${overdue} overdue`);
+  if (soon > 0) parts.push(`${soon} due within ${SERVICE_ALERT_DAYS} days`);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderRadius: 12, background: c.bg, border: `1px solid ${c.border}`, color: c.text, fontSize: 12.5, fontWeight: 600, marginBottom: 12 }}>
+      <AlertTriangle size={15} />
+      <span>{parts.join(" · ")} — {noun} not yet confirmed. Confirm before the service date.</span>
+    </div>
+  );
+}
+
 /** Vendor name + contact line, shown under the vendor name in every vendor-backed table. */
 function VendorCell({
   vendorName, vendorEmail, vendorSalesEmail, vendorPhone, extra,
@@ -316,16 +417,12 @@ function TransportTable({
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th rowSpan={2}>Email</Th>
-          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
-          <Th colSpan={2} center>Travel Date</Th>
-          <Th rowSpan={2}>Day</Th>
-          <Th rowSpan={2}>Vendor</Th><Th rowSpan={2}>Vehicle</Th><Th rowSpan={2}>Capacity</Th><Th rowSpan={2}>Reserved</Th>
-          <Th rowSpan={2}>Total Price</Th><Th rowSpan={2}>Status</Th>
-        </tr>
-        <tr>
-          <Th>Arrival</Th>
-          <Th>Departure</Th>
+          <Th>Email</Th>
+          <Th>Booking</Th><Th>Customer</Th>
+          <Th>Service Date</Th>
+          <Th>Day</Th>
+          <Th>Vendor</Th><Th>Vehicle</Th><Th>Capacity</Th><Th>Reserved</Th>
+          <Th>Total Price</Th><Th>Status</Th>
         </tr>
       </thead>
       <tbody>
@@ -341,7 +438,7 @@ function TransportTable({
             <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
-            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
+            <ServiceDateCell arrival={it.departureDate} dayNumber={it.dayNumber} status={it.status} />
             <Td>Day {it.dayNumber}</Td>
             <Td>
               <VendorCell
@@ -497,15 +594,10 @@ function TicketingTable({
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
         <tr>
-          <Th rowSpan={2}>Email</Th>
-          <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
-          <Th colSpan={2} center>Travel Date</Th>
-          <Th rowSpan={2}>Day</Th>
-          <Th rowSpan={2}>Airline</Th><Th rowSpan={2}>Sector</Th><Th rowSpan={2}>Flight No.</Th><Th rowSpan={2}>Selling Price</Th><Th rowSpan={2}>Status</Th>
-        </tr>
-        <tr>
-          <Th>Arrival</Th>
-          <Th>Departure</Th>
+          <Th>Email</Th>
+          <Th>Booking</Th><Th>Customer</Th>
+          <Th>Flight Date</Th>
+          <Th>Airline</Th><Th>Sector</Th><Th>Flight No.</Th><Th>Selling Price</Th><Th>Status</Th>
         </tr>
       </thead>
       <tbody>
@@ -521,8 +613,7 @@ function TicketingTable({
             <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
-            <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
-            <Td>Day {it.dayNumber}</Td>
+            <ServiceDateCell arrival={it.departureDate} dayNumber={it.dayNumber} status={it.status} />
             <Td>
               <VendorCell
                 vendorName={it.vendorName}
@@ -1383,6 +1474,9 @@ export default function DepartmentDashboardPage() {
           <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No booked items match these filters</div>
         </div>
       ) : (
+        <>
+        {code === "TRANSPORT" && <ServiceAlertBanner items={groupedItems} noun="transport services" />}
+        {code === "TICKETING" && <ServiceAlertBanner items={groupedItems} noun="flight bookings" />}
         <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #F1F5F9", overflow: "auto" }}>
           {code === "TRANSPORT" && <TransportTable items={groupedItems as TransportDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
           {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
@@ -1391,6 +1485,7 @@ export default function DepartmentDashboardPage() {
           {code === "GUIDE"     && <GuideTable items={groupedItems as GuideDashboardItem[]} onStatusChange={updateStatus} onRowClick={goToBooking} />}
           {code === "ACTIVITY_SUPPLIER" && <ActivitySupplierTable items={groupedItems as ActivitySupplierDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
         </div>
+        </>
       )}
 
       {emailDialogOpen && selectedVendors.length > 0 && (
