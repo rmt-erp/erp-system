@@ -15,7 +15,6 @@ import {
 } from '@/lib/api/bookingTasksApi';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
-import { useIsAdmin } from '@/hooks/use-is-admin';
 import { Can } from '@/components/can';
 
 // ── Small helpers ───────────────────────────────────────────────────────────
@@ -386,7 +385,6 @@ function TaskThread({
 export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
   const { toast } = useToast();
   const { user } = useAuth();
-  const isAdmin = useIsAdmin();
   const qc = useQueryClient();
   const searchParams = useSearchParams();
   const linkedTaskId = searchParams?.get('task') ?? null;
@@ -529,9 +527,10 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
     const isOpen = expanded.has(task.id);
     const author = task.authorName || task.authorEmail || 'Someone';
     const assignees = task.assignees ?? [];
+    // Only the person who created the task and the people it is assigned to may reply / resolve / reopen
+    // (the API enforces the same rule — admins get no special access to someone else's task).
     const canParticipate =
-      isAdmin ||
-      (!!user && (task.authorId === user.id || assignees.some((a) => a.id === user.id) || task.assigneeId === user.id));
+      !!user && (task.authorId === user.id || assignees.some((a) => a.id === user.id) || task.assigneeId === user.id);
 
     return (
       <div

@@ -2,16 +2,19 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import {
   Loader2, Search, ChevronDown, Truck, Building2, Ticket, ShieldCheck,
   Calendar, Users, RefreshCw, AlertTriangle, LayoutGrid, Mail, X, CheckCircle2,
-  UserRound, Compass,
+  UserRound, Compass, ClipboardList, CalendarDays, Inbox, MessageSquare,
 } from "lucide-react";
 import {
   departmentDashboardApi,
   DepartmentDashboardResponse,
   DepartmentSummary,
+  BookingContext,
   DashboardItem,
   DashboardVendorSummary,
   TransportDashboardItem,
@@ -22,6 +25,7 @@ import {
   ActivitySupplierDashboardItem,
   BookingStatusValue,
 } from "@/lib/api/departmentDashboardApi";
+import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { emailTemplateApi } from "@/lib/api/emailApi";
 import type { EmailTemplate } from "@/app/types/email";
 
@@ -639,6 +643,237 @@ function ActivitySupplierTable({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Sorting — every booking table on this page (and the Bookings panel) is
+// ordered by booking arrival date, earliest first. Rows without a usable
+// date sink to the bottom.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function arrivalTime(d?: string | null): number {
+  const t = d ? new Date(d).getTime() : NaN;
+  return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+}
+
+/** Arrival date → booking number → day, so a booking's own rows stay together and in day order. */
+function compareByArrival(a: BookingContext, b: BookingContext): number {
+  const byDate = arrivalTime(a.departureDate) - arrivalTime(b.departureDate);
+  if (byDate !== 0) return byDate;
+  const byNumber = (a.bookingNumber ?? "").localeCompare(b.bookingNumber ?? "");
+  if (byNumber !== 0) return byNumber;
+  return (a.dayNumber ?? 0) - (b.dayNumber ?? 0);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Top panels — Bookings (left) and My Tasks (right)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function PanelCard({
+  title, Icon, color, count, action, children,
+}: {
+  title: string;
+  Icon: React.ElementType;
+  color: string;
+  count?: number;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #F1F5F9", display: "flex", flexDirection: "column", minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderBottom: "1px solid #F1F5F9" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ width: 26, height: 26, borderRadius: 8, background: `${color}18`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Icon size={13} color={color} />
+          </div>
+          <span style={{ fontSize: 13.5, fontWeight: 700, color: "#0F172A" }}>{title}</span>
+          {count != null && (
+            <span style={{ fontSize: 11, fontWeight: 700, color: "#64748B", background: "#F1F5F9", borderRadius: 20, padding: "1px 8px" }}>{count}</span>
+          )}
+        </div>
+        {action}
+      </div>
+      <div style={{ maxHeight: 320, overflowY: "auto" }}>{children}</div>
+    </div>
+  );
+}
+
+function PanelEmpty({ Icon, text }: { Icon: React.ElementType; text: string }) {
+  return (
+    <div style={{ textAlign: "center", padding: "36px 16px", color: "#94A3B8" }}>
+      <Icon size={26} style={{ marginBottom: 8, opacity: 0.35 }} />
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: "#64748B" }}>{text}</div>
+    </div>
+  );
+}
+
+interface BookingPanelRow {
+  bookingId: string;
+  bookingNumber: string;
+  arrival: string | null;
+  status: string;
+}
+
+/** Left panel — one row per booking: arrival date, QT (booking number) and status. */
+function BookingsPanel({
+  bookings, loading, onRowClick,
+}: {
+  bookings: BookingPanelRow[];
+  loading: boolean;
+  onRowClick: (bookingId: string) => void;
+}) {
+  return (
+    <PanelCard title="Bookings" Icon={CalendarDays} color="#3B82F6" count={bookings.length}>
+      {loading ? (
+        <div style={{ display: "flex", justifyContent: "center", padding: "36px 0" }}>
+          <Loader2 size={20} color="#3B82F6" style={{ animation: "spin 1s linear infinite" }} />
+        </div>
+      ) : bookings.length === 0 ? (
+        <PanelEmpty Icon={CalendarDays} text="No bookings to show" />
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead>
+            <tr>
+              {["Date", "QT", "Status"].map((h) => (
+                <th
+                  key={h}
+                  style={{ position: "sticky", top: 0, background: "#fff", textAlign: "left", padding: "8px 16px", fontSize: 10, fontWeight: 700, color: "#94A3B8", textTransform: "uppercase", letterSpacing: "0.05em", borderBottom: "1px solid #F1F5F9" }}
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {bookings.map((b) => (
+              <tr
+                key={b.bookingId}
+                onClick={() => onRowClick(b.bookingId)}
+                title="View booking details"
+                style={{ cursor: "pointer" }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#F8FAFC"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+              >
+                <td style={{ padding: "9px 16px", fontSize: 12.5, color: "#475569", fontWeight: 500, borderBottom: "1px solid #F8FAFC", whiteSpace: "nowrap" }}>{formatDate(b.arrival)}</td>
+                <td style={{ padding: "9px 16px", fontSize: 12.5, color: "#0F172A", fontWeight: 700, borderBottom: "1px solid #F8FAFC" }}>{b.bookingNumber}</td>
+                <td style={{ padding: "9px 16px", borderBottom: "1px solid #F8FAFC" }}><StatusChip status={b.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </PanelCard>
+  );
+}
+
+const TASK_STATUS: Record<string, { label: string; bg: string; text: string }> = {
+  todo:        { label: "To do",       bg: "#F1F5F9", text: "#64748B" },
+  in_progress: { label: "In progress", bg: "#EFF6FF", text: "#2563EB" },
+  done:        { label: "Resolved",    bg: "#ECFDF5", text: "#059669" },
+  cancelled:   { label: "Cancelled",   bg: "#F1F5F9", text: "#94A3B8" },
+};
+
+const TASK_PRIORITY: Record<string, { label: string; bg: string; text: string }> = {
+  low:    { label: "Low",    bg: "#F1F5F9", text: "#64748B" },
+  medium: { label: "Medium", bg: "#EFF6FF", text: "#2563EB" },
+  high:   { label: "High",   bg: "#FFFBEB", text: "#B45309" },
+  urgent: { label: "Urgent", bg: "#FFF1F2", text: "#E11D48" },
+};
+
+const TASK_RELATION: Record<MyTask["relation"], string> = {
+  assigned_to_me: "Assigned to you",
+  assigned_by_me: "Created by you",
+  both: "Created by & assigned to you",
+};
+
+const isOpenTask = (t: MyTask) => t.status === "todo" || t.status === "in_progress";
+
+function TaskPill({ meta }: { meta: { label: string; bg: string; text: string } }) {
+  return (
+    <span style={{ display: "inline-block", padding: "1px 8px", borderRadius: 20, background: meta.bg, color: meta.text, fontSize: 10.5, fontWeight: 700 }}>
+      {meta.label}
+    </span>
+  );
+}
+
+/** Right panel — every task the signed-in user created or is assigned to (same data as the My Tasks page). */
+function TasksPanel() {
+  const { data: tasks = [], isLoading, isError } = useQuery({
+    queryKey: ["my-tasks", "list"],
+    queryFn: () => myTasksApi.list(),
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
+  // Needs-attention first: new activity, then open tasks, then newest.
+  const sorted = useMemo(
+    () =>
+      [...tasks].sort((a, b) => {
+        if (a.unseen !== b.unseen) return a.unseen ? -1 : 1;
+        const ao = isOpenTask(a), bo = isOpenTask(b);
+        if (ao !== bo) return ao ? -1 : 1;
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }),
+    [tasks],
+  );
+
+  const openCount = useMemo(() => tasks.filter(isOpenTask).length, [tasks]);
+
+  return (
+    <PanelCard
+      title="My Tasks"
+      Icon={ClipboardList}
+      color="#F97316"
+      count={openCount}
+      action={
+        <Link href="/my-tasks" style={{ fontSize: 12, fontWeight: 600, color: "#3B82F6", textDecoration: "none" }}>
+          View all
+        </Link>
+      }
+    >
+      {isLoading ? (
+        <div style={{ display: "flex", justifyContent: "center", padding: "36px 0" }}>
+          <Loader2 size={20} color="#F97316" style={{ animation: "spin 1s linear infinite" }} />
+        </div>
+      ) : isError ? (
+        <PanelEmpty Icon={AlertTriangle} text="Couldn't load your tasks" />
+      ) : sorted.length === 0 ? (
+        <PanelEmpty Icon={Inbox} text="No tasks assigned to or created by you" />
+      ) : (
+        <div>
+          {sorted.map((t) => {
+            const bookingLabel = [t.bookingNumber, t.customerName].filter(Boolean).join(" — ") || "Booking";
+            return (
+              <Link
+                key={t.id}
+                href={taskHref(t)}
+                prefetch={false}
+                style={{ display: "block", padding: "10px 16px", borderBottom: "1px solid #F8FAFC", textDecoration: "none", background: t.unseen ? "#FFF7ED" : "transparent" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
+                    {t.title || "Task"}
+                  </span>
+                  {t.unseen && (
+                    <span style={{ background: "#EF4444", color: "#fff", borderRadius: 20, padding: "1px 7px", fontSize: 9.5, fontWeight: 800, textTransform: "uppercase" }}>New</span>
+                  )}
+                  <TaskPill meta={TASK_STATUS[t.status] ?? TASK_STATUS.todo} />
+                  <TaskPill meta={TASK_PRIORITY[t.priority] ?? TASK_PRIORITY.medium} />
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", marginTop: 4, fontSize: 11.5, color: "#94A3B8" }}>
+                  <span style={{ fontWeight: 600, color: "#64748B" }}>{bookingLabel}</span>
+                  <span>{TASK_RELATION[t.relation]}</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                    <MessageSquare size={11} /> {t.replyCount}
+                  </span>
+                </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+    </PanelCard>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // "Email Vendors" compose dialog — sends one message to every currently
 // selected vendor via POST /department-dashboard/send-vendor-email.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -926,7 +1161,25 @@ export default function DepartmentDashboardPage() {
   const code = dept?.code?.toUpperCase();
   const isVendorBacked = !!code && VENDOR_BACKED_CODES.has(code);
 
-  const groupedItems = useMemo(() => data?.items ?? [], [data]);
+  // Every table below renders rows ordered by booking arrival date.
+  const groupedItems = useMemo(
+    () => [...(data?.items ?? [])].sort((a, b) => compareByArrival(a, b)),
+    [data],
+  );
+
+  // One row per booking for the Bookings panel (a booking can span several
+  // line items), ordered by arrival date. Follows the same filters and live
+  // status edits as the tables.
+  const bookingRows = useMemo<BookingPanelRow[]>(() => {
+    const seen = new Map<string, DashboardItem>();
+    groupedItems.forEach((it) => { if (!seen.has(it.bookingId)) seen.set(it.bookingId, it); });
+    return Array.from(seen.values()).map((it) => ({
+      bookingId: it.bookingId,
+      bookingNumber: it.bookingNumber,
+      arrival: it.departureDate,
+      status: it.status,
+    }));
+  }, [groupedItems]);
   const vendorsById = useMemo(() => new Map((data?.vendors ?? []).map((v) => [v.id, v])), [data]);
 
   const toggleVendor = useCallback((vendorId: string) => {
@@ -1021,6 +1274,12 @@ export default function DepartmentDashboardPage() {
             <RefreshCw size={14} color="#64748B" style={loading ? { animation: "spin 1s linear infinite" } : undefined} />
           </button>
         </div>
+      </div>
+
+      {/* ── Top panels: Bookings (left) · My Tasks (right) ── */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, marginBottom: 20 }}>
+        <BookingsPanel bookings={bookingRows} loading={loading && !data} onRowClick={goToBooking} />
+        <TasksPanel />
       </div>
 
       {/* ── Filters ── */}

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { clearAuthCookies } from "@/lib/auth";
 import { NavLink } from "@/app/types/types";
+import { TaskNavBadge } from "./TaskNavBadge";
 
 import { useFiscalYear } from '@/hooks/use-fiscal-year';
 import { FiscalYearSelector } from '@/components/FiscalYearSelector';
@@ -111,6 +112,7 @@ export function MobileNav({
                   )}
                 >
                   {nav.name}
+                  {nav.id === "my-tasks" && <TaskNavBadge active={isNavActive(nav)} />}
                 </Link>
 
                 {nav.subLinks && isNavActive(nav) && (

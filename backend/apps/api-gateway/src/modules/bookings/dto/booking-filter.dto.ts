@@ -1,4 +1,4 @@
-import { IsEnum, IsOptional, IsUUID, IsDateString, IsNumber, Min } from 'class-validator';
+import { IsEnum, IsIn, IsOptional, IsUUID, IsDateString, IsNumber, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { BookingStatus } from '../entities/booking.entity';
@@ -40,6 +40,14 @@ export class BookingFilterDto {
   @IsDateString()
   @IsOptional()
   toDate?: string;
+
+  // Optional sort. Omitted = newest-created first (the original behaviour,
+  // so every existing caller is unchanged). 'arrival' = by travel arrival
+  // (departure) date, earliest first — used by the All Bookings table.
+  @ApiPropertyOptional({ enum: ['arrival'] })
+  @IsIn(['arrival'])
+  @IsOptional()
+  sortBy?: 'arrival';
 
   @ApiPropertyOptional({ default: 1 })
   @Type(() => Number)

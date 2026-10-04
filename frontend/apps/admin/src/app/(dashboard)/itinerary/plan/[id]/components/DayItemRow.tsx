@@ -368,6 +368,39 @@ function MealsExtrasEditor({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Activity Supplier packages — lazy loader
+//
+// New supplier rows carry their vendor's packages from add-time (`sel.packages`).
+// Rows added BEFORE package support don't, so the vendor is fetched once
+// (cached per vendor across rows/days) purely for display — nothing is written
+// to the itinerary until the user actually ticks a package.
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface ActivityVendorPackageInfo {
+  packages: VendorPackage[];
+  currency: string;
+}
+
+const activityVendorPackageCache = new Map<string, Promise<ActivityVendorPackageInfo | null>>();
+
+function loadActivityVendorPackages(vendorId: string): Promise<ActivityVendorPackageInfo | null> {
+  const cached = activityVendorPackageCache.get(vendorId);
+  if (cached) return cached;
+  const pending: Promise<ActivityVendorPackageInfo | null> = apiClient
+    .get<any>(`/vendors/${vendorId}`)
+    .then((res: any): ActivityVendorPackageInfo => ({
+      packages: extractVendorPackages(res.data),
+      currency: String(res.data?.currency ?? "NPR"),
+    }))
+    .catch((): null => {
+      activityVendorPackageCache.delete(vendorId); // allow a retry next time
+      return null;
+    });
+  activityVendorPackageCache.set(vendorId, pending);
+  return pending;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // DayItemRow
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -386,6 +419,8 @@ interface DayItemRowProps {
   /** Tour leaders travel with the group — used by the transport item's
    * vehicle picker so its auto-fit checklist matches the costing sheet. */
   tourLeaderCount?: number;
+  /** NPR per USD — used to show activity-package rates in USD. */
+  nprPerUsd?: number | null;
 }
 
 export function DayItemRow({
@@ -400,11 +435,38 @@ export function DayItemRow({
   onDragEnd,
   selectedAgentNames,
   tourLeaderCount = 0,
+  nprPerUsd,
 }: DayItemRowProps) {
   const [expanded, setExpanded] = useState(false);
   const meta = TYPE_META[item.type];
   const sel = item.selectionData;
   const isDraggingThis = dragState.draggingId === item.id;
+
+  // ── Activity Supplier packages ───────────────────────────────────────────
+  // Packages come from the selection itself (stored at add-time) or, for older
+  // rows, are fetched once for display. A supplier with packages becomes a
+  // dropdown listing them; ticked packages are costed on the pricing sheet.
+  const [fetchedActivityPkgs, setFetchedActivityPkgs] = useState<ActivityVendorPackageInfo | null>(null);
+  const selHasStoredPackages = Array.isArray(sel.packages);
+  useEffect(() => {
+    if (item.type !== "activitySupplier" || !sel.vendorId || selHasStoredPackages) return;
+    let cancelled = false;
+    loadActivityVendorPackages(sel.vendorId).then((info) => {
+      if (!cancelled && info) setFetchedActivityPkgs(info);
+    });
+    return () => { cancelled = true; };
+  }, [item.type, sel.vendorId, selHasStoredPackages]);
+
+  const activityPackages: VendorPackage[] =
+    item.type !== "activitySupplier"
+      ? []
+      : selHasStoredPackages
+      ? (sel.packages as VendorPackage[])
+      : fetchedActivityPkgs?.packages ?? [];
+  const activityVendorCurrency: string =
+    sel.vendorCurrency ?? fetchedActivityPkgs?.currency ?? "NPR";
+  const hasActivityPackageEditor = item.type === "activitySupplier" && activityPackages.length > 0;
+  const activityAssignedCount: number = Array.isArray(sel._assignedPackages) ? sel._assignedPackages.length : 0;
 
   // Determine which sub-editor to show
   // hasRoomEditor is true only if the hotel inventory actually has room types
@@ -430,7 +492,7 @@ export function DayItemRow({
     (sel._selectedAirlineType === "international" || sel._selectedAirlineType === "charter");
 
   const hasSubEditor =
-    hasRoomEditor || hasPackageEditor || hasMealsEditor ||
+    hasRoomEditor || hasPackageEditor || hasMealsEditor || hasActivityPackageEditor ||
     item.type === "transport" ||
     item.type === "guide" ||
     isInternationalAirline;
@@ -547,6 +609,26 @@ export function DayItemRow({
             <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 1 }}>{item.summary}</div>
           )}
         </div>
+
+        {hasActivityPackageEditor && (
+          <span
+            title="This supplier has packages — expand to choose"
+            style={{
+              fontSize: 10,
+              fontWeight: 600,
+              color: activityAssignedCount > 0 ? "#fff" : meta.text,
+              background: activityAssignedCount > 0 ? meta.accent : "#fff",
+              border: `1px solid ${meta.accent}`,
+              padding: "1px 7px",
+              borderRadius: 6,
+              flexShrink: 0,
+            }}
+          >
+            {activityAssignedCount > 0
+              ? `${activityAssignedCount}/${activityPackages.length} packages`
+              : `${activityPackages.length} package${activityPackages.length !== 1 ? "s" : ""}`}
+          </span>
+        )}
 
         <span
           style={{
@@ -759,6 +841,30 @@ export function DayItemRow({
                 />
               )}
             </>
+          )}
+          {/* Activity Supplier: package dropdown */}
+          {item.type === "activitySupplier" && hasActivityPackageEditor && (
+            <PackageSelectionEditor
+              variant="activity"
+              packages={activityPackages}
+              assignedPackages={(sel._assignedPackages as AssignedPackage[]) ?? []}
+              groupSize={groupSize}
+              gitFitType={gitFitType}
+              onUpdate={(assigned) =>
+                onUpdateSelection({
+                  ...sel,
+                  // Persist what the costing needs (the vendor's packages +
+                  // currency) only once the user actually picks something.
+                  packages: activityPackages,
+                  vendorCurrency: activityVendorCurrency,
+                  _assignedPackages: assigned,
+                })
+              }
+              vendorAgentPricing={(sel.agentPricing as Array<{ agent: string; currency: string; markup: number }>) ?? null}
+              selectedAgentNames={selectedAgentNames}
+              vendorCurrency={activityVendorCurrency}
+              nprPerUsd={nprPerUsd ?? sel._nprPerUsd ?? null}
+            />
           )}
           {item.type === "transport" && (() => {
             // Local Transport group services (partnerType === "LOCAL_VEHICLE")

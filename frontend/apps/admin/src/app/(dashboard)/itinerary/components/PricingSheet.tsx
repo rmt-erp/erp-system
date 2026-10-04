@@ -24,6 +24,8 @@ import {
   hotelCostParts,
   computeTourLeaderHotelCosting,
   computeTourLeaderItemsCosting,
+  hasPricedActivityPackages,
+  activitySupplierPackageParts,
   GitFitType,
   SelectionPricing,
   SingleSupplementBreakdownRow,
@@ -903,6 +905,27 @@ export function buildPricing(
 
     (day.activitySupplierSelections ?? []).forEach((sup: any, selIndex: number) => {
       if (!sup.vendorId || !sup._pricing) return;
+
+      // Supplier with packages ticked on the plan page: each selected package
+      // gets its OWN row (like a hotel's packages), priced per pax column from
+      // the package's selected rate row — instead of the single activity rate.
+      if (hasPricedActivityPackages(sup)) {
+        const partsByPax = paxList.map(pax =>
+          activitySupplierPackageParts(sup, pax, resolvedAgentNames, packageBases, nprPerUsd),
+        );
+        (partsByPax[0] ?? []).forEach(part => {
+          activitySuppliers.push({
+            label: `${sup.vendorName} – Package: ${part.label}`,
+            costs: partsByPax.map(ps => ps.find(x => x.key === part.key)?.cost ?? 0),
+            breakdowns: partsByPax.map(ps => ps.find(x => x.key === part.key)?.lines ?? []),
+            // No Verify icon: packages are priced from the rate rows frozen
+            // on the selection (same as package-priced hotels) and have no
+            // single activity rate on the vendor to compare against.
+          });
+        });
+        return;
+      }
+
       const pricing = sup._pricing as SelectionPricing;
       const label = sup.activityName ? `${sup.vendorName} – ${sup.activityName}` : sup.vendorName;
       const usedCosts = paxList.map(pax => costPerPax(pricing, sup, pax, gitFitType, resolvedAgentNames));
