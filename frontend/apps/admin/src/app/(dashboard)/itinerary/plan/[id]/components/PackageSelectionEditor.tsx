@@ -8,6 +8,7 @@ import {
   AssignedPackage,
 } from "./types";
 import { autoSelectPackagePricingRows } from "./planHelpers";
+import { activityPackageRowUsd, extractPaxRangeFromLabel } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PackageSelectionEditor
@@ -18,6 +19,11 @@ import { autoSelectPackagePricingRows } from "./planHelpers";
 // - For each selected package, all pricing rows are shown; user can toggle
 //   which rows apply (default auto-selects "single" for 1 pax, "twin/double"
 //   for 2+ pax using a case-insensitive `includes` check on the label)
+//
+// `variant="activity"` reuses the same picker for Activity Supplier packages
+// (one selling price per row, shown as the per-person USD actually charged:
+// agent price if the itinerary's agent matches, else the selling price).
+// Hotels render exactly as before — every new prop is optional.
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface PackageSelectionEditorProps {
@@ -30,7 +36,32 @@ interface PackageSelectionEditorProps {
   vendorAgentPricing?: Array<{ agent: string; currency: string; markup: number }> | null;
   /** Agent names selected on the itinerary (resolved from selectedAgentIds) */
   selectedAgentNames?: string[] | null;
+  /** "hotel" (default) or "activity" (Activity Supplier packages). */
+  variant?: "hotel" | "activity";
+  /** Activity variant: the vendor's currency (rates are converted to USD for display). */
+  vendorCurrency?: string | null;
+  /** Activity variant: NPR per USD used for the conversion. */
+  nprPerUsd?: number | null;
 }
+
+// Activity packages priced "per pax group" (e.g. "05 - 09 pax") only price
+// correctly per pax column when EVERY range row is ticked, so default to all
+// of them; otherwise fall back to the usual single / twin-double default.
+function autoSelectActivityPackageRows(
+  rows: { id: string; label: string }[],
+  groupSize: number,
+): string[] {
+  const ranged = rows.filter((r) => extractPaxRangeFromLabel(r.label) != null);
+  if (ranged.length >= 2) return ranged.map((r) => r.id);
+  return autoSelectPackagePricingRows(rows, groupSize);
+}
+
+const HOTEL_THEME = {
+  primary: "#4F46E5", bg: "#EEF2FF", badge: "#C7D2FE", accent: "#6366F1", preview: "#6366F1",
+};
+const ACTIVITY_THEME = {
+  primary: "#0E7490", bg: "#ECFEFF", badge: "#CFFAFE", accent: "#06B6D4", preview: "#0891B2",
+};
 
 export function PackageSelectionEditor({
   packages,
@@ -40,7 +71,12 @@ export function PackageSelectionEditor({
   onUpdate,
   vendorAgentPricing,
   selectedAgentNames,
+  variant = "hotel",
+  vendorCurrency,
+  nprPerUsd,
 }: PackageSelectionEditorProps) {
+  const isActivity = variant === "activity";
+  const theme = isActivity ? ACTIVITY_THEME : HOTEL_THEME;
   // Resolve whether the itinerary agent matches this vendor's agent pricing.
   // If matched, we use the nett price as the agent base (same logic as room pricing).
   const matchedAgentEntry =
@@ -77,10 +113,10 @@ export function PackageSelectionEditor({
       onUpdate(assignedPackages.filter((a) => a.packageId !== pkg.id));
     } else {
       // Auto-select pricing rows based on group size
-      const defaultRowIds = autoSelectPackagePricingRows(
-        pkg.pricing.map((r) => ({ id: r.id, label: r.label })),
-        groupSize,
-      );
+      const rowsForDefault = pkg.pricing.map((r) => ({ id: r.id, label: r.label }));
+      const defaultRowIds = isActivity
+        ? autoSelectActivityPackageRows(rowsForDefault, groupSize)
+        : autoSelectPackagePricingRows(rowsForDefault, groupSize);
       const newAssigned: AssignedPackage = {
         packageId: pkg.id,
         packageName: pkg.name,
@@ -120,7 +156,7 @@ export function PackageSelectionEditor({
           color: "#94A3B8",
         }}
       >
-        No packages configured for this hotel.
+        No packages configured for this {isActivity ? "supplier" : "hotel"}.
       </div>
     );
   }
@@ -157,7 +193,7 @@ export function PackageSelectionEditor({
           gap: 8,
         }}
       >
-        Packages — {groupSize} PAX · {gitFitType}
+        Packages — {groupSize} PAX{isActivity ? "" : ` · ${gitFitType}`}
         {hasAgentMatch && (
           <span
             style={{
@@ -187,8 +223,8 @@ export function PackageSelectionEditor({
               key={pkg.id}
               style={{
                 borderRadius: 8,
-                border: isSel ? "1.5px solid #4F46E5" : "1px solid #E2E8F0",
-                background: isSel ? "#EEF2FF" : "#fff",
+                border: isSel ? `1.5px solid ${theme.primary}` : "1px solid #E2E8F0",
+                background: isSel ? theme.bg : "#fff",
                 overflow: "hidden",
               }}
             >
@@ -211,7 +247,7 @@ export function PackageSelectionEditor({
                     borderRadius: 3,
                     flexShrink: 0,
                     border: isSel ? "none" : "2px solid #CBD5E1",
-                    background: isSel ? "#4F46E5" : "none",
+                    background: isSel ? theme.primary : "none",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -226,7 +262,7 @@ export function PackageSelectionEditor({
                     style={{
                       fontSize: 12,
                       fontWeight: isSel ? 700 : 500,
-                      color: isSel ? "#4F46E5" : "#0F172A",
+                      color: isSel ? theme.primary : "#0F172A",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       whiteSpace: "nowrap",
@@ -254,8 +290,8 @@ export function PackageSelectionEditor({
                       fontWeight: 700,
                       padding: "2px 6px",
                       borderRadius: 5,
-                      background: isSel ? "#C7D2FE" : "#F1F5F9",
-                      color: isSel ? "#4F46E5" : "#64748B",
+                      background: isSel ? theme.badge : "#F1F5F9",
+                      color: isSel ? theme.primary : "#64748B",
                       flexShrink: 0,
                     }}
                   >
@@ -301,12 +337,24 @@ export function PackageSelectionEditor({
                       //   1. Agent match → use nett (agent pricing is nett-based)
                       //   2. GIT/FIT → use git or fit
                       //   3. Fallback → nett
-                      const price = hasAgentMatch
+                      const nett = row.nett;
+                      // Activity packages: show the per-person USD actually
+                      // charged (agent price if matched, else selling price).
+                      const activityUsd = isActivity
+                        ? activityPackageRowUsd(
+                            row,
+                            vendorCurrency,
+                            nprPerUsd && nprPerUsd > 0 ? nprPerUsd : 134,
+                            hasAgentMatch ? agentMarkupPct : null,
+                          )
+                        : 0;
+                      const price = isActivity
+                        ? activityUsd
+                        : hasAgentMatch
                         ? row.nett
                         : gitFitType === "GIT"
                         ? row.git
                         : row.fit;
-                      const nett = row.nett;
 
                       return (
                         <div
@@ -319,9 +367,9 @@ export function PackageSelectionEditor({
                             padding: "7px 9px",
                             borderRadius: 7,
                             border: rowSel
-                              ? "1.5px solid #6366F1"
+                              ? `1.5px solid ${theme.accent}`
                               : "1px solid #E2E8F0",
-                            background: rowSel ? "#EEF2FF" : "#fff",
+                            background: rowSel ? theme.bg : "#fff",
                             cursor: "pointer",
                           }}
                         >
@@ -333,7 +381,7 @@ export function PackageSelectionEditor({
                               borderRadius: 3,
                               flexShrink: 0,
                               border: rowSel ? "none" : "2px solid #CBD5E1",
-                              background: rowSel ? "#6366F1" : "none",
+                              background: rowSel ? theme.accent : "none",
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
@@ -348,7 +396,7 @@ export function PackageSelectionEditor({
                               flex: 1,
                               fontSize: 11,
                               fontWeight: rowSel ? 700 : 500,
-                              color: rowSel ? "#4F46E5" : "#334155",
+                              color: rowSel ? theme.primary : "#334155",
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap",
@@ -370,16 +418,16 @@ export function PackageSelectionEditor({
                               style={{
                                 fontSize: 11,
                                 fontWeight: 700,
-                                color: rowSel ? "#4F46E5" : "#0F172A",
+                                color: rowSel ? theme.primary : "#0F172A",
                               }}
                             >
-                              ${price > 0 ? price : nett}
+                              {isActivity ? (price > 0 ? `$${price}` : "—") : `$${price > 0 ? price : nett}`}
                             </span>
                             {hasAgentMatch ? (
                               <span style={{ fontSize: 9, color: "#16A34A", fontWeight: 600 }}>
-                                agent nett
+                                {isActivity ? "agent price" : "agent nett"}
                               </span>
-                            ) : (
+                            ) : isActivity ? null : (
                               price > 0 && nett > 0 && nett !== price && (
                                 <span style={{ fontSize: 9, color: "#94A3B8" }}>
                                   nett ${nett}
@@ -398,7 +446,7 @@ export function PackageSelectionEditor({
                       style={{
                         marginTop: 8,
                         fontSize: 10,
-                        color: "#4F46E5",
+                        color: theme.primary,
                         fontWeight: 600,
                       }}
                     >
@@ -415,7 +463,7 @@ export function PackageSelectionEditor({
                   style={{
                     padding: "4px 10px 8px",
                     fontSize: 10,
-                    color: "#6366F1",
+                    color: theme.preview,
                   }}
                 >
                   {pkg.inclusions.slice(0, 3).join(" · ")}
@@ -436,7 +484,7 @@ export function PackageSelectionEditor({
             borderTop: "1px solid #E2E8F0",
             fontSize: 11,
             fontWeight: 600,
-            color: "#4F46E5",
+            color: theme.primary,
           }}
         >
           {assignedPackages.length} package
@@ -449,6 +497,11 @@ export function PackageSelectionEditor({
               </span>
             ) : null;
           })}
+          {isActivity && (
+            <div style={{ marginTop: 4, fontSize: 10, fontWeight: 400, color: "#94A3B8" }}>
+              Selected packages are costed in place of this supplier&apos;s single activity rate.
+            </div>
+          )}
         </div>
       )}
     </div>

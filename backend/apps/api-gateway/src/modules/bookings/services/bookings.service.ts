@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { hasBookingEditorRole, hasBookingFreezeRole } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
@@ -50,10 +51,82 @@ export class BookingsService {
     }
   }
 
+  /**
+   * Who may EDIT a booking (Booking Edit page → PATCH /bookings/:id):
+   *   • the user who created the booking,
+   *   • Super Admin / Admin / Administrator, and
+   *   • Sales Admin.
+   * Everyone else (who can still VIEW the booking) gets a 403. Role names
+   * are matched on a normalised name, see hasBookingEditorRole in
+   * libs/auth/src/utils/role-access.ts. Calls with no user context
+   * (internal/system use) are always allowed.
+   */
+  private assertCanEdit(booking: Booking, currentUser?: RequestUser | null): void {
+    if (!currentUser) return;
+    if (hasBookingEditorRole(currentUser.roles)) return;
+    if (booking.createdBy && booking.createdBy === currentUser.id) return;
+    throw new ForbiddenException(
+      'Only the user who created this booking, a super admin, admin or sales admin can edit it',
+    );
+  }
+
+  // ── Freeze / unfreeze (edit lock) ─────────────────────────────────────────
+
+  /**
+   * Throws if the booking is frozen. Called at the top of every mutating
+   * path (update, PDF content, images, confirm, delete, supplier statuses,
+   * amendments). Applies to EVERYONE — admins included — so the only way to
+   * edit a frozen booking is to unfreeze it first. Public so the fulfilment
+   * controller can reuse it.
+   */
+  assertNotFrozen(booking: Booking): void {
+    if (booking.isFrozen) {
+      throw new ForbiddenException(
+        'This booking is frozen and cannot be modified. Ask a super admin, admin or sales admin to unfreeze it first.',
+      );
+    }
+  }
+
+  private assertCanFreeze(currentUser?: RequestUser | null): void {
+    if (!currentUser) return; // internal/system call
+    if (hasBookingFreezeRole(currentUser.roles)) return;
+    throw new ForbiddenException(
+      'Only a super admin, admin, administrator or sales admin can freeze or unfreeze a booking',
+    );
+  }
+
+  async freeze(id: string, currentUser?: RequestUser): Promise<Booking> {
+    this.assertCanFreeze(currentUser);
+    const booking = await this.findOne(id, currentUser);
+    if (booking.isFrozen) return booking; // idempotent
+    booking.isFrozen = true;
+    booking.frozenAt = new Date();
+    booking.frozenBy = currentUser?.id ?? null;
+    booking.frozenByName = this.displayNameOf(currentUser);
+    return this.bookingRepository.save(booking);
+  }
+
+  async unfreeze(id: string, currentUser?: RequestUser): Promise<Booking> {
+    this.assertCanFreeze(currentUser);
+    const booking = await this.findOne(id, currentUser);
+    if (!booking.isFrozen) return booking; // idempotent
+    booking.isFrozen = false;
+    booking.frozenAt = null;
+    booking.frozenBy = null;
+    booking.frozenByName = null;
+    return this.bookingRepository.save(booking);
+  }
+
+  private displayNameOf(user?: RequestUser | null): string | null {
+    if (!user) return null;
+    const full = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+    return full || user.email || null;
+  }
+
   // ── Listing / lookup ──────────────────────────────────────────────────────
 
   async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
-    const { status, customerId, leadId, agentId, fromDate, toDate, page = 1, limit = 10 } = filterDto;
+    const { status, customerId, leadId, agentId, fromDate, toDate, sortBy, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
     // Scope to "my own" unless the caller is a super_admin (or this is an
@@ -72,9 +145,13 @@ export class BookingsService {
     if (fromDate) qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
     if (toDate) qb.andWhere('booking.departureDate <= :toDate', { toDate });
 
-    qb.orderBy('booking.createdAt', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit);
+    if (sortBy === 'arrival') {
+      // Earliest arrival first; createdAt keeps same-day bookings in a stable order.
+      qb.orderBy('booking.departureDate', 'ASC').addOrderBy('booking.createdAt', 'DESC');
+    } else {
+      qb.orderBy('booking.createdAt', 'DESC');
+    }
+    qb.skip((page - 1) * limit).take(limit);
 
     const [data, total] = await qb.getManyAndCount();
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
@@ -101,6 +178,7 @@ export class BookingsService {
 
   async remove(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
     const booking = await this.findOne(id, currentUser);
+    this.assertNotFrozen(booking);
 
     // Clean up dependent PDF image rows first so nothing is left orphaned.
     const images = await this.imageRepository.find({ where: { bookingId: id } });
@@ -558,6 +636,8 @@ export class BookingsService {
 
   async update(id: string, dto: UpdateBookingDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+    this.assertCanEdit(booking, currentUser);
+    this.assertNotFrozen(booking);
 
     // Capture the pre-edit costing as `originalCosting` the FIRST time this
     // booking is ever updated with a new costing snapshot — never again
@@ -682,6 +762,7 @@ export class BookingsService {
 
   async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+    this.assertNotFrozen(booking);
     if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) {
       throw new BadRequestException(
         `Booking is already "${booking.status}" — only a draft or tentative (sent) booking can be confirmed this way.`,
@@ -695,6 +776,7 @@ export class BookingsService {
 
   async updatePdfContent(id: string, dto: UpdateBookingPdfDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+    this.assertNotFrozen(booking);
 
     if (dto.pdfIntro !== undefined) booking.pdfIntro = dto.pdfIntro;
     if (dto.pdfOutro !== undefined) booking.pdfOutro = dto.pdfOutro;
@@ -765,7 +847,8 @@ export class BookingsService {
     caption?: string,
     currentUser?: RequestUser,
   ): Promise<Booking> {
-    await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    this.assertNotFrozen(booking);
     const count = await this.imageRepository.count({ where: { bookingId } });
     await this.imageRepository.save(
       this.imageRepository.create({
@@ -780,7 +863,8 @@ export class BookingsService {
   }
 
   async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<Booking> {
-    await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    this.assertNotFrozen(booking);
     const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
     if (!image) throw new NotFoundException('Image not found on this booking');
     await this.imageRepository.remove(image);

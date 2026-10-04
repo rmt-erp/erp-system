@@ -3,11 +3,12 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { BookingTask, BookingTaskAssignee, BookingTaskStatus, BookingTaskPriority } from '../entities/booking-task.entity';
 import { BookingTaskReply } from '../entities/booking-task-reply.entity';
+import { BookingTaskView } from '../entities/booking-task-view.entity';
 import { Booking } from '../entities/booking.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
-import { User, hasAdminTierRole } from '@app/auth';
+import { User } from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
@@ -16,6 +17,40 @@ type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened';
 
 /** A task as returned by the list endpoint — the row plus a little chat roll-up. */
 export type BookingTaskWithActivity = BookingTask & { replyCount: number; lastReplyAt: Date | null };
+
+/** One row of the cross-booking "My Tasks" page. */
+export interface MyTaskItem {
+  id: string;
+  bookingId: string;
+  bookingNumber: string | null;
+  customerName: string | null;
+  title: string;
+  description: string | null;
+  status: BookingTaskStatus;
+  priority: BookingTaskPriority;
+  departmentNames: string[];
+  assignees: BookingTaskAssignee[];
+  authorId: string | null;
+  authorName: string | null;
+  /** How the current user relates to the task. */
+  relation: 'assigned_to_me' | 'assigned_by_me' | 'both';
+  replyCount: number;
+  lastReplyAt: Date | null;
+  /** Someone else did something on this task since the user last opened it. */
+  unseen: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+  completedAt: Date | null;
+}
+
+export interface MyTasksSummary {
+  /** Every task the user can see. */
+  total: number;
+  /** To do + in progress. */
+  open: number;
+  /** Tasks with activity the user hasn't looked at yet — the navbar item blinks while this is > 0. */
+  unseen: number;
+}
 
 const excerpt = (text: string, max = 140) => {
   const t = text.replace(/\s+/g, ' ').trim();
@@ -28,11 +63,17 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
 /**
  * The booking detail page's "Communication" tab. Each task is routed to one or
  * more DEPARTMENTS, assigned to one or more USERS, and works like a small
- * chat: assignees and the assigner reply on the task, and any of them (or an
- * admin) can mark it resolved — or reopen it. Everyone involved gets an in-app
+ * chat: assignees and the assigner reply on the task, and any of them can
+ * mark it resolved — or reopen it. Everyone involved gets an in-app
  * notification (bell + dashboard) for assignment, replies, resolve and reopen;
  * assignment and resolve also send the same emails the task board always did.
+ * Only the creator and the assigned users are ever notified — see participantIds().
  * Notification delivery is best-effort and never blocks or fails the request.
+ *
+ * PRIVACY: a task is visible ONLY to the person who created it and the users
+ * it is assigned to — see canSeeTask(). Nobody else, including admins and
+ * other people who can open the booking, can list it, read its chat, or act
+ * on it. Every read and write in this service goes through that one rule.
  */
 @Injectable()
 export class BookingTaskService {
@@ -43,6 +84,8 @@ export class BookingTaskService {
     private readonly repo: Repository<BookingTask>,
     @InjectRepository(BookingTaskReply)
     private readonly replyRepo: Repository<BookingTaskReply>,
+    @InjectRepository(BookingTaskView)
+    private readonly viewRepo: Repository<BookingTaskView>,
     @InjectRepository(Booking)
     private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(User)
@@ -54,9 +97,13 @@ export class BookingTaskService {
 
   // ── Reads ───────────────────────────────────────────────────────────────
 
-  /** Full task list for a booking, oldest first, each with its reply count / last reply time. */
-  async history(bookingId: string): Promise<BookingTaskWithActivity[]> {
-    const tasks = await this.repo.find({ where: { bookingId }, order: { createdAt: 'ASC' } });
+  /**
+   * Task list for a booking, oldest first, each with its reply count / last
+   * reply time — ONLY the tasks the current user created or is assigned to.
+   */
+  async history(bookingId: string, user?: RequestUser | null): Promise<BookingTaskWithActivity[]> {
+    const all = await this.repo.find({ where: { bookingId }, order: { createdAt: 'ASC' } });
+    const tasks = all.filter((t) => this.canSeeTask(t, user));
     if (tasks.length === 0) return [];
 
     const rows = await this.replyRepo
@@ -97,16 +144,163 @@ export class BookingTaskService {
     };
   }
 
-  async listReplies(bookingId: string, taskId: string): Promise<BookingTaskReply[]> {
-    await this.getTask(bookingId, taskId);
+  async listReplies(bookingId: string, taskId: string, user?: RequestUser | null): Promise<BookingTaskReply[]> {
+    await this.getTask(bookingId, taskId, user);
+    // Opening a task's chat = the user has now seen everything on it (clears the "My Tasks" blink).
+    await this.markSeen(taskId, user);
     return this.replyRepo.find({ where: { taskId }, order: { createdAt: 'ASC' } });
+  }
+
+  /** Records that `user` has just opened this task. Best-effort — never fails the read. */
+  private async markSeen(taskId: string, user?: RequestUser | null): Promise<void> {
+    if (!user?.id) return;
+    try {
+      await this.viewRepo.upsert({ taskId, userId: user.id, lastSeenAt: new Date() }, ['taskId', 'userId']);
+    } catch (err) {
+      this.logger.warn(`markSeen failed for task ${taskId}: ${(err as Error)?.message}`);
+    }
+  }
+
+  /**
+   * Every task the current user created or is assigned to, across ALL
+   * bookings — the data behind the "My Tasks" page. Same visibility rule as
+   * canSeeTask(), applied in SQL (creator, legacy single assignee, or a
+   * member of the `assignees` array).
+   */
+  async listMine(user?: RequestUser | null): Promise<MyTaskItem[]> {
+    if (!user?.id) return [];
+    const uid = user.id;
+
+    const tasks = await this.repo
+      .createQueryBuilder('t')
+      .where('t.authorId = :uid', { uid })
+      .orWhere('t.assigneeId = :uid', { uid })
+      .orWhere('t.assignees @> CAST(:me AS jsonb)', { me: JSON.stringify([{ id: uid }]) })
+      .orderBy('t.createdAt', 'DESC')
+      .getMany();
+    if (tasks.length === 0) return [];
+
+    const taskIds = tasks.map((t) => t.id);
+    const bookingIds = [...new Set(tasks.map((t) => t.bookingId))];
+
+    const [replyRows, views, bookings] = await Promise.all([
+      this.replyRepo
+        .createQueryBuilder('r')
+        .select('r.taskId', 'taskId')
+        .addSelect("COUNT(*) FILTER (WHERE r.kind = 'message')", 'count')
+        .addSelect("MAX(r.createdAt) FILTER (WHERE r.kind = 'message')", 'lastReplyAt')
+        .addSelect('MAX(r.createdAt) FILTER (WHERE r.authorId IS DISTINCT FROM CAST(:uid AS uuid))', 'lastOtherAt')
+        .where('r.taskId IN (:...taskIds)', { taskIds })
+        .setParameter('uid', uid)
+        .groupBy('r.taskId')
+        .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null; lastOtherAt: Date | null }>(),
+      this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
+      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'customerName'] }),
+    ]);
+
+    const replyByTask = new Map(replyRows.map((r) => [r.taskId, r]));
+    const seenByTask = new Map(views.map((v) => [v.taskId, new Date(v.lastSeenAt).getTime()]));
+    const bookingById = new Map(bookings.map((b) => [b.id, b]));
+
+    const items = tasks.map((t): MyTaskItem => {
+      const iAuthored = t.authorId === uid;
+      const iAssigned = t.assigneeId === uid || (t.assignees ?? []).some((a) => a.id === uid);
+      const rep = replyByTask.get(t.id);
+
+      // Latest thing someone ELSE did: created the task for me, or replied / resolved / reopened.
+      const otherTimes: number[] = [];
+      if (!iAuthored) otherTimes.push(new Date(t.createdAt).getTime());
+      if (rep?.lastOtherAt) otherTimes.push(new Date(rep.lastOtherAt).getTime());
+      const lastOther = otherTimes.length ? Math.max(...otherTimes) : null;
+      const seenAt = seenByTask.get(t.id);
+      const unseen = lastOther !== null && (seenAt == null || seenAt < lastOther);
+
+      const booking = bookingById.get(t.bookingId);
+      return {
+        id: t.id,
+        bookingId: t.bookingId,
+        bookingNumber: booking?.bookingNumber ?? null,
+        customerName: booking?.customerName ?? null,
+        title: t.title,
+        description: t.description,
+        status: t.status,
+        priority: t.priority,
+        departmentNames: t.departmentNames ?? [],
+        assignees: t.assignees ?? [],
+        authorId: t.authorId,
+        authorName: t.authorName,
+        relation: iAuthored && iAssigned ? 'both' : iAssigned ? 'assigned_to_me' : 'assigned_by_me',
+        replyCount: Number(rep?.count ?? 0),
+        lastReplyAt: rep?.lastReplyAt ?? null,
+        unseen,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+        completedAt: t.completedAt,
+      };
+    });
+
+    const isClosed = (s: BookingTaskStatus) => s === BookingTaskStatus.DONE || s === BookingTaskStatus.CANCELLED;
+    const activityAt = (i: MyTaskItem) =>
+      Math.max(new Date(i.updatedAt).getTime(), i.lastReplyAt ? new Date(i.lastReplyAt).getTime() : 0);
+
+    // Unseen first, then open before closed, then most recent activity.
+    return items.sort(
+      (a, b) =>
+        Number(b.unseen) - Number(a.unseen) ||
+        Number(isClosed(a.status)) - Number(isClosed(b.status)) ||
+        activityAt(b) - activityAt(a),
+    );
+  }
+
+  /** Counts for the navbar badge — open tasks, and how many have unseen activity. */
+  async mineSummary(user?: RequestUser | null): Promise<MyTasksSummary> {
+    const items = await this.listMine(user);
+    return {
+      total: items.length,
+      open: items.filter((i) => i.status === BookingTaskStatus.TODO || i.status === BookingTaskStatus.IN_PROGRESS).length,
+      unseen: items.filter((i) => i.unseen).length,
+    };
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────
 
-  private async getTask(bookingId: string, id: string): Promise<BookingTask> {
+  /**
+   * THE list of people on a task: its creator plus every assignee (the
+   * `assignees` list, or the legacy single-assignee column on older rows).
+   * Nobody else — not an admin, not a department-mate, not anyone who merely
+   * has access to the booking. Visibility (canSeeTask), chat / resolve /
+   * reopen rights (assertCanParticipate) AND notification recipients
+   * (doNotify) are ALL derived from this one function, so they can never
+   * drift apart.
+   */
+  private participantIds(task: BookingTask): Set<string> {
+    const ids = new Set<string>();
+    if (task.authorId) ids.add(task.authorId);
+    if (task.assigneeId) ids.add(task.assigneeId);
+    for (const a of task.assignees ?? []) if (a?.id) ids.add(a.id);
+    return ids;
+  }
+
+  /**
+   * THE visibility rule: a task is visible to the user who created it and to
+   * every user it is assigned to — and to nobody else, not even an admin.
+   * No signed-in user → nothing is visible.
+   */
+  private canSeeTask(task: BookingTask, user?: RequestUser | null): boolean {
+    if (!user?.id) return false;
+    return this.participantIds(task).has(user.id);
+  }
+
+  /**
+   * Loads a task for the current user. A task the user may not see is
+   * reported as "not found" (404) rather than "forbidden", so its existence
+   * isn't revealed to people it isn't theirs.
+   */
+  private async getTask(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.repo.findOne({ where: { id, bookingId } });
-    if (!task) throw new NotFoundException(`Task ${id} not found on this booking`);
+    if (!task || !this.canSeeTask(task, user)) {
+      throw new NotFoundException(`Task ${id} not found on this booking`);
+    }
     return task;
   }
 
@@ -142,15 +336,14 @@ export class BookingTaskService {
     task.assigneeEmail = first?.email ?? null;
   }
 
-  /** The assigner, any assignee, or an admin-tier role may take part in a task's chat / resolve it. */
+  /**
+   * Only people who can see a task (its creator and assignees) may take part
+   * in its chat / resolve / reopen it. getTask() already enforces this, so
+   * this is a belt-and-braces re-check on the loaded task.
+   */
   private assertCanParticipate(task: BookingTask, user?: RequestUser | null): void {
-    if (hasAdminTierRole(user?.roles)) return;
-    if (user) {
-      if (task.authorId === user.id) return;
-      if (task.assigneeId === user.id) return;
-      if ((task.assignees ?? []).some((a) => a.id === user.id)) return;
-    }
-    throw new ForbiddenException('Only the person who assigned this task, the people it is assigned to, or an admin can take part in it');
+    if (this.canSeeTask(task, user)) return;
+    throw new ForbiddenException('Only the person who assigned this task or the people it is assigned to can take part in it');
   }
 
   private async addSystemLine(task: BookingTask, text: string, user?: RequestUser | null): Promise<void> {
@@ -207,7 +400,7 @@ export class BookingTaskService {
   }
 
   async update(bookingId: string, id: string, dto: UpdateTaskDto, user?: RequestUser | null): Promise<BookingTask> {
-    const task = await this.getTask(bookingId, id);
+    const task = await this.getTask(bookingId, id, user);
 
     const completing = dto.status === BookingTaskStatus.DONE && task.status !== BookingTaskStatus.DONE;
     const reopening = !!dto.status && dto.status !== BookingTaskStatus.DONE && task.status === BookingTaskStatus.DONE;
@@ -265,9 +458,9 @@ export class BookingTaskService {
     return this.update(bookingId, id, { status: BookingTaskStatus.DONE }, user);
   }
 
-  /** Chat: post a message on a task. Assigner, assignees and admins only; resolved tasks must be reopened first. */
+  /** Chat: post a message on a task. Creator and assignees only; resolved tasks must be reopened first. */
   async addReply(bookingId: string, id: string, message: string, user?: RequestUser | null): Promise<BookingTaskReply> {
-    const task = await this.getTask(bookingId, id);
+    const task = await this.getTask(bookingId, id, user);
     this.assertCanParticipate(task, user);
 
     if (task.status === BookingTaskStatus.DONE || task.status === BookingTaskStatus.CANCELLED) {
@@ -298,9 +491,9 @@ export class BookingTaskService {
     return reply;
   }
 
-  /** Mark a task resolved (assigner, assignees or admin). Idempotent. */
+  /** Mark a task resolved (creator or an assignee). Idempotent. */
   async resolve(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
-    const task = await this.getTask(bookingId, id);
+    const task = await this.getTask(bookingId, id, user);
     this.assertCanParticipate(task, user);
     if (task.status === BookingTaskStatus.DONE) return task;
 
@@ -313,7 +506,7 @@ export class BookingTaskService {
 
   /** Reopen a resolved (or cancelled) task so the conversation can continue. */
   async reopen(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
-    const task = await this.getTask(bookingId, id);
+    const task = await this.getTask(bookingId, id, user);
     this.assertCanParticipate(task, user);
     if (task.status !== BookingTaskStatus.DONE && task.status !== BookingTaskStatus.CANCELLED) return task;
 
@@ -329,20 +522,22 @@ export class BookingTaskService {
   }
 
   /**
-   * Anyone with bookings.edit can remove a task (the controller gates this
-   * route on that permission). Its chat thread is removed with it (FK cascade).
+   * Removes a task (the controller gates this route on bookings.edit) — only
+   * one the user can see, i.e. created by them or assigned to them. Its chat
+   * thread is removed with it (FK cascade).
    */
-  async remove(bookingId: string, id: string): Promise<{ success: true }> {
-    const task = await this.getTask(bookingId, id);
+  async remove(bookingId: string, id: string, user?: RequestUser | null): Promise<{ success: true }> {
+    const task = await this.getTask(bookingId, id, user);
     await this.repo.remove(task);
     return { success: true };
   }
 
   /** Roll-up used by the booking detail header/tab badge — e.g. "3/7 tasks done". */
-  async summary(bookingId: string): Promise<{
+  async summary(bookingId: string, user?: RequestUser | null): Promise<{
     total: number; todo: number; inProgress: number; done: number; cancelled: number; overdue: number;
   }> {
-    const rows = await this.repo.find({ where: { bookingId } });
+    // Counts only the tasks this user can see.
+    const rows = (await this.repo.find({ where: { bookingId } })).filter((t) => this.canSeeTask(t, user));
     const now = new Date();
     return {
       total: rows.length,
@@ -394,7 +589,11 @@ export class BookingTaskService {
       participants.set(task.assigneeId, { name: task.assigneeName, email: task.assigneeEmail });
     }
 
-    const recipientIds = (opts.recipients ?? [...participants.keys()]).filter((id) => id && id !== actorId); // never notify yourself
+    // Recipients are ALWAYS limited to the people on the task (creator + assignees) —
+    // even if a caller passes an explicit list, anyone not on the task is dropped.
+    // The actor is never notified of their own action.
+    const onTask = this.participantIds(task);
+    const recipientIds = (opts.recipients ?? [...onTask]).filter((id) => !!id && onTask.has(id) && id !== actorId);
     if (recipientIds.length === 0) return;
 
     const bookingLabel = booking.customerName ? `${booking.bookingNumber} — ${booking.customerName}` : booking.bookingNumber;

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { NavLink as NavLinkType } from "@/app/types/types";
 import { cn } from "@/lib/utils";
 import { memo } from "react";
+import { TaskNavBadge } from "./TaskNavBadge";
 
 interface NavLinksProps {
   navLinks: NavLinkType[];
@@ -43,6 +44,7 @@ export const NavLinks = memo(function NavLinks({
             )}
           >
             {nav.name}
+            {nav.id === "my-tasks" && <TaskNavBadge active={isNavActive(nav)} />}
           </Link>
         </div>
       ))}

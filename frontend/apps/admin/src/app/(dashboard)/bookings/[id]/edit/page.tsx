@@ -998,7 +998,6 @@ export default function EditBookingPage() {
 
   return (
     <Can
-      permission="bookings.edit"
       fallback={
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
           <AccessDeniedFallback mode="inline" action="edit this booking" />

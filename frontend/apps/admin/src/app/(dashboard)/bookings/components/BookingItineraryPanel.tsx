@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { Package, ExternalLink } from 'lucide-react';
+import { Package, ExternalLink, Lock } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
+import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
 
 /**
  * Itinerary tab on the booking detail page. Shown as a day-by-day trip-sheet
@@ -16,6 +17,11 @@ import { BookingItineraryTable } from './BookingItineraryTable';
  * — so this tab never has to recombine anything itself and always matches
  * what the office actually booked, even if a source itinerary is edited or
  * deleted later. See BookingItineraryTable for the table + status wiring.
+ *
+ * Also hosts the "Itinerary PDF" block (view / edit the Full and Short Detail
+ * PDF — see BookingItineraryPdfSection). While the booking is frozen
+ * (booking.isFrozen) everything here is read-only: the table's status / PNR /
+ * TTL / guide / vehicle controls and the PDF Edit actions are all locked.
  */
 export function BookingItineraryPanel({ booking }: { booking: Booking }) {
   const days = booking.itinerarySnapshot ?? [];
@@ -23,6 +29,16 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
 
   return (
     <div className="space-y-5">
+      {booking.isFrozen && (
+        <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800">
+          <Lock className="w-4 h-4 shrink-0" />
+          <span>
+            This booking is frozen — the itinerary is view-only. Ask a Super Admin, Admin or Sales Admin to unfreeze it to make
+            changes.
+          </span>
+        </div>
+      )}
+
       {packages.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
@@ -54,6 +70,8 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
           </div>
         </div>
       )}
+
+      <BookingItineraryPdfSection booking={booking} />
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
         <BookingItineraryTable

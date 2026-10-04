@@ -24,6 +24,7 @@ import { CommunicationsService } from '../../crm/services/communications.service
 import {
   User, Role, UserRole, Permission, RolePermission,
   hasAdminTierRole, isAdminTierRole, ITINERARY_UNLOCK_PERMISSION,
+  hasSalesAdminRole, isSalesAdminRole, hasItineraryReviewerRole,
   ITINERARY_DELETE_DAY_PERMISSION,
 } from '@app/auth';
 import { NotificationService } from '@app/notification';
@@ -114,7 +115,9 @@ export class ItineraryService {
   // assigning someone Admin / Super Admin takes effect immediately.
   private canBypassOwnership(currentUser?: RequestUser | null): boolean {
     if (!currentUser) return true; // internal/system calls with no user context
-    return hasAdminTierRole(currentUser.roles);
+    // Admin-tier roles, plus Sales Admin — who has to be able to open
+    // every itinerary to verify & lock it, not just their own.
+    return hasItineraryReviewerRole(currentUser.roles);
   }
 
   /**
@@ -218,6 +221,10 @@ export class ItineraryService {
   private async canUnlockItinerary(currentUser?: RequestUser | null): Promise<boolean> {
     if (!currentUser) return true; // internal/system calls with no user context
     if (hasAdminTierRole(currentUser.roles)) return true;
+    // Sales Admin may always Verify & Lock / Unlock / Decline, regardless of
+    // what is ticked for the role in Settings → Roles (mirrors the
+    // implied permission in libs/auth/src/utils/role-access.ts).
+    if (hasSalesAdminRole(currentUser.roles)) return true;
     const permissions = await this.getUserPermissionNames(currentUser.id);
     return permissions.has(ITINERARY_UNLOCK_PERMISSION);
   }
@@ -524,6 +531,7 @@ export class ItineraryService {
     const reviewerRoleIds = allRoles
       .filter((r) =>
         isAdminTierRole(r.name)            // super_admin / admin / administrator / …
+        || isSalesAdminRole(r.name)        // Sales Admin
         || r.name.endsWith('_manager')     // Sales / Operations / Finance Manager, …
         || unlockRoleIds.has(r.id),        // anyone else granted itinerary.unlock
       )

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search } from "lucide-react";
@@ -162,7 +162,8 @@ const NO_SECTIONS: SectionAccess = {
 };
 
 /**
- * Which single section a department may see, matched loosely on the
+ * Which single section a department OWNS (it additionally always sees Day and
+ * Accommodation — see the access memo in BookingItineraryTable), matched loosely on the
  * department's code and name (HOTEL / "Accommodation", TRANSPORT, TICKETING /
  * "Airline", GUIDE, PERMIT, ACTIVITY_SUPPLIER / "Activities"). Returns null
  * for a department we don't recognise, so it is never locked out by accident.
@@ -900,28 +901,135 @@ interface BookingItineraryTableProps {
   returnDate: string | null;
 }
 
+// ── Horizontal scroll with a scrollbar on BOTH the top and the bottom ───────
+// The trip-sheet is much wider than the screen. With only a bottom scrollbar,
+// someone looking at the first rows of a tall table has to scroll the whole
+// page down just to reach it (and on a mouse-only desktop there is no
+// trackpad swipe to fall back on). This mirrors the native scrollbar above
+// the table, keeps the two in sync, and keeps the top one pinned just under
+// the app header while the table is on screen — so it's reachable from
+// wherever you are in the table. The scrollbars are drawn thicker and with a
+// visible track so they're easy to see and grab (the app-wide 6px, transparent
+// -track style is too faint on older monitors). Nothing extra is shown when
+// the table already fits.
+
+const DUAL_SCROLL_CSS = `
+.dual-scroll-bar {
+  scrollbar-width: auto;
+  scrollbar-color: #94a3b8 #e2e8f0;
+}
+.dual-scroll-bar::-webkit-scrollbar { height: 14px; width: 14px; }
+.dual-scroll-bar::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 9999px; }
+.dual-scroll-bar::-webkit-scrollbar-thumb {
+  background-color: #94a3b8;
+  border-radius: 9999px;
+  border: 3px solid #e2e8f0;
+}
+.dual-scroll-bar::-webkit-scrollbar-thumb:hover,
+.dual-scroll-bar::-webkit-scrollbar-thumb:active { background-color: #64748b; }
+`;
+
+function DualScrollbar({ children }: { children: ReactNode }) {
+  const topRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const syncing = useRef(false);
+  const [scrollWidth, setScrollWidth] = useState(0);
+  const [overflowing, setOverflowing] = useState(false);
+
+  // Measure how wide the content really is, and whether it overflows at all.
+  const measure = useCallback(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    setScrollWidth(body.scrollWidth);
+    setOverflowing(body.scrollWidth > body.clientWidth + 1);
+  }, []);
+
+  useEffect(() => {
+    measure();
+    const body = bodyRef.current;
+    if (!body || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(body);
+    if (body.firstElementChild) ro.observe(body.firstElementChild);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  // Keep the two bars in lock-step. `syncing` stops each one's scroll event
+  // from bouncing back and re-triggering the other.
+  const mirror = (from: HTMLDivElement | null, to: HTMLDivElement | null) => {
+    if (!from || !to) return;
+    if (syncing.current) { syncing.current = false; return; }
+    if (to.scrollLeft === from.scrollLeft) return;
+    syncing.current = true;
+    to.scrollLeft = from.scrollLeft;
+  };
+
+  return (
+    <div>
+      <style>{DUAL_SCROLL_CSS}</style>
+
+      {/* Top bar — sticks just under the 4rem app header while the table is in view */}
+      <div
+        ref={topRef}
+        aria-hidden="true"
+        onScroll={() => mirror(topRef.current, bodyRef.current)}
+        className="dual-scroll-bar overflow-x-auto overflow-y-hidden rounded-lg border border-slate-200 bg-slate-100"
+        style={{
+          display: overflowing ? "block" : "none",
+          position: "sticky",
+          top: "4rem",
+          zIndex: 20,
+          marginBottom: 6,
+        }}
+        title="Drag to scroll sideways"
+      >
+        <div style={{ width: scrollWidth, height: 1 }} />
+      </div>
+
+      {/* The table itself — its own (bottom) scrollbar stays */}
+      <div
+        ref={bodyRef}
+        onScroll={() => mirror(bodyRef.current, topRef.current)}
+        className="dual-scroll-bar overflow-x-auto rounded-xl border border-slate-200"
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function BookingItineraryTable({ bookingId, days, departureDate, returnDate }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
 
-  // Which table sections this user may see. Admin-tier / sales-side roles see
-  // everything; a user whose department is Hotel / Transport / Ticketing /
-  // Guide / Activity Supplier (/ Permit) sees Day plus only their own section.
-  // Anyone else (no department, unrecognised department) keeps the full table.
+  // Which table sections this user may see.
+  //   • Admin-tier / Sales Admin / Travel Consultant → everything, in the
+  //     original column order.
+  //   • A user whose department is Hotel / Transport / Ticketing (Airline) /
+  //     Guide / Activities (Activity Supplier) / Permit → Day, their own
+  //     department's section, and Accommodation — with Accommodation shown
+  //     LAST. Hotel / Accommodation staff therefore see just Day + Accommodation;
+  //     Transport sees Day + Transport + Accommodation; Ticketing sees
+  //     Day + Flight + Accommodation; Guide sees Day + Guide + Accommodation;
+  //     Activities sees Day + Activities + Activity Suppliers + Accommodation.
+  //   • Anyone else (no department, unrecognised department) keeps the full table.
   // `ready` is false until the auth store has hydrated, so a restricted user
   // never gets a flash of the full table.
-  const { sections, ready } = useMemo<{ sections: SectionAccess; ready: boolean }>(() => {
-    if (!hasHydrated) return { sections: NO_SECTIONS, ready: false };
-    if (!user) return { sections: ALL_SECTIONS, ready: true };
+  const { sections, ready, stayLast } = useMemo<{ sections: SectionAccess; ready: boolean; stayLast: boolean }>(() => {
+    if (!hasHydrated) return { sections: NO_SECTIONS, ready: false, stayLast: false };
+    if (!user) return { sections: ALL_SECTIONS, ready: true, stayLast: false };
     const roles = user.roles ?? [];
     if (isSuperAdmin || roles.some((r) => FULL_ACCESS_ROLE_KEYS.has(normalizeRoleName(r)))) {
-      return { sections: ALL_SECTIONS, ready: true };
+      return { sections: ALL_SECTIONS, ready: true, stayLast: false };
     }
     const only = sectionForDepartment(user.department);
-    if (!only) return { sections: ALL_SECTIONS, ready: true };
-    return { sections: { ...NO_SECTIONS, [only]: true }, ready: true };
+    if (!only) return { sections: ALL_SECTIONS, ready: true, stayLast: false };
+    return { sections: { ...NO_SECTIONS, [only]: true, stay: true }, ready: true, stayLast: true };
   }, [hasHydrated, user, isSuperAdmin]);
 
   const { data: suppliers = [], isLoading } = useQuery({
@@ -969,13 +1077,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   // Status changes: booking creator, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
+  // A frozen booking is read-only for everyone — no status / PNR / TTL / guide
+  // / vehicle / sync changes until an admin unfreezes it (the API enforces the
+  // same rule on every supplier endpoint).
+  const isFrozen = !!(booking as any)?.isFrozen;
+
   const canEditStatus = useMemo(() => {
     if (!hasHydrated || !user) return false;
+    if (isFrozen) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     const createdBy = (booking as any)?.createdBy as string | null | undefined;
     return !!createdBy && createdBy === user.id;
-  }, [hasHydrated, user, isSuperAdmin, booking]);
+  }, [hasHydrated, user, isSuperAdmin, booking, isFrozen]);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
 
@@ -1401,6 +1515,18 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     );
   }
 
+  // Accommodation header cells — rendered either in their original spot (full
+  // table) or as the LAST columns (department view). See `stayLast`.
+  const stayBannerTh = (
+    <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
+  );
+  const stayHeadThs = (
+    <>
+      <th className={thc("stay", true)}>Accommodation</th>
+      <th className={thc("stay")}>Accommodation Status</th>
+    </>
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1434,7 +1560,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               size="sm"
               variant="outline"
               className="h-7 gap-1.5 text-xs"
-              disabled={seedMutation.isPending}
+              disabled={seedMutation.isPending || isFrozen}
+              title={isFrozen ? "Booking is frozen — unfreeze it to sync" : undefined}
               onClick={() => seedMutation.mutate()}
             >
               <RefreshCw className={`w-3 h-3 ${seedMutation.isPending ? "animate-spin" : ""}`} />
@@ -1444,14 +1571,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <DualScrollbar>
         <table className="w-full border-collapse" style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
-              {sections.stay && (
-                <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
-              )}
+              {sections.stay && !stayLast && stayBannerTh}
               {sections.transport && (
                 <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
               )}
@@ -1470,16 +1595,12 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>Suppliers</th>
                 </>
               )}
+              {sections.stay && stayLast && stayBannerTh}
             </tr>
             <tr>
               <th className={thc("day")}>Date</th>
               <th className={thc("day")}>Program / Activity of the Day</th>
-              {sections.stay && (
-                <>
-              <th className={thc("stay", true)}>Accommodation</th>
-              <th className={thc("stay")}>Accommodation Status</th>
-                </>
-              )}
+              {sections.stay && !stayLast && stayHeadThs}
               {sections.transport && (
                 <>
               <th className={thc("transport", true)}>Transport</th>
@@ -1517,12 +1638,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("suppliers", true)}>Activity Suppliers</th>
                 </>
               )}
+              {sections.stay && stayLast && stayHeadThs}
             </tr>
           </thead>
           <tbody>
             {visibleRows.map((row, idx) => {
               const date = dateForDay(row.dayNumber);
               const odd = idx % 2 === 1;
+              // Accommodation cells — rendered either in their original spot (full
+              // table) or as the LAST columns (department view). See `stayLast`.
+              const stayCells = (
+                <>
+                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} /></td>
+                  <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
+                </>
+              );
               return (
                 <tr key={row.dayNumber}>
                   <td className={tdc("day", odd, "font-medium text-slate-700 whitespace-nowrap")}>
@@ -1530,12 +1660,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   </td>
                   <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>{row.title}</td>
 
-                  {sections.stay && (
-                    <>
-                  <td className={tdc("stay", odd, "min-w-[160px]", true)}><ItemCell items={row.accommodation} /></td>
-                  <td className={tdc("stay", odd)}>{renderStatusCells("hotel" as SupplierType, row.dayNumber, row.accommodation.length)}</td>
-                    </>
-                  )}
+                  {sections.stay && !stayLast && stayCells}
 
                   {sections.transport && (
                     <>
@@ -1596,6 +1721,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
                                       onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
                                       loading={vehiclesLoading}
+                                      disabled={isFrozen}
                                       loadingText="Loading vehicles…"
                                     />
                                   </div>
@@ -1631,6 +1757,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
                                       }
                                       loading={roadCaptainsLoading}
+                                      disabled={isFrozen}
                                       loadingText="Loading captains…"
                                     />
                                   </div>
@@ -1786,7 +1913,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
-                                disabled={assignGuideMutation.isPending}
+                                disabled={assignGuideMutation.isPending || isFrozen}
                                 loading={guidesLoading}
                               />
                             </div>
@@ -1810,6 +1937,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("suppliers", odd, "min-w-[160px]", true)}><ItemCell items={row.activitySuppliers} /></td>
                     </>
                   )}
+                  {sections.stay && stayLast && stayCells}
                 </tr>
               );
             })}
@@ -1822,7 +1950,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             )}
           </tbody>
         </table>
-      </div>
+      </DualScrollbar>
 
       {guidesError && (
         <div className="text-center text-xs text-rose-500 py-1">

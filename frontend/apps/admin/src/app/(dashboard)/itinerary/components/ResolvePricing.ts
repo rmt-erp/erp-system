@@ -890,6 +890,250 @@ export function activitySupplierCostPerPax(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Activity Supplier PACKAGES
+//
+// An Activity Supplier vendor can offer packages (vendor.additionalProducts,
+// unit "__package__"; same shape as hotel packages but ONE selling price per
+// pricing row — `fit` = nett + markup, `git` mirrors it). On the plan page the
+// user ticks one or more packages (and the pricing row(s) that apply) on the
+// supplier row; that choice lives on the selection as `_assignedPackages`
+// (same shape as a hotel's — see AssignedPackage).
+//
+// Pricing rule (mirrors hotels priced via packages):
+//   • While at least one assigned package has a selected pricing row, the
+//     package(s) price the supplier row INSTEAD of the single activity rate.
+//   • Otherwise the row prices exactly as before (activity rate snapshot).
+//
+// Each package is a flat per-person USD amount for the pax column:
+//   • itinerary agent matches one of the vendor's Agent-tab entries
+//       → ceil(nett × (1 + agent markup %))   (same as the vendor Agent tab)
+//   • otherwise → the row's selling price (`fit`, falling back to git / nett)
+// Pax-size / pax-range / single / twin row selection is delegated to
+// packageCostPerPax() so activity packages follow the SAME row-picking rules
+// as hotel packages.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** True when this assigned package has at least one of its pricing rows selected. */
+export function isPricedActivityPackage(pkg: any): boolean {
+  if (!pkg || !Array.isArray(pkg.pricingRows) || !Array.isArray(pkg.selectedPricingRowIds)) return false;
+  return pkg.pricingRows.some((r: any) => pkg.selectedPricingRowIds.includes(r.id));
+}
+
+/** True when the supplier selection should be priced from its assigned packages. */
+export function hasPricedActivityPackages(sel: any): boolean {
+  return Array.isArray(sel?._assignedPackages) && sel._assignedPackages.some(isPricedActivityPackage);
+}
+
+/** Agent markup % of the vendor's Agent-tab entry matching the itinerary's agent, else null. */
+export function resolveActivityAgentMarkup(
+  sel: any,
+  selectedAgentNames?: string[] | null,
+): { markup: number; agent: string } | null {
+  if (!selectedAgentNames?.length) return null;
+  const arr: Array<{ agent: string; markup: number }> | null | undefined = sel?.agentPricing;
+  const hit = arr?.find((ap) => selectedAgentNames.includes(ap.agent));
+  return hit ? { markup: Number(hit.markup ?? 0), agent: hit.agent } : null;
+}
+
+const ceilUsd = (v: number) => Math.ceil(v - 1e-9);
+
+function resolveActivityNprRate(sel: any, nprPerUsd?: number | null): number {
+  if (nprPerUsd && nprPerUsd > 0) return nprPerUsd;
+  if (sel?._nprPerUsd && sel._nprPerUsd > 0) return sel._nprPerUsd;
+  return 134;
+}
+
+/**
+ * Per-person USD price of ONE pricing row of an activity package — used by
+ * the plan page's package picker so what the user sees is what gets charged.
+ */
+export function activityPackageRowUsd(
+  row: { nett: number; fit: number; git: number },
+  vendorCurrency: string | null | undefined,
+  nprRate: number,
+  agentMarkupPct: number | null,
+): number {
+  const raw =
+    agentMarkupPct != null
+      ? Math.ceil((row.nett || 0) * (1 + agentMarkupPct / 100))
+      : row.fit > 0 ? row.fit : row.git > 0 ? row.git : row.nett || 0;
+  const isNpr = (vendorCurrency ?? "NPR").toUpperCase() !== "USD";
+  return raw > 0 ? ceilUsd(isNpr ? raw / nprRate : raw) : 0;
+}
+
+/**
+ * Per-person USD cost of one assigned package for a pax column.
+ * `agentMarkupPct` non-null → agent price; null → selling price.
+ */
+export function activitySupplierPackageCostPerPax(
+  sel: any,
+  pkg: any,
+  pax: number,
+  agentMarkupPct: number | null,
+  packageBases?: PackageBasisLite[] | null,
+  nprPerUsd?: number | null,
+): number {
+  if (pax <= 0 || !isPricedActivityPackage(pkg)) return 0;
+  const vendorCurrency: string = sel?.vendorCurrency ?? "NPR";
+  const nprRate = resolveActivityNprRate(sel, nprPerUsd);
+
+  // Agent price = ceil(nett × (1+markup%)) baked into fit/git/nett so the
+  // shared row-picking logic can be reused untouched (it then runs as a plain
+  // "selling price" lookup with no agent).
+  const rows = (pkg.pricingRows as any[]).map((r) => {
+    if (agentMarkupPct == null) return r;
+    const agentPrice = r.nett > 0 ? Math.ceil(r.nett * (1 + agentMarkupPct / 100)) : 0;
+    return { ...r, nett: agentPrice, fit: agentPrice, git: agentPrice };
+  });
+
+  const usd = packageCostPerPax(
+    { vendorCurrency, _assignedPackages: [{ ...pkg, pricingRows: rows }] },
+    pax,
+    false,
+    true,
+    nprRate,
+    null,
+    packageBases ?? null,
+  );
+  return usd > 0 ? ceilUsd(usd) : 0;
+}
+
+export interface ActivityPackagePart {
+  key: string;
+  /** Package name. */
+  label: string;
+  /** Per-person USD for this pax column. */
+  cost: number;
+  /** Plain-English working for the sheet's hover tooltip. */
+  lines: string[];
+}
+
+/** One part per priced assigned package, for one pax column (pricing-sheet rows). */
+export function activitySupplierPackageParts(
+  sel: any,
+  pax: number,
+  selectedAgentNames?: string[] | null,
+  packageBases?: PackageBasisLite[] | null,
+  nprPerUsd?: number | null,
+): ActivityPackagePart[] {
+  const assigned: any[] = Array.isArray(sel?._assignedPackages) ? sel._assignedPackages : [];
+  const agent = resolveActivityAgentMarkup(sel, selectedAgentNames);
+  const nprRate = resolveActivityNprRate(sel, nprPerUsd);
+  const isNpr = (sel?.vendorCurrency ?? "NPR").toUpperCase() !== "USD";
+  const fmt = (n: number) => `$${(Math.round(n * 100) / 100).toString()}`;
+
+  const parts: ActivityPackagePart[] = [];
+  assigned.forEach((pkg, idx) => {
+    if (!isPricedActivityPackage(pkg)) return;
+    const cost = activitySupplierPackageCostPerPax(sel, pkg, pax, agent ? agent.markup : null, packageBases, nprPerUsd);
+    const rowLabels = (pkg.pricingRows as any[])
+      .filter((r) => pkg.selectedPricingRowIds.includes(r.id))
+      .map((r) => r.label)
+      .filter(Boolean);
+    parts.push({
+      key: `package:${idx}`,
+      label: String(pkg.packageName ?? "Package"),
+      cost,
+      lines: [
+        agent
+          ? `Agent Price for ${agent.agent} (matched on this supplier's Agent tab): package rate + ${agent.markup}% markup${isNpr ? `, vendor rate in NPR ÷ ${nprRate}` : ""}.`
+          : `Selling Price (no matching agent configured on this supplier)${isNpr ? ` — vendor rate in NPR ÷ ${nprRate}` : ""}.`,
+        rowLabels.length ? `Package rate(s) selected: ${rowLabels.join(", ")}.` : "",
+        `= ${fmt(cost)} per person for ${pax} pax (per-person package rate — not divided by pax).`,
+      ].filter(Boolean),
+    });
+  });
+  return parts;
+}
+
+/**
+ * activitySupplier pricing snapshot built from the assigned packages, so every
+ * consumer that only understands `_pricing` (activitySupplierCostPerPax,
+ * land-package totals, tour-leader costing, backend mirrors) sees the package
+ * price instead of the activity rate. Evaluated at `groupSize` pax.
+ */
+export function buildActivitySupplierPackagePricing(
+  sel: any,
+  groupSize: number,
+  nprPerUsd?: number | null,
+  packageBases?: PackageBasisLite[] | null,
+): Extract<SelectionPricing, { type: "activitySupplier" }> {
+  const pax = Math.max(1, groupSize || 1);
+  const assigned: any[] = (sel?._assignedPackages ?? []).filter(isPricedActivityPackage);
+  const sumAt = (markup: number | null) =>
+    assigned.reduce(
+      (s, pkg) => s + activitySupplierPackageCostPerPax(sel, pkg, pax, markup, packageBases, nprPerUsd),
+      0,
+    );
+
+  const agentPricingArr: Array<{ agent: string; markup: number }> | null = sel?.agentPricing ?? null;
+  let agentPrices: Record<string, number> | undefined;
+  let agentPricePerPerson: number | null = null;
+  if (agentPricingArr?.length) {
+    agentPrices = {};
+    for (const ap of agentPricingArr) agentPrices[ap.agent] = sumAt(Number(ap.markup ?? 0));
+    agentPricePerPerson = agentPrices[agentPricingArr[0].agent] ?? null;
+  }
+  return { type: "activitySupplier", pricePerPerson: sumAt(null), agentPricePerPerson, agentPrices };
+}
+
+/**
+ * Re-syncs a supplier selection after its packages change (or when the
+ * itinerary's pax / agent changes): keeps `activityName`, `_pricing` and
+ * `totalUsd` consistent with `_assignedPackages` so everything downstream
+ * (itinerary text, bookings, PDF, costing) shows/prices the chosen packages.
+ *
+ * The original activity name + rate snapshot are stashed in
+ * `_rateActivityName` / `_ratePricing` and restored the moment the last
+ * package is un-ticked, so a row round-trips back to exactly what it was.
+ */
+export function syncActivitySupplierPackages(
+  sel: any,
+  groupSize: number,
+  nprPerUsd?: number | null,
+  selectedAgentNames?: string[] | null,
+): any {
+  const size = Math.max(1, groupSize || 1);
+  const round2 = (v: number) => Math.round((v || 0) * 100) / 100;
+  const assigned: any[] = Array.isArray(sel?._assignedPackages) ? sel._assignedPackages : [];
+  const hasStash = sel != null && "_rateActivityName" in sel;
+  const { _rateActivityName, _ratePricing, ...rest } = sel ?? {};
+
+  const baseName = hasStash ? _rateActivityName : (sel?.activityName ?? null);
+  const basePricing = hasStash ? _ratePricing : sel?._pricing;
+
+  if (assigned.length === 0) {
+    if (!hasStash) return sel; // nothing was ever changed — leave the row untouched
+    const restored: any = { ...rest, activityName: baseName ?? null, _pricing: basePricing };
+    if (basePricing?.type === "activitySupplier") {
+      restored.totalUsd = round2(activitySupplierCostPerPax(basePricing, restored, selectedAgentNames) * size);
+    }
+    return restored;
+  }
+
+  const names = assigned.map((a) => a?.packageName).filter(Boolean).join(", ");
+  const out: any = {
+    ...rest,
+    _rateActivityName: baseName ?? null,
+    _ratePricing: basePricing,
+    activityName: names || baseName || null,
+  };
+
+  if (hasPricedActivityPackages(out)) {
+    const pkgPricing = buildActivitySupplierPackagePricing(out, size, nprPerUsd);
+    out._pricing = pkgPricing;
+    out.totalUsd = round2(activitySupplierCostPerPax(pkgPricing, out, selectedAgentNames) * size);
+  } else {
+    // Packages ticked but no pricing row chosen yet — keep pricing on the rate.
+    out._pricing = basePricing;
+    if (basePricing?.type === "activitySupplier") {
+      out.totalUsd = round2(activitySupplierCostPerPax(basePricing, out, selectedAgentNames) * size);
+    }
+  }
+  return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Materialize pricing onto raw selection fields
 // ─────────────────────────────────────────────────────────────────────────────
 //
@@ -1056,6 +1300,13 @@ export function materializeDaysPricing(
     // ── Activity Supplier ────────────────────────────────────────────────────
     newDay.activitySupplierSelections = (day.activitySupplierSelections ?? []).map((sup: any) => {
       if (!sup.vendorId) return sup;
+      // Package-priced supplier: refresh the package snapshot for the current
+      // group size / rate, then total it exactly like a rate-priced row.
+      if (hasPricedActivityPackages(sup)) {
+        const pkgPricing = buildActivitySupplierPackagePricing(sup, size, nprPerUsd);
+        const pkgUnit = activitySupplierCostPerPax(pkgPricing, sup, agentNames);
+        return { ...sup, _pricing: pkgPricing, totalUsd: round2(pkgUnit * size) };
+      }
       const pricing = sup._pricing?.type === "activitySupplier"
         ? (sup._pricing as Extract<SelectionPricing, { type: "activitySupplier" }>)
         : null;
@@ -2564,6 +2815,14 @@ export function computeTourLeaderItemsCosting(
         agentMatches && pricing.agentPricePerPerson != null
           ? pricing.agentPricePerPerson
           : (pricing.pricePerPerson ?? 0);
+      // Package-priced supplier: sum the assigned packages' per-person price
+      // at the itinerary's full group size (same figure the main sheet shows
+      // in its last pax column).
+      if (hasPricedActivityPackages(sup)) {
+        const refPax = paxList.length ? Math.max(...paxList) : 1;
+        unitPrice = activitySupplierPackageParts(sup, refPax, selectedAgentNames, null)
+          .reduce((sum, part) => sum + part.cost, 0);
+      }
       if (sup._tourLeaderZeroed) unitPrice = 0;
       if (unitPrice <= 0 && !sup._tourLeaderZeroed && (sup._tourLeaderColumnOverrides?.length ?? 0) === 0) return;
       const totalUsd = unitPrice * tourLeaderCount;

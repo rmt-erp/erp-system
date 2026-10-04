@@ -5,6 +5,16 @@ import { EMAIL_PROVIDER } from './notification.constants';
 import { IEmailProvider, NotificationPayload } from './interfaces/notification.interfaces';
 import { InAppNotification, InAppNotificationType } from './entities/in-app-notification.entity';
 
+/**
+ * Notification types that are PRIVATE to the people they were sent to and must
+ * never appear in the admin-wide "team activity" feed. Booking task
+ * notifications ("X assigned you a task", replies, resolve/reopen) belong to
+ * the task's creator and assignees only — an admin reading everyone's feed
+ * would otherwise see (and be pointed at) tasks that aren't theirs.
+ * Prefix match, so any future `booking_task_*` type is covered automatically.
+ */
+export const PRIVATE_NOTIFICATION_TYPE_PREFIXES = ['booking_task_'];
+
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
@@ -103,18 +113,34 @@ export class NotificationService {
   // caller enriches with a display name by joining against the users table
   // itself, since this lib intentionally doesn't depend on @app/auth.
 
-  /** Most recent notifications across every user, newest first. */
-  async listAllRecent(limit = 30, offset = 0): Promise<InAppNotification[]> {
-    return this.inAppNotificationRepository.find({
-      order: { createdAt: 'DESC' },
-      take: limit,
-      skip: offset,
+  /**
+   * Query over every user's notifications, minus the private types listed in
+   * PRIVATE_NOTIFICATION_TYPE_PREFIXES. `_` is escaped so it matches a literal
+   * underscore rather than acting as a LIKE wildcard.
+   */
+  private adminFeedQuery() {
+    const qb = this.inAppNotificationRepository.createQueryBuilder('n');
+    PRIVATE_NOTIFICATION_TYPE_PREFIXES.forEach((prefix, i) => {
+      const param = `privatePrefix${i}`;
+      // Prefixes are fixed constants made of letters and "_" — escape "_" (a LIKE wildcard) with a backslash.
+      const escaped = prefix.split('_').join('\\_');
+      qb.andWhere(`n.type NOT LIKE :${param}`, { [param]: `${escaped}%` });
     });
+    return qb;
   }
 
-  /** Total notification count across every user — backs "Load more" on the admin view. */
+  /** Most recent notifications across every user, newest first (private task notifications excluded). */
+  async listAllRecent(limit = 30, offset = 0): Promise<InAppNotification[]> {
+    return this.adminFeedQuery()
+      .orderBy('n.createdAt', 'DESC')
+      .take(limit)
+      .skip(offset)
+      .getMany();
+  }
+
+  /** Total notification count across every user — backs "Load more" on the admin view (private task notifications excluded). */
   async countAllRecent(): Promise<number> {
-    return this.inAppNotificationRepository.count();
+    return this.adminFeedQuery().getCount();
   }
 
   async unreadCount(userId: string): Promise<number> {

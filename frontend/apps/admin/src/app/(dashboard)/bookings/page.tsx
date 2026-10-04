@@ -20,7 +20,7 @@ import {
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
-  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink,
+  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink, Lock,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -107,6 +107,13 @@ function frozenBookingGroupTotal(b: Booking): number {
   return Number(b.totalAmount) * paxSize;
 }
 
+// Arrival (departure) date as a sortable number — bookings with a missing or
+// unparseable date sink to the bottom instead of breaking the order.
+function arrivalTime(d?: string | null): number {
+  const t = d ? new Date(d).getTime() : NaN;
+  return Number.isNaN(t) ? Number.MAX_SAFE_INTEGER : t;
+}
+
 const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: '', label: 'All' },
   { value: 'draft', label: 'Draft' },
@@ -134,6 +141,8 @@ export default function BookingsPage() {
       page,
       limit: 15,
       status: statusFilter || undefined,
+      // Server sorts the whole list by arrival date so ordering holds across pages.
+      sortBy: 'arrival',
     }),
   });
 
@@ -226,13 +235,20 @@ export default function BookingsPage() {
     }
   };
 
-  const filtered = search
+  const searched = search
     ? data?.data.filter((b) =>
         (b.customerName ?? '').toLowerCase().includes(search.toLowerCase()) ||
         b.bookingNumber.toLowerCase().includes(search.toLowerCase()) ||
         b.bookingFileName?.toLowerCase().includes(search.toLowerCase())
       )
     : data?.data;
+
+  // Table rows are ordered by booking arrival date (earliest first). The
+  // server already does this across pages; sorting here as well keeps the
+  // page correct regardless and keeps search results in the same order.
+  const filtered = searched
+    ? [...searched].sort((a, b) => arrivalTime(a.departureDate) - arrivalTime(b.departureDate))
+    : searched;
 
   return (
     <Can
@@ -385,6 +401,15 @@ export default function BookingsPage() {
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
                             {sc.label}
                           </span>
+                          {b.isFrozen && (
+                            <span
+                              className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200"
+                              title={b.frozenByName ? `Frozen by ${b.frozenByName}` : 'Frozen — read-only'}
+                            >
+                              <Lock className="w-2.5 h-2.5" />
+                              Frozen
+                            </span>
+                          )}
                         </td>
                         <td className="px-4 py-3.5">
                           {b.pdfSentAt ? (
