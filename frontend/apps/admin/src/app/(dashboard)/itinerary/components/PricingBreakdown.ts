@@ -84,6 +84,11 @@ function priceBasisLabel(selectedAgentNames?: string[] | null, matched?: boolean
 
 // ── Transport ────────────────────────────────────────────────────────────
 
+/** NPR amount, grouped, no currency prefix — used in manual local-transport workings. */
+function fmtNprPlain(n: number): string {
+  return n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+}
+
 function breakdownTransport(
   pricing: Extract<SelectionPricing, { type: "transport" }>,
   sel: any,
@@ -94,14 +99,34 @@ function breakdownTransport(
   const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
   const allRates: VehicleRate[] = pricing.allRates ?? [];
 
-  // Local Transport group: manual vehicle price + capacity typed in the Day
+  // Local Transport group: manual NPR rate (+ markup) typed in the Day
   // Accordion takes priority over the stored rate (see getLocalManualTransport).
   if (pricing.partnerType === "LOCAL_VEHICLE") {
-    const manual = getLocalManualTransport(sel);
+    const manual = getLocalManualTransport(sel, pricing.nprPerUsd ?? sel?._nprPerUsd);
     if (manual) {
       const c = localManualTransportCost(manual, pax, tourLeaderCount);
+      if (manual.isLegacyUsd) {
+        return [
+          `Local Transport — manual price entered on the itinerary: ${fmtUSD(manual.price)} per vehicle, vehicle carries ${manual.cap} pax.`,
+          c.vehicles > 1
+            ? `${c.seats} seat(s) needed → ${c.vehicles} vehicles × ${fmtUSD(manual.price)} = ${fmtUSD(c.total)}, ÷ ${pax} pax.`
+            : `${c.seats} seat(s) fit in 1 vehicle: ${fmtUSD(c.total)} ÷ ${pax} pax.`,
+          `= ${fmtUSD(c.perPax)} per person`,
+        ];
+      }
+      const npr = manual.nprRate ?? 0;
+      const withMarkupNpr = npr * (1 + manual.markupPct / 100);
+      const conv = `NPR ${fmtNprPlain(withMarkupNpr)} ÷ ${manual.nprPerUsd} NPR/USD`;
+      if (manual.kind === "per_person") {
+        return [
+          `Local Transport — manual per-person rate: NPR ${fmtNprPlain(npr)} per person + ${manual.markupPct}% markup = NPR ${fmtNprPlain(withMarkupNpr)}.`,
+          `${conv} = ${fmtUSD(manual.price)} per person (charged per head — not divided by pax).`,
+          `= ${fmtUSD(c.perPax)} per person`,
+        ];
+      }
       return [
-        `Local Transport — manual price entered on the itinerary: ${fmtUSD(manual.price)} per vehicle, vehicle carries ${manual.cap} pax.`,
+        `Local Transport — manual per-vehicle rate: NPR ${fmtNprPlain(npr)} per vehicle + ${manual.markupPct}% markup = NPR ${fmtNprPlain(withMarkupNpr)}; vehicle carries ${manual.cap} pax.`,
+        `${conv} = ${fmtUSD(manual.price)} per vehicle.`,
         c.vehicles > 1
           ? `${c.seats} seat(s) needed → ${c.vehicles} vehicles × ${fmtUSD(manual.price)} = ${fmtUSD(c.total)}, ÷ ${pax} pax.`
           : `${c.seats} seat(s) fit in 1 vehicle: ${fmtUSD(c.total)} ÷ ${pax} pax.`,

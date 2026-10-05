@@ -739,25 +739,41 @@ export function explainTransportCost(
   const seats = pax + Math.max(0, tourLeaderCount || 0);
   if (pax <= 0) return { seats, pax, vehicles: [], total: 0, divisor: pax, perPax: 0 };
 
-  // Local Transport group: manual vehicle price + capacity from the Day
-  // Accordion wins over the stored rate (mirrors transportCostPerPax).
+  // Local Transport group: manual NPR rate (+ markup) from the Day Accordion
+  // wins over the stored rate (mirrors transportCostPerPax).
   if (pricing.partnerType === "LOCAL_VEHICLE") {
-    const manual = getLocalManualTransport(sel);
+    const manual = getLocalManualTransport(sel, pricing.nprPerUsd ?? sel?._nprPerUsd);
     if (manual) {
       const c = localManualTransportCost(manual, pax, tourLeaderCount);
+      const name = sel?.vehicleTypeName ?? sel?.vendorName ?? "Local vehicle";
+      const basis = manual.isLegacyUsd
+        ? "Manual price (entered on the itinerary)"
+        : `Manual NPR ${manual.nprRate} + ${manual.markupPct}% markup ÷ ${manual.nprPerUsd} NPR/USD`;
+      if (manual.kind === "per_person") {
+        return {
+          seats, pax,
+          vehicles: [{ name, cap: null, qty: 1, unitPrice: manual.price, basis }],
+          total: manual.price,
+          divisor: 1,
+          perPax: c.perPax,
+          note: "Manual per-person rate (NPR + markup) — already per head, not divided by pax. Takes priority over the service's stored rate.",
+        };
+      }
       return {
         seats, pax,
         vehicles: [{
-          name: sel?.vehicleTypeName ?? sel?.vendorName ?? "Local vehicle",
+          name,
           cap: manual.cap,
           qty: c.vehicles,
           unitPrice: manual.price,
-          basis: "Manual price (entered on the itinerary)",
+          basis,
         }],
         total: c.total,
         divisor: pax,
         perPax: c.perPax,
-        note: "Manually entered price + vehicle capacity — takes priority over the service's stored rate.",
+        note: manual.isLegacyUsd
+          ? "Manually entered price + vehicle capacity — takes priority over the service's stored rate."
+          : "Manually entered NPR price + vehicle capacity (markup included) — takes priority over the service's stored rate.",
       };
     }
   }

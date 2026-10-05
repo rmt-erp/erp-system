@@ -97,6 +97,39 @@ export interface FlightLineItem {
  */
 export const DEFAULT_NPR_PER_USD = 135;
 
+/**
+ * Manual local-transport rate (Local Transport / LOCAL_VEHICLE only) — backend
+ * mirror of getLocalManualTransport() in the frontend's ResolvePricing.ts.
+ * Rate is kept in NPR, markup % defaults to 20, result is a USD SELLING price.
+ */
+const LOCAL_MANUAL_DEFAULT_MARKUP_PCT = 20;
+
+function resolveLocalManualTransport(
+  sel: any,
+  nprPerUsd: number,
+): { kind: 'per_person' | 'per_vehicle'; price: number; cap: number } | null {
+  const rate = nprPerUsd > 0 ? nprPerUsd : DEFAULT_NPR_PER_USD;
+  const rawMarkup = sel?._localManualMarkupPct;
+  const parsedMarkup = rawMarkup === null || rawMarkup === undefined || rawMarkup === '' ? NaN : Number(rawMarkup);
+  const markupPct = Number.isFinite(parsedMarkup) && parsedMarkup >= 0 ? parsedMarkup : LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
+  const toUsd = (npr: number) => (npr * (1 + markupPct / 100)) / rate;
+  const cap = Math.floor(Number(sel?._localManualPax));
+  const capOk = Number.isFinite(cap) && cap >= 1;
+
+  if (sel?.localPricingMode === 'reservation') {
+    const npr = Number(sel?._localManualVehicleNpr);
+    if (Number.isFinite(npr) && npr > 0 && capOk) return { kind: 'per_vehicle', price: toUsd(npr), cap };
+  } else {
+    const npr = Number(sel?._localManualPerPersonNpr);
+    if (Number.isFinite(npr) && npr > 0) return { kind: 'per_person', price: toUsd(npr), cap: 0 };
+  }
+
+  // Legacy USD per-vehicle price saved before NPR support.
+  const legacy = Number(sel?._localManualPrice);
+  if (Number.isFinite(legacy) && legacy > 0 && capOk) return { kind: 'per_vehicle', price: legacy, cap };
+  return null;
+}
+
 export function buildLandPackageQuotes(
   itinerary: {
     groupSize?: number;
@@ -148,28 +181,34 @@ export function buildLandPackageQuotes(
 
       // Local Transport group (LOCAL_VEHICLE) only — mirrors the Pricing
       // Sheet: a per-column price typed on the sheet (`_pricingOverrides`)
-      // wins, then a manual vehicle price + pax-per-vehicle entered on the
-      // itinerary (`_localManualPrice` / `_localManualPax`, ÷ pax with as many
-      // vehicles as needed). With neither set — and for every other
-      // transport type — behaviour is exactly what it was before.
+      // wins, then a manual rate entered on the itinerary, kept in NPR with a
+      // markup % (default 20) and converted to USD with `nprPerUsd`:
+      //   Per Person      → `_localManualPerPersonNpr`, charged per head (NOT
+      //                     divided by pax)
+      //   Per Reservation → `_localManualVehicleNpr` + `_localManualPax`, as
+      //                     many vehicles as needed, ÷ pax
+      // Legacy USD per-vehicle prices (`_localManualPrice` / `_localManualPax`)
+      // saved before NPR support are still honoured. With nothing set — and
+      // for every other transport type — behaviour is exactly what it was
+      // before. Same maths as the frontend's getLocalManualTransport() /
+      // localManualTransportCost() in ResolvePricing.ts.
       const rateList: any[] = t.allVehicleRates ?? [];
       const selectedRate = rateList.find((r: any) => r.vehicleTypeId === t.vehicleTypeId) ?? rateList[0];
       if (selectedRate?.partnerType === 'LOCAL_VEHICLE') {
         const overrides: (number | null | undefined)[] = t._pricingOverrides ?? [];
-        const manualPrice = Number(t._localManualPrice);
-        const manualCap = Math.floor(Number(t._localManualPax));
-        const hasManual = Number.isFinite(manualPrice) && manualPrice > 0 && Number.isFinite(manualCap) && manualCap >= 1;
+        const manual = resolveLocalManualTransport(t, nprPerUsd);
         const hasAnyOverride = overrides.some((o) => o !== undefined && o !== null);
-        if (hasManual || hasAnyOverride) {
+        if (manual || hasAnyOverride) {
           paxList.forEach((pax, i) => {
             const override = overrides[i];
             if (override !== undefined && override !== null) {
               landPerPax[i] += override;
-            } else if (hasManual) {
-              // Same maths as the frontend's localManualTransportCost() — the
-              // Pricing Sheet charges transport for paying pax only (no tour
-              // leader seats), so none are added here either.
-              landPerPax[i] += (manualPrice * Math.max(1, Math.ceil(pax / manualCap))) / pax;
+            } else if (manual) {
+              // The Pricing Sheet charges transport for paying pax only (no
+              // tour leader seats), so none are added here either.
+              landPerPax[i] += manual.kind === 'per_person'
+                ? manual.price
+                : (manual.price * Math.max(1, Math.ceil(pax / manual.cap))) / pax;
             } else {
               landPerPax[i] += costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount);
             }
