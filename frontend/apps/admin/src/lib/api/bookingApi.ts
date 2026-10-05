@@ -530,7 +530,18 @@ export const bookingApi = {
   createFromItinerary: (payload: CreateBookingFromItineraryPayload) =>
     apiClient.post<Booking>('/bookings/from-itinerary', payload).then((r) => r.data),
 
-  update: (id: string, payload: Partial<CreateBookingFromItineraryPayload> & { status?: BookingStatus; totalAmount?: number; paidAmount?: number; balanceAmount?: number }) =>
+  update: (
+    id: string,
+    payload: Partial<CreateBookingFromItineraryPayload> & {
+      status?: BookingStatus;
+      totalAmount?: number;
+      paidAmount?: number;
+      balanceAmount?: number;
+      /** The working day list saved by the booking Edit page. */
+      itinerarySnapshot?: ItineraryDay[] | null;
+      packages?: BookingPackageInfo[];
+    },
+  ) =>
     apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
 
   remove: (id: string) =>

@@ -887,6 +887,15 @@ export function DayItemRow({
                       localPricingMode: mode,
                     })
                   }
+                  manualPrice={sel._localManualPrice ?? null}
+                  manualPax={sel._localManualPax ?? null}
+                  onUpdateManual={(price, paxPerVehicle) =>
+                    onUpdateSelection({
+                      ...sel,
+                      _localManualPrice: price,
+                      _localManualPax: paxPerVehicle,
+                    })
+                  }
                 />
               );
             }

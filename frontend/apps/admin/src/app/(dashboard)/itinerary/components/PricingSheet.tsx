@@ -218,6 +218,12 @@ export interface LineItem {
   _guideTransport?: boolean;
   /** Guide-transport rows only: parallel to `costs` — true where that column holds a manual price override. */
   _editedCols?: boolean[];
+  /**
+   * Transportation rows only: this row is a Local Transport group service
+   * (LOCAL_VEHICLE) → every pax cell is click-to-edit, same as guide
+   * transport. `_editedCols` (above) flags the columns holding an override.
+   */
+  _localTransport?: boolean;
   // Optional identity key used by consolidateItems() to decide what counts as
   // "the same item" for merging/×N purposes. When omitted, the display label
   // itself is used (existing behavior for hotels/transport/permits/etc).
@@ -365,7 +371,9 @@ function buildCommentItemKey(item: LineItem): string {
 function consolidateItems(items: LineItem[]): LineItem[] {
   const map = new Map<
     string,
-    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; _addOn?: boolean; verify: VerifyEntry[] }
+    { label: string; costs: number[]; blocksPerPax: string[][][]; count: number; _dayIndex?: number; _selIndex?: number; _addOn?: boolean; verify: VerifyEntry[];
+      // Local Transport rows only (see LineItem._localTransport)
+      local?: boolean; edited?: boolean[]; sources?: Array<{ _dayIndex: number; _selIndex: number }> }
   >();
   for (const item of items) {
     const key = item._mergeKey ?? item.label;
@@ -375,6 +383,13 @@ function consolidateItems(items: LineItem[]): LineItem[] {
       existing.costs = existing.costs.map((c, i) => c + (item.costs[i] ?? 0));
       existing.blocksPerPax = existing.blocksPerPax.map((blocks, i) => [...blocks, item.breakdowns?.[i] ?? []]);
       existing.verify.push(...(item.verify ?? []));
+      if (item._localTransport) {
+        existing.local = true;
+        existing.edited = (existing.edited ?? existing.costs.map(() => false)).map((e, i) => e || !!item._editedCols?.[i]);
+        if (item._dayIndex !== undefined && item._selIndex !== undefined) {
+          (existing.sources ??= []).push({ _dayIndex: item._dayIndex, _selIndex: item._selIndex });
+        }
+      }
     } else {
       map.set(key, {
         label: item.label,
@@ -385,10 +400,20 @@ function consolidateItems(items: LineItem[]): LineItem[] {
         _selIndex: item._selIndex,
         _addOn: item._addOn,
         verify: [...(item.verify ?? [])],
+        ...(item._localTransport
+          ? {
+              local: true,
+              edited: item.costs.map((_, i) => !!item._editedCols?.[i]),
+              sources:
+                item._dayIndex !== undefined && item._selIndex !== undefined
+                  ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+                  : [],
+            }
+          : {}),
       });
     }
   }
-  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, _addOn, verify }) => ({
+  return Array.from(map.values()).map(({ label, costs, blocksPerPax, count, _dayIndex, _selIndex, _addOn, verify, local, edited, sources }) => ({
     label: count > 1 ? `${label} × ${count}` : label,
     costs,
     // When multiple identical selections were merged into one "× N" row,
@@ -404,6 +429,16 @@ function consolidateItems(items: LineItem[]): LineItem[] {
     _selIndex,
     _addOn,
     verify: verify.length ? verify : undefined,
+    // Local Transport rows only — absent (not even `undefined`) keys for every
+    // other row, so nothing else changes shape.
+    ...(local
+      ? {
+          _localTransport: true as const,
+          _editedCols: edited,
+          // Only set when several days were merged (same convention as guides).
+          _sources: sources && sources.length > 1 ? sources : undefined,
+        }
+      : {}),
   }));
 }
 
@@ -569,11 +604,37 @@ export function buildPricing(
       // agent nett calculation depends on the current exchange rate, and reusing an
       // old snapshot is how this page and the Service Detail → Agent tab could drift.
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
-      const usedCosts = paxList.map(pax => costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames));
+      // Local Transport group (LOCAL_VEHICLE): rates are often unconfirmed, so
+      // every pax column is editable on this sheet — same mechanism as guide
+      // transport (`_pricingOverrides`, parallel to paxList). A column override
+      // always wins; otherwise the price+pax typed in the Day Accordion, and
+      // after that the stored rate, are used (see transportCostPerPax).
+      // Every other transport type is completely unaffected.
+      const isLocalTransport = pricing.partnerType === "LOCAL_VEHICLE";
+      const transportOverrides: (number | null)[] = isLocalTransport ? (t._pricingOverrides ?? []) : [];
+      const hasTransportOverride = (paxIdx: number) =>
+        transportOverrides[paxIdx] !== undefined && transportOverrides[paxIdx] !== null;
+      const usedCosts = paxList.map((pax, paxIdx) =>
+        hasTransportOverride(paxIdx)
+          ? (transportOverrides[paxIdx] as number)
+          : costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames)
+      );
       transport.push({
         label: t.vendorName,
         costs: usedCosts,
-        breakdowns: paxList.map(pax => buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames)),
+        breakdowns: paxList.map((pax, paxIdx) =>
+          hasTransportOverride(paxIdx)
+            ? [`Manually overridden to ${fmtUSD(transportOverrides[paxIdx] as number)} — replaces the calculated rate for this column`]
+            : buildCostBreakdown(pricing, t, pax, gitFitType, resolvedAgentNames)
+        ),
+        ...(isLocalTransport
+          ? {
+              _dayIndex: dayIndex,
+              _selIndex: selIndex,
+              _localTransport: true,
+              _editedCols: paxList.map((_, paxIdx) => hasTransportOverride(paxIdx)),
+            }
+          : {}),
         // Transport rates are frozen onto the selection as a rate-table
         // snapshot (t.allVehicleRates) taken when this vehicle was picked. If
         // the vendor's rate for it has changed since, this row is still
@@ -590,11 +651,26 @@ export function buildPricing(
           sel: t,
           usedCosts,
           paxList,
+          isManual: paxList.some((_, paxIdx) => hasTransportOverride(paxIdx)),
           sourceNote: "Vendor's current vehicle prices + Inventory vehicle capacities, run through the sheet's own vehicle-pick ÷ pax formula",
           nprPerUsd,
           vatPercentage,
           toCosts: (fresh, freshSel) => paxList.map(pax => costPerPax(fresh, freshSel, pax, gitFitType, resolvedAgentNames)),
-          usedWorkings: paxList.map(pax => explainTransportCost(pricing as Extract<SelectionPricing, { type: "transport" }>, t, pax, resolvedAgentNames)),
+          usedWorkings: paxList.map((pax, paxIdx) =>
+            hasTransportOverride(paxIdx)
+              ? {
+                  seats: pax, pax,
+                  vehicles: [{
+                    name: "Manual price (Pricing Sheet)", cap: null, qty: 1,
+                    unitPrice: (transportOverrides[paxIdx] as number) * pax,
+                    basis: "Manually overridden for this column",
+                  }],
+                  total: (transportOverrides[paxIdx] as number) * pax,
+                  divisor: pax,
+                  perPax: transportOverrides[paxIdx] as number,
+                }
+              : explainTransportCost(pricing as Extract<SelectionPricing, { type: "transport" }>, t, pax, resolvedAgentNames)
+          ),
           explainReal: (fresh, freshSel) => paxList.map(pax => explainTransportCost(fresh as Extract<SelectionPricing, { type: "transport" }>, freshSel, pax, resolvedAgentNames)),
         })],
       });
@@ -1917,13 +1993,15 @@ function VerifyToolbar({ store, entries }: { store: VerifyStoreApi; entries: Ver
  * the override so the column goes back to the calculated price.
  */
 function EditableCostCell({
-  value, paxLabel, edited, breakdown, onSave,
+  value, paxLabel, edited, breakdown, onSave, noun = "Guide transport",
 }: {
   value: number;
   paxLabel: number;
   edited: boolean;
   breakdown?: string[];
   onSave: (value: number | null) => void;
+  /** What kind of row this is — shown in the popover text. Defaults to the original guide-transport wording. */
+  noun?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string>(String(value ?? 0));
@@ -1964,7 +2042,7 @@ function EditableCostCell({
           Edit price — {paxLabel} pax
         </div>
         <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
-          Guide transport price per person for the {paxLabel}-pax column. This replaces the calculated rate for this column only.
+          {noun} price per person for the {paxLabel}-pax column. This replaces the calculated rate for this column only.
         </div>
         {breakdown && breakdown.length > 0 && (
           <div style={{ fontSize: 10, color: "#64748B", background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 4, padding: "4px 6px", marginBottom: 8, lineHeight: 1.4 }}>
@@ -2019,7 +2097,7 @@ function DataRow({
   onRemoveRow, rowHovered, onRowHover,
   comment, extraCols = 0, breakdowns, verify,
   soloFirstColumn, priceOverride, subIndent, actionSlot,
-  onEditCell, editedCols,
+  onEditCell, editedCols, editNoun,
 }: {
   label: string;
   costs: number[];
@@ -2043,6 +2121,8 @@ function DataRow({
   onEditCell?: (paxIdx: number, value: number | null) => void;
   /** Parallel to `costs`: true where the column currently holds a manual override (highlighted in the editable cell). */
   editedCols?: boolean[];
+  /** Wording for the editable-row hint/popover. Defaults to "Guide transport" (the original use). */
+  editNoun?: string;
   hoveredCellIdx?: number | null;
   onHoverCell?: (paxIdx: number | null) => void;
   /** Optional: shows a trash button on the label cell that removes the whole row (affects every column). */
@@ -2118,7 +2198,7 @@ function DataRow({
         <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
           {onEditCell && (
             <span
-              title="Guide transport — click any price in this row to edit it"
+              title={`${editNoun ?? "Guide transport"} — click any price in this row to edit it`}
               style={{ display: "inline-flex", alignItems: "center", color: "#2563EB" }}
             >
               <Pencil size={12} />
@@ -2202,6 +2282,7 @@ function DataRow({
               edited={!!editedCols?.[i]}
               breakdown={breakdowns?.[i]}
               onSave={(v) => onEditCell(i, v)}
+              noun={editNoun}
             />
           ) : hoveredCellIdx === i && onDeleteCell ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 4 }}>
@@ -2369,6 +2450,11 @@ export interface PricingSheetProps {
   onSetGuideCellPrice?: (item: LineItem, paxIdx: number, value: number | null) => void;
   /** Guide-transport rows: remove the whole guide from the itinerary. Only offered to Super Admin on an editable sheet. */
   onRemoveGuide?: (item: LineItem) => void;
+  /**
+   * Local Transport rows (Transportation section): set (or, with `null`, clear) the manual
+   * price of one pax column. Only offered on an editable (non-readOnly) sheet.
+   */
+  onSetTransportCellPrice?: (item: LineItem, paxIdx: number, value: number | null) => void;
   /** Live guide-transport flag per guide service id — see buildPricing's `guideTransportById`. */
   guideTransportById?: Record<string, boolean>;
   /** Flights: hover a cost and click ✕ to set that pax column to $0 (persisted as `_pricingOverrides` on the airline selection). */
@@ -2414,7 +2500,7 @@ export interface PricingSheetProps {
   onSetTourLeaderRoomPrice?: (line: TourLeaderHotelLine, value: number | null) => void;
 }
 
-export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
+export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = false, forcePax, onDeleteGuideCell, onSetGuideCellPrice, onRemoveGuide, onSetTransportCellPrice, guideTransportById, onDeleteAirlineCell, onRemoveAirline, onDeleteTourLeaderLine, onDeleteTourLeaderCell, onSetTourLeaderRoomPrice }: PricingSheetProps) {
   const isAdminTier = useIsAdminTier();
   const isSuperAdmin = useIsSuperAdmin();
   const [hoveredGuideCell, setHoveredGuideCell] = useState<[number, number] | null>(null);
@@ -2715,20 +2801,29 @@ export function PricingSheet({ itinerary, nprPerUsd, agentNames, readOnly = fals
                     extraCols={extraCols}
                     comment={{ itineraryId: itinerary.id, itemType: "transport", itemLabel: "Transportation" }}
                   />
-                  {pricing.transport.map((item, i) => (
-                    <DataRow
-                      key={i}
-                      label={item.label}
-                      costs={item.costs}
-                      breakdowns={item.breakdowns}
-                      paxList={paxList}
-                      alt={i % 2 === 1}
-                      indent
-                      extraCols={extraCols}
-                      comment={{ itineraryId: itinerary.id, itemType: "transport", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
-                      verify={item.verify}
-                    />
-                  ))}
+                  {pricing.transport.map((item, i) => {
+                    // Local Transport group rows: every pax column is
+                    // click-to-edit (same as guide transport). All other
+                    // transport rows render exactly as before.
+                    const canEditLocal = !!item._localTransport && !readOnly && !!onSetTransportCellPrice;
+                    return (
+                      <DataRow
+                        key={i}
+                        label={item.label}
+                        costs={item.costs}
+                        breakdowns={item.breakdowns}
+                        paxList={paxList}
+                        alt={i % 2 === 1}
+                        indent
+                        extraCols={extraCols}
+                        onEditCell={canEditLocal ? (paxIdx, value) => onSetTransportCellPrice!(item, paxIdx, value) : undefined}
+                        editedCols={item._localTransport ? item._editedCols : undefined}
+                        editNoun="Local transport"
+                        comment={{ itineraryId: itinerary.id, itemType: "transport", itemKey: buildCommentItemKey(item), itemLabel: item.label }}
+                        verify={item.verify}
+                      />
+                    );
+                  })}
                   <TotalRow label="Total Transportation Charge – Per Person" items={pricing.transport} paxList={paxList} extraCols={extraCols} />
                 </>
               )}

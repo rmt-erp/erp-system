@@ -29,6 +29,8 @@ import {
   buildHotelPricing,
   computeHotelSingleSupplementContribution,
   pickVehiclesForPax,
+  getLocalManualTransport,
+  localManualTransportCost,
   resolveTransportAgentNettUsd,
   type GitFitType,
   type SelectionPricing,
@@ -736,6 +738,29 @@ export function explainTransportCost(
 ): TransportWorkings {
   const seats = pax + Math.max(0, tourLeaderCount || 0);
   if (pax <= 0) return { seats, pax, vehicles: [], total: 0, divisor: pax, perPax: 0 };
+
+  // Local Transport group: manual vehicle price + capacity from the Day
+  // Accordion wins over the stored rate (mirrors transportCostPerPax).
+  if (pricing.partnerType === "LOCAL_VEHICLE") {
+    const manual = getLocalManualTransport(sel);
+    if (manual) {
+      const c = localManualTransportCost(manual, pax, tourLeaderCount);
+      return {
+        seats, pax,
+        vehicles: [{
+          name: sel?.vehicleTypeName ?? sel?.vendorName ?? "Local vehicle",
+          cap: manual.cap,
+          qty: c.vehicles,
+          unitPrice: manual.price,
+          basis: "Manual price (entered on the itinerary)",
+        }],
+        total: c.total,
+        divisor: pax,
+        perPax: c.perPax,
+        note: "Manually entered price + vehicle capacity — takes priority over the service's stored rate.",
+      };
+    }
+  }
 
   const allRates: VehicleRate[] = pricing.allRates ?? [];
   const overrideIds: string[] | null =
