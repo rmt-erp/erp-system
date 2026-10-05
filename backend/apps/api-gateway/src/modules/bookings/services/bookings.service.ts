@@ -685,8 +685,55 @@ export class BookingsService {
     // package metadata and title are rebuilt here from the source itineraries
     // — same combineBookingItineraryDays rulebook creation uses.
     let arrangementRebuilt = false;
-    const { itineraryIds: newIds, overlapWithPrevious: newOverlaps, ...restDto } = dto as any;
-    if (Array.isArray(newIds) && newIds.length) {
+    const {
+      itineraryIds: newIds,
+      overlapWithPrevious: newOverlaps,
+      itinerarySnapshot: newSnapshot,
+      packages: newPackages,
+      ...restDto
+    } = dto as any;
+
+    if (Array.isArray(newSnapshot)) {
+      // Never overwrite stored days with something that isn't a list of day objects.
+      if (newSnapshot.some((d: any) => !d || typeof d !== 'object' || Array.isArray(d))) {
+        throw new BadRequestException('itinerarySnapshot must be a list of day objects');
+      }
+      // ── Working day list (current Edit page) ──────────────────────────────
+      // The office edits ONE plain list of days (merge / move / delete days,
+      // add / remove items, add / reorder / remove whole itineraries — down to
+      // none at all) and it is auto-saved as-is. The list is therefore stored
+      // exactly as sent: nothing is rebuilt from the source itineraries here,
+      // and an empty list / no itineraries is perfectly valid.
+      if (Array.isArray(newIds)) {
+        if (new Set(newIds).size !== newIds.length) {
+          throw new BadRequestException('The same itinerary package cannot be added to a booking twice');
+        }
+        booking.itineraryIds = newIds;
+        booking.itineraryId = newIds[0] ?? null;
+      }
+      if (Array.isArray(newPackages)) {
+        booking.packages = newPackages;
+        if (newPackages.length) {
+          const titles = newPackages.map((p: any) => p?.title).filter(Boolean);
+          const destinations = Array.from(
+            new Set(newPackages.map((p: any) => p?.destination).filter((d: any): d is string => !!d)),
+          );
+          if (titles.length) booking.itineraryTitle = titles.join(' + ');
+          if (destinations.length) booking.destination = destinations.join(', ') as any;
+        }
+      }
+
+      const snapshotChanged = JSON.stringify(booking.itinerarySnapshot ?? []) !== JSON.stringify(newSnapshot);
+      booking.itinerarySnapshot = newSnapshot;
+      // The snapshot already IS the final list, so nothing is hidden on top of it.
+      booking.deletedDayNumbers = restDto.deletedDayNumbers ?? [];
+      if (snapshotChanged) {
+        // Day numbers / content changed, so anything keyed by the old numbering is stale.
+        booking.pdfDayOverrides = {};
+        booking.pdfBodyHtml = null; // rebuilt from the new snapshot; the office can re-edit in "Edit PDF"
+        arrangementRebuilt = true;
+      }
+    } else if (Array.isArray(newIds) && newIds.length) {
       if (new Set(newIds).size !== newIds.length) {
         throw new BadRequestException('The same itinerary package cannot be added to a booking twice');
       }

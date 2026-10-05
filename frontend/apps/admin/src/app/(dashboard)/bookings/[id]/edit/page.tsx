@@ -1,39 +1,94 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Link from "next/link";
+import { useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
 import {
-  ArrowLeft, Loader2, Printer,
-  CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
-  Building2, FileText, Users, BedDouble, PackagePlus, Lock, Layers,
+  ArrowLeft, Loader2, Printer, CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
+  Building2, FileText, Users, BedDouble, Lock, Layers, RotateCcw, RotateCw, AlertCircle, GitMerge,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import type { ItineraryDay } from "@/lib/api/itineraryApi";
-import { combineItinerariesForBooking, resolveOverlapFlags } from "@/lib/booking-package-combine";
+import { combineItinerariesForBooking } from "@/lib/booking-package-combine";
 import { inventoryApi, InventoryAgentItem, InventoryRoomTypeItem } from "@/lib/api/vendorApi";
-import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment } from "@/lib/api/bookingApi";
+import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment, BookingPackageInfo } from "@/lib/api/bookingApi";
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "../../new/[itineraryId]/components/DateRangeCalendar";
-import { BookingDayAccordion, getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import { getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
-import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "./components/BookingAddedServicesAccordion";
-import type { InsertDayRequest } from "./components/BookingAddedServicesAccordion";
+import { DayAccordion } from "../../../itinerary/plan/[id]/components/DayAccordion";
+import {
+  fetchInventoryVehicleTypes,
+  fetchInventoryGuideRoles,
+  fetchInventoryRoomTypes,
+} from "../../../itinerary/plan/[id]/components/planHelpers";
 import { BookingPackageMergePanel } from "./components/BookingPackageMergePanel";
 import type { MergePanelPackage } from "./components/BookingPackageMergePanel";
 import { BookingComparisonPanel, ComparisonSide, AddedServiceEntry } from "./components/BookingComparisonPanel";
+import {
+  SELECTION_KEYS,
+  addItineraryDays,
+  buildLegacyWorkingDays,
+  countDayItems,
+  countDaysByPackage,
+  dayPackageId,
+  dayPackageTitle,
+  daySourceTitles,
+  deleteDay,
+  insertEmptyDay,
+  isoSpanDays,
+  mergeDays,
+  moveDay,
+  normalizeDays,
+  removeItineraryDays,
+  reorderDaysByPackages,
+  shiftIsoDate,
+} from "./components/booking-days";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// /bookings/[id]/edit — same layout, sections and behavior as the New Booking
-// page (bookings/new/[itineraryId]/page.tsx), but pre-filled from an existing
-// booking and saving via bookingApi.update() instead of createFromItinerary.
-// The booking's ref number is already assigned and never changes here.
+// /bookings/[id]/edit
+//
+// ONE working list of days (numbered 1..N) that the office edits directly:
+//   • merge any days they pick (adjacent or not, same itinerary or not),
+//   • add / move / delete days,
+//   • add or remove the items (hotels, transport, flights, guides, permits,
+//     activities…) of any day — original items included,
+//   • add, re-order or remove whole itineraries — down to none at all.
+// There is no draft / "apply" / "save" step: every change is saved
+// automatically a moment after it is made, and Undo / Redo (buttons or
+// Ctrl/Cmd+Z) step through the history of day-list changes.
+//
+// How it is stored (no migration needed):
+//   • Booking.itinerarySnapshot  = the working day list, exactly as shown here.
+//   • Booking.itineraryIds/packages = the itineraries that still contribute.
+//   • Booking.addedItems[_editor] = the booking AS ORIGINALLY BOOKED (days +
+//     itinerary ids), so "Original Pricing Sheet — Locked" and the Original vs
+//     Updated comparison keep working however much is changed.
+// Bookings saved by the older Edit page (frozen snapshot + deleted days +
+// inserted days + added items) are converted to a plain list when opened, and
+// stored in the new shape on their first change.
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Reserved key inside Booking.addedItems — see the header comment above. */
+const EDITOR_KEY = "_editor";
+/** Reserved key the previous Edit page used for blank days inserted mid-itinerary (read once, to convert old bookings). */
+const INSERTED_DAYS_KEY = "_insertedDayNumbers";
+
+const AUTOSAVE_DELAY_MS = 900;
+const HISTORY_LIMIT = 60;
+const COALESCE_MS = 1200;
+
+type Plan = { days: ItineraryDay[]; departureDate: string | null; returnDate: string | null };
+type Base = { originalDays: ItineraryDay[]; originalIds: string[]; originalMeta: any; fallbackMeta: any };
+type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
+type SyncedRefs = { plan: Plan; paxSize: number; paxList: BookingPaxDetail[]; rooms: BookingRoomAssignment[]; agentId: string; bookingFileName: string };
 
 function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
   return (
@@ -48,31 +103,6 @@ function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; 
     </div>
   );
 }
-
-/** yyyy-MM-dd shifted by `delta` calendar days (local time, no timezone drift). */
-function shiftIsoDate(iso: string, delta: number): string {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + delta);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-/** Stable signature of a package arrangement (order + which packages share a handover day). */
-function arrangementSig(ids: string[], overlaps: boolean[]): string {
-  return ids.map((id, i) => `${id}:${i > 0 && overlaps[i] ? 1 : 0}`).join("|");
-}
-
-type PackageDraft = { ids: string[]; manual: Record<string, boolean | undefined> };
-type AppliedArrangement = { ids: string[]; overlaps: boolean[] };
-
-/**
- * Reserved key inside Booking.addedItems that remembers which day numbers are
- * blank days inserted in the middle of the itinerary. Every other key in
- * addedItems is a day number, so this can never collide with one.
- */
-const INSERTED_DAYS_KEY = "_insertedDayNumbers";
 
 const cardStyle: React.CSSProperties = {
   background: "#fff",
@@ -98,6 +128,16 @@ const plainInputStyle: React.CSSProperties = {
   boxSizing: "border-box",
 };
 
+const toolbarBtn = (kind: "primary" | "soft" | "plain", disabled = false): React.CSSProperties => ({
+  display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 700,
+  borderRadius: 8, padding: "7px 12px", cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.5 : 1,
+  ...(kind === "primary"
+    ? { color: "#fff", background: "#1D4ED8", border: "1px solid #1D4ED8" }
+    : kind === "soft"
+    ? { color: "#1D4ED8", background: "#EFF6FF", border: "1px solid #DBEAFE" }
+    : { color: "#475569", background: "#F1F5F9", border: "1px solid #E2E8F0" }),
+});
+
 function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <div style={{ position: "relative" }}>
@@ -111,21 +151,147 @@ function InputWithIcon({ icon: Icon, ...props }: { icon: any } & React.InputHTML
 // (Pax Details + Itinerary Days) columns — same as the New Booking page.
 const COLUMN_HEIGHT = "620px";
 
+// ── Small pure helpers ───────────────────────────────────────────────────────
+
+function newDayUid(): string {
+  return `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+const uidOf = (d: any): string => d?._uid as string;
+
+/** Gives every day a stable id (kept through merge / move / renumber) — React keys, open state and PDF-override bookkeeping use it. */
+function ensureUids(days: ItineraryDay[]): ItineraryDay[] {
+  let changed = false;
+  const out = days.map((d) => {
+    if (uidOf(d)) return d;
+    changed = true;
+    return { ...d, _uid: newDayUid() } as ItineraryDay;
+  });
+  return changed ? out : days;
+}
+
+/** Itineraries that own at least one day, in the order their first day appears. */
+function ownerOrderedIds(days: ItineraryDay[]): string[] {
+  const out: string[] = [];
+  for (const d of days) {
+    const id = dayPackageId(d);
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Every itinerary still contributing to the booking: owners first, then ones that only survive as items inside merged days. */
+function orderedPackageIds(days: ItineraryDay[]): string[] {
+  const out = ownerOrderedIds(days);
+  const push = (id?: string) => {
+    if (id && !out.includes(id)) out.push(id);
+  };
+  for (const d of days as any[]) {
+    for (const key of SELECTION_KEYS) (d[key] ?? []).forEach((it: any) => push(it?._sourcePackageId));
+    (d.activities ?? []).forEach((a: any) => push(a?._sourcePackageId));
+  }
+  return out;
+}
+
+function dayTouchesPackage(day: any, pkgId: string): boolean {
+  if (dayPackageId(day) === pkgId) return true;
+  for (const key of SELECTION_KEYS) if ((day?.[key] ?? []).some((it: any) => it?._sourcePackageId === pkgId)) return true;
+  return (day?.activities ?? []).some((a: any) => a?._sourcePackageId === pkgId);
+}
+
+/** Title of an itinerary that is only known through the items it left on merged days. */
+function titleFromItems(days: ItineraryDay[], pkgId: string): string | undefined {
+  for (const d of days as any[]) {
+    for (const key of SELECTION_KEYS) {
+      const hit = (d[key] ?? []).find((it: any) => it?._sourcePackageId === pkgId && it?._sourcePackageTitle);
+      if (hit) return hit._sourcePackageTitle;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Days stored before itineraries were tagged per day (older bookings) carry no
+ * owner. Give them one so "remove this itinerary" knows which days are its own:
+ * a single-itinerary booking owns every day; for several, the recorded package
+ * day-offsets decide.
+ */
+function assignPackageTags(
+  days: any[],
+  ids: string[],
+  packages: BookingPackageInfo[] | null | undefined,
+  titleOf: (id: string) => string | undefined,
+): any[] {
+  if (!ids.length || days.every((d) => dayPackageId(d))) return days;
+  const tag = (d: any, id: string) => ({
+    ...d,
+    _packageItineraryId: id,
+    packageItineraryId: id,
+    _packageTitle: titleOf(id) ?? d.packageTitle,
+    packageTitle: titleOf(id) ?? d.packageTitle,
+  });
+  if (ids.length === 1) return days.map((d) => (dayPackageId(d) ? d : tag(d, ids[0])));
+  const pk = packages ?? [];
+  if (pk.length !== ids.length) return days;
+  return days.map((d, i) => {
+    if (dayPackageId(d)) return d;
+    let owner = -1;
+    pk.forEach((p, idx) => {
+      if ((p.dayOffset ?? 0) <= i) owner = idx;
+    });
+    return owner >= 0 ? tag(d, pk[owner].itineraryId) : d;
+  });
+}
+
+/** Keeps the trip's return date in step with the number of days (an empty booking counts as a 1-day span). */
+function syncReturnDate(p: Plan, prevLen: number, nextLen: number): Plan {
+  const delta = Math.max(nextLen, 1) - Math.max(prevLen, 1);
+  if (!delta || !p.returnDate) return p;
+  let next = shiftIsoDate(p.returnDate, delta);
+  if (p.departureDate && next < p.departureDate) next = p.departureDate;
+  return { ...p, returnDate: next };
+}
+
+/** Swaps in a new day list, renumbering ids and moving the return date by however many days were gained / lost. */
+function withDays(p: Plan, nextDays: ItineraryDay[]): Plan {
+  const days = ensureUids(nextDays);
+  return syncReturnDate({ ...p, days }, p.days.length, days.length);
+}
+
+function replaceDayByUid(days: ItineraryDay[], updated: ItineraryDay): ItineraryDay[] {
+  const key = uidOf(updated);
+  const idx = days.findIndex((d) => uidOf(d) === key);
+  if (idx < 0) return days; // the day was deleted / merged away while an async edit was in flight
+  const next = [...days];
+  next[idx] = { ...updated, dayNumber: days[idx].dayNumber } as ItineraryDay;
+  return next;
+}
+
+const itemSig = (it: DisplayItem) => `${it.type}|${it.name ?? ""}|${it.detail ?? ""}`;
+
+const fmtDayDate = (iso: string) => format(new Date(iso + "T00:00:00"), "EEE, d MMM yyyy");
+const fmtShortDate = (iso: string) => format(new Date(iso + "T00:00:00"), "d MMM");
+
+function errMsg(e: any, fallback: string): string {
+  const m = e?.response?.data?.message ?? e?.message ?? fallback;
+  return Array.isArray(m) ? m.join(", ") : String(m);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 export default function EditBookingPage() {
   const { id: bookingId } = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const [booking, setBooking] = useState<Booking | null>(null);
-  const [itinerary, setItinerary] = useState<any | null>(null);
+  const [base, setBase] = useState<Base | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nprPerUsd, setNprPerUsd] = useState<number>(135);
-  const [agentNames, setAgentNames] = useState<string[]>([]);
   // VAT rate from Financial Policy settings — used so the "Direct Cost" line
-  // items built at save-time (buildCostingLinesFromPricing) match the same
-  // VAT-inclusive Guide/Staff totals shown in the PricingSheet above, which
-  // self-fetches this same rate. Falls back to 13 if the policy isn't set yet,
-  // mirroring PricingSheet's own fallback.
+  // items (buildCostingLinesFromPricing) match the same VAT-inclusive Guide/Staff
+  // totals shown in the PricingSheet, which self-fetches this same rate.
   const [vatRate, setVatRate] = useState<number>(13);
 
   // Agent + booking file
@@ -141,150 +307,255 @@ export default function EditBookingPage() {
   const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
   const [rooms, setRooms] = useState<BookingRoomAssignment[]>([]);
 
-  // Dates
-  const [departureDate, setDepartureDate] = useState<string | null>(null);
-  const [returnDate, setReturnDate] = useState<string | null>(null);
+  // Inventory the "Add item" popup of the day editor needs (same as the itinerary plan page).
+  const [vehicleTypes, setVehicleTypes] = useState<any[]>([]);
+  const [guideRoles, setGuideRoles] = useState<any[]>([]);
+  const [inventoryRoomTypes, setInventoryRoomTypes] = useState<any[]>([]);
+  const [inventoryReady, setInventoryReady] = useState(false);
 
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-
-  // Items added to this booking AFTER it was created (this session or a
-  // previous edit), keyed by day number — see BookingAddedServicesAccordion.
-  // Kept separate from `itinerary.days` (the original, frozen items) so the
-  // Original vs Updated comparison below can always tell them apart.
-  const [addedDays, setAddedDays] = useState<Record<number, ItineraryDay>>({});
-
-  // Day numbers (from the frozen itinerarySnapshot, before any deletion)
-  // the office has removed from this booking's "Itinerary Days" — see
-  // handleDeleteItineraryDay below. Persisted on the booking itself
-  // (Booking.deletedDayNumbers) so a deleted day stays gone across
-  // reloads, same as `addedItems` above. itinerary.days/itinerarySnapshot
-  // are never mutated — see displayItineraryDays, which applies this list
-  // on top of them for every place that needs the CURRENT day sequence.
-  const [deletedDayNumbers, setDeletedDayNumbers] = useState<number[]>([]);
-  // Day numbers (current numbering) of blank days the office inserted in the
-  // MIDDLE of the original itinerary via "Add Day". The original days after
-  // such a day are pushed one day later — see displayItineraryDays. Persisted
-  // inside `addedItems` under INSERTED_DAYS_KEY.
-  const [insertedDayNumbers, setInsertedDayNumbers] = useState<number[]>([]);
-  // Deleting a day here is Super Admin / Admin / Administrator only, same
-  // rule as the New Booking page's per-day delete and the itinerary plan
-  // page's own delete-day control.
+  // Deleting a day outright is Super Admin / Admin / Administrator only, same
+  // rule as the itinerary plan page's own delete-day control.
   const canDeleteItineraryDay = usePermission("itinerary.deleteDay");
 
-  // ── Add / merge / reorder itinerary packages ────────────────────────────
-  // `draft` is what the office is arranging in the merge card; `applied` is
-  // the arrangement currently reflected in the days/costing on this page;
-  // the SAVED arrangement is whatever the booking already has (booking.packages).
-  // Nothing reaches the server until "Save Changes".
+  // ── The working plan: day list + travel dates, with undo / redo ────────────
+  // `planRef` is the source of truth (so several changes in one event never
+  // read a stale value); `plan` mirrors it for rendering.
+  const [plan, setPlan] = useState<Plan>({ days: [], departureDate: null, returnDate: null });
+  const planRef = useRef<Plan>(plan);
+  const historyRef = useRef<{ past: Plan[]; future: Plan[] }>({ past: [], future: [] });
+  const coalesceRef = useRef<{ key: string; at: number } | null>(null);
+  const [, bumpHistory] = useReducer((n: number) => n + 1, 0);
+  const { days, departureDate, returnDate } = plan;
+
+  const commit = useCallback((update: (p: Plan) => Plan, opts?: { coalesceKey?: string }) => {
+    const prev = planRef.current;
+    const next = update(prev);
+    if (next === prev) return;
+    const now = Date.now();
+    const co = coalesceRef.current;
+    // Rapid-fire edits to the same thing (typing in a field, two calendar
+    // clicks) become ONE undo step.
+    const coalesce = !!opts?.coalesceKey && co?.key === opts.coalesceKey && now - co.at < COALESCE_MS;
+    coalesceRef.current = opts?.coalesceKey ? { key: opts.coalesceKey, at: now } : null;
+    planRef.current = next;
+    setPlan(next);
+    const h = historyRef.current;
+    if (!coalesce) {
+      h.past.push(prev);
+      if (h.past.length > HISTORY_LIMIT) h.past.shift();
+    }
+    h.future = [];
+    bumpHistory();
+  }, []);
+
+  const undo = useCallback(() => {
+    const h = historyRef.current;
+    const prev = h.past.pop();
+    if (!prev) return;
+    h.future.push(planRef.current);
+    coalesceRef.current = null;
+    planRef.current = prev;
+    setPlan(prev);
+    bumpHistory();
+  }, []);
+
+  const redo = useCallback(() => {
+    const h = historyRef.current;
+    const nxt = h.future.pop();
+    if (!nxt) return;
+    h.past.push(planRef.current);
+    coalesceRef.current = null;
+    planRef.current = nxt;
+    setPlan(nxt);
+    bumpHistory();
+  }, []);
+
+  const canUndo = historyRef.current.past.length > 0;
+  const canRedo = historyRef.current.future.length > 0;
+
+  // ── Itineraries: cache of the source itineraries (for titles / pricing flags) ──
   const sourceCache = useRef<Record<string, any>>({});
-  const preApplyRef = useRef<any | null>(null);
-  const [draft, setDraft] = useState<PackageDraft>({ ids: [], manual: {} });
-  const [applied, setApplied] = useState<AppliedArrangement>({ ids: [], overlaps: [] });
+  const [cacheTick, setCacheTick] = useState(0);
   const [mergeBusy, setMergeBusy] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
+
+  // ── Day-list UI state ──────────────────────────────────────────────────────
+  const [openUids, setOpenUids] = useState<Record<string, boolean>>({});
+  const [activeUid, setActiveUid] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
+  const noticeSeq = useRef(0);
+  const dragDayRef = useRef<number | null>(null);
+  const dayWrapRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  const say = useCallback((text: string) => {
+    noticeSeq.current += 1;
+    setNotice({ id: noticeSeq.current, text });
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice((n) => (n?.id === notice.id ? null : n)), 9000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  // ── Load ───────────────────────────────────────────────────────────────────
+  const syncedRef = useRef<SyncedRefs | null>(null);
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     async function load() {
       try {
         const bk = await bookingApi.getOne(bookingId);
 
-        // A booking can come from ONE OR MORE selected itinerary costing
-        // packages (see BookingsService#createFromItineraryPackages) —
-        // itineraryIds carries every one of them, in the order they were
-        // picked, with itineraryId kept only as the first/primary one for
-        // backward compatibility. Re-fetching just bk.itineraryId (as this
-        // page used to) silently dropped every package after the first on
-        // a combined booking's Edit page — the day accordion, pax-size
-        // defaults and pricing flags (GIT/FIT, tour leader, agent pricing)
-        // would all reflect only a slice of what was actually booked.
-        const sourceIds = bk.itineraryIds?.length ? bk.itineraryIds : bk.itineraryId ? [bk.itineraryId] : [];
-        const [rawSources, usdRate, allAgents, allRoomTypes, financialPolicy] = await Promise.all([
-          Promise.all(sourceIds.map((id) => itineraryApi.get(id))),
+        // A booking can come from ONE OR MORE itineraries (itineraryIds, in the
+        // order they were picked; itineraryId is only the first/primary one).
+        const currentIds: string[] = bk.itineraryIds?.length ? bk.itineraryIds : bk.itineraryId ? [bk.itineraryId] : [];
+        const rawAdded: Record<string, any> = (bk as any).addedItems ?? {};
+        const editor = rawAdded[EDITOR_KEY];
+        const isNewShape = editor?.version === 2 && Array.isArray(bk.itinerarySnapshot);
+        // A day list that was stored as something other than day objects (e.g. [[],[]]) is
+        // unusable — restore from the as-originally-booked copy kept next to it.
+        const snapshotCorrupt =
+          isNewShape && (bk.itinerarySnapshot as any[]).some((d: any) => !d || typeof d !== "object" || Array.isArray(d));
+        const repaired = snapshotCorrupt && Array.isArray(editor?.originalDays);
+        // The itineraries the booking was ORIGINALLY made from (for the locked
+        // Original sheet). Older bookings never changed them, so = current.
+        const originalIds: string[] = isNewShape && Array.isArray(editor.originalItineraryIds) ? editor.originalItineraryIds : currentIds;
+        const allIds = Array.from(new Set([...currentIds, ...originalIds]));
+
+        const [rawSources, usdRate, allAgents, allRoomTypes, financialPolicy, vTypes, gRoles, rTypes] = await Promise.all([
+          Promise.all(
+            allIds.map((id) =>
+              itineraryApi.get(id).catch((err) => {
+                // An itinerary that was only on the ORIGINAL booking may be gone — that must not block editing.
+                if (currentIds.includes(id)) throw err;
+                return null;
+              }),
+            ),
+          ),
           inventoryApi.getUSDRate().catch(() => 135),
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
-          apiClient.get('/settings/financial-policy').then(r => r.data).catch(() => null),
+          apiClient.get("/settings/financial-policy").then((r) => r.data).catch(() => null),
+          fetchInventoryVehicleTypes().catch(() => []),
+          fetchInventoryGuideRoles().catch(() => []),
+          fetchInventoryRoomTypes().catch(() => []),
         ]);
 
-        // combineItinerariesForBooking rebuilds the same merged pricing
-        // flags/metadata (hasGitFitPricing, hasTourLeader, groupSize,
-        // selectedAgentIds, currency, destination…) this booking was
-        // created with. Its own day-combination pass is only a fallback,
-        // though — overwritten right after with the booking's actual
-        // itinerarySnapshot below, which is the authoritative, already
-        // overlap-corrected day sequence frozen at creation time (see
-        // BookingsService#createFromItineraryPackages /
-        // combineBookingItineraryDays) and never drifts even if a master
-        // itinerary is edited later.
-        const { itinerary: combined } = rawSources.length
-          ? combineItinerariesForBooking(rawSources)
-          : { itinerary: null as any };
-        const rawFrozenDays = bk.itinerarySnapshot?.length ? bk.itinerarySnapshot : combined?.days ?? [];
-        // The backend tags each snapshot day with packageItineraryId/packageTitle;
-        // BookingDayAccordion reads the underscore-prefixed names (the ones the
-        // frontend combine util writes), so mirror them for the package headers.
-        const frozenDays = rawFrozenDays.map((d: any) => ({
-          ...d,
-          _packageItineraryId: d._packageItineraryId ?? d.packageItineraryId,
-          _packageTitle: d._packageTitle ?? d.packageTitle,
-        }));
-        const itData = combined
-          ? { ...combined, days: frozenDays, numberOfDays: frozenDays.length, totalDays: frozenDays.length, totalNights: Math.max(0, frozenDays.length - 1) }
-          : { days: frozenDays, numberOfDays: frozenDays.length, destination: bk.destination ?? null, title: bk.itineraryTitle };
+        const sources = (rawSources as any[]).filter(Boolean);
+        sourceCache.current = Object.fromEntries(sources.map((s) => [s.id, s]));
+        const titleOf = (id: string) => sourceCache.current[id]?.title ?? bk.packages?.find((p) => p.itineraryId === id)?.title;
 
-        sourceCache.current = Object.fromEntries((rawSources as any[]).map((s) => [s.id, s]));
-        const savedOverlaps = sourceIds.map((_, i) => i > 0 && !!bk.packages?.[i]?.overlapsWithPrevious);
-        const savedManual: Record<string, boolean | undefined> = {};
-        sourceIds.forEach((sid, i) => { if (i > 0) savedManual[sid] = savedOverlaps[i]; });
-        setDraft({ ids: sourceIds, manual: savedManual });
-        setApplied({ ids: sourceIds, overlaps: savedOverlaps });
+        // Pricing flags / metadata (hasGitFitPricing, hasTourLeader, groupSize,
+        // selectedAgentIds, currency…). Days are NOT taken from here.
+        const flagsFor = (ids: string[]) => {
+          const srcs = ids.map((id) => sourceCache.current[id]).filter(Boolean);
+          return srcs.length ? combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary : null;
+        };
+        const minimalMeta = {
+          days: [],
+          numberOfDays: 0,
+          destination: bk.destination ?? null,
+          title: bk.itineraryTitle,
+          currency: bk.currency ?? "USD",
+        };
+        const originalMeta: any = flagsFor(originalIds) ?? flagsFor(currentIds) ?? minimalMeta;
+
+        // ── Original days (what the booking was first booked with) ──
+        let originalDays: ItineraryDay[];
+        if (isNewShape) {
+          originalDays = Array.isArray(editor.originalDays) ? editor.originalDays : [];
+        } else if (bk.itinerarySnapshot?.length) {
+          originalDays = bk.itinerarySnapshot;
+        } else {
+          const srcs = currentIds.map((id) => sourceCache.current[id]).filter(Boolean);
+          originalDays = srcs.length ? ((combineItinerariesForBooking(srcs).itinerary as any).days ?? []) : [];
+        }
+
+        // ── Working days ──
+        let working: ItineraryDay[];
+        if (isNewShape) {
+          working = normalizeDays((repaired ? editor.originalDays : bk.itinerarySnapshot) as ItineraryDay[]);
+        } else {
+          // The backend tags each snapshot day with packageItineraryId/packageTitle;
+          // mirror them to the underscore names the rest of the UI reads.
+          const mirrored = originalDays.map((d: any) => ({
+            ...d,
+            _packageItineraryId: d._packageItineraryId ?? d.packageItineraryId,
+            _packageTitle: d._packageTitle ?? d.packageTitle,
+          }));
+          const tagged = assignPackageTags(mirrored, currentIds, bk.packages, titleOf);
+
+          const parsedAdded: Record<number, ItineraryDay> = {};
+          for (const [k, v] of Object.entries(rawAdded)) {
+            if (k === INSERTED_DAYS_KEY || k === EDITOR_KEY) continue;
+            const n = Number(k);
+            if (!Number.isNaN(n) && v) parsedAdded[n] = v as ItineraryDay;
+          }
+          const rawInserted = rawAdded[INSERTED_DAYS_KEY];
+          const insertedDayNumbers: number[] = Array.isArray(rawInserted)
+            ? Array.from(new Set<number>(rawInserted.map(Number).filter((n: number) => Number.isInteger(n) && n >= 1))).sort((a, b) => a - b)
+            : [];
+
+          working = buildLegacyWorkingDays({
+            frozenDays: tagged as ItineraryDay[],
+            deletedDayNumbers: bk.deletedDayNumbers ?? [],
+            insertedDayNumbers,
+            addedDays: parsedAdded,
+            departureDate: bk.departureDate ?? null,
+            returnDate: bk.returnDate ?? null,
+          });
+        }
+        working = ensureUids(working);
+
+        const firstPlan: Plan = {
+          days: working,
+          departureDate: bk.departureDate ?? null,
+          returnDate: bk.returnDate ?? null,
+        };
+        planRef.current = firstPlan;
+        historyRef.current = { past: [], future: [] };
 
         setBooking(bk);
-        setItinerary(itData);
+        setBase({ originalDays, originalIds, originalMeta, fallbackMeta: originalMeta });
         setNprPerUsd(usdRate ?? 135);
-        if (financialPolicy?.vatRate) setVatRate(Number(financialPolicy.vatRate));
-        setAgents(allAgents ?? []);
-        setRoomTypes((allRoomTypes ?? []).filter((rt: InventoryRoomTypeItem) => rt.isActive !== false));
+        if ((financialPolicy as any)?.vatRate) setVatRate(Number((financialPolicy as any).vatRate));
+        setAgents((allAgents as InventoryAgentItem[]) ?? []);
+        setRoomTypes(((allRoomTypes as InventoryRoomTypeItem[]) ?? []).filter((rt) => rt.isActive !== false));
+        setVehicleTypes((vTypes as any[]) ?? []);
+        setGuideRoles((gRoles as any[]) ?? []);
+        setInventoryRoomTypes(((rTypes as any[]) ?? []).filter((rt: any) => rt.isActive !== false));
+        setInventoryReady(true);
 
-        const selectedIds: string[] = (itData as any)?.selectedAgentIds ?? [];
-        const names = (allAgents as any[])
-          .filter((a: any) => selectedIds.includes(a.id))
-          .map((a: any) => a.name);
-        setAgentNames(names);
-
-        // Pre-fill everything from the existing booking, not the itinerary —
-        // this is what makes it an edit rather than a fresh create.
+        // Pre-fill everything from the existing booking.
+        const size = bk.paxSize ?? bk.adultsCount ?? 1;
+        const loadedPax = bk.paxDetails?.length ? bk.paxDetails : buildEmptyPaxList(size);
+        const loadedRooms = bk.roomAssignments ?? [];
         setAgentId(bk.agentId ?? "");
         setBookingFileName(bk.bookingFileName ?? "");
-
-        const size = bk.paxSize ?? bk.adultsCount ?? 1;
         setPaxSize(size);
-        setPaxList(bk.paxDetails?.length ? bk.paxDetails : buildEmptyPaxList(size));
-        setRooms(bk.roomAssignments ?? []);
+        setPaxList(loadedPax);
+        setRooms(loadedRooms);
+        setPlan(firstPlan);
+        setOpenUids(working.length ? { [uidOf(working[0])]: true } : {});
+        setCacheTick((t) => t + 1);
 
-        setDepartureDate(bk.departureDate ?? null);
-        setReturnDate(bk.returnDate ?? null);
-
-        // Restore any items added in a previous edit session.
-        const rawAdded = (bk as any).addedItems ?? {};
-        const parsedAdded: Record<number, ItineraryDay> = {};
-        for (const [k, v] of Object.entries(rawAdded)) {
-          if (k === INSERTED_DAYS_KEY) continue;
-          const n = Number(k);
-          if (!Number.isNaN(n) && v) parsedAdded[n] = v as ItineraryDay;
-        }
-        setAddedDays(parsedAdded);
-        const rawInserted = (rawAdded as any)[INSERTED_DAYS_KEY];
-        setInsertedDayNumbers(
-          Array.isArray(rawInserted)
-            ? Array.from(new Set<number>(rawInserted.map(Number).filter((n: number) => Number.isInteger(n) && n >= 1))).sort((a, b) => a - b)
-            : [],
-        );
-        setDeletedDayNumbers(bk.deletedDayNumbers ?? []);
+        // Nothing is saved just for opening the page: what's on screen IS what's stored.
+        syncedRef.current = {
+          // When repaired, a different object makes autosave write the restored days back right away.
+          plan: repaired ? { ...firstPlan } : firstPlan,
+          paxSize: size,
+          paxList: loadedPax,
+          rooms: loadedRooms,
+          agentId: bk.agentId ?? "",
+          bookingFileName: bk.bookingFileName ?? "",
+        };
+        setHydrated(true);
+        if (repaired) say("Your last saved changes were not stored correctly, so this booking was restored to its original days. Please redo your last edits.");
       } catch (e: any) {
-        setError(e?.response?.data?.message ?? e?.message ?? "Failed to load booking");
+        setError(errMsg(e, "Failed to load booking"));
       } finally {
         setLoading(false);
       }
@@ -292,589 +563,142 @@ export default function EditBookingPage() {
     load();
   }, [bookingId]);
 
-  const selectedAgent = useMemo(
-    () => agents.find((a) => a.id === agentId) ?? null,
-    [agents, agentId],
-  );
+  const selectedAgent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
 
-  // Pax size can be adjusted here just like on the New Booking page — either
-  // down (fewer travellers than originally booked) or up past the
-  // itinerary's original group size. Resizing preserves already-entered pax
-  // details for anyone still within the new size.
-  function handlePaxSizeChange(raw: number) {
-    if (!itinerary) return;
-    const next = Math.max(1, Math.round(raw) || 1);
-    setPaxSize(next);
-    setPaxList((prev) => {
-      const resized = resizePaxList(prev, next);
-      // Drop any pax ids that no longer exist from room assignments too,
-      // so a shrunk pax list can't leave a stale "connected" pax behind.
-      setRooms((prevRooms) => pruneRoomAssignments(prevRooms, resized));
-      return resized;
-    });
-  }
+  // ── Itineraries currently on the booking (derived from the days) ──────────
+  const packageIds = useMemo(() => orderedPackageIds(days), [days]);
 
-  // ── Package arrangement (merge / add / reorder) ─────────────────────────
-  const savedArrangement = useMemo<AppliedArrangement>(() => {
-    const ids: string[] = booking?.itineraryIds?.length ? booking.itineraryIds : booking?.itineraryId ? [booking.itineraryId] : [];
-    return { ids, overlaps: ids.map((_, i) => i > 0 && !!booking?.packages?.[i]?.overlapsWithPrevious) };
-  }, [booking]);
-
-  const savedDraft = useMemo<PackageDraft>(() => {
-    const manual: Record<string, boolean | undefined> = {};
-    savedArrangement.ids.forEach((sid, i) => { if (i > 0) manual[sid] = savedArrangement.overlaps[i]; });
-    return { ids: savedArrangement.ids, manual };
-  }, [savedArrangement]);
-
-  const draftFlags = useMemo(() => {
-    const srcs = draft.ids.map((id) => sourceCache.current[id]).filter(Boolean);
-    if (srcs.length !== draft.ids.length) return draft.ids.map(() => false);
-    return resolveOverlapFlags(srcs, draft.manual).map((v, i) => i > 0 && v);
-  }, [draft]);
-
-  const draftDirty = arrangementSig(draft.ids, draftFlags) !== arrangementSig(applied.ids, applied.overlaps);
-  const arrangementChanged = arrangementSig(applied.ids, applied.overlaps) !== arrangementSig(savedArrangement.ids, savedArrangement.overlaps);
-  const canMergePackages = savedArrangement.ids.length > 0;
-
-  const mergePanelPackages: MergePanelPackage[] = draft.ids.map((id, i) => {
-    const src = sourceCache.current[id];
-    return {
-      id,
-      title: src?.title ?? "Itinerary",
-      destination: src?.destination ?? null,
-      numberOfDays: src?.days?.length ?? src?.numberOfDays ?? 0,
-      overlap: i > 0 && !!draftFlags[i],
-      isNew: !savedArrangement.ids.includes(id),
-    };
-  });
-
-  function handleMovePackage(index: number, direction: -1 | 1) {
-    setDraft((prev) => {
-      const j = index + direction;
-      if (j < 0 || j >= prev.ids.length) return prev;
-      const ids = prev.ids.slice();
-      [ids[index], ids[j]] = [ids[j], ids[index]];
-      return { ...prev, ids };
-    });
-  }
-
-  function handleRemovePackage(id: string) {
-    setDraft((prev) => {
-      if (prev.ids.length <= 1) return prev;
-      const manual = { ...prev.manual };
-      delete manual[id];
-      return { ids: prev.ids.filter((x) => x !== id), manual };
-    });
-  }
-
-  function handleToggleOverlap(id: string, value: boolean) {
-    setDraft((prev) => ({ ...prev, manual: { ...prev.manual, [id]: value } }));
-  }
-
-  async function handleAddPackage(id: string, position: "start" | "end") {
-    if (draft.ids.includes(id)) return;
-    setMergeBusy(true);
-    setMergeError(null);
-    try {
-      if (!sourceCache.current[id]) sourceCache.current[id] = await itineraryApi.get(id);
+  const packageInfos = useMemo(() => {
+    const own = countDaysByPackage(days);
+    return packageIds.map((id) => {
       const src = sourceCache.current[id];
-      if (!src?.days?.length) throw new Error(`"${src?.title ?? "That itinerary"}" has no days to add`);
-      setDraft((prev) =>
-        prev.ids.includes(id) ? prev : { ...prev, ids: position === "start" ? [id, ...prev.ids] : [...prev.ids, id] },
-      );
-    } catch (e: any) {
-      setMergeError(e?.response?.data?.message ?? e?.message ?? "Failed to load that itinerary");
-    } finally {
-      setMergeBusy(false);
-    }
-  }
-
-  function handleRevertArrangement() {
-    const pre = preApplyRef.current;
-    if (pre) {
-      setItinerary(pre.itinerary);
-      setAgentNames(pre.agentNames);
-      setAddedDays(pre.addedDays);
-      setInsertedDayNumbers(pre.insertedDayNumbers);
-      setDeletedDayNumbers(pre.deletedDayNumbers);
-      setManualExtraDays(pre.manualExtraDays);
-      setDepartureDate(pre.departureDate);
-      setReturnDate(pre.returnDate);
-      preApplyRef.current = null;
-    }
-    setApplied(savedArrangement);
-    setDraft(savedDraft);
-    setMergeError(null);
-  }
-
-  function handleApplyArrangement() {
-    const ids = draft.ids;
-    const sources = ids.map((id) => sourceCache.current[id]);
-    if (!ids.length || sources.some((s) => !s)) return;
-    const flags = draftFlags;
-
-    // Landing back on the saved arrangement = undo, restoring the saved edits.
-    if (arrangementSig(ids, flags) === arrangementSig(savedArrangement.ids, savedArrangement.overlaps)) {
-      handleRevertArrangement();
-      return;
-    }
-
-    const hasEdits = deletedDayNumbers.length > 0 || insertedDayNumbers.length > 0 || totalAddedCount > 0 || manualExtraDays > 0;
-    if (hasEdits) {
-      const ok = window.confirm(
-        "Apply this package arrangement?\n\n" +
-        "Days are renumbered when packages are added or reordered, so the days you deleted, the blank days you inserted and the services added since this booking was created (all tied to the old day numbers) will be cleared.\n\n" +
-        "Nothing is saved until you click Save Changes, and you can use \"Revert to saved\" to undo.",
-      );
-      if (!ok) return;
-    }
-
-    if (!preApplyRef.current) {
-      preApplyRef.current = { itinerary, agentNames, addedDays, insertedDayNumbers, deletedDayNumbers, manualExtraDays, departureDate, returnDate };
-    }
-
-    const { itinerary: combined } = combineItinerariesForBooking(sources, flags);
-    const newDays = ((combined as any).days ?? []) as ItineraryDay[];
-    const itData = {
-      ...combined,
-      days: newDays,
-      numberOfDays: newDays.length,
-      totalDays: newDays.length,
-      totalNights: Math.max(0, newDays.length - 1),
-    };
-
-    const oldBase = originalMaxDay;
-    const newBase = newDays.length;
-
-    setItinerary(itData);
-    const selectedIds: string[] = (itData as any).selectedAgentIds ?? [];
-    setAgentNames(agents.filter((a) => selectedIds.includes(a.id)).map((a) => a.name));
-    setAddedDays({});
-    setInsertedDayNumbers([]);
-    setDeletedDayNumbers([]);
-    setManualExtraDays(0);
-    if (returnDate && newBase !== oldBase) {
-      let nextReturn = shiftIsoDate(returnDate, newBase - oldBase);
-      if (departureDate && nextReturn < departureDate) nextReturn = departureDate;
-      setReturnDate(nextReturn);
-    }
-    setApplied({ ids, overlaps: flags });
-    setMergeError(null);
-  }
-
-  // Read-only "Room" label shown on each pax's card in PaxDetailsForm,
-  // derived live from the Room Sharing section below.
-  const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
-
-  // ── Effective itinerary for pricing ─────────────────────────────────────
-  // Same logic as the New Booking page: the Cost Breakdown is always priced
-  // for this booking's actual Pax Size — PricingSheet's `forcePax` prop
-  // renders a single tiered GIT/FIT column for exactly `paxSize` pax —
-  // instead of the itinerary's own original multi-column quote sheet.
-  const pricingTierChanged =
-    !!itinerary && (paxSize > 6) !== ((itinerary.groupSize ?? 1) > 6);
-
-  const canSubmit = useMemo(() => {
-    return !!departureDate && !!returnDate;
-  }, [departureDate, returnDate]);
-
-  // ── Added services (post-creation additions) ────────────────────────────
-  // `itinerary.days` never changes here — it's the booking's frozen,
-  // originally-booked itinerary. Anything the office adds via
-  // BookingAddedServicesAccordion goes into `addedDays` instead, and the
-  // two are only ever merged together (in `effectiveItinerary` below) for
-  // pricing/display purposes, never persisted back onto the itinerary.
-  // `itinerary.days` filtered down by whatever's been deleted (see
-  // deletedDayNumbers above) and renumbered 1..N — this, not the raw
-  // `itinerary.days`, is what the "Itinerary Days" accordion actually shows
-  // and what everything below (added-day numbering, pricing, submit) is
-  // keyed off, same renumbering rule ItineraryService#deleteDay applies on
-  // the backend. Each day keeps its pre-deletion number on
-  // `_originalDayNumber` so handleDeleteItineraryDay can always report the
-  // right number back to `deletedDayNumbers`, however many deletions have
-  // already happened. `itinerary.days` itself is never mutated — it stays
-  // exactly what was loaded from the frozen itinerarySnapshot.
-  const displayItineraryDays = useMemo(() => {
-    const days = (itinerary?.days ?? []) as ItineraryDay[];
-    let base: any[];
-    if (!deletedDayNumbers.length) {
-      base = days
-        .slice()
-        .sort((a, b) => a.dayNumber - b.dayNumber)
-        .map((d) => ({ ...d, _originalDayNumber: d.dayNumber }));
-    } else {
-      const dropped = new Set(deletedDayNumbers);
-      base = days
-        .filter((d) => !dropped.has(d.dayNumber))
-        .sort((a, b) => a.dayNumber - b.dayNumber)
-        .map((d, i) => ({ ...d, _originalDayNumber: d.dayNumber, dayNumber: i + 1 }));
-    }
-    if (!insertedDayNumbers.length) return base;
-
-    // Blank days the office inserted in the middle: the surviving original
-    // days fill every other slot in order, so anything after an inserted day
-    // is pushed one day later. `_originalDayNumber` is untouched, so deleting
-    // a shifted day still records the right snapshot day.
-    const inserted = new Set(insertedDayNumbers);
-    const total = base.length + inserted.size;
-    const out: any[] = [];
-    let next = 0;
-    for (let n = 1; n <= total && next < base.length; n++) {
-      if (inserted.has(n)) continue;
-      out.push({ ...base[next++], dayNumber: n });
-    }
-    return out;
-  }, [itinerary, deletedDayNumbers, insertedDayNumbers]);
-
-  // Last day number held by the original itinerary — counting any blank days
-  // inserted among them, which sit in the same "original" stretch of the trip.
-  // (Original days are always numbered densely 1..N, so this is just N + inserted.)
-  const originalMaxDay = displayItineraryDays.length + insertedDayNumbers.length;
-
-  // If the office pushes the return date out past the itinerary's original
-  // length, the trip itself is now longer — so the extra calendar days
-  // should show up as addable days automatically, not just extra items on
-  // the last existing day.
-  const dateSpanDays = useMemo(() => {
-    if (!departureDate || !returnDate) return originalMaxDay;
-    const dep = new Date(departureDate + "T00:00:00");
-    const ret = new Date(returnDate + "T00:00:00");
-    const diff = Math.round((ret.getTime() - dep.getTime()) / 86400000) + 1;
-    return diff > 0 ? diff : originalMaxDay;
-  }, [departureDate, returnDate, originalMaxDay]);
-
-  // On top of whatever the dates already imply, the office can also add (or
-  // remove) whole extra days explicitly with the "+ Add Day" control below —
-  // e.g. to plan a new day before the dates are finalised.
-  const [manualExtraDays, setManualExtraDays] = useState(0);
-
-  const dayNumbers = useMemo(() => {
-    const impliedMax = Math.max(originalMaxDay, dateSpanDays) + manualExtraDays;
-    const nums = new Set<number>();
-    for (let n = 1; n <= impliedMax; n++) nums.add(n);
-    // Never hide a day that already has items added to it, even if the
-    // dates were later shortened back below it.
-    for (const k of Object.keys(addedDays)) nums.add(Number(k));
-    return Array.from(nums).sort((a, b) => a - b);
-  }, [originalMaxDay, dateSpanDays, manualExtraDays, addedDays]);
-
-  const maxDayNumber = dayNumbers.length ? dayNumbers[dayNumbers.length - 1] : originalMaxDay;
-
-  // The "Itinerary Days" recap pins its last shown day to the return date. If
-  // blank days were inserted after the last original day, that day is no
-  // longer the trip's last one, so hand the recap a return date that lines up
-  // with it. Unchanged (plain returnDate) whenever nothing has been inserted.
-  const lastRecapDay = displayItineraryDays.length ? displayItineraryDays[displayItineraryDays.length - 1].dayNumber : 0;
-  const recapTrailingDays = insertedDayNumbers.length > 0 ? Math.max(0, maxDayNumber - lastRecapDay) : 0;
-  const recapReturnDate = recapTrailingDays > 0 && returnDate ? shiftIsoDate(returnDate, -recapTrailingDays) : returnDate;
-  // Only a day that's purely a manual addition (beyond both the original
-  // itinerary and what the current dates already imply) can be removed —
-  // removing a date-implied day here would just leave it to silently
-  // reappear as soon as `dayNumbers` recomputes.
-  const canRemoveLastDay = manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays);
-
-  function handleAddDay() {
-    setManualExtraDays((n) => n + 1);
-  }
-
-  /**
-   * "Add Day" dialog result: put a brand-new (empty) day at `position`, push
-   * every day from there onwards one day later, and move the travel dates to
-   * match. Items already added to days at/after `position` move with them.
-   */
-  function handleInsertDay({ position, dateMode }: InsertDayRequest) {
-    const p = position;
-
-    // Only a slot inside the original stretch of the trip displaces an
-    // original day, so only those need remembering. A day added after it is
-    // just another "new day" past the end, exactly like before.
-    if (p <= originalMaxDay) {
-      setInsertedDayNumbers((prev) => [...prev.map((n) => (n >= p ? n + 1 : n)), p].sort((a, b) => a - b));
-    }
-
-    setAddedDays((prev) => {
-      const next: Record<number, ItineraryDay> = {};
-      for (const [key, value] of Object.entries(prev)) {
-        const n = Number(key);
-        const shifted = n >= p ? n + 1 : n;
-        next[shifted] = shifted === n ? value : { ...value, dayNumber: shifted };
-      }
-      return next;
-    });
-
-    if (dateMode === "before-start" && departureDate) {
-      setDepartureDate(shiftIsoDate(departureDate, -1));
-    } else if (dateMode === "shift" && returnDate) {
-      setReturnDate(shiftIsoDate(returnDate, 1));
-    }
-  }
-
-  function handleRemoveLastDay() {
-    if (!canRemoveLastDay) return;
-    const removedDay = maxDayNumber;
-    setManualExtraDays((n) => Math.max(0, n - 1));
-    setAddedDays((prev) => {
-      if (!(removedDay in prev)) return prev;
-      const next = { ...prev };
-      delete next[removedDay];
-      return next;
-    });
-  }
-
-  function handleAddedDayChange(dayNumber: number, updated: ItineraryDay) {
-    setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
-  }
-
-  /**
-   * Deletes one day out of the "Itinerary Days" recap shown on this Edit
-   * page (see BookingDayAccordion's onDeleteDay) — e.g. dropping Day 3 out
-   * of a 4-day booking. Every day after it shifts up to fill the gap (day
-   * numbers stay a dense 1..N — see displayItineraryDays), any items
-   * already added to that day in this or a previous edit are discarded
-   * along with it, later addedDays entries are renumbered to follow, and
-   * the return date is pulled back a day to keep the trip length in sync —
-   * same "startDate + (numberOfDays - 1) days" rule the backend's own
-   * deleteDay uses. Mirrors the New Booking page's
-   * handleDeleteItineraryDay, except the deletion is recorded on
-   * `deletedDayNumbers` and saved to the booking itself (via
-   * bookingApi.update below) rather than sent once at creation time.
-   *
-   * `day` is one of `displayItineraryDays` — its `_originalDayNumber` (not
-   * the currently-displayed `dayNumber`, which shifts with every deletion)
-   * is what actually gets recorded, since that's the stable identity that
-   * still points at the right day in the frozen itinerarySnapshot no
-   * matter how many other days have been deleted before it.
-   */
-  function handleDeleteItineraryDay(day: ItineraryDay & { _originalDayNumber?: number }) {
-    if (!canDeleteItineraryDay) return;
-    deleteOriginalItineraryDay(day);
-  }
-
-  // Permission-free core of the above — also used by the "Add Services to
-  // This Booking" list's per-day trash icon (handleDeleteAddedServicesDay).
-  function deleteOriginalItineraryDay(day: ItineraryDay & { _originalDayNumber?: number }) {
-    if (displayItineraryDays.length <= 1) return;
-    const original = (day as any)._originalDayNumber ?? day.dayNumber;
-    const removedDisplayNumber = day.dayNumber;
-
-    setDeletedDayNumbers((prev) => (prev.includes(original) ? prev : [...prev, original]));
-    setInsertedDayNumbers((prev) => prev.map((n) => (n > removedDisplayNumber ? n - 1 : n)));
-
-    setAddedDays((prev) => {
-      const next: Record<number, ItineraryDay> = {};
-      for (const [key, value] of Object.entries(prev)) {
-        const n = Number(key);
-        if (n === removedDisplayNumber) continue; // the deleted day's own additions go with it
-        const shifted = n > removedDisplayNumber ? n - 1 : n;
-        next[shifted] = { ...value, dayNumber: shifted };
-      }
-      return next;
-    });
-
-    // Pull the return date back a day to match the now-shorter trip — only
-    // when there's actually a day to give back (never below departure).
-    setReturnDate((prev) => {
-      if (!prev || !departureDate) return prev;
-      const ret = new Date(prev + "T00:00:00");
-      const dep = new Date(departureDate + "T00:00:00");
-      if (ret <= dep) return prev;
-      ret.setDate(ret.getDate() - 1);
-      const y = ret.getFullYear();
-      const m = String(ret.getMonth() + 1).padStart(2, "0");
-      const d = String(ret.getDate()).padStart(2, "0");
-      return `${y}-${m}-${d}`;
-    });
-  }
-
-  /**
-   * Deletes any one day from the "Add Services to This Booking" list (the
-   * trash icon on its accordion header) and keeps the Travel Dates calendar
-   * in sync:
-   *  - a day that exists on the booking's original itinerary is removed
-   *    through handleDeleteItineraryDay (same as deleting it from the
-   *    "Itinerary Days" recap above) — its additions go with it, later days
-   *    shift up and the return date is pulled back a day;
-   *  - a brand-new day (past the original itinerary) has its additions
-   *    discarded, later added days shift up, and either the return date is
-   *    pulled back a day (when the calendar range covers that day) or the
-   *    manual "+ Add Day" count is reduced (when it doesn't).
-   * Either way the day's accordion disappears, because `dayNumbers` is
-   * derived from the same state.
-   */
-  function handleDeleteAddedServicesDay(dayNumber: number) {
-    if (dayNumbers.length <= 1) return;
-
-    if (dayNumber <= originalMaxDay) {
-      const target = displayItineraryDays.find((d: ItineraryDay) => d.dayNumber === dayNumber);
-      if (target) {
-        deleteOriginalItineraryDay(target);
-        return;
-      }
-      // Not an original day → it's a blank day inserted in the middle.
-      if (insertedDayNumbers.includes(dayNumber)) deleteInsertedDay(dayNumber);
-      return;
-    }
-
-    setAddedDays((prev) => {
-      const next: Record<number, ItineraryDay> = {};
-      for (const [key, value] of Object.entries(prev)) {
-        const n = Number(key);
-        if (n === dayNumber) continue;
-        const shifted = n > dayNumber ? n - 1 : n;
-        next[shifted] = { ...value, dayNumber: shifted };
-      }
-      return next;
-    });
-
-    if (dayNumber <= dateSpanDays && departureDate && returnDate) {
-      // Day is covered by the calendar range — shrink the range by one day.
-      const ret = new Date(returnDate + "T00:00:00");
-      const dep = new Date(departureDate + "T00:00:00");
-      if (ret > dep) {
-        ret.setDate(ret.getDate() - 1);
-        const y = ret.getFullYear();
-        const m = String(ret.getMonth() + 1).padStart(2, "0");
-        const d = String(ret.getDate()).padStart(2, "0");
-        setReturnDate(`${y}-${m}-${d}`);
-      }
-    } else {
-      setManualExtraDays((n) => Math.max(0, n - 1));
-    }
-  }
-
-  // Removes a blank day that was inserted in the middle: later days move back
-  // up, its additions are discarded and the travel dates give the day back.
-  function deleteInsertedDay(dayNumber: number) {
-    setInsertedDayNumbers((prev) => prev.filter((n) => n !== dayNumber).map((n) => (n > dayNumber ? n - 1 : n)));
-    setAddedDays((prev) => {
-      const next: Record<number, ItineraryDay> = {};
-      for (const [key, value] of Object.entries(prev)) {
-        const n = Number(key);
-        if (n === dayNumber) continue;
-        const shifted = n > dayNumber ? n - 1 : n;
-        next[shifted] = shifted === n ? value : { ...value, dayNumber: shifted };
-      }
-      return next;
-    });
-    if (dayNumber <= dateSpanDays && departureDate && returnDate) {
-      const ret = new Date(returnDate + "T00:00:00");
-      const dep = new Date(departureDate + "T00:00:00");
-      if (ret > dep) setReturnDate(shiftIsoDate(returnDate, -1));
-    } else {
-      setManualExtraDays((n) => Math.max(0, n - 1));
-    }
-  }
-
-  const totalAddedCount = useMemo(
-    () => Object.values(addedDays).reduce((sum, d) => sum + countAddedItems(d), 0),
-    [addedDays],
-  );
-
-  // Itinerary used for the Cost Breakdown + save payload — original days
-  // with each day's added-items selections concatenated on top (for days
-  // that already existed), plus any brand-new days added past the
-  // original itinerary's length, so pricing reflects everything the
-  // office has added in this (or a previous) edit — including whole
-  // extra days of travel.
-  const effectiveItinerary = useMemo(() => {
-    if (!itinerary) return itinerary;
-    const originalByNumber = new Map<number, ItineraryDay>(
-      displayItineraryDays.map((d: ItineraryDay) => [d.dayNumber, d]),
-    );
-    const days = dayNumbers.map((dayNumber) => {
-      const original = originalByNumber.get(dayNumber);
-      const added = addedDays[dayNumber];
-      if (!original) {
-        // Entirely new day beyond the original itinerary — use whatever's
-        // been added as the day itself (or an empty placeholder day if
-        // dates were extended but nothing's been added to it yet).
-        return added ?? emptyAddedDay(dayNumber);
-      }
-      if (!added) return original;
+      const saved = booking?.packages?.find((p) => p.itineraryId === id);
+      const ownerDay = days.find((d) => dayPackageId(d) === id);
       return {
-        ...original,
-        hotelSelections: [...(original.hotelSelections ?? []), ...(added.hotelSelections ?? [])],
-        transportSelections: [...(original.transportSelections ?? []), ...(added.transportSelections ?? [])],
-        airlineSelections: [...(original.airlineSelections ?? []), ...(added.airlineSelections ?? [])],
-        guideSelections: [...(original.guideSelections ?? []), ...(added.guideSelections ?? [])],
-        permitSelections: [...(original.permitSelections ?? []), ...(added.permitSelections ?? [])],
-        activitySelections: [...(original.activitySelections ?? []), ...(added.activitySelections ?? [])],
-        activitySupplierSelections: [...(original.activitySupplierSelections ?? []), ...(added.activitySupplierSelections ?? [])],
+        itineraryId: id,
+        title: src?.title ?? saved?.title ?? dayPackageTitle(ownerDay) ?? titleFromItems(days, id) ?? "Itinerary",
+        destination: (src?.destination ?? saved?.destination ?? null) as string | null,
+        numberOfDays: days.filter((d) => dayTouchesPackage(d, id)).length,
+        dayOffset: Math.max(0, days.findIndex((d) => dayPackageId(d) === id)),
+        ownDays: own[id] ?? 0,
       };
     });
-    return { ...itinerary, days, numberOfDays: Math.max(displayItineraryDays.length, dayNumbers.length) };
-  }, [itinerary, displayItineraryDays, addedDays, dayNumbers]);
+    // cacheTick: sourceCache is a ref, so titles refresh when it fills.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [days, packageIds, booking, cacheTick]);
 
-  // ── Original (locked) itinerary for the "Original Pricing Sheet" ────────
-  // Uses the booking's frozen itinerarySnapshot (exactly the day/selection
-  // data as it stood the moment this booking was created) instead of the
-  // live itinerary's `days` — so this sheet always matches what the
-  // customer was originally quoted, even if the master itinerary or its
-  // vendor rates have changed since. Everything else (group size flags,
-  // tour leader setup, markup, agent selection, currency) still comes from
-  // the live itinerary record, since those aren't tracked in the snapshot.
-  const originalItineraryForSheet = useMemo(() => {
-    if (!itinerary) return null;
+  // Pricing flags / agents come from whichever itineraries are on the booking now.
+  const meta = useMemo(() => {
+    if (!base) return null;
+    const srcs = packageIds.map((id) => sourceCache.current[id]).filter(Boolean);
+    if (!srcs.length) return base.fallbackMeta;
+    return combineItinerariesForBooking(srcs, srcs.map(() => false)).itinerary as any;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, packageIds, cacheTick]);
+
+  const agentNames = useMemo(() => {
+    const ids: string[] = meta?.selectedAgentIds ?? [];
+    return agents.filter((a) => ids.includes(a.id)).map((a) => a.name);
+  }, [agents, meta]);
+
+  const hadItineraries = !!base && (base.originalIds.length > 0 || packageIds.length > 0);
+
+  const headerTitle = packageInfos.length
+    ? packageInfos.map((p) => p.title).join(" + ")
+    : hadItineraries
+    ? "No itineraries"
+    : booking?.itineraryTitle ?? "Booking";
+
+  // Read-only "Room" label shown on each pax's card in PaxDetailsForm,
+  // derived live from the Room Sharing section.
+  const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
+
+  // Pax size can be adjusted just like on the New Booking page — either down
+  // or up past the itinerary's original group size. Resizing preserves
+  // already-entered pax details for anyone still within the new size.
+  function handlePaxSizeChange(raw: number) {
+    if (!base) return;
+    const next = Math.max(1, Math.round(raw) || 1);
+    const resized = resizePaxList(paxList, next);
+    setPaxSize(next);
+    setPaxList(resized);
+    // Drop any pax ids that no longer exist from room assignments too.
+    setRooms((prevRooms) => pruneRoomAssignments(prevRooms, resized));
+  }
+
+  // ── Effective itinerary + costing ─────────────────────────────────────────
+  const hasDays = days.length > 0;
+
+  const effectiveItinerary = useMemo(() => {
+    if (!meta) return null;
     return {
-      ...itinerary,
-      days: booking?.itinerarySnapshot ?? itinerary.days ?? [],
+      ...meta,
+      days,
+      numberOfDays: days.length,
+      totalDays: days.length,
+      totalNights: Math.max(0, days.length - 1),
     };
-  }, [itinerary, booking]);
+  }, [meta, days]);
 
-  // Pax size the booking was ORIGINALLY made for — falls back through
-  // originalCosting's stamped group size, then the booking's current pax
-  // size, so the Original sheet's column count never depends on whatever
-  // the office has typed into the Pax Size field on this Edit session.
-  const originalPaxSize = booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize;
+  const costingCurrency: string = effectiveItinerary?.currency ?? booking?.currency ?? "USD";
 
-  // ── Original vs Updated comparison ───────────────────────────────────────
-  const originalItemCount = useMemo(
-    () => ((booking?.itinerarySnapshot ?? itinerary?.days ?? []) as ItineraryDay[]).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
-    [itinerary, booking],
-  );
+  const pricingTierChanged = !!meta && (paxSize > 6) !== ((meta.groupSize ?? 1) > 6);
 
-  // Item count for the CURRENT (post-deletion, post-addition) state — not
-  // simply `originalItemCount + totalAddedCount`, which would still count
-  // items that belonged to a day the office has since deleted.
-  const updatedItemCount = useMemo(
-    () => (effectiveItinerary?.days ?? []).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
-    [effectiveItinerary],
-  );
-
-  const updatedCostingLines = useMemo(() => {
-    if (!effectiveItinerary) return [];
-    // buildCostingLinesFromPricing returns each category's per-person,
-    // pre-markup rate for this pax-size column (quantity 1) — scale it the
-    // same way the New Booking page and handleSubmit below do, so this
-    // on-screen preview always matches what actually gets saved (and what
-    // the invoice ends up showing), instead of showing a lower, un-scaled
-    // "solo rate" figure than the booking is really being charged.
-    const perPersonLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
+  // buildCostingLinesFromPricing returns each category's per-person, pre-markup
+  // rate for this pax-size column — scaled to the group total exactly as the
+  // New Booking page does, so what's shown here is what gets saved.
+  const costingLines = useMemo(() => {
+    if (!effectiveItinerary || !hasDays) return [];
+    const perPersonLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, costingCurrency, vatRate, paxSize);
     return scaleCostingLinesToGroupTotal(perPersonLines, effectiveItinerary, paxSize);
-  }, [effectiveItinerary, nprPerUsd, agentNames, vatRate, paxSize]);
+  }, [effectiveItinerary, hasDays, nprPerUsd, agentNames, costingCurrency, vatRate, paxSize]);
 
   const updatedTotalsByCurrency = useMemo(
-    () => updatedCostingLines.reduce<Record<string, number>>((acc, l) => { acc[l.currency] = (acc[l.currency] ?? 0) + l.total; return acc; }, {}),
-    [updatedCostingLines],
+    () => costingLines.reduce<Record<string, number>>((acc, l) => { acc[l.currency] = (acc[l.currency] ?? 0) + l.total; return acc; }, {}),
+    [costingLines],
   );
 
+  // ── Original (locked) itinerary for the "Original Pricing Sheet" ──────────
+  // The booking as first booked — frozen days, with the pricing flags of the
+  // itineraries it was first made from.
+  const originalItineraryForSheet = useMemo(
+    () => (base ? { ...base.originalMeta, days: base.originalDays } : null),
+    [base],
+  );
+  const originalPaxSize = booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize;
+
+  // ── Original vs Updated comparison ─────────────────────────────────────────
+  const originalItemCount = useMemo(
+    () => (base?.originalDays ?? []).reduce((sum: number, d: ItineraryDay) => sum + getDayItems(d).length, 0),
+    [base],
+  );
+  const updatedItemCount = useMemo(() => days.reduce((sum, d) => sum + getDayItems(d).length, 0), [days]);
+
+  // Items that are on the booking now but weren't originally booked.
   const addedServices: AddedServiceEntry[] = useMemo(() => {
-    const entries: AddedServiceEntry[] = [];
-    for (const dayNumber of dayNumbers) {
-      const items = getDayItems(addedDays[dayNumber]);
-      for (const it of items) entries.push({ dayNumber, type: it.type, name: it.name, detail: it.detail });
+    const pool = new Map<string, number>();
+    for (const d of base?.originalDays ?? []) {
+      for (const it of getDayItems(d)) pool.set(itemSig(it), (pool.get(itemSig(it)) ?? 0) + 1);
     }
-    return entries;
-  }, [dayNumbers, addedDays]);
+    const out: AddedServiceEntry[] = [];
+    for (const d of days) {
+      for (const it of getDayItems(d)) {
+        const sig = itemSig(it);
+        const left = pool.get(sig) ?? 0;
+        if (left > 0) pool.set(sig, left - 1);
+        else out.push({ dayNumber: d.dayNumber, type: it.type, name: it.name, detail: it.detail });
+      }
+    }
+    return out;
+  }, [base, days]);
 
   const originalSide: ComparisonSide = {
     totalsByCurrency: booking?.originalCosting?.totalsByCurrency ?? {},
     paxSize: booking?.originalCosting?.groupSize ?? booking?.paxSize ?? paxSize,
-    departureDate: booking?.departureDate ?? departureDate,
-    returnDate: booking?.returnDate ?? returnDate,
+    departureDate: booking?.originalCosting ? (booking?.departureDate ?? departureDate) : departureDate,
+    returnDate: booking?.originalCosting ? (booking?.returnDate ?? returnDate) : returnDate,
     itemCount: originalItemCount,
   };
-
   const updatedSide: ComparisonSide = {
     totalsByCurrency: updatedTotalsByCurrency,
     paxSize,
@@ -882,100 +706,383 @@ export default function EditBookingPage() {
     returnDate,
     itemCount: updatedItemCount,
   };
-
   const originalTotalsFlat = Object.entries(originalSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
   const updatedTotalsFlat = Object.entries(updatedSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
-  const showComparison = !!booking?.originalCosting && (totalAddedCount > 0 || originalTotalsFlat !== updatedTotalsFlat);
+  const showComparison = !!booking?.originalCosting && (addedServices.length > 0 || originalTotalsFlat !== updatedTotalsFlat);
 
-  async function handleSubmit() {
-    if (!canSubmit || !itinerary || !booking) return;
-    if (draftDirty) {
-      setSubmitError("You have a package arrangement that hasn't been applied — press “Apply arrangement” (or “Revert to saved”) in the Itineraries card first.");
-      return;
+  // ── Auto-save ──────────────────────────────────────────────────────────────
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [touched, setTouched] = useState(false);
+  const saver = useRef<{ timer: ReturnType<typeof setTimeout> | null; dirty: boolean; running: Promise<boolean> | null }>({
+    timer: null,
+    dirty: false,
+    running: null,
+  });
+  const hasSavedRef = useRef(false);
+
+  // Always holds what the next save needs (read at save time, never stale).
+  const latestRef = useRef<any>(null);
+  latestRef.current = {
+    booking, base, plan, paxSize, paxList, rooms, agentId, bookingFileName, selectedAgent,
+    costingLines, costingCurrency, packageIds, packageInfos,
+  };
+
+  const doSave = useCallback(async () => {
+    const L = latestRef.current;
+    if (!L?.booking || !L.base) return;
+    const pl: Plan = L.plan;
+
+    // Dates are only sent once BOTH are picked, so a half-chosen range never
+    // overwrites the stored one.
+    const dates = pl.departureDate && pl.returnDate ? { departureDate: pl.departureDate, returnDate: pl.returnDate } : {};
+
+    // Stamp each pax's roomTypeId/roomTypeName from whichever room they're connected to.
+    const paxDetailsWithRooms = (L.paxList as BookingPaxDetail[]).map((pax) => {
+      const room = (L.rooms as BookingRoomAssignment[]).find((r) => r.paxIds.includes(pax.id));
+      return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
+    });
+
+    const lines = L.costingLines as any[];
+    const totalsByCurrency = lines.reduce<Record<string, number>>((acc, l) => {
+      acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
+      return acc;
+    }, {});
+    // totalAmount/balanceAmount are sent explicitly (belt-and-suspenders with the
+    // backend re-deriving them from `costing`) so the stored total never drifts.
+    const recomputedTotal = totalsByCurrency[L.costingCurrency] ?? Object.values(totalsByCurrency)[0] ?? 0;
+    const paidSoFar = L.booking.paidAmount ?? 0;
+
+    const packages: BookingPackageInfo[] = (L.packageInfos as any[]).map((p) => ({
+      itineraryId: p.itineraryId,
+      title: p.title,
+      destination: p.destination,
+      numberOfDays: p.numberOfDays,
+      dayOffset: p.dayOffset,
+      overlapsWithPrevious: false,
+    }));
+
+    const res = await bookingApi.update(L.booking.id, {
+      // The working day list IS the booking's itinerary now. itineraryIds may be
+      // empty (every itinerary removed); the backend stores both as sent.
+      itineraryIds: L.packageIds,
+      itinerarySnapshot: pl.days,
+      packages,
+      agentId: L.agentId || undefined,
+      agentName: L.selectedAgent?.name,
+      bookingFileName: L.bookingFileName.trim() || undefined,
+      ...dates,
+      adultsCount: L.paxSize,
+      paxSize: L.paxSize,
+      paxDetails: paxDetailsWithRooms,
+      roomAssignments: L.rooms,
+      currency: L.costingCurrency,
+      costing: {
+        lines: lines.map((l) => ({ ...l, dayNumber: null })),
+        totalsByCurrency,
+        groupSize: L.paxSize,
+        generatedAt: new Date().toISOString(),
+      },
+      totalAmount: recomputedTotal,
+      balanceAmount: Math.max(0, recomputedTotal - paidSoFar),
+      // Keeps the booking as ORIGINALLY booked next to the working list, so the
+      // locked Original sheet and Original vs Updated always have a baseline.
+      // (Everything added / merged / removed is already inside the day list.)
+      addedItems: {
+        [EDITOR_KEY]: { version: 2, originalDays: L.base.originalDays, originalItineraryIds: L.base.originalIds },
+      } as any,
+      deletedDayNumbers: [],
+    });
+
+    syncedRef.current = {
+      plan: pl,
+      paxSize: L.paxSize,
+      paxList: L.paxList,
+      rooms: L.rooms,
+      agentId: L.agentId,
+      bookingFileName: L.bookingFileName,
+    };
+    // Pick up what the server stamped (originalCosting on the first edit, totals…).
+    setBooking((prev) => (prev ? { ...prev, ...res } : prev));
+  }, []);
+
+  /** Saves right now (joins a save that's already running). Resolves false if it failed. */
+  const saveNow = useCallback((): Promise<boolean> => {
+    const s = saver.current;
+    if (s.timer) {
+      clearTimeout(s.timer);
+      s.timer = null;
     }
-    setSubmitting(true);
-    setSubmitError(null);
+    if (s.running) return s.running;
+    s.running = (async () => {
+      let ok = true;
+      while (s.dirty) {
+        s.dirty = false;
+        setSaveState("saving");
+        try {
+          await doSave();
+          hasSavedRef.current = true;
+          setSaveError(null);
+        } catch (e: any) {
+          s.dirty = true;
+          ok = false;
+          setSaveError(errMsg(e, "Failed to save booking"));
+          setSaveState("error");
+          break;
+        }
+      }
+      if (ok) setSaveState("saved");
+      return ok;
+    })().finally(() => {
+      s.running = null;
+    });
+    return s.running;
+  }, [doSave]);
+
+  const markDirty = useCallback(() => {
+    const s = saver.current;
+    s.dirty = true;
+    setTouched(true);
+    setSaveState((prev) => (s.running ? prev : "dirty"));
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      s.timer = null;
+      void saveNow();
+    }, AUTOSAVE_DELAY_MS);
+  }, [saveNow]);
+
+  // Any change to anything that's saved schedules a save.
+  useEffect(() => {
+    if (!hydrated) return;
+    const sy = syncedRef.current;
+    if (
+      sy &&
+      sy.plan === plan && sy.paxSize === paxSize && sy.paxList === paxList &&
+      sy.rooms === rooms && sy.agentId === agentId && sy.bookingFileName === bookingFileName
+    ) {
+      return; // identical to what's already stored
+    }
+    markDirty();
+  }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, markDirty]);
+
+  const invalidateBooking = useCallback(() => {
+    void queryClient.invalidateQueries({
+      predicate: (q) => {
+        const k = q.queryKey?.[0];
+        return k === "booking" || k === "bookings";
+      },
+    });
+  }, [queryClient]);
+
+  // Leaving the page (any way) must not lose a change that's still waiting for its turn.
+  useEffect(() => {
+    return () => {
+      const s = saver.current;
+      void (async () => {
+        if (s.dirty || s.running) await saveNow();
+        if (hasSavedRef.current) invalidateBooking();
+      })();
+    };
+  }, [saveNow, invalidateBooking]);
+
+  // Warn if the tab is closed while something isn't saved yet.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      const s = saver.current;
+      if (s.dirty || s.running) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  // Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y — but never while typing in a field (the field keeps its own undo).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if ((k === "z" && e.shiftKey) || k === "y") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+
+  async function handleBack() {
+    const ok = await saveNow();
+    if (!ok && !window.confirm("Your latest changes couldn't be saved. Leave this page anyway?")) return;
+    invalidateBooking();
+    router.push(`/bookings/${bookingId}`);
+  }
+
+  // ── Day-list actions (all instant, all undoable, all auto-saved) ──────────
+  const dateFor = (n: number): string | null => (departureDate ? shiftIsoDate(departureDate, n - 1) : null);
+  const openOnly = (uid: string | undefined) => {
+    if (uid) setOpenUids((prev) => ({ ...prev, [uid]: true }));
+  };
+
+  /** The day editor (DayAccordion) reports every change to a day through here. */
+  function handleUpdateDay(updated: ItineraryDay) {
+    commit((p) => {
+      const nextDays = replaceDayByUid(p.days, updated);
+      return nextDays === p.days ? p : { ...p, days: nextDays };
+    }, { coalesceKey: `day-${uidOf(updated)}` });
+  }
+
+  function handleReorderDay(from: number, to: number) {
+    commit((p) => {
+      const nextDays = moveDay(p.days, from, to);
+      return nextDays === p.days ? p : { ...p, days: nextDays };
+    });
+  }
+
+  function handleDeleteDay(dayNumber: number) {
+    commit((p) => withDays(p, deleteDay(p.days, dayNumber)));
+    say(`Day ${dayNumber} deleted.`);
+  }
+
+  function handleAddDay(position: number) {
+    commit((p) => {
+      const out = withDays(p, insertEmptyDay(p.days, position));
+      // A new first day takes the date BEFORE departure, so every existing day keeps its date.
+      if (position === 1 && p.days.length > 0 && p.departureDate) {
+        return { ...out, departureDate: shiftIsoDate(p.departureDate, -1), returnDate: p.returnDate };
+      }
+      return out;
+    });
+    openOnly(uidOf(planRef.current.days[Math.max(0, position - 1)]));
+  }
+
+  function handleClearAllDays() {
+    if (!days.length) return;
+    if (!window.confirm(`Remove all ${days.length} day${days.length === 1 ? "" : "s"} (and every item on them) from this booking? You can undo this.`)) return;
+    commit((p) => withDays(p, []));
+    setSelected(new Set());
+    setSelectMode(false);
+    say("All days removed — the booking is empty.");
+  }
+
+  function toggleSelect(uid: string) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+  }
+
+  function exitSelectMode() {
+    setSelectMode(false);
+    setSelected(new Set());
+  }
+
+  function handleMergeSelected() {
+    const numbers = planRef.current.days.filter((d) => selected.has(uidOf(d))).map((d) => d.dayNumber);
+    if (numbers.length < 2) return;
+    const preview = mergeDays(planRef.current.days, numbers);
+    if (!preview.removed) return;
+    commit((p) => withDays(p, mergeDays(p.days, numbers).days));
+    openOnly(uidOf(planRef.current.days[preview.targetDayNumber - 1]));
+    exitSelectMode();
+    say(`Merged Days ${numbers.join(", ")} into Day ${preview.targetDayNumber} — every item was kept.`);
+  }
+
+  function handleMatchDatesToDays() {
+    commit((p) => {
+      if (!p.departureDate) return p;
+      const ret = shiftIsoDate(p.departureDate, Math.max(0, p.days.length - 1));
+      return ret === p.returnDate ? p : { ...p, returnDate: ret };
+    });
+  }
+
+  // ── Itinerary actions ──────────────────────────────────────────────────────
+  async function handleAddPackage(id: string, position: "start" | "end") {
+    if (orderedPackageIds(planRef.current.days).includes(id)) return;
+    setMergeBusy(true);
+    setMergeError(null);
     try {
-      // Same costing rebuild as the New Booking page — the exact numbers the
-      // office just reviewed on the quote sheet above, for the (possibly
-      // changed) Pax Size — but priced off `effectiveItinerary` so any
-      // services added on this Edit page are included in what's saved.
-      const perPersonLines = buildCostingLinesFromPricing(effectiveItinerary, nprPerUsd, agentNames, 0, effectiveItinerary.currency ?? "USD", vatRate, paxSize);
-      // Same scaling the New Booking page applies before saving — without
-      // this, the Edit page was re-saving costing lines at a single
-      // traveller's pre-markup rate (quantity 1), which is what caused a
-      // saved/re-saved booking to still show the lower, wrong total on the
-      // invoice (e.g. $515) instead of the quote sheet's actual Trip Total
-      // (e.g. $606), even after the New Booking page itself was fixed.
-      const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, effectiveItinerary, paxSize);
-      const costingCurrency = effectiveItinerary.currency ?? "USD";
-      const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
-        acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
-        return acc;
-      }, {});
-      // Send totalAmount/balanceAmount explicitly too (belt-and-suspenders
-      // alongside the backend recomputing it from `costing` on update) so
-      // the booking's stored total never drifts from what these costing
-      // lines actually foot to.
-      const recomputedTotal = totalsByCurrency[costingCurrency] ?? Object.values(totalsByCurrency)[0] ?? 0;
-      const paidSoFar = booking.paidAmount ?? 0;
-
-      // Stamp each pax's roomTypeId/roomTypeName from whichever room they're
-      // connected to in `rooms`, same as at creation time.
-      const paxDetailsWithRooms = paxList.map((pax) => {
-        const room = rooms.find((r) => r.paxIds.includes(pax.id));
-        return {
-          ...pax,
-          roomTypeId: room?.roomTypeId ?? null,
-          roomTypeName: room?.roomTypeName ?? null,
-        };
+      if (!sourceCache.current[id]) sourceCache.current[id] = await itineraryApi.get(id);
+      const src = sourceCache.current[id];
+      if (!src?.days?.length) throw new Error(`"${src?.title ?? "That itinerary"}" has no days to add`);
+      commit((p) => {
+        if (orderedPackageIds(p.days).includes(id)) return p;
+        return withDays(p, addItineraryDays(p.days, src, position).days);
       });
-
-      await bookingApi.update(booking.id, {
-        // Only sent when packages were added / removed / reordered — the
-        // backend then rebuilds the booking's itinerary snapshot from them.
-        ...(arrangementChanged ? { itineraryIds: applied.ids, overlapWithPrevious: applied.overlaps } : {}),
-        agentId: agentId || undefined,
-        agentName: selectedAgent?.name,
-        bookingFileName: bookingFileName.trim() || undefined,
-        departureDate: departureDate as string,
-        returnDate: returnDate as string,
-        adultsCount: paxSize,
-        paxSize,
-        paxDetails: paxDetailsWithRooms,
-        roomAssignments: rooms,
-        currency: costingCurrency,
-        costing: {
-          lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
-          totalsByCurrency,
-          groupSize: paxSize,
-          generatedAt: new Date().toISOString(),
-        },
-        totalAmount: recomputedTotal,
-        balanceAmount: Math.max(0, recomputedTotal - paidSoFar),
-        // Everything added on this Edit page, keyed by day number — kept
-        // separate from the frozen itinerary so Original vs Updated always
-        // has something to diff against. The backend only stamps
-        // `originalCosting` the first time a booking is edited, so it never
-        // moves after that no matter how many more items get added later.
-        // Blank days inserted mid-itinerary ride along under a reserved key so
-        // the shifted original days come back in the same order on reload.
-        addedItems: (insertedDayNumbers.length
-          ? { ...addedDays, [INSERTED_DAYS_KEY]: insertedDayNumbers }
-          : addedDays) as any,
-        // Days deleted out of "Itinerary Days" on this (or a previous) Edit
-        // visit — the ORIGINAL itinerarySnapshot day numbers, see
-        // handleDeleteItineraryDay. Always the full current list: this is a
-        // replace, not a merge, same as addedItems above.
-        deletedDayNumbers,
-      });
-      setSaved(true);
+      setCacheTick((t) => t + 1);
+      say(`Added "${src.title}" ${position === "start" ? "at the start" : "at the end"}.`);
     } catch (e: any) {
-      setSubmitError(e?.response?.data?.message ?? e?.message ?? "Failed to save booking");
+      setMergeError(errMsg(e, "Failed to load that itinerary"));
     } finally {
-      setSubmitting(false);
+      setMergeBusy(false);
     }
   }
+
+  function handleRemovePackage(id: string) {
+    const title = packageInfos.find((p) => p.itineraryId === id)?.title ?? "Itinerary";
+    commit((p) => {
+      const isLast = orderedPackageIds(p.days).length <= 1;
+      return withDays(p, removeItineraryDays(p.days, id, isLast).days);
+    });
+    say(`Removed "${title}" from the booking.`);
+  }
+
+  function handleMovePackage(index: number, direction: -1 | 1) {
+    commit((p) => {
+      const ids = ownerOrderedIds(p.days);
+      const j = index + direction;
+      if (index < 0 || index >= ids.length || j < 0 || j >= ids.length) return p;
+      [ids[index], ids[j]] = [ids[j], ids[index]];
+      return { ...p, days: reorderDaysByPackages(p.days, ids) };
+    });
+  }
+
+  // ── Derived display values ────────────────────────────────────────────────
+  const syntheticItinerary = useMemo(
+    () =>
+      ({
+        // Not a UUID on purpose: DayAccordion only loads comment threads for real itinerary ids.
+        id: `booking-edit-${bookingId}`,
+        title: "Booking itinerary",
+        groupSize: Math.max(1, paxSize || 1),
+        hasTourLeader: !!meta?.hasTourLeader,
+        tourLeaderCount: meta?.tourLeaderCount ?? 0,
+        hasGitFitPricing: true,
+        hasAgentPricing: !!meta?.hasAgentPricing,
+        selectedAgentIds: meta?.selectedAgentIds ?? [],
+        currency: meta?.currency ?? "USD",
+        isLocked: false,
+      }) as any,
+    [bookingId, paxSize, meta],
+  );
+  const gitFitType: "GIT" | "FIT" = paxSize > 6 ? "GIT" : "FIT";
+
+  const mergePanelPackages: MergePanelPackage[] = packageInfos.map((p) => ({
+    id: p.itineraryId,
+    title: p.title,
+    destination: p.destination,
+    numberOfDays: p.numberOfDays,
+    isNew: !!base && !base.originalIds.includes(p.itineraryId),
+    movable: p.ownDays > 0,
+  }));
+
+  const totalItems = useMemo(() => days.reduce((sum, d) => sum + countDayItems(d), 0), [days]);
+  const distinctOwners = new Set(days.map((d) => dayPackageId(d)).filter(Boolean));
+  const showPackageHeaders = distinctOwners.size > 1;
+  const dateSpan = isoSpanDays(departureDate, returnDate);
+  const datesMismatch = hasDays && dateSpan > 0 && dateSpan !== days.length;
+  const selectedCount = days.filter((d) => selected.has(uidOf(d))).length;
+  const showPdfNote = !!booking?.pdfBodyHtml && touched;
+
+  // ───────────────────────────────────────────────────────────────────────────
 
   if (loading) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
@@ -987,7 +1094,7 @@ export default function EditBookingPage() {
     </div>
   );
 
-  if (error || !itinerary || !booking) return (
+  if (error || !base || !booking || !meta) return (
     <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
       <div style={{ textAlign: "center" }}>
         <p style={{ color: "#EF4444", fontSize: 14, marginBottom: 8 }}>{error ?? "Booking not found."}</p>
@@ -995,6 +1102,43 @@ export default function EditBookingPage() {
       </div>
     </div>
   );
+
+  const statusPill = (() => {
+    const base: React.CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 600, padding: "6px 10px", borderRadius: 8 };
+    if (saveState === "saving") return <span style={{ ...base, color: "#475569", background: "#F1F5F9" }}><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> Saving…</span>;
+    if (saveState === "dirty") return <span style={{ ...base, color: "#B45309", background: "#FFFBEB" }}><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> Saving shortly…</span>;
+    if (saveState === "error") {
+      return (
+        <button
+          type="button"
+          onClick={() => void saveNow()}
+          title={saveError ?? "Couldn't save"}
+          style={{ ...base, color: "#B91C1C", background: "#FEF2F2", border: "1px solid #FECACA", cursor: "pointer" }}
+        >
+          <AlertCircle size={13} /> Couldn&apos;t save — retry
+        </button>
+      );
+    }
+    if (saveState === "saved") return <span style={{ ...base, color: "#15803D", background: "#F0FDF4" }}><CheckCircle2 size={13} /> All changes saved</span>;
+    return <span style={{ ...base, color: "#94A3B8" }}>Changes save automatically</span>;
+  })();
+
+  const undoRedoBtn = (disabled: boolean): React.CSSProperties => ({
+    width: 34, height: 34, borderRadius: 8, border: "1px solid #E2E8F0", background: "#fff", color: "#334155",
+    display: "flex", alignItems: "center", justifyContent: "center",
+    cursor: disabled ? "not-allowed" : "pointer", opacity: disabled ? 0.4 : 1,
+  });
+
+  const addDayOptions: { value: number; label: string }[] = [];
+  if (days.length === 0) {
+    addDayOptions.push({ value: 1, label: "Day 1" });
+  } else {
+    addDayOptions.push({ value: days.length + 1, label: `At the end (Day ${days.length + 1})` });
+    for (let n = 1; n <= days.length; n++) {
+      const dt = n === 1 && departureDate ? shiftIsoDate(departureDate, -1) : dateFor(n);
+      addDayOptions.push({ value: n, label: `Before Day ${n}${dt ? ` · ${fmtShortDate(dt)}` : ""}` });
+    }
+  }
 
   return (
     <Can
@@ -1017,73 +1161,57 @@ export default function EditBookingPage() {
       {/* ── TOP BAR ──────────────────────────────────────────────────── */}
       <div className="no-print" style={{
         background: "#fff", borderBottom: "1px solid #F1F5F9", padding: "14px 24px",
-        display: "flex", alignItems: "center", justifyContent: "space-between",
+        display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12,
         position: "sticky", top: 0, zIndex: 40,
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0 }}>
           <button
-            onClick={() => router.push(`/bookings/${booking.id}`)}
-            style={{ background: "#F1F5F9", border: "none", color: "#334155", borderRadius: 8, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+            onClick={handleBack}
+            style={{ background: "#F1F5F9", border: "none", color: "#334155", borderRadius: 8, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600, flexShrink: 0 }}
           >
             <ArrowLeft size={14} /> Back
           </button>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>Edit Booking — {itinerary.title}</div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Edit Booking — {headerTitle}</div>
             <div style={{ fontSize: 11, color: "#94A3B8" }}>
-              {dayNumbers.length} days · {paxSize} PAX · {itinerary.destination ?? "—"}
+              {days.length} day{days.length === 1 ? "" : "s"} · {paxSize} PAX · {meta.destination ?? booking.destination ?? "—"}
             </div>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
           <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
             <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
             {booking.bookingNumber}
           </div>
+          <button type="button" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" disabled={!canUndo} onClick={undo} style={undoRedoBtn(!canUndo)}>
+            <RotateCcw size={15} />
+          </button>
+          <button type="button" title="Redo (Ctrl/Cmd+Shift+Z)" aria-label="Redo" disabled={!canRedo} onClick={redo} style={undoRedoBtn(!canRedo)}>
+            <RotateCw size={15} />
+          </button>
+          {statusPill}
           <button
             onClick={() => window.print()}
             style={{ background: "#fff", border: "1px solid #E2E8F0", color: "#334155", borderRadius: 8, padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
           >
             <Printer size={14} /> Print / PDF
           </button>
-          {saved ? (
-            <button
-              onClick={() => router.push(`/bookings/${booking.id}`)}
-              style={{ background: "#16A34A", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
-            >
-              <CheckCircle2 size={14} /> View Booking
-            </button>
-          ) : (
-            <button
-              onClick={handleSubmit}
-              disabled={!canSubmit || submitting}
-              style={{ background: canSubmit ? "#16A34A" : "#CBD5E1", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px", cursor: canSubmit ? "pointer" : "not-allowed", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700 }}
-            >
-              {submitting ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <CheckCircle2 size={14} />}
-              {submitting ? "Saving…" : "Save Changes"}
-            </button>
-          )}
         </div>
       </div>
 
-      {submitError && (
+      {saveState === "error" && saveError && (
         <div className="no-print" style={{ margin: "12px 24px 0", background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", borderRadius: 10, padding: "10px 14px", fontSize: 12 }}>
-          {submitError}
-        </div>
-      )}
-
-      {saved && (
-        <div className="no-print" style={{ margin: "12px 24px 0", background: "#F0FDF4", border: "1px solid #DCFCE7", color: "#15803D", borderRadius: 10, padding: "10px 14px", fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-          <CheckCircle2 size={14} />
-          Booking {booking.bookingNumber} updated — open the booking above to view it.
+          {saveError}
         </div>
       )}
 
       {/* ── BODY ─────────────────────────────────────────────────────── */}
       <div style={{ maxWidth: "auto", margin: "0 auto", padding: "20px 24px 0" }}>
 
-        {/* Top row: Booking Details + Travel Dates (left) and Itinerary Days +
-            Pax Details (right). Both columns share the same fixed height and
-            scroll their own content internally, same as the New Booking page. */}
+        {/* Top row: Booking Details + Travel Dates (left) and Pax / Rooms /
+            Itineraries / Itinerary Days (right). Both columns share the same
+            fixed height and scroll their own content internally, same as the
+            New Booking page. */}
         <div style={{ display: "grid", gridTemplateColumns: "380px minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
 
           {/* Left column: booking details + dates */}
@@ -1159,12 +1287,17 @@ export default function EditBookingPage() {
               <DateRangeCalendar
                 departureDate={departureDate}
                 returnDate={returnDate}
-                onChange={(d, r) => { setDepartureDate(d); setReturnDate(r); }}
+                onChange={(d, r) => commit((p) => (p.departureDate === d && p.returnDate === r ? p : { ...p, departureDate: d, returnDate: r }), { coalesceKey: "dates" })}
               />
+              {(!departureDate || !returnDate) && (
+                <div style={{ marginTop: 10, fontSize: 11, fontWeight: 600, color: "#B45309" }}>
+                  Pick both a departure and a return date — date changes are saved once both are set.
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Right column: pax details + itinerary days */}
+          {/* Right column: pax details, rooms, itineraries, days */}
           <div
             className="booking-right-col"
             style={{
@@ -1191,32 +1324,23 @@ export default function EditBookingPage() {
               <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
             </div>
 
-            {canMergePackages && (
+            {hadItineraries && (
               <div style={cardStyle}>
                 <StepLabel
                   icon={Layers}
                   title="Itineraries in This Booking"
-                  subtitle="Add or merge itineraries and choose which goes first, in the middle and last"
+                  subtitle="Add, re-order or remove itineraries — any of them, including the last one"
                 />
                 <BookingPackageMergePanel
                   packages={mergePanelPackages}
-                  draftDirty={draftDirty}
-                  appliedDiffersFromSaved={arrangementChanged}
+                  totalDays={days.length}
                   busy={mergeBusy}
                   onMove={handleMovePackage}
                   onRemove={handleRemovePackage}
-                  onToggleOverlap={handleToggleOverlap}
                   onAdd={handleAddPackage}
-                  onApply={handleApplyArrangement}
-                  onRevert={handleRevertArrangement}
                 />
                 {mergeError && (
                   <div style={{ marginTop: 10, background: "#FEF2F2", border: "1px solid #FECACA", color: "#B91C1C", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>{mergeError}</div>
-                )}
-                {arrangementChanged && booking.pdfBodyHtml && (
-                  <div style={{ marginTop: 10, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>
-                    This booking&apos;s itinerary PDF was edited by hand. Saving rebuilds it from the new package order, so re-check it in “Edit PDF” afterwards.
-                  </div>
                 )}
               </div>
             )}
@@ -1227,71 +1351,201 @@ export default function EditBookingPage() {
                 title="Itinerary Days"
                 subtitle={
                   departureDate
-                    ? canDeleteItineraryDay
-                      ? "Day 1 = departure date · last day = return date · use the trash icon to remove a day"
-                      : "Day 1 = departure date · last day = return date"
+                    ? "Day 1 = departure date · drag a day by its handle to re-order · open a day to add or remove its items"
                     : "Select a departure date to see day-by-day dates"
                 }
               />
-              <BookingDayAccordion
-                days={displayItineraryDays}
-                departureDate={departureDate}
-                returnDate={recapReturnDate}
-                onDeleteDay={canDeleteItineraryDay ? handleDeleteItineraryDay : undefined}
-              />
-            </div>
 
-            <div style={cardStyle}>
-              <StepLabel
-                icon={PackagePlus}
-                title="Add Services to This Booking"
-                subtitle={
-                  totalAddedCount > 0
-                    ? `${totalAddedCount} item${totalAddedCount === 1 ? "" : "s"} added since this booking was created`
-                    : "Customer asked for something extra? Add hotel, transport, guide, permit or activity items per day — or add a whole new day below"
-                }
-              />
-              <BookingAddedServicesAccordion
-                bookingId={booking.id}
-                dayNumbers={dayNumbers}
-                originalMaxDay={originalMaxDay}
-                departureDate={departureDate}
-                returnDate={returnDate}
-                addedDays={addedDays}
-                onChange={handleAddedDayChange}
-                onAddDay={handleAddDay}
-                onInsertDay={handleInsertDay}
-                insertedDayNumbers={insertedDayNumbers}
-                onRemoveLastDay={handleRemoveLastDay}
-                onDeleteDay={handleDeleteAddedServicesDay}
-                canRemoveLastDay={canRemoveLastDay}
-                groupSize={paxSize}
-                hasTourLeader={!!itinerary.hasTourLeader}
-                tourLeaderCount={itinerary.tourLeaderCount ?? 0}
-                hasAgentPricing={!!itinerary.hasAgentPricing}
-                selectedAgentIds={itinerary.selectedAgentIds ?? []}
-                selectedAgentNames={agentNames}
-                currency={itinerary.currency ?? "USD"}
-                nprPerUsd={nprPerUsd}
-              />
+              {/* One toolbar — everything else lives on the days themselves. */}
+              <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+                <span style={{ fontSize: 11.5, color: "#64748B" }}>
+                  {selectMode
+                    ? `${selectedCount} selected — tick the days to merge into one`
+                    : `${days.length} day${days.length === 1 ? "" : "s"} · ${totalItems} item${totalItems === 1 ? "" : "s"}`}
+                </span>
+                <div style={{ flex: 1 }} />
+                {selectMode ? (
+                  <>
+                    <button type="button" onClick={handleMergeSelected} disabled={selectedCount < 2} style={toolbarBtn("primary", selectedCount < 2)}>
+                      <GitMerge size={12} /> Merge {selectedCount >= 2 ? `${selectedCount} days` : "days"}
+                    </button>
+                    <button type="button" onClick={exitSelectMode} style={toolbarBtn("plain")}>Cancel</button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" onClick={() => setSelectMode(true)} disabled={days.length < 2} style={toolbarBtn("soft", days.length < 2)}>
+                      <GitMerge size={12} /> Merge days
+                    </button>
+                    <select
+                      aria-label="Add a day"
+                      value=""
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (v) handleAddDay(v);
+                      }}
+                      style={{ ...toolbarBtn("soft"), appearance: "auto", paddingRight: 8, outline: "none" }}
+                    >
+                      <option value="" disabled>+ Add day…</option>
+                      {addDayOptions.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </>
+                )}
+              </div>
+
+              {notice && (
+                <div
+                  className="no-print"
+                  style={{
+                    display: "flex", alignItems: "center", gap: 10, marginBottom: 10,
+                    background: "#0F172A", color: "#fff", borderRadius: 10, padding: "8px 12px", fontSize: 12,
+                  }}
+                >
+                  <span style={{ flex: 1 }}>{notice.text}</span>
+                  {canUndo && (
+                    <button
+                      type="button"
+                      onClick={() => { undo(); setNotice(null); }}
+                      style={{ background: "none", border: "none", color: "#93C5FD", fontWeight: 800, fontSize: 12, cursor: "pointer", padding: 0 }}
+                    >
+                      Undo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNotice(null)}
+                    aria-label="Dismiss"
+                    style={{ background: "none", border: "none", color: "#94A3B8", fontSize: 14, lineHeight: 1, cursor: "pointer", padding: 0 }}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+
+              {datesMismatch && (
+                <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>
+                  <span style={{ flex: 1 }}>
+                    Your travel dates cover {dateSpan} day{dateSpan === 1 ? "" : "s"} but the plan has {days.length}.
+                  </span>
+                  <button type="button" onClick={handleMatchDatesToDays} style={{ background: "none", border: "none", color: "#1D4ED8", fontWeight: 800, fontSize: 12, cursor: "pointer", padding: 0 }}>
+                    Match dates to days
+                  </button>
+                </div>
+              )}
+
+              {!inventoryReady ? (
+                <div style={{ padding: "20px 0", textAlign: "center", color: "#94A3B8", fontSize: 12 }}>Loading vendor inventory…</div>
+              ) : days.length === 0 ? (
+                <div style={{ padding: 24, textAlign: "center", color: "#94A3B8", fontSize: 12, border: "1px dashed #E2E8F0", borderRadius: 12 }}>
+                  This booking has no days. Add a day with “+ Add day…”{hadItineraries ? ", or add an itinerary above" : ""}.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {days.map((day, idx) => {
+                    const uid = uidOf(day);
+                    const dt = dateFor(day.dayNumber);
+                    const owner = dayPackageId(day);
+                    const startsNewPackage = showPackageHeaders && owner !== dayPackageId(days[idx - 1]);
+                    const mixed = daySourceTitles(day);
+                    const isFirst = idx === 0;
+                    const isLast = idx === days.length - 1;
+                    const canDeleteThis = canDeleteItineraryDay || (!!(day as any)._manualDay && countDayItems(day) === 0);
+                    return (
+                      <React.Fragment key={uid}>
+                        {startsNewPackage && (
+                          <div style={{
+                            display: "flex", alignItems: "center", gap: 6, marginTop: idx === 0 ? 0 : 6,
+                            fontSize: 10.5, fontWeight: 800, color: "#64748B", textTransform: "uppercase", letterSpacing: "0.05em",
+                          }}>
+                            <Layers size={12} color="#94A3B8" />
+                            {dayPackageTitle(day) || "Added by hand"}
+                          </div>
+                        )}
+                        <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+                          {selectMode && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select Day ${day.dayNumber}`}
+                              checked={selected.has(uid)}
+                              onChange={() => toggleSelect(uid)}
+                              style={{ marginTop: 26, width: 16, height: 16, cursor: "pointer", flexShrink: 0 }}
+                            />
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11, color: "#64748B", margin: "0 2px 4px" }}>
+                              <span style={{ fontWeight: 600 }}>{dt ? fmtDayDate(dt) : `Day ${day.dayNumber}`}</span>
+                              {dt && isFirst && <span style={{ fontSize: 9, fontWeight: 700, background: "#DCFCE7", color: "#15803D", padding: "1px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Departure</span>}
+                              {dt && isLast && !isFirst && <span style={{ fontSize: 9, fontWeight: 700, background: "#FEE2E2", color: "#B91C1C", padding: "1px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Return</span>}
+                              {mixed.length > 1 && (
+                                <span style={{ fontSize: 9.5, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "1px 6px", borderRadius: 6 }}>
+                                  Mixed: {mixed.join(" + ")}
+                                </span>
+                              )}
+                            </div>
+                            <DayAccordion
+                              day={day}
+                              itinerary={syntheticItinerary}
+                              isOpen={!!openUids[uid]}
+                              isActive={activeUid === uid}
+                              onToggle={() => setOpenUids((prev) => ({ ...prev, [uid]: !prev[uid] }))}
+                              onActivate={() => setActiveUid(uid)}
+                              onUpdateDay={handleUpdateDay}
+                              onReorderDay={handleReorderDay}
+                              vehicleTypes={vehicleTypes}
+                              guideRoles={guideRoles}
+                              gitFitType={gitFitType}
+                              inventoryRoomTypes={inventoryRoomTypes}
+                              dragDayRef={dragDayRef}
+                              dayWrapRef={dayWrapRefs}
+                              nprPerUsd={nprPerUsd}
+                              selectedAgentNames={agentNames}
+                              canDelete={canDeleteThis}
+                              onDeleteDay={handleDeleteDay}
+                              deleteConfirmMessage={`Delete Day ${day.dayNumber} from this booking? Its items go with it and the days after it move up. You can undo this.`}
+                            />
+                          </div>
+                        </div>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              )}
+
+              {canDeleteItineraryDay && days.length > 0 && !selectMode && (
+                <div className="no-print" style={{ marginTop: 12, textAlign: "right" }}>
+                  <button
+                    type="button"
+                    onClick={handleClearAllDays}
+                    style={{ background: "none", border: "none", color: "#B91C1C", fontSize: 11.5, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                  >
+                    Remove all days
+                  </button>
+                </div>
+              )}
+
+              {showPdfNote && (
+                <div className="no-print" style={{ marginTop: 12, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>
+                  This booking&apos;s itinerary PDF was edited by hand, so it won&apos;t follow these day changes on its own. Open “Edit PDF” and regenerate it from the itinerary when you&apos;re done.
+                </div>
+              )}
             </div>
           </div>
         </div>
 
         {/* Original vs Updated — only shown once there's actually something
-            to compare (items added this session, a previous edit's added
-            items, or the costing has otherwise moved since creation). */}
+            to compare (items added or removed, or the costing has otherwise
+            moved since creation). */}
         {showComparison && (
           <div style={{ marginTop: 20 }}>
             <BookingComparisonPanel original={originalSide} updated={updatedSide} addedServices={addedServices} />
           </div>
         )}
 
-        {/* Costing sheets: the Original (locked, exactly as first booked —
-            priced off the frozen itinerarySnapshot) side by side with the
-            Updated sheet (effectiveItinerary, including anything added on
-            this page). Both are always visible, not just when there's a
-            diff, so the original quote can always be pulled back up. */}
+        {/* Costing sheets: the Original (locked, exactly as first booked)
+            side by side with the Updated sheet (the working day list). Both
+            are always visible, so the original quote can always be pulled
+            back up. */}
         <div style={{ marginTop: 20 }}>
           <StepLabel
             icon={ReceiptText}
@@ -1307,7 +1561,7 @@ export default function EditBookingPage() {
                 </span>
               </div>
               <div style={{ overflowX: "auto" }}>
-                {originalItineraryForSheet && (
+                {originalItineraryForSheet && originalItineraryForSheet.days.length > 0 ? (
                   <PricingSheet
                     itinerary={originalItineraryForSheet}
                     nprPerUsd={nprPerUsd}
@@ -1315,6 +1569,8 @@ export default function EditBookingPage() {
                     readOnly
                     forcePax={originalPaxSize}
                   />
+                ) : (
+                  <div style={{ padding: 20, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>No original itinerary to price.</div>
                 )}
               </div>
             </div>
@@ -1325,13 +1581,19 @@ export default function EditBookingPage() {
                   Updated Pricing Sheet
                   {pricingTierChanged
                     ? ` — Repriced as ${paxSize > 6 ? "GIT" : "FIT"}`
-                    : totalAddedCount > 0
-                    ? ` — ${totalAddedCount} Item${totalAddedCount === 1 ? "" : "s"} Added`
+                    : addedServices.length > 0
+                    ? ` — ${addedServices.length} Item${addedServices.length === 1 ? "" : "s"} Added`
                     : ""}
                 </span>
               </div>
               <div style={{ overflowX: "auto" }}>
-                <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
+                {hasDays && effectiveItinerary ? (
+                  <PricingSheet itinerary={effectiveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
+                ) : (
+                  <div style={{ padding: 20, textAlign: "center", color: "#94A3B8", fontSize: 12 }}>
+                    There are no days on this booking, so there is nothing to price yet.
+                  </div>
+                )}
               </div>
             </div>
           </div>

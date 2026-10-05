@@ -24,6 +24,8 @@ import {
   GuidePaxRate,
   PackageBasisLite,
   pickVehiclesForPax,
+  getLocalManualTransport,
+  localManualTransportCost,
   resolveTransportAgentNettUsd,
   resolveRoomUsdPrice,
   resolveExtraMealCostPerPerson,
@@ -91,6 +93,22 @@ function breakdownTransport(
 ): string[] {
   const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
   const allRates: VehicleRate[] = pricing.allRates ?? [];
+
+  // Local Transport group: manual vehicle price + capacity typed in the Day
+  // Accordion takes priority over the stored rate (see getLocalManualTransport).
+  if (pricing.partnerType === "LOCAL_VEHICLE") {
+    const manual = getLocalManualTransport(sel);
+    if (manual) {
+      const c = localManualTransportCost(manual, pax, tourLeaderCount);
+      return [
+        `Local Transport — manual price entered on the itinerary: ${fmtUSD(manual.price)} per vehicle, vehicle carries ${manual.cap} pax.`,
+        c.vehicles > 1
+          ? `${c.seats} seat(s) needed → ${c.vehicles} vehicles × ${fmtUSD(manual.price)} = ${fmtUSD(c.total)}, ÷ ${pax} pax.`
+          : `${c.seats} seat(s) fit in 1 vehicle: ${fmtUSD(c.total)} ÷ ${pax} pax.`,
+        `= ${fmtUSD(c.perPax)} per person`,
+      ];
+    }
+  }
 
   const overrideIds: string[] | null =
     Array.isArray(sel?._selectedVehicleTypeIds) && sel._selectedVehicleTypeIds.length > 0
