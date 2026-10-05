@@ -887,13 +887,30 @@ export function DayItemRow({
                       localPricingMode: mode,
                     })
                   }
-                  manualPrice={sel._localManualPrice ?? null}
+                  manualPerPersonNpr={sel._localManualPerPersonNpr ?? null}
+                  manualVehicleNpr={sel._localManualVehicleNpr ?? null}
                   manualPax={sel._localManualPax ?? null}
-                  onUpdateManual={(price, paxPerVehicle) =>
+                  manualMarkupPct={sel._localManualMarkupPct ?? null}
+                  legacyManualUsd={sel._localManualPrice ?? null}
+                  nprPerUsd={nprPerUsd ?? sel._nprPerUsd ?? null}
+                  onUpdateManual={({ perPersonNpr, vehicleNpr, pax: paxPerVehicle, markupPct }) =>
                     onUpdateSelection({
                       ...sel,
-                      _localManualPrice: price,
+                      _localManualPerPersonNpr: perPersonNpr,
+                      _localManualVehicleNpr: vehicleNpr,
                       _localManualPax: paxPerVehicle,
+                      _localManualMarkupPct: markupPct,
+                      // An NPR rate replaces any earlier USD manual price; with
+                      // no NPR rate entered (e.g. only the markup was edited, or
+                      // everything was cleared) keep / clear the legacy value
+                      // accordingly so an old saved USD price is never lost by
+                      // accident.
+                      _localManualPrice:
+                        (perPersonNpr != null && perPersonNpr > 0) || (vehicleNpr != null && vehicleNpr > 0)
+                          ? null
+                          : (perPersonNpr == null && vehicleNpr == null && paxPerVehicle == null && markupPct == null)
+                            ? null
+                            : (sel._localManualPrice ?? null),
                     })
                   }
                 />

@@ -12,6 +12,7 @@ import {
   buildActivitySupplierRatePricing,
   activitySupplierCostPerPax,
   syncActivitySupplierPackages,
+  localManualSummaryLabel,
 } from "../../../components/ResolvePricing";
 import {
   LocalDayItem,
@@ -221,9 +222,8 @@ export function DayAccordion({
       const tSelRate = tRates.find((r: any) => r.vehicleTypeId === (t as any).vehicleTypeId) ?? tRates[0];
       const isLocalVehicle = tSelRate?.partnerType === "LOCAL_VEHICLE";
       const summary = isLocalVehicle
-        ? ((t as any)._localManualPrice > 0 && (t as any)._localManualPax >= 1
-          ? `Manual $${Number((t as any)._localManualPrice).toFixed(2)} / ${Math.floor((t as any)._localManualPax)} pax`
-          : (t as any).localPricingMode === "reservation" ? "Per Reservation" : "Per Person")
+        ? (localManualSummaryLabel(t) ??
+          ((t as any).localPricingMode === "reservation" ? "Per Reservation" : "Per Person"))
         : `${qty}× ${vName}`;
       items.push({ id: tKey ? `t-${tKey}` : `t-${t.vendorId}`, type: "transport", name: t.vendorName, summary, selectionData: t });
     }

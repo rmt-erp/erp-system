@@ -6,6 +6,7 @@ import {
   computeAutoFitVehicleTypeIds,
   getLocalManualTransport,
   localManualTransportCost,
+  LOCAL_MANUAL_DEFAULT_MARKUP_PCT,
 } from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -371,12 +372,32 @@ interface LocalVehiclePricingEditorProps {
   mode: "per_person" | "reservation";
   groupSize: number;
   onUpdate: (mode: "per_person" | "reservation") => void;
-  /** Manually entered price of ONE vehicle (USD). Optional — omit to hide the manual-price section. */
-  manualPrice?: number | null;
-  /** How many pax that vehicle can carry. */
+  /**
+   * Manual rate, entered in NPR (optional — omit `onUpdateManual` to hide the
+   * whole manual section). A markup % (default 20) is added on top and the
+   * total selling price is shown in USD.
+   *   - Per Person mode      → `manualPerPersonNpr` (rate per head, never divided by pax)
+   *   - Per Reservation mode → `manualVehicleNpr` (ONE vehicle) + `manualPax` (pax it carries)
+   */
+  manualPerPersonNpr?: number | null;
+  manualVehicleNpr?: number | null;
   manualPax?: number | null;
-  /** Save (or, with nulls, clear) the manual price + pax-per-vehicle. */
-  onUpdateManual?: (price: number | null, pax: number | null) => void;
+  /** Markup %. null / undefined → 20 (default). */
+  manualMarkupPct?: number | null;
+  /** Legacy USD per-vehicle manual price saved before NPR support (read-only; still honoured). */
+  legacyManualUsd?: number | null;
+  /** NPR per 1 USD — used to show the total selling price in USD. */
+  nprPerUsd?: number | null;
+  /**
+   * Fired on blur / Enter with ALL manual values, so editing one field never
+   * clobbers another. `null` clears a value (markup null → back to 20%).
+   */
+  onUpdateManual?: (values: {
+    perPersonNpr: number | null;
+    vehicleNpr: number | null;
+    pax: number | null;
+    markupPct: number | null;
+  }) => void;
 }
 
 export function LocalVehiclePricingEditor({
@@ -384,34 +405,94 @@ export function LocalVehiclePricingEditor({
   mode,
   groupSize,
   onUpdate,
-  manualPrice,
+  manualPerPersonNpr,
+  manualVehicleNpr,
   manualPax,
+  manualMarkupPct,
+  legacyManualUsd,
+  nprPerUsd,
   onUpdateManual,
 }: LocalVehiclePricingEditorProps) {
   const pax = Math.max(groupSize, 1);
+  const fxRate = nprPerUsd != null && nprPerUsd > 0 ? nprPerUsd : 134;
+  const savedMarkup = manualMarkupPct != null && Number.isFinite(manualMarkupPct) && manualMarkupPct >= 0
+    ? manualMarkupPct
+    : LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
+
+  const seed = (n: number | null | undefined) => (n != null && n > 0 ? String(n) : "");
 
   // Draft strings so typing isn't interrupted by a save/re-render on every
   // keystroke; committed on blur / Enter. Re-seeded when the saved values change.
-  const [priceDraft, setPriceDraft] = useState<string>(manualPrice != null && manualPrice > 0 ? String(manualPrice) : "");
+  const [perPersonDraft, setPerPersonDraft] = useState<string>(seed(manualPerPersonNpr));
+  const [vehicleDraft, setVehicleDraft] = useState<string>(seed(manualVehicleNpr));
   const [paxDraft, setPaxDraft] = useState<string>(manualPax != null && manualPax > 0 ? String(manualPax) : "");
+  const [markupDraft, setMarkupDraft] = useState<string>(String(savedMarkup));
   useEffect(() => {
-    setPriceDraft(manualPrice != null && manualPrice > 0 ? String(manualPrice) : "");
+    setPerPersonDraft(seed(manualPerPersonNpr));
+    setVehicleDraft(seed(manualVehicleNpr));
     setPaxDraft(manualPax != null && manualPax > 0 ? String(manualPax) : "");
-  }, [manualPrice, manualPax]);
+    setMarkupDraft(String(savedMarkup));
+  }, [manualPerPersonNpr, manualVehicleNpr, manualPax, savedMarkup]);
+
+  const parseNpr = (v: string): number | null => {
+    if (v.trim() === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+  };
+  const parsePax = (v: string): number | null => {
+    if (v.trim() === "") return null;
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  };
+  // Blank / invalid markup → null (= default 20%). 0 is a valid markup.
+  const parseMarkup = (v: string): number | null => {
+    if (v.trim() === "") return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  };
 
   const commitManual = () => {
     if (!onUpdateManual) return;
-    const p = priceDraft.trim() === "" ? null : Number(priceDraft);
-    const c = paxDraft.trim() === "" ? null : Math.floor(Number(paxDraft));
-    const nextPrice = p != null && Number.isFinite(p) && p > 0 ? Math.round(p * 100) / 100 : null;
-    const nextPax = c != null && Number.isFinite(c) && c >= 1 ? c : null;
-    if (nextPrice === (manualPrice ?? null) && nextPax === (manualPax ?? null)) return;
-    onUpdateManual(nextPrice, nextPax);
+    const next = {
+      perPersonNpr: parseNpr(perPersonDraft),
+      vehicleNpr: parseNpr(vehicleDraft),
+      pax: parsePax(paxDraft),
+      markupPct: parseMarkup(markupDraft),
+    };
+    const nextEffMarkup = next.markupPct ?? LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
+    if (
+      next.perPersonNpr === (manualPerPersonNpr != null && manualPerPersonNpr > 0 ? manualPerPersonNpr : null) &&
+      next.vehicleNpr === (manualVehicleNpr != null && manualVehicleNpr > 0 ? manualVehicleNpr : null) &&
+      next.pax === (manualPax != null && manualPax > 0 ? manualPax : null) &&
+      nextEffMarkup === savedMarkup
+    ) {
+      // Nothing changed — just normalise a blank/invalid markup box back to the shown value.
+      setMarkupDraft(String(savedMarkup));
+      return;
+    }
+    onUpdateManual(next);
   };
 
-  const manual = getLocalManualTransport({ _localManualPrice: manualPrice, _localManualPax: manualPax });
+  const isPerPersonMode = mode === "per_person";
+  const manual = getLocalManualTransport(
+    {
+      localPricingMode: mode,
+      _localManualPerPersonNpr: manualPerPersonNpr,
+      _localManualVehicleNpr: manualVehicleNpr,
+      _localManualPax: manualPax,
+      _localManualMarkupPct: manualMarkupPct,
+      _localManualPrice: legacyManualUsd,
+    },
+    fxRate,
+  );
   const manualCost = manual ? localManualTransportCost(manual, pax) : null;
-  const hasAnyManualInput = priceDraft.trim() !== "" || paxDraft.trim() !== "";
+  const hasAnyManualInput =
+    perPersonDraft.trim() !== "" ||
+    vehicleDraft.trim() !== "" ||
+    paxDraft.trim() !== "" ||
+    (legacyManualUsd != null && legacyManualUsd > 0);
+
+  const fmtNpr = (n: number) => `NPR ${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
   const perPersonPrice = rate?.perPersonTotalUsd ?? 0;
   const reservationPrice = rate?.reservationTotalUsd ?? 0;
@@ -542,92 +623,172 @@ export function LocalVehiclePricingEditor({
         })}
       </div>
 
-      {/* Manual price — for local reserved transport whose rate couldn't be
-          confirmed (left empty in the ERP). Takes priority over the rates
-          above once BOTH fields are filled in; a price typed directly on the
-          Pricing Sheet still overrides this. */}
-      {onUpdateManual && (
-        <div
-          style={{
-            marginTop: 10,
-            paddingTop: 10,
-            borderTop: "1px dashed #E2E8F0",
-          }}
-        >
+      {/* Manual rate — for local transport whose rate couldn't be confirmed
+          (left empty in the ERP). Entered in NPR with a markup % (default
+          20%); only the total selling price is shown in USD. Takes priority
+          over the rates above once filled in; a price typed directly on the
+          Pricing Sheet still overrides this. Fields follow the selected mode:
+          Per Person → one NPR rate per head (never divided by pax);
+          Per Reservation → NPR price per vehicle + pax in vehicle. */}
+      {onUpdateManual && (() => {
+        const inputStyle: React.CSSProperties = {
+          fontSize: 12,
+          padding: "5px 8px",
+          border: "1px solid #CBD5E1",
+          borderRadius: 6,
+          background: "#fff",
+        };
+        const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 3, flex: "1 1 110px" };
+        const onEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        };
+        const npr = manual?.nprRate ?? 0;
+        const markupAmtNpr = npr * (manual?.markupPct ?? 0) / 100;
+        const withMarkupNpr = npr + markupAmtNpr;
+        return (
           <div
             style={{
-              fontSize: 10,
-              fontWeight: 700,
-              color: "#94A3B8",
-              textTransform: "uppercase",
-              letterSpacing: "0.07em",
-              marginBottom: 6,
+              marginTop: 10,
+              paddingTop: 10,
+              borderTop: "1px dashed #E2E8F0",
             }}
           >
-            Manual price (optional)
-          </div>
-          <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
-            Rate not confirmed? Enter the price of one vehicle and how many pax it carries.
-            Cost per person = price ÷ pax (extra vehicles are added if the group is larger).
-            This replaces the rates above.
-          </div>
-          <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
-            <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 110px" }}>
-              <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Price per vehicle (USD)</span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                value={priceDraft}
-                placeholder="e.g. 120"
-                onChange={(e) => setPriceDraft(e.target.value)}
-                onBlur={commitManual}
-                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                style={{ fontSize: 12, padding: "5px 8px", border: "1px solid #CBD5E1", borderRadius: 6, background: "#fff" }}
-              />
-            </label>
-            <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 110px" }}>
-              <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Pax in vehicle</span>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={paxDraft}
-                placeholder="e.g. 4"
-                onChange={(e) => setPaxDraft(e.target.value)}
-                onBlur={commitManual}
-                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-                style={{ fontSize: 12, padding: "5px 8px", border: "1px solid #CBD5E1", borderRadius: 6, background: "#fff" }}
-              />
-            </label>
-            {hasAnyManualInput && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPriceDraft("");
-                  setPaxDraft("");
-                  onUpdateManual(null, null);
-                }}
-                style={{ fontSize: 11, fontWeight: 600, color: "#64748B", background: "none", border: "none", cursor: "pointer", padding: "6px 4px" }}
-              >
-                Clear
-              </button>
-            )}
-          </div>
-          {manual && manualCost ? (
-            <div style={{ marginTop: 8, fontSize: 11, color: "#EA580C", fontWeight: 600 }}>
-              Using manual price: ${manual.price.toFixed(2)} ÷ {manual.cap} pax
-              {manualCost.vehicles > 1
-                ? ` · ${manualCost.vehicles} vehicles for ${pax} pax = $${manualCost.perPax.toFixed(2)} / person`
-                : ` · $${manualCost.perPax.toFixed(2)} / person for ${pax} pax`}
+            <div
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                color: "#94A3B8",
+                textTransform: "uppercase",
+                letterSpacing: "0.07em",
+                marginBottom: 6,
+              }}
+            >
+              Manual rate (optional) — {isPerPersonMode ? "Per Person" : "Per Reservation"}
             </div>
-          ) : hasAnyManualInput ? (
-            <div style={{ marginTop: 8, fontSize: 10.5, color: "#B45309" }}>
-              Enter both the price and the pax to apply the manual price.
+            <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
+              {isPerPersonMode
+                ? "Rate not confirmed? Enter the rate per person in NPR. It is charged per head — it is not divided by the group size. The markup is added on top and the selling price is converted to USD."
+                : "Rate not confirmed? Enter the price of one vehicle in NPR and how many pax it carries. Extra vehicles are added if the group is larger, and the total is split across the pax. The markup is added on top and the selling price is converted to USD."}
+              {" "}This replaces the rates above.
             </div>
-          ) : null}
-        </div>
-      )}
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+              {isPerPersonMode ? (
+                <label style={labelStyle}>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Rate per person (NPR)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={perPersonDraft}
+                    placeholder="e.g. 5000"
+                    onChange={(e) => setPerPersonDraft(e.target.value)}
+                    onBlur={commitManual}
+                    onKeyDown={onEnter}
+                    style={inputStyle}
+                  />
+                </label>
+              ) : (
+                <>
+                  <label style={labelStyle}>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Price per vehicle (NPR)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={vehicleDraft}
+                      placeholder="e.g. 15000"
+                      onChange={(e) => setVehicleDraft(e.target.value)}
+                      onBlur={commitManual}
+                      onKeyDown={onEnter}
+                      style={inputStyle}
+                    />
+                  </label>
+                  <label style={labelStyle}>
+                    <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Pax in vehicle</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={paxDraft}
+                      placeholder="e.g. 4"
+                      onChange={(e) => setPaxDraft(e.target.value)}
+                      onBlur={commitManual}
+                      onKeyDown={onEnter}
+                      style={inputStyle}
+                    />
+                  </label>
+                </>
+              )}
+              <label style={{ ...labelStyle, flex: "0 1 90px" }}>
+                <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Markup (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={markupDraft}
+                  placeholder={String(LOCAL_MANUAL_DEFAULT_MARKUP_PCT)}
+                  onChange={(e) => setMarkupDraft(e.target.value)}
+                  onBlur={commitManual}
+                  onKeyDown={onEnter}
+                  style={inputStyle}
+                />
+              </label>
+              {hasAnyManualInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPerPersonDraft("");
+                    setVehicleDraft("");
+                    setPaxDraft("");
+                    setMarkupDraft(String(LOCAL_MANUAL_DEFAULT_MARKUP_PCT));
+                    onUpdateManual({ perPersonNpr: null, vehicleNpr: null, pax: null, markupPct: null });
+                  }}
+                  style={{ fontSize: 11, fontWeight: 600, color: "#64748B", background: "none", border: "none", cursor: "pointer", padding: "6px 4px" }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {manual && manualCost ? (
+              manual.isLegacyUsd ? (
+                <div style={{ marginTop: 8, fontSize: 11, color: "#EA580C", fontWeight: 600 }}>
+                  Using earlier saved USD price: ${manual.price.toFixed(2)} ÷ {manual.cap} pax
+                  {manualCost.vehicles > 1
+                    ? ` · ${manualCost.vehicles} vehicles for ${pax} pax`
+                    : ` · 1 vehicle for ${pax} pax`}
+                  {" "}— enter an NPR price above to replace it.
+                  <div style={{ marginTop: 2 }}>
+                    Total selling price: ${manualCost.total.toFixed(2)}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ marginTop: 8, fontSize: 11, color: "#EA580C", fontWeight: 600, lineHeight: 1.5 }}>
+                  <div>
+                    {manual.kind === "per_person"
+                      ? `${fmtNpr(npr)} per person`
+                      : `${fmtNpr(npr)} per vehicle${manualCost.vehicles > 1 ? ` × ${manualCost.vehicles} vehicles` : ""}`}
+                    {" "}+ {manual.markupPct}% markup
+                    {manual.kind === "per_person"
+                      ? ` = ${fmtNpr(withMarkupNpr)} per person × ${pax} pax`
+                      : ` = ${fmtNpr(withMarkupNpr * manualCost.vehicles)} for ${pax} pax`}
+                  </div>
+                  <div>Total selling price: ${manualCost.total.toFixed(2)}</div>
+                  <div style={{ fontSize: 10, fontWeight: 500, color: "#94A3B8" }}>
+                    @ NPR {fxRate} / USD
+                  </div>
+                </div>
+              )
+            ) : hasAnyManualInput ? (
+              <div style={{ marginTop: 8, fontSize: 10.5, color: "#B45309" }}>
+                {isPerPersonMode
+                  ? "Enter the NPR rate per person to apply the manual rate."
+                  : "Enter both the NPR price and the pax in the vehicle to apply the manual rate."}
+              </div>
+            ) : null}
+          </div>
+        );
+      })()}
     </div>
   );
 }

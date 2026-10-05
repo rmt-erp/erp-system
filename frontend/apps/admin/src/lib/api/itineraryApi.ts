@@ -136,11 +136,18 @@ export interface ItineraryTransportSelection {
   // rate's two totals (per-person vs per-reservation) this selection uses.
   // Ignored for all other partner types.
   localPricingMode?: "per_person" | "reservation" | null;
-  // Local Transport group only — manual price entered on the itinerary because
-  // the service's own rate is often unconfirmed/empty. `_localManualPrice` is
-  // the price of ONE vehicle (USD); `_localManualPax` is how many pax that
-  // vehicle can carry. Both must be set for it to apply; it then takes
-  // priority over the stored rate (but not over a Pricing Sheet column edit).
+  // Local Transport group only — manual rate entered on the itinerary because
+  // the service's own rate is often unconfirmed/empty. Entered in NPR; a markup
+  // % (default 20) is added on top and the total is converted to USD.
+  //   Per Person mode      → `_localManualPerPersonNpr` (NPR per head — never divided by pax)
+  //   Per Reservation mode → `_localManualVehicleNpr` (NPR for ONE vehicle) + `_localManualPax`
+  //   Both                 → `_localManualMarkupPct` (null/undefined = 20)
+  // It takes priority over the stored rate (but not over a Pricing Sheet column edit).
+  _localManualPerPersonNpr?: number | null;
+  _localManualVehicleNpr?: number | null;
+  _localManualMarkupPct?: number | null;
+  // LEGACY — older itineraries saved a USD price of ONE vehicle here (with
+  // `_localManualPax`). Still honoured until an NPR rate replaces it.
   _localManualPrice?: number | null;
   _localManualPax?: number | null;
   // Per-pax-column manual prices typed on the Pricing Sheet (parallel to the

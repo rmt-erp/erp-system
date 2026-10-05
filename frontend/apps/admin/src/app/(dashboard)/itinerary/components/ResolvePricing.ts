@@ -323,40 +323,126 @@ export function buildTransportPricing(
 }
 
 /**
- * Local Transport group (LOCAL_VEHICLE) — manual vehicle price.
+ * Local Transport group (LOCAL_VEHICLE) — manual rate, entered in NPR.
  *
- * Local reserved transport often has no confirmed rate in the ERP (the rate
- * row is left empty), so the office can type the price themselves in the Day
- * Accordion: the price of ONE vehicle (`_localManualPrice`, USD) and how many
- * pax that vehicle can carry (`_localManualPax`). BOTH must be set (> 0) for
- * the manual price to take effect; otherwise the stored rate is used exactly
- * as before.
+ * Local transport often has no confirmed rate in the ERP (the rate row is
+ * left empty), so the office types the rate themselves in the Day Accordion.
+ * The rate is kept in NPR (the currency the office actually negotiates in) and
+ * a markup % (default 20%) is added on top; the result is converted to USD
+ * with the live NPR→USD rate. The USD figure is a SELLING price — markup
+ * already included — and is used as-is by the Pricing Sheet / PDF.
+ *
+ *   Per Person mode   : `_localManualPerPersonNpr`  → NPR rate per head.
+ *                       Charged per head — NEVER divided by pax size.
+ *   Per Reservation   : `_localManualVehicleNpr` + `_localManualPax`
+ *                       → NPR price of ONE vehicle and how many pax it carries.
+ *                       As many vehicles as needed are added, then the total
+ *                       is split across the paying pax.
+ *   Both modes        : `_localManualMarkupPct` (blank / unset = 20%).
+ *
+ *   selling USD = NPR × (1 + markup / 100) ÷ nprPerUsd
+ *
+ * Legacy: itineraries saved before NPR support hold a USD per-vehicle price in
+ * `_localManualPrice` (+ `_localManualPax`). That still works exactly as it did
+ * (no markup, no conversion) until an NPR rate is entered to replace it.
  *
  * Priority (highest first):
  *   1. A per-column override typed on the Pricing Sheet (`_pricingOverrides`)
- *   2. This manual vehicle price + capacity
+ *   2. This manual rate (NPR, or legacy USD)
  *   3. The rate stored on the service (per person / per reservation)
  */
+export const LOCAL_MANUAL_DEFAULT_MARKUP_PCT = 20;
+
 export interface LocalManualTransport {
-  /** Price of one vehicle, USD. */
+  /** per_person: `price` is per head. per_vehicle: `price` is ONE vehicle. */
+  kind: "per_person" | "per_vehicle";
+  /** SELLING price in USD (markup included): per head, or per vehicle. */
   price: number;
-  /** Pax one vehicle can carry (whole number >= 1). */
+  /** Pax one vehicle can carry (whole number >= 1). 0 for per_person. */
   cap: number;
+  /** The NPR rate the office typed (before markup). null for legacy USD entries. */
+  nprRate: number | null;
+  /** Markup % applied on top of the NPR rate (0 for legacy USD entries). */
+  markupPct: number;
+  /** NPR per 1 USD used for the conversion. */
+  nprPerUsd: number;
+  /** True when this is an old USD-only manual price (no NPR / markup). */
+  isLegacyUsd: boolean;
 }
 
-export function getLocalManualTransport(sel: any): LocalManualTransport | null {
-  const price = Number(sel?._localManualPrice);
+/** Markup % for a selection — unset / blank / invalid / negative → 20. */
+export function getLocalManualMarkupPct(sel: any): number {
+  const raw = sel?._localManualMarkupPct;
+  if (raw === null || raw === undefined || raw === "") return LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : LOCAL_MANUAL_DEFAULT_MARKUP_PCT;
+}
+
+/** NPR → USD selling price, markup included. */
+export function localManualNprToUsd(npr: number, markupPct: number, nprPerUsd: number): number {
+  const rate = nprPerUsd > 0 ? nprPerUsd : 134;
+  return (npr * (1 + markupPct / 100)) / rate;
+}
+
+export function getLocalManualTransport(
+  sel: any,
+  nprPerUsd?: number | null,
+): LocalManualTransport | null {
+  const selRate = Number(sel?._nprPerUsd);
+  const rate =
+    nprPerUsd != null && nprPerUsd > 0 ? nprPerUsd
+    : Number.isFinite(selRate) && selRate > 0 ? selRate
+    : 134;
+  const markupPct = getLocalManualMarkupPct(sel);
   const cap = Math.floor(Number(sel?._localManualPax));
-  if (!Number.isFinite(price) || price <= 0) return null;
-  if (!Number.isFinite(cap) || cap < 1) return null;
-  return { price, cap };
+  const capOk = Number.isFinite(cap) && cap >= 1;
+  const mode: "per_person" | "reservation" = sel?.localPricingMode === "reservation" ? "reservation" : "per_person";
+
+  if (mode === "per_person") {
+    const npr = Number(sel?._localManualPerPersonNpr);
+    if (Number.isFinite(npr) && npr > 0) {
+      return {
+        kind: "per_person",
+        price: localManualNprToUsd(npr, markupPct, rate),
+        cap: 0,
+        nprRate: npr,
+        markupPct,
+        nprPerUsd: rate,
+        isLegacyUsd: false,
+      };
+    }
+  } else {
+    const npr = Number(sel?._localManualVehicleNpr);
+    if (Number.isFinite(npr) && npr > 0 && capOk) {
+      return {
+        kind: "per_vehicle",
+        price: localManualNprToUsd(npr, markupPct, rate),
+        cap,
+        nprRate: npr,
+        markupPct,
+        nprPerUsd: rate,
+        isLegacyUsd: false,
+      };
+    }
+  }
+
+  // Legacy USD per-vehicle manual price (saved before NPR support).
+  const legacy = Number(sel?._localManualPrice);
+  if (Number.isFinite(legacy) && legacy > 0 && capOk) {
+    return { kind: "per_vehicle", price: legacy, cap, nprRate: null, markupPct: 0, nprPerUsd: rate, isLegacyUsd: true };
+  }
+  return null;
 }
 
 /**
- * Manual local-vehicle cost for one pax column: as many vehicles as needed to
- * seat everyone (ceil(seats / cap)), each at the manual price, then the total
- * divided by the paying pax. e.g. $100 / 4 pax-vehicle:
- *   3 pax → 1 vehicle → $100 / 3 ; 4 pax → $100 / 4 ; 5 pax → 2 vehicles → $200 / 5
+ * Manual local-transport cost for one pax column.
+ *
+ *  - per_person : price × pax in total, i.e. exactly `price` per head. Pax size
+ *                 never divides it.
+ *  - per_vehicle: as many vehicles as needed to seat everyone (ceil(seats / cap)),
+ *                 each at the manual price, then the total divided by the paying
+ *                 pax. e.g. 4-pax vehicle: 3 pax → 1 vehicle ÷ 3 ; 4 pax →
+ *                 1 vehicle ÷ 4 ; 5 pax → 2 vehicles ÷ 5
  */
 export function localManualTransportCost(
   manual: LocalManualTransport,
@@ -365,9 +451,35 @@ export function localManualTransportCost(
 ): { seats: number; vehicles: number; total: number; perPax: number } {
   const seats = pax + Math.max(0, tourLeaderCount || 0);
   if (pax <= 0) return { seats, vehicles: 0, total: 0, perPax: 0 };
+  if (manual.kind === "per_person") {
+    return { seats, vehicles: 0, total: manual.price * pax, perPax: manual.price };
+  }
   const vehicles = Math.max(1, Math.ceil(seats / manual.cap));
   const total = manual.price * vehicles;
   return { seats, vehicles, total, perPax: total / pax };
+}
+
+/** Short label for the itinerary item row, e.g. "Manual NPR 5,000 / person +20%". */
+export function localManualSummaryLabel(sel: any): string | null {
+  const markup = getLocalManualMarkupPct(sel);
+  const fmt = (n: number) => `NPR ${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const mode = sel?.localPricingMode === "reservation" ? "reservation" : "per_person";
+  if (mode === "per_person") {
+    const npr = Number(sel?._localManualPerPersonNpr);
+    if (Number.isFinite(npr) && npr > 0) return `Manual ${fmt(npr)} / person +${markup}%`;
+  } else {
+    const npr = Number(sel?._localManualVehicleNpr);
+    const cap = Math.floor(Number(sel?._localManualPax));
+    if (Number.isFinite(npr) && npr > 0 && Number.isFinite(cap) && cap >= 1) {
+      return `Manual ${fmt(npr)} / ${cap} pax +${markup}%`;
+    }
+  }
+  const legacy = Number(sel?._localManualPrice);
+  const cap = Math.floor(Number(sel?._localManualPax));
+  if (Number.isFinite(legacy) && legacy > 0 && Number.isFinite(cap) && cap >= 1) {
+    return `Manual $${legacy.toFixed(2)} / ${cap} pax`;
+  }
+  return null;
 }
 
 /**
@@ -400,11 +512,11 @@ function transportCostPerPax(
 ): number {
   if (pax <= 0) return 0;
 
-  // Local Transport group: a manually entered vehicle price + capacity (Day
-  // Accordion) takes priority over the rate stored on the service. Only
-  // applies to LOCAL_VEHICLE rates and only when BOTH values are set.
+  // Local Transport group: a manually entered NPR rate (+ markup) from the Day
+  // Accordion takes priority over the rate stored on the service. Only
+  // applies to LOCAL_VEHICLE rates (see getLocalManualTransport).
   if (pricing.partnerType === "LOCAL_VEHICLE") {
-    const manual = getLocalManualTransport(sel);
+    const manual = getLocalManualTransport(sel, pricing.nprPerUsd ?? sel?._nprPerUsd);
     if (manual) return localManualTransportCost(manual, pax, tourLeaderCount).perPax;
   }
 
