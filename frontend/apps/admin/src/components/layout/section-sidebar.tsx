@@ -4,9 +4,87 @@ import { memo, useEffect, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import type { NavLink } from "@/app/types/types";
-import { ChevronLeft } from "lucide-react";
+import {
+  ChevronLeft,
+  LayoutDashboard,
+  Store,
+  Tags,
+  BedDouble,
+  Truck,
+  Compass,
+  ClipboardList,
+  Route,
+  FilePlus,
+  Send,
+  LayoutTemplate,
+  CalendarCheck,
+  CalendarPlus,
+  CalendarDays,
+  Target,
+  Share2,
+  Users,
+  FileText,
+  TrendingUp,
+  Contact,
+  Wallet,
+  Ticket,
+  Receipt,
+  BarChart3,
+  LineChart,
+  type LucideIcon,
+} from "lucide-react";
 
 const STORAGE_KEY = "section-sidebar-collapsed";
+
+// Icon shown for each sub-link (keyed by the sub-link `id` from navLinks.ts).
+// Includes the ids of sections that are currently commented out in navLinks
+// (CRM, Staff, Documents) so they get icons automatically when re-enabled.
+// Anything not listed here falls back to DEFAULT_ICON, so a new sub-link never
+// renders without an icon.
+const DEFAULT_ICON: LucideIcon = FileText;
+
+const SUB_LINK_ICONS: Record<string, LucideIcon> = {
+  // Vendors
+  "vendor-master": Store,
+  "rate-cards": Tags,
+  "hotel-inventory": BedDouble,
+  "transport-fleet": Truck,
+  "guide-master": Compass,
+  "purchase-orders": ClipboardList,
+
+  // Itinerary
+  "itinerary-all": Route,
+  "itinerary-new": FilePlus,
+  "itinerary-sent-email": Send,
+  "itinerary-email-templates": LayoutTemplate,
+
+  // Bookings
+  "bookings-department-dashboard": LayoutDashboard,
+  "all-bookings": CalendarCheck,
+  "new-bookings": CalendarPlus,
+
+  // CRM (currently commented out in navLinks.ts)
+  "crm-overview": LayoutDashboard,
+  "crm-leads": Target,
+  "crm-lead-sources": Share2,
+  "crm-customers": Users,
+  "crm-quotations": FileText,
+  "crm-pipeline": TrendingUp,
+
+  // Staff (currently commented out in navLinks.ts)
+  "duty-roster": CalendarDays,
+  "staff-profiles": Contact,
+  assignment: ClipboardList,
+  payment: Wallet,
+  availability: CalendarCheck,
+
+  // Documents (currently commented out in navLinks.ts)
+  vouchers: Ticket,
+  "invoice-receipts": Receipt,
+  "itineraries-doc": FileText,
+  reports: BarChart3,
+  analytics: LineChart,
+};
 
 interface SectionSidebarProps {
   sectionId: string;
@@ -111,6 +189,7 @@ export const SectionSidebar = memo(function SectionSidebar({
         <nav className="scrollbar-hide flex-1 space-y-0.5 overflow-y-auto p-2">
           {subLinks.map((sub) => {
             const active = isActiveLink(sub.href);
+            const Icon = SUB_LINK_ICONS[sub.id] ?? DEFAULT_ICON;
             return (
               <Link
                 key={sub.id}
@@ -125,10 +204,14 @@ export const SectionSidebar = memo(function SectionSidebar({
                   collapsed && "justify-center px-0",
                 )}
               >
-                <span
+                <Icon
+                  aria-hidden="true"
                   className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full transition-colors",
-                    active ? "bg-primary" : "bg-border group-hover:bg-muted-foreground/50",
+                    "shrink-0 transition-colors",
+                    collapsed ? "h-[18px] w-[18px]" : "h-4 w-4",
+                    active
+                      ? "text-primary"
+                      : "text-muted-foreground group-hover:text-foreground",
                   )}
                 />
                 {!collapsed && <span className="truncate">{sub.name}</span>}
