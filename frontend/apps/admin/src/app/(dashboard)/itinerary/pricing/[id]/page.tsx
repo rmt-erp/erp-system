@@ -184,6 +184,55 @@ export default function PricingPage() {
     }
   }, [id, itinerary, nprPerUsd, agentNames]);
 
+  // Local Transport group rows (Transportation section): set — or, with
+  // `null`, clear — the manual price of one pax column. Exactly the same
+  // `_pricingOverrides` mechanism as handleSetGuideCellPrice, but stored on the
+  // transport selection. For a row merged across several days the typed value
+  // is the row's TOTAL, split across the underlying day entries (last one takes
+  // the rounding remainder) so the merged row shows exactly what was typed.
+  const handleSetTransportCellPrice = useCallback(async (item: LineItem, paxIdx: number, value: number | null) => {
+    if (!itinerary) return;
+
+    const targets: Array<{ _dayIndex: number; _selIndex: number }> =
+      item._sources ??
+      (item._dayIndex !== undefined && item._selIndex !== undefined
+        ? [{ _dayIndex: item._dayIndex, _selIndex: item._selIndex }]
+        : []);
+    if (targets.length === 0) return;
+
+    const newDays = JSON.parse(JSON.stringify(itinerary.days));
+
+    let allocated = 0;
+    targets.forEach(({ _dayIndex, _selIndex }, ti) => {
+      const transport = newDays[_dayIndex]?.transportSelections?.[_selIndex];
+      if (!transport) return;
+      if (!Array.isArray(transport._pricingOverrides)) transport._pricingOverrides = [];
+      if (value === null) {
+        transport._pricingOverrides[paxIdx] = null;
+        return;
+      }
+      const isLast = ti === targets.length - 1;
+      const share = isLast
+        ? Math.round((value - allocated) * 100) / 100
+        : Math.round((value / targets.length) * 100) / 100;
+      allocated += share;
+      transport._pricingOverrides[paxIdx] = share;
+    });
+
+    const materializedDays = materializeDaysPricing(newDays, itinerary.groupSize, nprPerUsd, agentNames);
+    setItinerary((prev: any) => ({ ...prev, days: materializedDays }));
+
+    setSaving(true);
+    try {
+      await itineraryApi.savePlan(id, { days: materializedDays });
+    } catch (e) {
+      console.error("Failed to save local transport price", e);
+      setItinerary((prev: any) => ({ ...prev, days: itinerary.days }));
+    } finally {
+      setSaving(false);
+    }
+  }, [id, itinerary, nprPerUsd, agentNames]);
+
   // Remove a guide TRANSPORT row from the itinerary (Super Admin only — the
   // sheet only offers the button to them). For a merged multi-day row this
   // removes every underlying day entry. Indexes are spliced highest-first per
@@ -545,6 +594,7 @@ export default function PricingPage() {
           readOnly={!canEdit || (!!itinerary.isLocked && !canUnlock)}
           onDeleteGuideCell={handleDeleteGuideCell}
           onSetGuideCellPrice={handleSetGuideCellPrice}
+          onSetTransportCellPrice={handleSetTransportCellPrice}
           onRemoveGuide={handleRemoveGuide}
           guideTransportById={guideTransportById}
           onDeleteAirlineCell={handleDeleteAirlineCell}

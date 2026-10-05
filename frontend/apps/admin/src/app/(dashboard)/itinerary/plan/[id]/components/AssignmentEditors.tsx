@@ -2,7 +2,11 @@
 
 import React, { useState, useEffect } from "react";
 import { Check } from "lucide-react";
-import { computeAutoFitVehicleTypeIds } from "../../../components/ResolvePricing";
+import {
+  computeAutoFitVehicleTypeIds,
+  getLocalManualTransport,
+  localManualTransportCost,
+} from "../../../components/ResolvePricing";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // VehicleAssignmentEditor
@@ -367,6 +371,12 @@ interface LocalVehiclePricingEditorProps {
   mode: "per_person" | "reservation";
   groupSize: number;
   onUpdate: (mode: "per_person" | "reservation") => void;
+  /** Manually entered price of ONE vehicle (USD). Optional — omit to hide the manual-price section. */
+  manualPrice?: number | null;
+  /** How many pax that vehicle can carry. */
+  manualPax?: number | null;
+  /** Save (or, with nulls, clear) the manual price + pax-per-vehicle. */
+  onUpdateManual?: (price: number | null, pax: number | null) => void;
 }
 
 export function LocalVehiclePricingEditor({
@@ -374,8 +384,34 @@ export function LocalVehiclePricingEditor({
   mode,
   groupSize,
   onUpdate,
+  manualPrice,
+  manualPax,
+  onUpdateManual,
 }: LocalVehiclePricingEditorProps) {
   const pax = Math.max(groupSize, 1);
+
+  // Draft strings so typing isn't interrupted by a save/re-render on every
+  // keystroke; committed on blur / Enter. Re-seeded when the saved values change.
+  const [priceDraft, setPriceDraft] = useState<string>(manualPrice != null && manualPrice > 0 ? String(manualPrice) : "");
+  const [paxDraft, setPaxDraft] = useState<string>(manualPax != null && manualPax > 0 ? String(manualPax) : "");
+  useEffect(() => {
+    setPriceDraft(manualPrice != null && manualPrice > 0 ? String(manualPrice) : "");
+    setPaxDraft(manualPax != null && manualPax > 0 ? String(manualPax) : "");
+  }, [manualPrice, manualPax]);
+
+  const commitManual = () => {
+    if (!onUpdateManual) return;
+    const p = priceDraft.trim() === "" ? null : Number(priceDraft);
+    const c = paxDraft.trim() === "" ? null : Math.floor(Number(paxDraft));
+    const nextPrice = p != null && Number.isFinite(p) && p > 0 ? Math.round(p * 100) / 100 : null;
+    const nextPax = c != null && Number.isFinite(c) && c >= 1 ? c : null;
+    if (nextPrice === (manualPrice ?? null) && nextPax === (manualPax ?? null)) return;
+    onUpdateManual(nextPrice, nextPax);
+  };
+
+  const manual = getLocalManualTransport({ _localManualPrice: manualPrice, _localManualPax: manualPax });
+  const manualCost = manual ? localManualTransportCost(manual, pax) : null;
+  const hasAnyManualInput = priceDraft.trim() !== "" || paxDraft.trim() !== "";
 
   const perPersonPrice = rate?.perPersonTotalUsd ?? 0;
   const reservationPrice = rate?.reservationTotalUsd ?? 0;
@@ -505,6 +541,93 @@ export function LocalVehiclePricingEditor({
           );
         })}
       </div>
+
+      {/* Manual price — for local reserved transport whose rate couldn't be
+          confirmed (left empty in the ERP). Takes priority over the rates
+          above once BOTH fields are filled in; a price typed directly on the
+          Pricing Sheet still overrides this. */}
+      {onUpdateManual && (
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: "1px dashed #E2E8F0",
+          }}
+        >
+          <div
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              color: "#94A3B8",
+              textTransform: "uppercase",
+              letterSpacing: "0.07em",
+              marginBottom: 6,
+            }}
+          >
+            Manual price (optional)
+          </div>
+          <div style={{ fontSize: 10.5, color: "#64748B", marginBottom: 8, lineHeight: 1.4 }}>
+            Rate not confirmed? Enter the price of one vehicle and how many pax it carries.
+            Cost per person = price ÷ pax (extra vehicles are added if the group is larger).
+            This replaces the rates above.
+          </div>
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
+            <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 110px" }}>
+              <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Price per vehicle (USD)</span>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={priceDraft}
+                placeholder="e.g. 120"
+                onChange={(e) => setPriceDraft(e.target.value)}
+                onBlur={commitManual}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                style={{ fontSize: 12, padding: "5px 8px", border: "1px solid #CBD5E1", borderRadius: 6, background: "#fff" }}
+              />
+            </label>
+            <label style={{ display: "flex", flexDirection: "column", gap: 3, flex: "1 1 110px" }}>
+              <span style={{ fontSize: 10, fontWeight: 600, color: "#475569" }}>Pax in vehicle</span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={paxDraft}
+                placeholder="e.g. 4"
+                onChange={(e) => setPaxDraft(e.target.value)}
+                onBlur={commitManual}
+                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+                style={{ fontSize: 12, padding: "5px 8px", border: "1px solid #CBD5E1", borderRadius: 6, background: "#fff" }}
+              />
+            </label>
+            {hasAnyManualInput && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPriceDraft("");
+                  setPaxDraft("");
+                  onUpdateManual(null, null);
+                }}
+                style={{ fontSize: 11, fontWeight: 600, color: "#64748B", background: "none", border: "none", cursor: "pointer", padding: "6px 4px" }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {manual && manualCost ? (
+            <div style={{ marginTop: 8, fontSize: 11, color: "#EA580C", fontWeight: 600 }}>
+              Using manual price: ${manual.price.toFixed(2)} ÷ {manual.cap} pax
+              {manualCost.vehicles > 1
+                ? ` · ${manualCost.vehicles} vehicles for ${pax} pax = $${manualCost.perPax.toFixed(2)} / person`
+                : ` · $${manualCost.perPax.toFixed(2)} / person for ${pax} pax`}
+            </div>
+          ) : hasAnyManualInput ? (
+            <div style={{ marginTop: 8, fontSize: 10.5, color: "#B45309" }}>
+              Enter both the price and the pax to apply the manual price.
+            </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

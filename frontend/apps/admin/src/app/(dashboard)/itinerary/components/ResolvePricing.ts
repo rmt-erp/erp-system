@@ -323,6 +323,54 @@ export function buildTransportPricing(
 }
 
 /**
+ * Local Transport group (LOCAL_VEHICLE) — manual vehicle price.
+ *
+ * Local reserved transport often has no confirmed rate in the ERP (the rate
+ * row is left empty), so the office can type the price themselves in the Day
+ * Accordion: the price of ONE vehicle (`_localManualPrice`, USD) and how many
+ * pax that vehicle can carry (`_localManualPax`). BOTH must be set (> 0) for
+ * the manual price to take effect; otherwise the stored rate is used exactly
+ * as before.
+ *
+ * Priority (highest first):
+ *   1. A per-column override typed on the Pricing Sheet (`_pricingOverrides`)
+ *   2. This manual vehicle price + capacity
+ *   3. The rate stored on the service (per person / per reservation)
+ */
+export interface LocalManualTransport {
+  /** Price of one vehicle, USD. */
+  price: number;
+  /** Pax one vehicle can carry (whole number >= 1). */
+  cap: number;
+}
+
+export function getLocalManualTransport(sel: any): LocalManualTransport | null {
+  const price = Number(sel?._localManualPrice);
+  const cap = Math.floor(Number(sel?._localManualPax));
+  if (!Number.isFinite(price) || price <= 0) return null;
+  if (!Number.isFinite(cap) || cap < 1) return null;
+  return { price, cap };
+}
+
+/**
+ * Manual local-vehicle cost for one pax column: as many vehicles as needed to
+ * seat everyone (ceil(seats / cap)), each at the manual price, then the total
+ * divided by the paying pax. e.g. $100 / 4 pax-vehicle:
+ *   3 pax → 1 vehicle → $100 / 3 ; 4 pax → $100 / 4 ; 5 pax → 2 vehicles → $200 / 5
+ */
+export function localManualTransportCost(
+  manual: LocalManualTransport,
+  pax: number,
+  tourLeaderCount: number = 0,
+): { seats: number; vehicles: number; total: number; perPax: number } {
+  const seats = pax + Math.max(0, tourLeaderCount || 0);
+  if (pax <= 0) return { seats, vehicles: 0, total: 0, perPax: 0 };
+  const vehicles = Math.max(1, Math.ceil(seats / manual.cap));
+  const total = manual.price * vehicles;
+  return { seats, vehicles, total, perPax: total / pax };
+}
+
+/**
  * Find the single smallest vehicle that can fit ALL pax, then divide its price by pax.
  *
  * Example: pax=10, rates = car(cap 2, $20), minivan(cap 5, $35), van(cap 10, $60)
@@ -351,6 +399,14 @@ function transportCostPerPax(
   tourLeaderCount: number = 0,
 ): number {
   if (pax <= 0) return 0;
+
+  // Local Transport group: a manually entered vehicle price + capacity (Day
+  // Accordion) takes priority over the rate stored on the service. Only
+  // applies to LOCAL_VEHICLE rates and only when BOTH values are set.
+  if (pricing.partnerType === "LOCAL_VEHICLE") {
+    const manual = getLocalManualTransport(sel);
+    if (manual) return localManualTransportCost(manual, pax, tourLeaderCount).perPax;
+  }
 
   const vehicleSelectionPax = pax + Math.max(0, tourLeaderCount || 0);
 
@@ -1173,7 +1229,15 @@ export function materializeDaysPricing(
     newDay.transportSelections = (day.transportSelections ?? []).map((t: any) => {
       if (!t.vendorId) return t;
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
-      const perPersonPrice = round2(costPerPax(pricing, t, size, gitFitType, agentNames));
+      // Local Transport: a Pricing Sheet per-column override (same mechanism
+      // as guide transport) wins over the calculated figure for that column.
+      const sheetOverride: number | null | undefined =
+        pricing.partnerType === "LOCAL_VEHICLE" ? t._pricingOverrides?.[size - 1] : undefined;
+      const perPersonPrice = round2(
+        sheetOverride !== undefined && sheetOverride !== null
+          ? Number(sheetOverride)
+          : costPerPax(pricing, t, size, gitFitType, agentNames),
+      );
       const totalPrice = round2(perPersonPrice * size);
       return { ...t, totalPrice, perPersonPrice };
     });

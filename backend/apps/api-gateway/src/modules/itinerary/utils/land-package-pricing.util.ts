@@ -145,6 +145,39 @@ export function buildLandPackageQuotes(
     for (const t of day.transportSelections ?? []) {
       if (!t.vendorId) continue;
       const pricing = buildTransportPricing({ ...t, _nprPerUsd: nprPerUsd }, t, nprPerUsd);
+
+      // Local Transport group (LOCAL_VEHICLE) only — mirrors the Pricing
+      // Sheet: a per-column price typed on the sheet (`_pricingOverrides`)
+      // wins, then a manual vehicle price + pax-per-vehicle entered on the
+      // itinerary (`_localManualPrice` / `_localManualPax`, ÷ pax with as many
+      // vehicles as needed). With neither set — and for every other
+      // transport type — behaviour is exactly what it was before.
+      const rateList: any[] = t.allVehicleRates ?? [];
+      const selectedRate = rateList.find((r: any) => r.vehicleTypeId === t.vehicleTypeId) ?? rateList[0];
+      if (selectedRate?.partnerType === 'LOCAL_VEHICLE') {
+        const overrides: (number | null | undefined)[] = t._pricingOverrides ?? [];
+        const manualPrice = Number(t._localManualPrice);
+        const manualCap = Math.floor(Number(t._localManualPax));
+        const hasManual = Number.isFinite(manualPrice) && manualPrice > 0 && Number.isFinite(manualCap) && manualCap >= 1;
+        const hasAnyOverride = overrides.some((o) => o !== undefined && o !== null);
+        if (hasManual || hasAnyOverride) {
+          paxList.forEach((pax, i) => {
+            const override = overrides[i];
+            if (override !== undefined && override !== null) {
+              landPerPax[i] += override;
+            } else if (hasManual) {
+              // Same maths as the frontend's localManualTransportCost() — the
+              // Pricing Sheet charges transport for paying pax only (no tour
+              // leader seats), so none are added here either.
+              landPerPax[i] += (manualPrice * Math.max(1, Math.ceil(pax / manualCap))) / pax;
+            } else {
+              landPerPax[i] += costPerPax(pricing, t, pax, gitFitType, resolvedAgentNames, tourLeaderCount);
+            }
+          });
+          continue;
+        }
+      }
+
       addToLand(pricing, t, tourLeaderCount);
     }
 

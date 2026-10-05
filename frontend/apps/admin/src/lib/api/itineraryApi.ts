@@ -136,6 +136,16 @@ export interface ItineraryTransportSelection {
   // rate's two totals (per-person vs per-reservation) this selection uses.
   // Ignored for all other partner types.
   localPricingMode?: "per_person" | "reservation" | null;
+  // Local Transport group only — manual price entered on the itinerary because
+  // the service's own rate is often unconfirmed/empty. `_localManualPrice` is
+  // the price of ONE vehicle (USD); `_localManualPax` is how many pax that
+  // vehicle can carry. Both must be set for it to apply; it then takes
+  // priority over the stored rate (but not over a Pricing Sheet column edit).
+  _localManualPrice?: number | null;
+  _localManualPax?: number | null;
+  // Per-pax-column manual prices typed on the Pricing Sheet (parallel to the
+  // pax columns; null/undefined = no override). Local Transport only.
+  _pricingOverrides?: (number | null)[];
   allVehicleRates?: Array<{
     vehicleTypeId: string;
     vehicleTypeName: string;
