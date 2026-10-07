@@ -419,6 +419,94 @@ export interface CreateAmendmentPayload {
   reason?: string;
 }
 
+// ── Revisions (amending a locked booking, with full version history) ────────
+//
+// Separate from the older date/pax "Amendments" above. A revision is a whole
+// version of a locked booking: revision 1 is the booking as locked, every
+// amendment adds the next one. The live booking always holds the LATEST.
+
+export type RevisionScope = 'itinerary' | 'invoice' | 'both';
+
+export interface RevisionDayChange {
+  dayNumber: number;
+  lines: string[];
+}
+
+export interface RevisionCostingChange {
+  changed: boolean;
+  currency: string;
+  oldTotal: number;
+  newTotal: number;
+  oldTotalsByCurrency: Record<string, number>;
+  newTotalsByCurrency: Record<string, number>;
+}
+
+export interface RevisionChanges {
+  days: RevisionDayChange[];
+  /** null when the amendment left the costing alone (itinerary details only). */
+  costing: RevisionCostingChange | null;
+}
+
+/** A revision as shown in the history list (no snapshot). */
+export interface BookingRevisionSummary {
+  id: string;
+  bookingId: string;
+  /** 1 = the booking as locked; 2.. = each amendment. */
+  revisionNumber: number;
+  kind: 'original' | 'amendment';
+  scope: RevisionScope | null;
+  amendedDayNumbers: number[];
+  costingChanged: boolean;
+  changes: RevisionChanges;
+  reason: string | null;
+  createdBy: string | null;
+  createdByName: string | null;
+  /** For kind 'original' this is when the baseline was captured, not when the booking was locked. */
+  createdAt: string;
+}
+
+/** The booking fields an amendment can change, as they were at that revision. */
+export interface BookingRevisionSnapshot {
+  itinerarySnapshot: any[];
+  packages: BookingPackageInfo[];
+  costing: BookingCostingSummary | null;
+  totalAmount: number;
+  currency: string;
+  departureDate: string | null;
+  returnDate: string | null;
+  adultsCount: number;
+  childrenCount: number;
+  infantsCount: number;
+  paxSize: number;
+  itineraryTitle: string | null;
+  destination: string | null;
+}
+
+export interface BookingRevision extends BookingRevisionSummary {
+  snapshot: BookingRevisionSnapshot;
+}
+
+export interface CreateBookingRevisionPayload {
+  scope: RevisionScope;
+  /** Day numbers picked in the Amend modal. Only these may change. */
+  dayNumbers: number[];
+  /** Edited days keyed by day number. Days not sent are never touched. */
+  dayUpdates?: Record<string, any>;
+  /** false = itinerary details only: the price and pricing sheet stay exactly as they are. */
+  updateCosting: boolean;
+  /** Required when updateCosting is true; must be omitted otherwise. */
+  costing?: BookingCostingSummary;
+  totalAmount?: number;
+  reason?: string;
+}
+
+export interface CreateBookingRevisionResult {
+  booking: Booking;
+  revision: BookingRevisionSummary;
+  /** true when the booking has a hand-edited PDF that does not follow the day changes on its own. */
+  pdfBodyStale: boolean;
+}
+
 /** One comment on a booking's discussion thread — see BookingComment entity. */
 export interface BookingComment {
   id: string;
@@ -692,6 +780,17 @@ export const bookingApi = {
 
   createAmendment: (bookingId: string, payload: CreateAmendmentPayload) =>
     apiClient.post<{ booking: Booking; amendment: BookingAmendment }>(`/bookings/${bookingId}/amendments`, payload).then((r) => r.data),
+
+  // ── Revisions (amend a locked booking + version history) ─────────────────
+
+  listRevisions: (bookingId: string) =>
+    apiClient.get<BookingRevisionSummary[]>(`/bookings/${bookingId}/revisions`).then((r) => r.data),
+
+  getRevision: (bookingId: string, revisionNumber: number) =>
+    apiClient.get<BookingRevision>(`/bookings/${bookingId}/revisions/${revisionNumber}`).then((r) => r.data),
+
+  createRevision: (bookingId: string, payload: CreateBookingRevisionPayload) =>
+    apiClient.post<CreateBookingRevisionResult>(`/bookings/${bookingId}/revisions`, payload).then((r) => r.data),
 
   // ── Comments (discussion thread — used by BookingCommentsPanel) ─────────
 

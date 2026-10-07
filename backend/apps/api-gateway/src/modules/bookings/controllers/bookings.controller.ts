@@ -136,8 +136,11 @@ export class BookingsController {
   }
 
   @Post(':id/confirm')
-  @ApiOperation({ summary: 'One-click convert an accepted (draft/tentative) booking into a confirmed booking — no re-entry required' })
-  @RequirePermission('bookings.edit')
+  @ApiOperation({ summary: 'One-click convert an accepted (draft/tentative) booking into a confirmed booking — creator, super admin, admin or sales admin only' })
+  // Route-level gate is bookings.view only (same as PATCH bookings/:id): the booking's
+  // creator may not hold bookings.edit. The real rule is enforced in
+  // BookingsService#confirmBooking → assertCanEdit.
+  @RequirePermission('bookings.view')
   confirmBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
     return this.bookingsService.confirmBooking(id, user ?? undefined);
   }

@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useAuthStore } from '@/store/auth.store';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { isBookingLocked } from '@/lib/booking-lock';
+import { parseAmendQuery } from '@/lib/booking-amend';
 import Link from 'next/link';
 import { Lock, ArrowLeft } from 'lucide-react';
 
@@ -35,6 +36,11 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
   });
   const canEdit = useCanEditBooking(booking);
   const locked = isBookingLocked(booking);
+  // Opened from the Amend button (?amend=…&days=…): the amendment editor does its own
+  // locking — only the chosen days can be edited — so the whole-page lock is skipped.
+  const searchParams = useSearchParams();
+  const amending = locked && !!parseAmendQuery(searchParams);
+  const viewOnly = locked && !amending;
 
   // `inert` stops every click, keystroke and focus inside the page. Set via a
   // ref (not a JSX prop) so it behaves the same on every React version.
@@ -42,9 +48,9 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
-    if (locked) el.setAttribute('inert', '');
+    if (viewOnly) el.setAttribute('inert', '');
     else el.removeAttribute('inert');
-  }, [locked, isLoading, hasHydrated, canEdit]);
+  }, [viewOnly, isLoading, hasHydrated, canEdit]);
 
   // Wait for the auth store and the booking so an allowed user never sees a
   // flash of "access denied".
@@ -60,7 +66,7 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
 
   return (
     <>
-      {locked && booking && (
+      {viewOnly && booking && (
         <div className="bg-sky-50 border-b border-sky-200 px-6 py-2.5">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-sm text-sky-800">
             <span className="flex items-center gap-2">
@@ -80,7 +86,7 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
           </div>
         </div>
       )}
-      <div ref={contentRef} className={locked ? 'opacity-70 select-none' : undefined}>
+      <div ref={contentRef} className={viewOnly ? 'opacity-70 select-none' : undefined}>
         {children}
       </div>
     </>

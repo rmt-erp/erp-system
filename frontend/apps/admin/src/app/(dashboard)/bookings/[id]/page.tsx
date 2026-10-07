@@ -19,6 +19,10 @@ import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
 import { BookingLockedBanner } from '../components/BookingLockedBanner';
+import { AmendBookingButton } from '../components/AmendBookingButton';
+import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
+import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
+import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
@@ -52,7 +56,9 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 // team, not just internal "comments". 'Itinerary' (the day-by-day plan this
 // booking was made from) and 'Invoice' (costing + payment history) are new.
 const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication'] as const;
-type Tab = typeof TABS[number];
+// Only shown once the booking has been amended (see the revisions query below).
+const AMENDMENTS_TAB = 'Amendments' as const;
+type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB;
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -75,6 +81,15 @@ export default function BookingDetailPage() {
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
   const locked = isBookingLocked(booking);
+
+  // Version history of a locked booking that has been amended (empty otherwise).
+  // The booking itself always holds the LATEST version, so every tab below keeps
+  // showing the latest data; older versions open on their own page.
+  const { data: revisions = [] } = useQuery({
+    queryKey: ['booking-revisions', bookingId],
+    queryFn: () => bookingApi.listRevisions(bookingId),
+    enabled: !!booking,
+  });
 
   // Cost Breakdown (and, when re-enabled, Office Sheet / Client Sheet) render the live itinerary
   // (not the frozen itinerarySnapshot) so they always reflect the current
@@ -124,6 +139,9 @@ export default function BookingDetailPage() {
 
   if (!booking) return null;
 
+  const lastAmendment = latestAmendment(revisions);
+  const visibleTabs: Tab[] = revisions.length > 0 ? [...TABS, AMENDMENTS_TAB] : [...TABS];
+
   const sc = STATUS_CONFIG[booking.status];
   const paidPct = booking.totalAmount > 0
     ? Math.min(100, Math.round((booking.paidAmount / booking.totalAmount) * 100))
@@ -162,13 +180,14 @@ export default function BookingDetailPage() {
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {canEditBooking && (
+            {canEditBooking && locked && <AmendBookingButton booking={booking} />}
+            {/* A locked booking is changed through an amendment, so the Edit button is hidden for it. */}
+            {canEditBooking && !locked && (
               <Link href={`/bookings/${booking.id}/edit`}>
                 <button
-                  title={locked ? 'This booking is confirmed — the edit page is view-only' : undefined}
                   className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
                 >
-                  {locked ? <Lock className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
+                  <Pencil className="w-3.5 h-3.5" />
                   Edit
                 </button>
               </Link>
@@ -190,7 +209,16 @@ export default function BookingDetailPage() {
                 <MapPin className="w-3.5 h-3.5" />
                 <span>{booking.itineraryTitle}{booking.destination ? ` · ${booking.destination}` : ''}</span>
               </div>
-              <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber}</h1>
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber}</h1>
+                <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
+              </div>
+              {lastAmendment && (
+                <p className="text-xs text-slate-500 mt-1">
+                  Last amended <span className="font-medium text-slate-700">{formatWhen(lastAmendment.createdAt)}</span>
+                  {lastAmendment.createdByName ? ` by ${lastAmendment.createdByName}` : ''}
+                </p>
+              )}
             </div>
             {/* Payment bar */}
             <div className="sm:text-right">
@@ -245,7 +273,7 @@ export default function BookingDetailPage() {
       {/* Tabs */}
       <div className="bg-white border-b border-slate-200 px-6">
         <div className="max-w-7xl mx-auto flex gap-0">
-          {TABS.map((t) => (
+          {visibleTabs.map((t) => (
             <button
               key={t}
               onClick={() => setActiveTab(t)}
@@ -378,6 +406,14 @@ export default function BookingDetailPage() {
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Invoice</h1>
             <p className="text-slate-500 text-sm mb-6">Costing this booking was quoted at, and its payment history.</p>
             <BookingInvoicePanel booking={booking} />
+          </div>
+        )}
+
+        {activeTab === AMENDMENTS_TAB && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Amendments</h1>
+            <p className="text-slate-500 text-sm mb-6">Every version of this booking: who changed what, and when. This page always shows the latest version.</p>
+            <BookingRevisionHistory bookingId={booking.id} revisions={revisions} />
           </div>
         )}
 

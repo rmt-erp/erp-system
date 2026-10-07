@@ -18,6 +18,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog';
 import { getConfirmBlockers } from './booking-confirm-readiness';
+import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import {
   bookingApi,
   type Booking,
@@ -49,12 +50,15 @@ function Shell({
 //
 // A booking can only be confirmed once everything on its itinerary is sorted:
 //   • Accommodation  — every status Confirmed
-//   • Transport      — vehicle number + road captain picked for every vehicle, status Confirmed
+//   • Transport      — road captain picked for every vehicle, status Confirmed
+//                      (vehicle number is optional for now)
 //   • Flight         — PNR entered, TTL date set, status Confirmed
 //   • Guide          — guide picked, status Confirmed
-// Until then the button opens a checklist of what's still missing instead of
-// the confirm prompt. Once confirmed the booking is locked (see
-// '@/lib/booking-lock') — nothing in it can be changed any more.
+// Until then the Confirm button is HIDDEN; a small "N items left" note opens the
+// checklist of what's still missing. Only the booking's creator, Super Admin,
+// Admin / Administrator and Sales Admin ever see any of this (the API enforces
+// the same rule). Once confirmed the booking is locked (see '@/lib/booking-lock')
+// — changes are then made through an amendment.
 
 export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   const { toast } = useToast();
@@ -62,7 +66,10 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
 
-  const canConfirm = booking.status === 'draft' || booking.status === 'tentative';
+  // Who may confirm: the creator, Super Admin / Admin / Administrator, Sales Admin —
+  // the same rule as editing (false until the auth store has loaded).
+  const mayConfirm = useCanEditBooking(booking);
+  const canConfirm = mayConfirm && (booking.status === 'draft' || booking.status === 'tentative');
 
   // Same query (and cache entry) the itinerary table uses.
   const { data: suppliers, isLoading: suppliersLoading } = useQuery({
@@ -91,26 +98,28 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
     },
   });
 
-  if (!canConfirm) return null;
-
-  const handleClick = () => {
-    if (ready) setOpen(true);
-    else setChecklistOpen(true);
-  };
+  // Not allowed to confirm (or nothing to confirm): render nothing at all.
+  if (!canConfirm || suppliersLoading || !suppliers) return null;
 
   return (
     <>
-      <Button
-        size="sm"
-        variant={ready ? 'default' : 'outline'}
-        onClick={handleClick}
-        disabled={suppliersLoading}
-        className="gap-1.5"
-        title={ready ? undefined : 'Some itinerary items still need to be completed before this booking can be confirmed'}
-      >
-        {ready || suppliersLoading ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4 text-amber-500" />}
-        Confirm Booking
-      </Button>
+      {ready ? (
+        <Button size="sm" onClick={() => setOpen(true)} className="gap-1.5">
+          <CheckCircle2 className="w-4 h-4" />
+          Confirm Booking
+        </Button>
+      ) : (
+        // Not ready: no Confirm button — just a quiet note that opens the checklist.
+        <button
+          type="button"
+          onClick={() => setChecklistOpen(true)}
+          className="hidden sm:inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-900 hover:underline underline-offset-2"
+          title="These items must be completed before this booking can be confirmed"
+        >
+          <AlertTriangle className="w-3.5 h-3.5" />
+          {blockers.length} item{blockers.length === 1 ? '' : 's'} left before confirming
+        </button>
+      )}
 
       <ConfirmDialog
         open={open}
@@ -128,7 +137,7 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
           <DialogHeader>
             <DialogTitle>Can&apos;t confirm yet</DialogTitle>
             <DialogDescription>
-              Complete the items below on the Itinerary tab, then confirm the booking.
+              Complete the items below on the Itinerary tab. The Confirm Booking button appears once everything is done.
             </DialogDescription>
           </DialogHeader>
           <div className="max-h-[50vh] overflow-y-auto space-y-3 pr-1">

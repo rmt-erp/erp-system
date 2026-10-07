@@ -24,16 +24,20 @@ import { isBookingLocked } from '@/lib/booking-lock';
  * (isBookingLocked) everything here is read-only: the table's status / PNR /
  * TTL / guide / vehicle controls and the PDF Edit actions are all locked.
  */
-export function BookingItineraryPanel({ booking }: { booking: Booking }) {
+export function BookingItineraryPanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const days = booking.itinerarySnapshot ?? [];
   const packages = booking.packages ?? [];
 
   return (
     <div className="space-y-5">
-      {isBookingLocked(booking) && (
+      {(readOnly || isBookingLocked(booking)) && (
         <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800">
           <Lock className="w-4 h-4 shrink-0" />
-          <span>This booking is confirmed and locked — the itinerary is view-only.</span>
+          <span>
+            {readOnly
+              ? 'This is a saved version of the booking — the itinerary is view-only.'
+              : 'This booking is confirmed and locked — the itinerary is view-only.'}
+          </span>
         </div>
       )}
 
@@ -69,7 +73,8 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
         </div>
       )}
 
-      <BookingItineraryPdfSection booking={booking} />
+      {/* The PDF is built from the live itinerary, so it is not shown on a saved version. */}
+      {!readOnly && <BookingItineraryPdfSection booking={booking} />}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
         <BookingItineraryTable
@@ -77,6 +82,7 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
           days={days}
           departureDate={booking.departureDate ?? null}
           returnDate={booking.returnDate ?? null}
+          readOnly={readOnly}
         />
       </div>
     </div>

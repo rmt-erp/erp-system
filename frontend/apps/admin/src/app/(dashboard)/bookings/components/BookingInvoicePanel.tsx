@@ -23,7 +23,7 @@ function money(amount: number, currency: string) {
  * permissions) via paymentsApi (listing — already used by the CRM funnel
  * timeline) and bookingApi.createPayment (recording a new one).
  */
-export function BookingInvoicePanel({ booking }: { booking: Booking }) {
+export function BookingInvoicePanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [view, setView] = useState<'short' | 'table'>('short');
@@ -130,6 +130,7 @@ export function BookingInvoicePanel({ booking }: { booking: Booking }) {
             <CreditCard className="w-4 h-4" />
             <span className="text-xs font-semibold uppercase tracking-wide">Payment History</span>
           </div>
+          {!readOnly && (
           <Can permission="payments.collect">
             <button
               onClick={() => setShowForm((v) => !v)}
@@ -139,9 +140,10 @@ export function BookingInvoicePanel({ booking }: { booking: Booking }) {
               Record Payment
             </button>
           </Can>
+          )}
         </div>
 
-        {showForm && (
+        {showForm && !readOnly && (
           <div className="px-5 py-4 border-b border-slate-100 bg-slate-50 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
             <div>
               <label className="text-[10px] text-slate-400 uppercase tracking-wide">Amount ({currency})</label>

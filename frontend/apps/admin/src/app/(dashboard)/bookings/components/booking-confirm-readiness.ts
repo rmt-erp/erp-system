@@ -8,8 +8,9 @@ import type { BookingSupplierStatus } from '@/lib/api/bookingApi';
  * that type/day), so what blocks confirmation is exactly what the table shows.
  *
  *   Accommodation → every status Confirmed
- *   Transport     → vehicle number + road captain picked for EVERY booked
- *                   vehicle, and status Confirmed
+ *   Transport     → road captain picked for EVERY booked vehicle, and status
+ *                   Confirmed. (A vehicle number is OPTIONAL for now — it is
+ *                   still shown and can be filled in, but never blocks.)
  *   Flight        → PNR entered, TTL date set, status Confirmed
  *   Guide         → a guide picked, and status Confirmed
  */
@@ -70,7 +71,7 @@ export function getConfirmBlockers(days: any[] | null | undefined, suppliers: Bo
         for (let k = 0; k < qty; k++) {
           const a = s.vehicleAssignments?.[k];
           const tag = qty > 1 ? `Vehicle ${k + 1} of ${qty}: ` : '';
-          if (!(a?.vehicleNumber ?? '').trim()) issues.push(`${tag}vehicle number not selected`);
+          // Vehicle number is optional for now (vehicle registry not fully populated yet).
           if (!a?.roadCaptainId) issues.push(`${tag}road captain not selected`);
         }
         const st = statusIssue(s);

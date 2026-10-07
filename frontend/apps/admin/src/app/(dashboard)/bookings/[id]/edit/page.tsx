@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
@@ -55,6 +55,8 @@ import {
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
+import { parseAmendQuery } from "@/lib/booking-amend";
+import { AmendBookingEditor } from "./components/AmendBookingEditor";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /bookings/[id]/edit
@@ -283,7 +285,7 @@ function errMsg(e: any, fallback: string): string {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function EditBookingPage() {
+function EditBookingPage() {
   const { id: bookingId } = useParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -1771,4 +1773,16 @@ export default function EditBookingPage() {
     </div>
     </Can>
   );
+}
+
+/**
+ * Entry point. A URL like ?amend=itinerary&days=1,3 (from the Amend button on a
+ * locked booking) opens the amendment editor; anything else opens the normal
+ * Edit page exactly as before.
+ */
+export default function EditBookingPageEntry() {
+  const searchParams = useSearchParams();
+  const amend = parseAmendQuery(searchParams);
+  if (amend) return <AmendBookingEditor selection={amend} />;
+  return <EditBookingPage />;
 }

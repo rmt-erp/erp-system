@@ -216,12 +216,14 @@ function TaskThread({
   currentUserId,
   canParticipate,
   onChanged,
+  readOnly = false,
 }: {
   bookingId: string;
   task: BookingTaskItem;
   currentUserId?: string;
   canParticipate: boolean;
   onChanged: () => void;
+  readOnly?: boolean;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -317,7 +319,7 @@ function TaskThread({
               ? `Resolved${task.resolvedByName ? ` by ${task.resolvedByName}` : ''}${task.completedAt ? ` · ${timeAgo(task.completedAt)}` : ''}`
               : 'This task was cancelled'}
           </p>
-          {canParticipate && (
+          {canParticipate && !readOnly && (
             <button
               onClick={() => runAction(() => bookingTasksApi.reopen(bookingId, task.id), 'Failed to reopen task')}
               disabled={busy}
@@ -328,6 +330,10 @@ function TaskThread({
             </button>
           )}
         </div>
+      ) : readOnly ? (
+        <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-400">
+          This is a saved version of the booking — the conversation is view-only.
+        </p>
       ) : canParticipate ? (
         <div className="mt-3 space-y-2">
           <div className="flex items-end gap-2">
@@ -382,7 +388,7 @@ function TaskThread({
  * the assigner and assignees reply on the task and can mark it resolved (or
  * reopen it). Backed by /bookings/:id/tasks (BookingTaskService).
  */
-export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
+export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: string; readOnly?: boolean }) {
   const { toast } = useToast();
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -606,6 +612,7 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
               <MessageSquare className="h-3.5 w-3.5" />
               {task.replyCount > 0 ? task.replyCount : 'Reply'}
             </button>
+            {!readOnly && (
             <Can permission="bookings.edit">
               <button
                 onClick={() => handleDelete(task)}
@@ -616,6 +623,7 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </Can>
+            )}
           </div>
         </div>
 
@@ -625,6 +633,7 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
             task={task}
             currentUserId={user?.id}
             canParticipate={canParticipate}
+            readOnly={readOnly}
             onChanged={() => qc.invalidateQueries({ queryKey })}
           />
         )}
@@ -642,6 +651,7 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
             {summary.done}/{summary.total} resolved
           </span>
         )}
+        {!readOnly && (
         <Can permission="bookings.edit">
           <button
             onClick={() => setShowComposer((v) => !v)}
@@ -651,10 +661,11 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
             {showComposer ? 'Cancel' : 'New task'}
           </button>
         </Can>
+        )}
       </div>
 
       {/* Composer */}
-      {showComposer && (
+      {showComposer && !readOnly && (
         <div className="space-y-3 rounded-xl border border-slate-200 p-3">
           <div>
             <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
@@ -731,7 +742,9 @@ export function BookingTasksPanel({ bookingId }: { bookingId: string }) {
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-10 text-center">
           <CheckSquare className="h-7 w-7 text-slate-200" />
           <p className="mt-2 text-sm font-medium text-slate-600">No tasks yet</p>
-          <p className="mt-1 text-xs text-slate-400">Route the first task to a department to get this booking fulfilled.</p>
+          <p className="mt-1 text-xs text-slate-400">
+            {readOnly ? 'No tasks were created on this booking.' : 'Route the first task to a department to get this booking fulfilled.'}
+          </p>
         </div>
       )}
 
