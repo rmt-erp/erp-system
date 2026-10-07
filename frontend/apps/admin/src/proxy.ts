@@ -1,15 +1,18 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { defaultLandingPath, isMainDashboardPath, DEPARTMENT_DASHBOARD_PATH } from "@/lib/route-permissions";
 
 /**
  * Maps route prefixes to the permission required to access them.
  * Uses startsWith — so '/settings' covers '/settings/fiscal-years', etc.
  */
 const ROUTE_PERMISSIONS: Record<string, string> = {
+  "/dashboard": "dashboard.view",
   "/settings": "settings.view",
   "/finance": "finance.view",
   "/reports": "reports.view",
   "/vendors": "vendors.view",
+  "/itinerary": "itinerary.view",
   "/crm": "crm.leads.view",
   "/sales": "crm.leads.view",
   "/bookings": "bookings.view",
@@ -55,7 +58,19 @@ export function proxy(request: NextRequest) {
   // has a valid session open on another tab/device; they still need to be
   // able to follow the emailed link and set a new password.
   if (isPublic && token && !pathname.startsWith("/reset-password")) {
-    return NextResponse.redirect(new URL("/dashboard", request.url));
+    // Land on the main dashboard only if the user may see it; otherwise on
+    // their department dashboard.
+    let landing = "/dashboard";
+    try {
+      const authCookie = request.cookies.get("auth-store")?.value;
+      if (authCookie) {
+        const { state } = JSON.parse(decodeURIComponent(authCookie));
+        landing = defaultLandingPath(state?.user?.roles, state?.user?.permissions);
+      }
+    } catch {
+      /* unreadable cookie → fall back to /dashboard; the guard below handles it */
+    }
+    return NextResponse.redirect(new URL(landing, request.url));
   }
 
   // ── Permission check for protected modules ─────────────────────
@@ -80,7 +95,9 @@ export function proxy(request: NextRequest) {
         if (isSuperAdminRole(roles)) return NextResponse.next();
 
         if (!permissions.includes(requiredPermission)) {
-          return NextResponse.redirect(new URL("/403", request.url));
+          // No main-dashboard access → department dashboard, not a 403 page.
+          const target = isMainDashboardPath(pathname) ? DEPARTMENT_DASHBOARD_PATH : "/403";
+          return NextResponse.redirect(new URL(target, request.url));
         }
       } catch {
         return NextResponse.next();

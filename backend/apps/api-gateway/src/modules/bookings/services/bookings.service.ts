@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { hasBookingEditorRole, hasBookingFreezeRole } from '@app/auth';
+import { hasBookingEditorRole } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
@@ -17,6 +17,20 @@ import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { QuotationsService } from '../../crm/services/quotations.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
+
+/**
+ * Once a booking is confirmed it is LOCKED — read-only for everyone, admins
+ * included — for that status and every stage after it. Replaces the old manual
+ * freeze / unfreeze. MUST mirror LOCKED_BOOKING_STATUSES in
+ * frontend/src/lib/booking-lock.ts.
+ */
+export const LOCKED_BOOKING_STATUSES: readonly BookingStatus[] = [
+  BookingStatus.CONFIRMED,
+  BookingStatus.PARTIALLY_PAID,
+  BookingStatus.FULLY_PAID,
+  BookingStatus.IN_PROGRESS,
+  BookingStatus.COMPLETED,
+];
 
 @Injectable()
 export class BookingsService {
@@ -70,57 +84,18 @@ export class BookingsService {
     );
   }
 
-  // ── Freeze / unfreeze (edit lock) ─────────────────────────────────────────
+  // ── Confirmed bookings are locked ─────────────────────────────────────────
 
   /**
-   * Throws if the booking is frozen. Called at the top of every mutating
-   * path (update, PDF content, images, confirm, delete, supplier statuses,
-   * amendments). Applies to EVERYONE — admins included — so the only way to
-   * edit a frozen booking is to unfreeze it first. Public so the fulfilment
-   * controller can reuse it.
+   * Throws if the booking is confirmed (or beyond). Called at the top of every
+   * mutating path (update, PDF content, images, delete, supplier statuses,
+   * amendments). Applies to EVERYONE — admins included. Public so the
+   * fulfilment controller can reuse it.
    */
-  assertNotFrozen(booking: Booking): void {
-    if (booking.isFrozen) {
-      throw new ForbiddenException(
-        'This booking is frozen and cannot be modified. Ask a super admin, admin or sales admin to unfreeze it first.',
-      );
+  assertNotLocked(booking: Booking): void {
+    if (LOCKED_BOOKING_STATUSES.includes(booking.status)) {
+      throw new ForbiddenException('This booking is confirmed and locked, so it can no longer be modified.');
     }
-  }
-
-  private assertCanFreeze(currentUser?: RequestUser | null): void {
-    if (!currentUser) return; // internal/system call
-    if (hasBookingFreezeRole(currentUser.roles)) return;
-    throw new ForbiddenException(
-      'Only a super admin, admin, administrator or sales admin can freeze or unfreeze a booking',
-    );
-  }
-
-  async freeze(id: string, currentUser?: RequestUser): Promise<Booking> {
-    this.assertCanFreeze(currentUser);
-    const booking = await this.findOne(id, currentUser);
-    if (booking.isFrozen) return booking; // idempotent
-    booking.isFrozen = true;
-    booking.frozenAt = new Date();
-    booking.frozenBy = currentUser?.id ?? null;
-    booking.frozenByName = this.displayNameOf(currentUser);
-    return this.bookingRepository.save(booking);
-  }
-
-  async unfreeze(id: string, currentUser?: RequestUser): Promise<Booking> {
-    this.assertCanFreeze(currentUser);
-    const booking = await this.findOne(id, currentUser);
-    if (!booking.isFrozen) return booking; // idempotent
-    booking.isFrozen = false;
-    booking.frozenAt = null;
-    booking.frozenBy = null;
-    booking.frozenByName = null;
-    return this.bookingRepository.save(booking);
-  }
-
-  private displayNameOf(user?: RequestUser | null): string | null {
-    if (!user) return null;
-    const full = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
-    return full || user.email || null;
   }
 
   // ── Listing / lookup ──────────────────────────────────────────────────────
@@ -178,7 +153,7 @@ export class BookingsService {
 
   async remove(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
     const booking = await this.findOne(id, currentUser);
-    this.assertNotFrozen(booking);
+    this.assertNotLocked(booking);
 
     // Clean up dependent PDF image rows first so nothing is left orphaned.
     const images = await this.imageRepository.find({ where: { bookingId: id } });
@@ -637,7 +612,7 @@ export class BookingsService {
   async update(id: string, dto: UpdateBookingDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
     this.assertCanEdit(booking, currentUser);
-    this.assertNotFrozen(booking);
+    this.assertNotLocked(booking);
 
     // Capture the pre-edit costing as `originalCosting` the FIRST time this
     // booking is ever updated with a new costing snapshot — never again
@@ -805,11 +780,12 @@ export class BookingsService {
   // draft (not sent yet) or tentative (PDF sent, awaiting a reply). This
   // flips the status straight to CONFIRMED using data already on the
   // booking record, so the office never has to re-key anything the way a
-  // brand-new booking form would require.
+  // brand-new booking form would require. From this point on the booking is
+  // locked (see assertNotLocked). The Confirm button only enables once every
+  // itinerary item is sorted — see getConfirmBlockers on the frontend.
 
   async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
-    this.assertNotFrozen(booking);
     if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) {
       throw new BadRequestException(
         `Booking is already "${booking.status}" — only a draft or tentative (sent) booking can be confirmed this way.`,
@@ -823,7 +799,7 @@ export class BookingsService {
 
   async updatePdfContent(id: string, dto: UpdateBookingPdfDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
-    this.assertNotFrozen(booking);
+    this.assertNotLocked(booking);
 
     if (dto.pdfIntro !== undefined) booking.pdfIntro = dto.pdfIntro;
     if (dto.pdfOutro !== undefined) booking.pdfOutro = dto.pdfOutro;
@@ -895,7 +871,7 @@ export class BookingsService {
     currentUser?: RequestUser,
   ): Promise<Booking> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
-    this.assertNotFrozen(booking);
+    this.assertNotLocked(booking);
     const count = await this.imageRepository.count({ where: { bookingId } });
     await this.imageRepository.save(
       this.imageRepository.create({
@@ -911,7 +887,7 @@ export class BookingsService {
 
   async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
-    this.assertNotFrozen(booking);
+    this.assertNotLocked(booking);
     const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
     if (!image) throw new NotFoundException('Image not found on this booking');
     await this.imageRepository.remove(image);

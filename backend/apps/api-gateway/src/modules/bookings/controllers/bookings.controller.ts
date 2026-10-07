@@ -142,27 +142,6 @@ export class BookingsController {
     return this.bookingsService.confirmBooking(id, user ?? undefined);
   }
 
-  // ── Freeze / unfreeze (edit lock) ───────────────────────────────────────────
-  // Route-level gate is bookings.view only; the real rule (super admin / admin /
-  // administrator / sales admin) is enforced in BookingsService#assertCanFreeze,
-  // same pattern as PATCH :id above.
-
-  @Post(':id/freeze')
-  @ApiOperation({ summary: 'Freeze a booking — it becomes read-only for everyone until unfrozen (super admin, admin or sales admin)' })
-  @RequirePermission('bookings.view')
-  @HttpCode(HttpStatus.OK)
-  freeze(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
-    return this.bookingsService.freeze(id, user ?? undefined);
-  }
-
-  @Post(':id/unfreeze')
-  @ApiOperation({ summary: 'Unfreeze a booking so it can be edited again (super admin, admin or sales admin)' })
-  @RequirePermission('bookings.view')
-  @HttpCode(HttpStatus.OK)
-  unfreeze(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
-    return this.bookingsService.unfreeze(id, user ?? undefined);
-  }
-
   @Delete(':id')
   @ApiOperation({ summary: 'Permanently delete a booking' })
   @RequirePermission('bookings.delete')

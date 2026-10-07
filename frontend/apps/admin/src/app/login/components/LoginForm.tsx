@@ -14,6 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { LogIn } from "lucide-react";
 import { login, setAuthCookies } from "@/lib/auth";
+import { useAuthStore } from "@/store/auth.store";
+import {
+  defaultLandingPath,
+  isMainDashboardPath,
+  DEPARTMENT_DASHBOARD_PATH,
+} from "@/lib/route-permissions";
 
 import { MobileLogo } from "./MobileLogo";
 import { EmailField } from "./EmailField";
@@ -23,7 +29,7 @@ import { LoginError } from "./LoginError";
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl = searchParams.get("callbackUrl");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +44,15 @@ export function LoginForm() {
       const response = await login({ email, password });
       // ✅ MUST await — sets auth-store cookie that middleware reads
       await setAuthCookies(response);
-      router.push(callbackUrl);
+      // setAuthCookies() has just loaded the profile (incl. permissions), so
+      // the store can tell us whether this user may see the main dashboard.
+      const user = useAuthStore.getState().user;
+      const landing = defaultLandingPath(user?.roles, user?.permissions);
+      const target =
+        !callbackUrl || (isMainDashboardPath(callbackUrl) && landing === DEPARTMENT_DASHBOARD_PATH)
+          ? landing
+          : callbackUrl;
+      router.push(target);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");

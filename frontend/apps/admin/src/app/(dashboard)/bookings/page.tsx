@@ -20,7 +20,7 @@ import {
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
-  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink, Lock,
+  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -401,15 +401,6 @@ export default function BookingsPage() {
                           <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
                             {sc.label}
                           </span>
-                          {b.isFrozen && (
-                            <span
-                              className="ml-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200"
-                              title={b.frozenByName ? `Frozen by ${b.frozenByName}` : 'Frozen — read-only'}
-                            >
-                              <Lock className="w-2.5 h-2.5" />
-                              Frozen
-                            </span>
-                          )}
                         </td>
                         <td className="px-4 py-3.5">
                           {b.pdfSentAt ? (

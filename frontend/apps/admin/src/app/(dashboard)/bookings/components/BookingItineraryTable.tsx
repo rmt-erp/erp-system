@@ -25,6 +25,7 @@ import {
   type SupplierType,
   type VehicleAssignment,
 } from "@/lib/api/bookingApi";
+import { isBookingLocked } from "@/lib/booking-lock";
 
 // ── Row item shape ──────────────────────────────────────────────────────────
 
@@ -359,16 +360,39 @@ function vehiclesFromVendor(vendor: any): TransportVehicle[] {
   return out;
 }
 
-/** vendorId → its registered vehicles (null when that vendor couldn't be loaded). */
-async function fetchTransportVehicles(ids: string[]): Promise<Record<string, TransportVehicle[] | null>> {
+/**
+ * One transport vendor's registered vehicles. The vendor id saved on an
+ * itinerary can be stale (vendors are copied per fiscal year, and a vendor may
+ * since have been replaced or removed — GET /vendors/:id then answers 404), so
+ * the vendor is looked up BY NAME first (preferring the same id, then an exact
+ * name match that actually has vehicles) and only falls back to the id.
+ * Returns null when no vendor could be found.
+ */
+async function loadTransportVendorVehicles(id: string, name: string): Promise<TransportVehicle[] | null> {
+  try {
+    const q = (name ?? "").trim();
+    if (q) {
+      const res: any = await vendorApi.list({ search: q });
+      const rows: any[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+      const exact = rows.filter((v) => normName(v?.name) === normName(q) || normName(v?.businessName) === normName(q));
+      const pick =
+        rows.find((v) => String(v?.id) === id) ??
+        exact.find((v) => vehiclesFromVendor(v).length > 0) ??
+        exact[0];
+      if (pick) return vehiclesFromVendor(pick);
+    }
+    return vehiclesFromVendor(await vendorApi.get(id));
+  } catch {
+    return null;
+  }
+}
+
+/** vendorId → its registered vehicles (null when that vendor couldn't be found). */
+async function fetchTransportVehicles(vendors: { id: string; name: string }[]): Promise<Record<string, TransportVehicle[] | null>> {
   const out: Record<string, TransportVehicle[] | null> = {};
   await Promise.all(
-    ids.map(async (id) => {
-      try {
-        out[id] = vehiclesFromVendor(await vendorApi.get(id));
-      } catch {
-        out[id] = null;
-      }
+    vendors.map(async (v) => {
+      out[v.id] = await loadTransportVendorVehicles(v.id, v.name);
     }),
   );
   return out;
@@ -595,6 +619,7 @@ function PickerCell({
   disabled,
   loading,
   loadingText,
+  allowCustom,
 }: {
   valueLabel: string;
   selectedId: string | null;
@@ -608,6 +633,8 @@ function PickerCell({
   disabled?: boolean;
   loading?: boolean;
   loadingText: string;
+  /** Lets the user type a value that isn't in the list (e.g. a vehicle the vendor record doesn't have yet). */
+  allowCustom?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -618,6 +645,8 @@ function PickerCell({
       : options;
   const q = query.trim().toLowerCase();
   const shown = q ? list.filter((o) => o.label.toLowerCase().includes(q) || (o.sub ?? "").toLowerCase().includes(q)) : list;
+  const customValue = query.trim();
+  const showCustom = !!allowCustom && customValue !== "" && !list.some((o) => o.label.toLowerCase() === customValue.toLowerCase());
 
   return (
     <Popover
@@ -669,10 +698,25 @@ function PickerCell({
               Clear selection
             </button>
           )}
+          {showCustom && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+                onSelect(customValue);
+              }}
+              className="flex w-full items-center rounded-md px-2 py-1.5 text-left text-xs font-medium text-sky-700 hover:bg-sky-50"
+            >
+              Use “{customValue}”
+            </button>
+          )}
           {shown.length === 0 ? (
-            <div className="px-2 py-3 text-center text-xs text-slate-400">
-              {list.length === 0 ? emptyText : "No results match your search"}
-            </div>
+            !showCustom && (
+              <div className="px-2 py-3 text-center text-xs text-slate-400">
+                {list.length === 0 ? emptyText : "No results match your search"}
+              </div>
+            )
           ) : (
             shown.map((o) => {
               const selected = selectedId === o.id;
@@ -709,12 +753,15 @@ function StatusCell({
   onChange,
   disabled,
   canEdit,
+  locked,
 }: {
   supplier: BookingSupplierStatus | undefined;
   onChange: (id: string, status: SupplierBookingStatusValue) => void;
   disabled: boolean;
   /** Only the booking's creator, a Super Admin or an Admin may change a status. */
   canEdit: boolean;
+  /** The booking is confirmed — nothing can be changed any more. */
+  locked?: boolean;
 }) {
   if (!supplier) {
     return <span className="text-[10px] text-slate-300 italic">Not synced</span>;
@@ -723,7 +770,7 @@ function StatusCell({
   if (!canEdit) {
     return (
       <span
-        title="Only the booking creator, an Admin or a Super Admin can change this status"
+        title={locked ? "This booking is confirmed and locked" : "Only the booking creator, an Admin or a Super Admin can change this status"}
         className={`inline-flex h-7 items-center px-3 text-[11px] font-semibold rounded-full border ${STATUS_CLASS[supplier.status]}`}
       >
         {STATUS_LABEL[supplier.status]}
@@ -1032,7 +1079,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return { sections: { ...NO_SECTIONS, [only]: true, stay: true }, ready: true, stayLast: true };
   }, [hasHydrated, user, isSuperAdmin]);
 
-  const { data: suppliers = [], isLoading } = useQuery({
+  const { data: suppliers = [], isLoading, isError: suppliersError } = useQuery({
     queryKey: ["booking-suppliers", bookingId],
     queryFn: () => bookingApi.listSuppliers(bookingId),
   });
@@ -1077,26 +1124,27 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   // Status changes: booking creator, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
-  // A frozen booking is read-only for everyone — no status / PNR / TTL / guide
-  // / vehicle / sync changes until an admin unfreezes it (the API enforces the
-  // same rule on every supplier endpoint).
-  const isFrozen = !!(booking as any)?.isFrozen;
+  // A confirmed booking is locked for everyone — no status / PNR / TTL / guide
+  // / vehicle / sync changes (the API enforces the same rule on every supplier
+  // endpoint).
+  const isLocked = isBookingLocked(booking);
 
   const canEditStatus = useMemo(() => {
     if (!hasHydrated || !user) return false;
-    if (isFrozen) return false;
+    if (isLocked) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     const createdBy = (booking as any)?.createdBy as string | null | undefined;
     return !!createdBy && createdBy === user.id;
-  }, [hasHydrated, user, isSuperAdmin, booking, isFrozen]);
+  }, [hasHydrated, user, isSuperAdmin, booking, isLocked]);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
 
+  // `silent` = the automatic sync on open (no success toast).
   const seedMutation = useMutation({
-    mutationFn: () => bookingApi.autoSeedSuppliers(bookingId),
-    onSuccess: () => {
-      toast({ title: "Statuses synced from itinerary" });
+    mutationFn: (_silent?: boolean) => bookingApi.autoSeedSuppliers(bookingId),
+    onSuccess: (_rows, silent) => {
+      if (!silent) toast({ title: "Statuses synced from itinerary" });
       invalidate();
     },
     onError: (e: any) =>
@@ -1194,19 +1242,42 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const suppliersByTypeDay = useMemo(() => groupSuppliersByTypeAndDay(suppliers), [suppliers]);
 
   // The vehicles registered under every transport vendor used on this itinerary.
-  const transportVendorIds = useMemo(
-    () => uniqStrings(rows.flatMap((r) => r.transport.map((t) => t.vendorId))).sort(),
-    [rows],
-  );
+  const transportVendors = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const r of rows) for (const t of r.transport) if (t.vendorId && !byId.has(t.vendorId)) byId.set(t.vendorId, t.name ?? "");
+    return Array.from(byId, ([id, name]) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id));
+  }, [rows]);
+  const transportVendorIds = useMemo(() => transportVendors.map((v) => v.id), [transportVendors]);
   const { data: vehiclesByVendorData, isLoading: vehiclesQueryLoading } = useQuery({
-    queryKey: ["booking-itinerary-transport-vehicles", transportVendorIds.join(",")],
-    queryFn: () => fetchTransportVehicles(transportVendorIds),
+    queryKey: ["booking-itinerary-transport-vehicles", transportVendors.map((v) => `${v.id}:${v.name}`).join("|")],
+    queryFn: () => fetchTransportVehicles(transportVendors),
     enabled: sections.transport && transportVendorIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
   });
   const vehiclesByVendor: Record<string, TransportVehicle[] | null> = vehiclesByVendorData ?? {};
   const vehiclesLoading = sections.transport && transportVendorIds.length > 0 && vehiclesQueryLoading;
+
+  // A supplier-status row has to exist for a hotel / transport / flight / guide
+  // selection before its status, vehicle, PNR, TTL date or guide can be saved.
+  // If any are missing (a brand-new booking, or a selection with no row yet),
+  // create them once automatically when the booking is opened by someone who can
+  // edit it — otherwise those cells just say "Not synced" and nothing can be picked.
+  const autoSyncedRef = useRef(false);
+  useEffect(() => {
+    if (autoSyncedRef.current || isLoading || suppliersError || !canEditStatus || seedMutation.isPending) return;
+    const missing = rows.some(
+      (r) =>
+        r.accommodation.some((_, i) => !suppliersByTypeDay.get(`hotel:${r.dayNumber}`)?.[i]) ||
+        r.transport.some((_, i) => !suppliersByTypeDay.get(`transport:${r.dayNumber}`)?.[i]) ||
+        r.airline.some((_, i) => !suppliersByTypeDay.get(`flight:${r.dayNumber}`)?.[i]) ||
+        r.guide.some((_, i) => !suppliersByTypeDay.get(`guide:${r.dayNumber}`)?.[i]),
+    );
+    if (!missing) return;
+    autoSyncedRef.current = true; // once per page visit — never loops
+    seedMutation.mutate(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, suppliersByTypeDay, isLoading, suppliersError, canEditStatus]);
 
   const dep = departureDate ? new Date(departureDate + "T00:00:00") : null;
   const ret = returnDate ? new Date(returnDate + "T00:00:00") : null;
@@ -1506,6 +1577,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 }}
                 disabled={updateMutation.isPending}
                 canEdit={canEditStatus}
+                locked={isLocked}
               />
             );
             return aligned ? <div key={i} className={SLOT}>{cell}</div> : cell;
@@ -1560,9 +1632,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               size="sm"
               variant="outline"
               className="h-7 gap-1.5 text-xs"
-              disabled={seedMutation.isPending || isFrozen}
-              title={isFrozen ? "Booking is frozen — unfreeze it to sync" : undefined}
-              onClick={() => seedMutation.mutate()}
+              disabled={seedMutation.isPending || isLocked}
+              title={isLocked ? "Booking is confirmed and locked" : undefined}
+              onClick={() => seedMutation.mutate(false)}
             >
               <RefreshCw className={`w-3 h-3 ${seedMutation.isPending ? "animate-spin" : ""}`} />
               {suppliers.length === 0 ? "Sync statuses from itinerary" : "Re-sync"}
@@ -1721,7 +1793,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
                                       onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
                                       loading={vehiclesLoading}
-                                      disabled={isFrozen}
+                                      disabled={isLocked}
+                                      allowCustom
                                       loadingText="Loading vehicles…"
                                     />
                                   </div>
@@ -1757,7 +1830,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
                                       }
                                       loading={roadCaptainsLoading}
-                                      disabled={isFrozen}
+                                      disabled={isLocked}
                                       loadingText="Loading captains…"
                                     />
                                   </div>
@@ -1780,6 +1853,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       }}
                                       disabled={updateMutation.isPending}
                                       canEdit={canEditStatus}
+                                      locked={isLocked}
                                     />
                                   ) : null}
                                 </div>
@@ -1913,7 +1987,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
-                                disabled={assignGuideMutation.isPending || isFrozen}
+                                disabled={isLocked}
                                 loading={guidesLoading}
                               />
                             </div>

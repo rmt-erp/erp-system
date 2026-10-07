@@ -580,6 +580,7 @@ export function BookingAddedServicesAccordion({
               dayWrapRef={dayRefs}
               nprPerUsd={nprPerUsd}
               selectedAgentNames={selectedAgentNames}
+              hideAddImages
             />
           </div>
         );

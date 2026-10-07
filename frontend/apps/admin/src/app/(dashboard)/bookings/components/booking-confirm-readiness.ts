@@ -1,0 +1,122 @@
+import type { BookingSupplierStatus } from '@/lib/api/bookingApi';
+
+/**
+ * Everything that must be in place before a booking can be CONFIRMED.
+ * Works off the same two inputs the itinerary table uses — the booking's
+ * `itinerarySnapshot` days and its seeded supplier-status rows — and pairs
+ * them the same way (Nth selection of a type on a day ↔ Nth supplier row of
+ * that type/day), so what blocks confirmation is exactly what the table shows.
+ *
+ *   Accommodation → every status Confirmed
+ *   Transport     → vehicle number + road captain picked for EVERY booked
+ *                   vehicle, and status Confirmed
+ *   Flight        → PNR entered, TTL date set, status Confirmed
+ *   Guide         → a guide picked, and status Confirmed
+ */
+
+export interface ConfirmBlocker {
+  section: 'Accommodation' | 'Transport' | 'Flight' | 'Guide';
+  dayNumber: number;
+  /** Vendor / guide-service name, for display. */
+  label: string;
+  issues: string[];
+}
+
+const MAX_VEHICLE_SLOTS = 20; // same cap the itinerary table uses
+const clampQty = (v: unknown): number => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_VEHICLE_SLOTS) : 1;
+};
+const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+const NOT_SYNCED = 'Not synced yet — use “Sync statuses from itinerary” on the Itinerary tab';
+
+export function getConfirmBlockers(days: any[] | null | undefined, suppliers: BookingSupplierStatus[]): ConfirmBlocker[] {
+  const byTypeDay = new Map<string, BookingSupplierStatus[]>();
+  for (const s of suppliers) {
+    const key = `${s.supplierType}:${s.dayNumber ?? ''}`;
+    if (!byTypeDay.has(key)) byTypeDay.set(key, []);
+    byTypeDay.get(key)!.push(s);
+  }
+
+  const out: ConfirmBlocker[] = [];
+  const sorted = [...(days ?? [])].sort((a, b) => a.dayNumber - b.dayNumber);
+
+  const statusIssue = (s: BookingSupplierStatus): string | null =>
+    s.status === 'confirmed' ? null : `Status is ${s.status === 'cancelled' ? 'Cancelled' : 'Pending'} — must be Confirmed`;
+
+  for (const day of sorted) {
+    const dn: number = day.dayNumber;
+
+    // Accommodation
+    (day?.hotelSelections ?? []).forEach((h: any, i: number) => {
+      const s = byTypeDay.get(`hotel:${dn}`)?.[i];
+      const issues: string[] = [];
+      if (!s) issues.push(NOT_SYNCED);
+      else {
+        const st = statusIssue(s);
+        if (st) issues.push(st);
+      }
+      if (issues.length) out.push({ section: 'Accommodation', dayNumber: dn, label: h?.vendorName || 'Accommodation', issues });
+    });
+
+    // Transport
+    (day?.transportSelections ?? []).forEach((t: any, i: number) => {
+      const s = byTypeDay.get(`transport:${dn}`)?.[i];
+      const issues: string[] = [];
+      if (!s) issues.push(NOT_SYNCED);
+      else {
+        const qty = clampQty(t?._vehicleQty);
+        for (let k = 0; k < qty; k++) {
+          const a = s.vehicleAssignments?.[k];
+          const tag = qty > 1 ? `Vehicle ${k + 1} of ${qty}: ` : '';
+          if (!(a?.vehicleNumber ?? '').trim()) issues.push(`${tag}vehicle number not selected`);
+          if (!a?.roadCaptainId) issues.push(`${tag}road captain not selected`);
+        }
+        const st = statusIssue(s);
+        if (st) issues.push(st);
+      }
+      if (issues.length) out.push({ section: 'Transport', dayNumber: dn, label: t?.vendorName || 'Transport', issues });
+    });
+
+    // Flight
+    (day?.airlineSelections ?? []).forEach((a: any, i: number) => {
+      const s = byTypeDay.get(`flight:${dn}`)?.[i];
+      const issues: string[] = [];
+      if (!s) issues.push(NOT_SYNCED);
+      else {
+        if (!(s.confirmationNumber ?? '').trim()) issues.push('PNR not entered');
+        if (!(s.ttlDate ?? '').toString().trim()) issues.push('TTL date not set');
+        const st = statusIssue(s);
+        if (st) issues.push(st);
+      }
+      if (issues.length) {
+        out.push({
+          section: 'Flight',
+          dayNumber: dn,
+          label: [a?.vendorName, a?.flightNumber].filter(Boolean).join(' ') || 'Flight',
+          issues,
+        });
+      }
+    });
+
+    // Guide
+    (day?.guideSelections ?? []).forEach((g: any, i: number) => {
+      const s = byTypeDay.get(`guide:${dn}`)?.[i];
+      const issues: string[] = [];
+      if (!s) issues.push(NOT_SYNCED);
+      else {
+        // The status row is seeded with the guide SERVICE name, which isn't a
+        // chosen person — a guide only counts as selected once the saved name
+        // differs from it (same rule as the itinerary table).
+        const saved = norm(s.supplierName);
+        if (!saved || saved === norm(g?.serviceName)) issues.push('Guide not selected');
+        const st = statusIssue(s);
+        if (st) issues.push(st);
+      }
+      if (issues.length) out.push({ section: 'Guide', dayNumber: dn, label: g?.roleName || g?.serviceName || 'Guide', issues });
+    });
+  }
+
+  return out;
+}

@@ -50,8 +50,14 @@ export class ItineraryController {
     return this.itineraryService.create(dto, user ?? undefined);
   }
 
+  // `itinerary.lookup` = "use itineraries inside other screens" (e.g. picking
+  // itineraries when creating a booking) WITHOUT the Itinerary menu / pages.
+  // It only unlocks the two read endpoints those screens call — GET
+  // /itineraries and GET /itineraries/:id. Everything else (stats, lock
+  // requests, PDFs, email, edit/delete…) stays behind `itinerary.view` / the
+  // write permissions, i.e. the "full page" experience.
   @Get()
-  @RequirePermission('itinerary.view')
+  @RequirePermission('itinerary.view', 'itinerary.lookup')
   findAll(@Query() query: ItineraryQueryDto, @CurrentUser() user: RequestUser | null) {
     return this.itineraryService.findAll(query, user ?? undefined);
   }
@@ -75,7 +81,7 @@ export class ItineraryController {
   }
 
   @Get(':id')
-  @RequirePermission('itinerary.view')
+  @RequirePermission('itinerary.view', 'itinerary.lookup')
   findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
     return this.itineraryService.findOne(id, user ?? undefined);
   }

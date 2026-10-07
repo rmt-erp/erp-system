@@ -18,6 +18,7 @@
 
 import React, { useState } from "react";
 import { addDays, format } from "date-fns";
+import type { PackageDayInfo } from "@/lib/package-days";
 import {
   ChevronDown, ChevronRight, Hotel, Bus, Plane, User,
   FileText, Activity, MapPin, CalendarDays, Package, Trash2,
@@ -95,12 +96,55 @@ export function getDayItems(day: any): DisplayItem[] {
     items.push({ type: "activitySupplier", name: s.vendorName, detail: s.activityName ?? undefined, sourcePackageTitle: s._sourcePackageTitle });
   }
   for (const act of day?.activities ?? []) {
-    if (act.type === "custom") {
+    // Hotel-package day activities (see lib/package-days.ts) are listed in
+    // their own "Hotel package" block instead of as loose chips, and don't
+    // count as added items.
+    if (act.type === "custom" && !act._fromPackage) {
       items.push({ type: "custom", name: act.title, sourcePackageTitle: act._sourcePackageTitle });
     }
   }
 
   return items;
+}
+
+/**
+ * "Hotel package · <name> — Day 2 of 3 (2N/3D)" block listing that package
+ * day's own title + activities. Rendered inside a day's accordion body here
+ * and under the day editor on the booking Edit page. Renders nothing for a
+ * day with no package info.
+ */
+export function PackageDayInfoBlock({ infos }: { infos?: PackageDayInfo[] | null }) {
+  if (!infos?.length) return null;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+      {infos.map((p, i) => (
+        <div
+          key={`${p.packageId}-${p.dayIndex}-${i}`}
+          style={{ border: "1px solid #E0E7FF", background: "#F5F7FF", borderRadius: 10, padding: "8px 10px" }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 11, fontWeight: 700, color: "#4338CA" }}>
+            <Package size={12} />
+            <span>{p.packageName}</span>
+            <span style={{ fontWeight: 600, color: "#6366F1" }}>
+              · Day {p.dayIndex} of {p.totalDays}
+              {p.duration ? ` (${p.duration})` : ""}
+            </span>
+            {p.vendorName && <span style={{ fontWeight: 500, color: "#818CF8" }}>· {p.vendorName}</span>}
+          </div>
+          {p.title && <div style={{ fontSize: 12, fontWeight: 700, color: "#1E1B4B", marginTop: 4 }}>{p.title}</div>}
+          {p.activities.length > 0 ? (
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 11.5, color: "#334155", lineHeight: 1.55 }}>
+              {p.activities.map((a, k) => (
+                <li key={k}>{a}</li>
+              ))}
+            </ul>
+          ) : (
+            <div style={{ fontSize: 11, color: "#94A3B8", marginTop: 3 }}>No activities listed for this package day.</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 interface BookingDayAccordionProps {
@@ -227,6 +271,16 @@ export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteD
                       + {day._overlapPackageTitle} starts tonight
                     </span>
                   )}
+                  {/* Set by lib/package-days.ts — this day is (part of) a
+                      multi-day hotel package, e.g. "Day 2 of 3". */}
+                  {(day._packageDays ?? []).map((p: PackageDayInfo, pi: number) => (
+                    <span
+                      key={`${p.packageId}-${pi}`}
+                      style={{ fontSize: 9, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "2px 6px", borderRadius: 6 }}
+                    >
+                      Package day {p.dayIndex}/{p.totalDays}
+                    </span>
+                  ))}
                 </div>
                 <div style={{ fontSize: 11, color: "#64748B", marginTop: 2, display: "flex", alignItems: "center", gap: 4 }}>
                   <CalendarDays size={10} />
@@ -263,9 +317,9 @@ export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteD
 
             {isOpen && (
               <div style={{ padding: "0 14px 14px" }}>
-                {items.length === 0 ? (
+                {items.length === 0 && !(day._packageDays ?? []).length ? (
                   <div style={{ fontSize: 11, color: "#CBD5E1", padding: "6px 2px" }}>No items selected for this day.</div>
-                ) : (
+                ) : items.length === 0 ? null : (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     {items.map((item, i) => {
                       const c = ITEM_COLORS[item.type] ?? ITEM_COLORS.custom;
@@ -297,6 +351,8 @@ export function BookingDayAccordion({ days, departureDate, returnDate, onDeleteD
                     })}
                   </div>
                 )}
+
+                <PackageDayInfoBlock infos={day._packageDays} />
 
                 {(day?.images ?? []).length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>

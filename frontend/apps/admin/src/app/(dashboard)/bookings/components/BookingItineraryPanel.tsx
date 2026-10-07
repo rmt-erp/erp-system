@@ -5,6 +5,7 @@ import { Package, ExternalLink, Lock } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
 import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
+import { isBookingLocked } from '@/lib/booking-lock';
 
 /**
  * Itinerary tab on the booking detail page. Shown as a day-by-day trip-sheet
@@ -19,8 +20,8 @@ import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
  * deleted later. See BookingItineraryTable for the table + status wiring.
  *
  * Also hosts the "Itinerary PDF" block (view / edit the Full and Short Detail
- * PDF — see BookingItineraryPdfSection). While the booking is frozen
- * (booking.isFrozen) everything here is read-only: the table's status / PNR /
+ * PDF — see BookingItineraryPdfSection). Once the booking is confirmed
+ * (isBookingLocked) everything here is read-only: the table's status / PNR /
  * TTL / guide / vehicle controls and the PDF Edit actions are all locked.
  */
 export function BookingItineraryPanel({ booking }: { booking: Booking }) {
@@ -29,13 +30,10 @@ export function BookingItineraryPanel({ booking }: { booking: Booking }) {
 
   return (
     <div className="space-y-5">
-      {booking.isFrozen && (
+      {isBookingLocked(booking) && (
         <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800">
           <Lock className="w-4 h-4 shrink-0" />
-          <span>
-            This booking is frozen — the itinerary is view-only. Ask a Super Admin, Admin or Sales Admin to unfreeze it to make
-            changes.
-          </span>
+          <span>This booking is confirmed and locked — the itinerary is view-only.</span>
         </div>
       )}
 

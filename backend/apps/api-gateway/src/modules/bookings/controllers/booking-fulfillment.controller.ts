@@ -55,7 +55,7 @@ export class BookingFulfillmentController {
   @RequirePermission('bookings.edit')
   async autoSeedSuppliers(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotFrozen(booking);
+    this.bookingsService.assertNotLocked(booking);
     return this.supplierStatusService.autoSeedFromItinerary(booking);
   }
 
@@ -68,7 +68,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotFrozen(booking);
+    this.bookingsService.assertNotLocked(booking);
     return this.supplierStatusService.create(bookingId, dto);
   }
 
@@ -82,7 +82,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotFrozen(booking);
+    this.bookingsService.assertNotLocked(booking);
     return this.supplierStatusService.update(bookingId, id, dto, user?.id);
   }
 
@@ -95,7 +95,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotFrozen(booking);
+    this.bookingsService.assertNotLocked(booking);
     return this.supplierStatusService.remove(bookingId, id);
   }
 
@@ -184,7 +184,7 @@ export class BookingFulfillmentController {
     @CurrentUser() user: RequestUser | null,
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
-    this.bookingsService.assertNotFrozen(booking);
+    this.bookingsService.assertNotLocked(booking);
     return this.amendmentService.apply(booking, dto, user?.id);
   }
 

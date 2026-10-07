@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -17,6 +17,7 @@ import { bookingApi, Booking, BookingStatus, BookingPaxDetail, BookingRoomAssign
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../itinerary/components/PricingSheet";
 import { combineItinerariesForBooking, resolveOverlapFlags, CombinedPackageInfo } from "@/lib/booking-package-combine";
+import { expandHotelPackageDays } from "@/lib/package-days";
 import { DateRangeCalendar } from "./[itineraryId]/components/DateRangeCalendar";
 import { BookingDayAccordion } from "./[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./[itineraryId]/components/PaxDetailsForm";
@@ -251,6 +252,10 @@ export default function NewBookingPage() {
   // drops the exact same day(s) from its own, independent recombination —
   // see that method's matching comment for why this round-trip matters.
   const [deletedDayNumbers, setDeletedDayNumbers] = useState<number[]>([]);
+  // How many days multi-day hotel packages (e.g. 2N/3D) have already pushed
+  // the return date out by — so confirming the selection again (after going
+  // back and changing it) moves the date by the difference only, never twice.
+  const packageDaysShiftRef = useRef(0);
   // Deleting a day here is Super Admin / Admin / Administrator only, same
   // rule as the itinerary plan page's per-day delete — see
   // ADMIN_TIER_IMPLIED_PERMISSIONS in store/auth.store.ts.
@@ -499,6 +504,33 @@ export default function NewBookingPage() {
       setSourceItineraries(rawSources);
       setItinerary(combined);
       setPackages(combinedPackages);
+
+      // A hotel package such as 2N/3D covers three days even though it sits
+      // on one itinerary day — combineItinerariesForBooking has already
+      // added those days (with the package's own titles + activities), so
+      // the trip is longer than the dates picked on the details step
+      // assumed. Move the return date out by the same number of days.
+      const packageDaysAdded = rawSources.reduce(
+        (sum, src) => sum + expandHotelPackageDays((src.days ?? []) as any[]).added,
+        0,
+      );
+      const packageDaysDelta = packageDaysAdded - packageDaysShiftRef.current;
+      if (packageDaysDelta !== 0) {
+        packageDaysShiftRef.current = packageDaysAdded;
+        if (packageDaysDelta > 0) setSingleDayBooking(false);
+        setReturnDate((prev) => {
+          if (!prev || !departureDate) return prev;
+          const next = new Date(prev + "T00:00:00");
+          next.setDate(next.getDate() + packageDaysDelta);
+          const dep = new Date(departureDate + "T00:00:00");
+          if (next < dep) return departureDate;
+          const y = next.getFullYear();
+          const m = String(next.getMonth() + 1).padStart(2, "0");
+          const d = String(next.getDate()).padStart(2, "0");
+          return `${y}-${m}-${d}`;
+        });
+      }
+
       // A fresh confirm always starts additions clean — carrying over
       // additions keyed to a previous itinerary's day numbers could land on
       // the wrong day (or a day that no longer exists) once the selection

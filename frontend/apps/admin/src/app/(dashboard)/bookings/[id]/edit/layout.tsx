@@ -1,11 +1,13 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useAuthStore } from '@/store/auth.store';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
+import { isBookingLocked } from '@/lib/booking-lock';
 import Link from 'next/link';
 import { Lock, ArrowLeft } from 'lucide-react';
 
@@ -14,6 +16,11 @@ import { Lock, ArrowLeft } from 'lucide-react';
  * may open the booking edit page — hiding the Edit button alone isn't
  * enough, since the URL can still be typed directly. (The API enforces the
  * same rule in BookingsService#assertCanEdit.)
+ *
+ * Once the booking is confirmed it is LOCKED: the page still opens so the
+ * booking can be looked through, but a banner says so and the whole page is
+ * made inert — nothing in it can be clicked, typed into or changed. (The API
+ * also rejects every change to a confirmed booking.)
  */
 export default function BookingEditLayout({ children }: { children: React.ReactNode }) {
   const params = useParams<{ id: string }>();
@@ -27,36 +34,21 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
     enabled: !!bookingId,
   });
   const canEdit = useCanEditBooking(booking);
+  const locked = isBookingLocked(booking);
+
+  // `inert` stops every click, keystroke and focus inside the page. Set via a
+  // ref (not a JSX prop) so it behaves the same on every React version.
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (locked) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }, [locked, isLoading, hasHydrated, canEdit]);
 
   // Wait for the auth store and the booking so an allowed user never sees a
   // flash of "access denied".
   if (!hasHydrated || isLoading) return null;
-
-  // Frozen bookings can't be edited by anyone (even via a typed URL) until
-  // an admin unfreezes them. The API enforces the same rule.
-  if (booking?.isFrozen) {
-    return (
-      <div className="flex min-h-screen items-center justify-center p-8 bg-slate-50">
-        <div className="max-w-md text-center bg-white border border-slate-200 rounded-2xl shadow-sm p-8">
-          <div className="w-12 h-12 rounded-full bg-sky-50 border border-sky-200 flex items-center justify-center mx-auto mb-4">
-            <Lock className="w-5 h-5 text-sky-600" />
-          </div>
-          <h2 className="text-lg font-semibold text-slate-900 mb-1">This booking is frozen</h2>
-          <p className="text-sm text-slate-500 mb-5">
-            {booking.bookingNumber} can&apos;t be edited while it&apos;s frozen. A Super Admin, Admin or Sales Admin
-            needs to unfreeze it first.
-          </p>
-          <Link
-            href={`/bookings/${booking.id}`}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Back to booking
-          </Link>
-        </div>
-      </div>
-    );
-  }
 
   if (!canEdit) {
     return (
@@ -66,5 +58,31 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
     );
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {locked && booking && (
+        <div className="bg-sky-50 border-b border-sky-200 px-6 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-sm text-sky-800">
+            <span className="flex items-center gap-2">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>
+                <span className="font-semibold">{booking.bookingNumber} is confirmed and locked</span> — everything
+                below is view-only and can&apos;t be changed.
+              </span>
+            </span>
+            <Link
+              href={`/bookings/${booking.id}`}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-1.5 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to booking
+            </Link>
+          </div>
+        </div>
+      )}
+      <div ref={contentRef} className={locked ? 'opacity-70 select-none' : undefined}>
+        {children}
+      </div>
+    </>
+  );
 }

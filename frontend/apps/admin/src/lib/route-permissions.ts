@@ -5,10 +5,12 @@
  * '/settings/fiscal-years', etc.
  */
 export const ROUTE_PERMISSIONS: Record<string, string> = {
+  "/dashboard": "dashboard.view",
   "/settings": "settings.view",
   "/finance": "finance.view",
   "/reports": "reports.view",
   "/vendors": "vendors.view",
+  "/itinerary": "itinerary.view",
   "/crm": "crm.leads.view",
   "/sales": "crm.leads.view",
   "/bookings": "bookings.view",
@@ -22,6 +24,35 @@ export function requiredPermissionForPath(pathname: string): string | null {
     pathname.startsWith(route),
   );
   return match ? match[1] : null;
+}
+
+// ── Landing page after login ────────────────────────────────────────────────
+export const MAIN_DASHBOARD_PATH = "/dashboard";
+export const DEPARTMENT_DASHBOARD_PATH = "/department-dashboard";
+export const MAIN_DASHBOARD_PERMISSION = "dashboard.view";
+
+/** True for /dashboard and /dashboard/... (NOT /department-dashboard). */
+export function isMainDashboardPath(pathname: string): boolean {
+  return pathname === MAIN_DASHBOARD_PATH || pathname.startsWith(MAIN_DASHBOARD_PATH + "/");
+}
+
+/**
+ * Where a user should land by default: the main dashboard if they hold
+ * `dashboard.view` (super admins always do), otherwise the department
+ * dashboard. Pure function so it works in the edge proxy, server components
+ * and client components alike.
+ */
+export function defaultLandingPath(
+  roles: string[] | null | undefined,
+  permissions: string[] | null | undefined,
+): string {
+  const isSuperAdmin = (roles ?? []).some(
+    (r) => (r ?? "").toLowerCase().replace(/[^a-z0-9]/g, "") === "superadmin",
+  );
+  if (isSuperAdmin || (permissions ?? []).includes(MAIN_DASHBOARD_PERMISSION)) {
+    return MAIN_DASHBOARD_PATH;
+  }
+  return DEPARTMENT_DASHBOARD_PATH;
 }
 
 /**

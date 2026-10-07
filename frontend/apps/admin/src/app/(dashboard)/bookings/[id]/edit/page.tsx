@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
   ArrowLeft, Loader2, Printer, CalendarRange, ClipboardList, ReceiptText, CheckCircle2,
-  Building2, FileText, Users, BedDouble, Lock, Layers, RotateCcw, RotateCw, AlertCircle, GitMerge,
+  Building2, FileText, Users, BedDouble, Lock, Layers, RotateCcw, RotateCw, AlertCircle, GitMerge, Save,
 } from "lucide-react";
 import { itineraryApi } from "@/lib/api/itineraryApi";
 import type { ItineraryDay } from "@/lib/api/itineraryApi";
@@ -16,7 +16,9 @@ import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment, BookingPa
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "../../new/[itineraryId]/components/DateRangeCalendar";
-import { getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import { getDayItems, PackageDayInfoBlock } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import { expandHotelPackageDays } from "@/lib/package-days";
+import type { PackageDayInfo } from "@/lib/package-days";
 import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
@@ -26,6 +28,7 @@ import {
   fetchInventoryGuideRoles,
   fetchInventoryRoomTypes,
 } from "../../../itinerary/plan/[id]/components/planHelpers";
+import { AddPackageDialog } from "../../components/AddPackageDialog";
 import { BookingPackageMergePanel } from "./components/BookingPackageMergePanel";
 import type { MergePanelPackage } from "./components/BookingPackageMergePanel";
 import { BookingComparisonPanel, ComparisonSide, AddedServiceEntry } from "./components/BookingComparisonPanel";
@@ -40,6 +43,7 @@ import {
   daySourceTitles,
   deleteDay,
   insertEmptyDay,
+  insertItineraryAtDay,
   isoSpanDays,
   mergeDays,
   moveDay,
@@ -378,6 +382,9 @@ export default function EditBookingPage() {
   const [cacheTick, setCacheTick] = useState(0);
   const [mergeBusy, setMergeBusy] = useState(false);
   const [mergeError, setMergeError] = useState<string | null>(null);
+  // "Add package" on a day: the uid of the day the picker was opened from (null = closed).
+  const [packageDayUid, setPackageDayUid] = useState<string | null>(null);
+  const [packageDayError, setPackageDayError] = useState<string | null>(null);
 
   // ── Day-list UI state ──────────────────────────────────────────────────────
   const [openUids, setOpenUids] = useState<Record<string, boolean>>({});
@@ -385,6 +392,8 @@ export default function EditBookingPage() {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
+  // Hides the "hotel package covers more days" banner for this visit.
+  const [packageGapDismissed, setPackageGapDismissed] = useState(false);
   const noticeSeq = useRef(0);
   const dragDayRef = useRef<number | null>(null);
   const dayWrapRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -917,6 +926,19 @@ export default function EditBookingPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, redo]);
 
+  /**
+   * The Save button: saves everything on the page right now (days, travel
+   * dates, pax, rooms, agent, file name, costing). Forces a save even when
+   * nothing is pending, so a click always really writes to the server.
+   */
+  async function handleSaveClick() {
+    if (saver.current.running) {
+      await saver.current.running; // let the save in flight finish, then save again below
+    }
+    saver.current.dirty = true;
+    await saveNow();
+  }
+
   async function handleBack() {
     const ok = await saveNow();
     if (!ok && !window.confirm("Your latest changes couldn't be saved. Leave this page anyway?")) return;
@@ -996,6 +1018,30 @@ export default function EditBookingPage() {
     say(`Merged Days ${numbers.join(", ")} into Day ${preview.targetDayNumber} — every item was kept.`);
   }
 
+  /**
+   * Gives every multi-day hotel package on the booking its full set of days
+   * (e.g. a 2N/3D package picked on one day → 3 days), with the package's own
+   * day titles + activities. The return date moves with the day count, and
+   * the whole thing is one undo step. Bookings created from now on already
+   * come with these days; this is for ones saved before that, and it never
+   * runs by itself — opening a booking never changes it.
+   */
+  function handleAddPackageDays() {
+    const preview = expandHotelPackageDays(planRef.current.days);
+    if (!preview.changed) return;
+    commit((p) => {
+      const r = expandHotelPackageDays(p.days);
+      if (!r.changed) return p;
+      return withDays(p, normalizeDays(r.days as ItineraryDay[]));
+    });
+    setPackageGapDismissed(true);
+    say(
+      preview.added > 0
+        ? `Added ${preview.added} day${preview.added === 1 ? "" : "s"} for the hotel package${preview.added === 1 ? "" : "s"} — the travel dates moved with them.`
+        : "Hotel package details added to the days.",
+    );
+  }
+
   function handleMatchDatesToDays() {
     commit((p) => {
       if (!p.departureDate) return p;
@@ -1021,6 +1067,52 @@ export default function EditBookingPage() {
       say(`Added "${src.title}" ${position === "start" ? "at the start" : "at the end"}.`);
     } catch (e: any) {
       setMergeError(errMsg(e, "Failed to load that itinerary"));
+    } finally {
+      setMergeBusy(false);
+    }
+  }
+
+  /**
+   * "Add package" on one day: the itinerary's Day 1 merges into that day, its
+   * other days are added right after it and the booking's later days move
+   * down. One undo step; the return date moves with the day count.
+   */
+  async function handleAddPackageAtDay(id: string) {
+    const uid = packageDayUid;
+    if (!uid) return;
+    if (orderedPackageIds(planRef.current.days).includes(id)) {
+      setPackageDayError("That itinerary is already on this booking.");
+      return;
+    }
+    setMergeBusy(true);
+    setPackageDayError(null);
+    try {
+      if (!sourceCache.current[id]) sourceCache.current[id] = await itineraryApi.get(id);
+      const src = sourceCache.current[id];
+      if (!src?.days?.length) throw new Error(`"${src?.title ?? "That itinerary"}" has no days to add`);
+
+      let landed: { targetDayNumber: number; added: number } | null = null;
+      commit((p) => {
+        if (orderedPackageIds(p.days).includes(id)) return p;
+        const target = p.days.find((d) => uidOf(d) === uid);
+        if (!target) return p; // the day was deleted while the itinerary loaded
+        const r = insertItineraryAtDay(p.days, src, target.dayNumber);
+        landed = { targetDayNumber: r.targetDayNumber, added: r.added };
+        return withDays(p, r.days);
+      });
+      if (!landed) throw new Error("That day is no longer on the booking");
+      const { targetDayNumber, added } = landed as { targetDayNumber: number; added: number };
+
+      openOnly(uid);
+      setCacheTick((t) => t + 1);
+      setPackageDayUid(null);
+      say(
+        added > 0
+          ? `Added "${src.title}" — its Day 1 is merged into Day ${targetDayNumber} and its other ${added} day${added === 1 ? "" : "s"} follow as Day ${targetDayNumber + 1}${added > 1 ? `–${targetDayNumber + added}` : ""}.`
+          : `Added "${src.title}" — merged into Day ${targetDayNumber}.`,
+      );
+    } catch (e: any) {
+      setPackageDayError(errMsg(e, "Failed to load that itinerary"));
     } finally {
       setMergeBusy(false);
     }
@@ -1075,6 +1167,27 @@ export default function EditBookingPage() {
   }));
 
   const totalItems = useMemo(() => days.reduce((sum, d) => sum + countDayItems(d), 0), [days]);
+
+  // Multi-day hotel packages whose days aren't on the booking yet (see
+  // lib/package-days.ts). Empty for bookings created with the package days
+  // already in (their hotel selections are stamped as expanded).
+  const packageGap = useMemo(() => {
+    const r = expandHotelPackageDays(days);
+    if (!r.changed || r.added <= 0) return null;
+    const hadInfo = new Set(
+      (days as any[]).filter((d) => (d._packageDays ?? []).length).map((d) => uidOf(d)),
+    );
+    const names: string[] = [];
+    for (const d of r.days as any[]) {
+      if (hadInfo.has(uidOf(d))) continue;
+      for (const info of (d._packageDays ?? []) as PackageDayInfo[]) {
+        if (info.dayIndex !== 1) continue;
+        const label = `${info.packageName}${info.duration ? ` (${info.duration})` : ` (${info.totalDays} days)`}`;
+        if (!names.includes(label)) names.push(label);
+      }
+    }
+    return { added: r.added, names };
+  }, [days]);
   const distinctOwners = new Set(days.map((d) => dayPackageId(d)).filter(Boolean));
   const showPackageHeaders = distinctOwners.size > 1;
   const dateSpan = isoSpanDays(departureDate, returnDate);
@@ -1120,8 +1233,11 @@ export default function EditBookingPage() {
       );
     }
     if (saveState === "saved") return <span style={{ ...base, color: "#15803D", background: "#F0FDF4" }}><CheckCircle2 size={13} /> All changes saved</span>;
-    return <span style={{ ...base, color: "#94A3B8" }}>Changes save automatically</span>;
+    // idle: nothing has changed since the booking was loaded, so everything is already saved.
+    return <span style={{ ...base, color: "#15803D", background: "#F0FDF4" }}><CheckCircle2 size={13} /> All changes saved</span>;
   })();
+
+  const isSaving = saveState === "saving";
 
   const undoRedoBtn = (disabled: boolean): React.CSSProperties => ({
     width: 34, height: 34, borderRadius: 8, border: "1px solid #E2E8F0", background: "#fff", color: "#334155",
@@ -1190,6 +1306,20 @@ export default function EditBookingPage() {
             <RotateCw size={15} />
           </button>
           {statusPill}
+          <button
+            type="button"
+            onClick={() => void handleSaveClick()}
+            disabled={isSaving}
+            title="Save all changes now"
+            style={{
+              background: "#1D4ED8", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px",
+              cursor: isSaving ? "default" : "pointer", opacity: isSaving ? 0.7 : 1,
+              display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700,
+            }}
+          >
+            {isSaving ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Save size={14} />}
+            {isSaving ? "Saving…" : "Save"}
+          </button>
           <button
             onClick={() => window.print()}
             style={{ background: "#fff", border: "1px solid #E2E8F0", color: "#334155", borderRadius: 8, padding: "8px 14px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
@@ -1423,6 +1553,21 @@ export default function EditBookingPage() {
                 </div>
               )}
 
+              {packageGap && !packageGapDismissed && (
+                <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10, background: "#EEF2FF", border: "1px solid #C7D2FE", color: "#3730A3", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>
+                  <span style={{ flex: 1 }}>
+                    {packageGap.names.length ? packageGap.names.join(", ") : "A hotel package"} covers more days than this booking has
+                    ({packageGap.added} more day{packageGap.added === 1 ? "" : "s"} needed).
+                  </span>
+                  <button type="button" onClick={handleAddPackageDays} style={{ background: "none", border: "none", color: "#1D4ED8", fontWeight: 800, fontSize: 12, cursor: "pointer", padding: 0 }}>
+                    Add package days
+                  </button>
+                  <button type="button" onClick={() => setPackageGapDismissed(true)} style={{ background: "none", border: "none", color: "#64748B", fontWeight: 700, fontSize: 12, cursor: "pointer", padding: 0 }}>
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               {datesMismatch && (
                 <div className="no-print" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10, background: "#FFFBEB", border: "1px solid #FDE68A", color: "#92400E", borderRadius: 10, padding: "8px 12px", fontSize: 12 }}>
                   <span style={{ flex: 1 }}>
@@ -1477,6 +1622,11 @@ export default function EditBookingPage() {
                               <span style={{ fontWeight: 600 }}>{dt ? fmtDayDate(dt) : `Day ${day.dayNumber}`}</span>
                               {dt && isFirst && <span style={{ fontSize: 9, fontWeight: 700, background: "#DCFCE7", color: "#15803D", padding: "1px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Departure</span>}
                               {dt && isLast && !isFirst && <span style={{ fontSize: 9, fontWeight: 700, background: "#FEE2E2", color: "#B91C1C", padding: "1px 6px", borderRadius: 6, textTransform: "uppercase", letterSpacing: "0.04em" }}>Return</span>}
+                              {((day as any)._packageDays ?? []).map((pd: PackageDayInfo, pi: number) => (
+                                <span key={`${pd.packageId}-${pi}`} style={{ fontSize: 9.5, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "1px 6px", borderRadius: 6 }}>
+                                  Package day {pd.dayIndex}/{pd.totalDays}
+                                </span>
+                              ))}
                               {mixed.length > 1 && (
                                 <span style={{ fontSize: 9.5, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "1px 6px", borderRadius: 6 }}>
                                   Mixed: {mixed.join(" + ")}
@@ -1503,7 +1653,13 @@ export default function EditBookingPage() {
                               canDelete={canDeleteThis}
                               onDeleteDay={handleDeleteDay}
                               deleteConfirmMessage={`Delete Day ${day.dayNumber} from this booking? Its items go with it and the days after it move up. You can undo this.`}
+                              onAddPackage={(d) => {
+                                setPackageDayError(null);
+                                setPackageDayUid(uidOf(d));
+                              }}
                             />
+                            {/* Hotel-package day: the package's own title + activities for this day. */}
+                            {!!openUids[uid] && <PackageDayInfoBlock infos={(day as any)._packageDays} />}
                           </div>
                         </div>
                       </React.Fragment>
@@ -1601,6 +1757,17 @@ export default function EditBookingPage() {
       </div>
 
       <div style={{ height: 24 }} />
+
+      {packageDayUid && (
+        <AddPackageDialog
+          dayNumber={days.find((d) => uidOf(d) === packageDayUid)?.dayNumber ?? 1}
+          excludeIds={orderedPackageIds(days)}
+          busy={mergeBusy}
+          error={packageDayError}
+          onClose={() => setPackageDayUid(null)}
+          onPick={handleAddPackageAtDay}
+        />
+      )}
     </div>
     </Can>
   );

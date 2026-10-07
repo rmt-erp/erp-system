@@ -138,7 +138,11 @@ export const PERMISSIONS = {
   // are generated from. Records are additionally scoped to their creator
   // at the data layer (see ItineraryService); these gate the capability.
   ITINERARY: {
+    // Full Itinerary menu + pages. Also satisfies LOOKUP on the read endpoints.
     VIEW: "itinerary.view",
+    // Pick / read itineraries inside other screens (e.g. creating a booking) —
+    // no Itinerary menu or pages.
+    LOOKUP: "itinerary.lookup",
     CREATE: "itinerary.create",
     UPDATE: "itinerary.edit",
     DELETE: "itinerary.delete",
