@@ -17,22 +17,25 @@ const BOOKING_EDITOR_ROLE_KEYS = new Set([
 ]);
 
 /**
- * Can the signed-in user edit this booking?
+ * Does the signed-in user have the right to edit this booking?
  * True for Super Admin / Admin / Sales Admin, or the user who created the
- * booking — and always false while the booking is frozen. Reports `false` until the auth store has hydrated (and until the
+ * booking. Reports `false` until the auth store has hydrated (and until the
  * booking has loaded), so server render and first client paint agree.
+ *
+ * NOTE: this is about WHO may edit. Whether the booking is locked because it
+ * has been confirmed is a separate question — see isBookingLocked in
+ * '@/lib/booking-lock'. A user who passes this check can still open the Edit
+ * page of a confirmed booking; it just shows everything locked.
  *
  * @example
  * const canEdit = useCanEditBooking(booking);
  */
 export function useCanEditBooking(
-  booking: { createdBy?: string | null; isFrozen?: boolean } | null | undefined,
+  booking: { createdBy?: string | null } | null | undefined,
 ): boolean {
   const hasHydrated = useAuthStore((s) => s._hasHydrated);
   const user = useAuthStore((s) => s.user);
   if (!hasHydrated || !user || !booking) return false;
-  // A frozen booking is read-only for everyone (admins must unfreeze it first).
-  if (booking.isFrozen) return false;
   if ((user.roles ?? []).some((r) => BOOKING_EDITOR_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
   return !!booking.createdBy && booking.createdBy === user.id;
 }

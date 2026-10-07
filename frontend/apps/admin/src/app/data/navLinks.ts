@@ -3,7 +3,15 @@
 import { NavLink } from "../types/types";
 
 export const navLinks: NavLink[] = [
-  { id: "dashboard", name: "Dashboard", href: "/dashboard" },
+  // Main dashboard — only shown to users granted "dashboard.view"
+  // (Settings → Roles → Dashboard → View Main Dashboard). Everyone else
+  // lands on the Department Dashboard instead (see defaultLandingPath()).
+  {
+    id: "dashboard",
+    name: "Dashboard",
+    href: "/dashboard",
+    requiredPermission: "dashboard.view",
+  },
 
   // ── VENDORS / INVENTORY ──────────────────────────────────────────────────
   {

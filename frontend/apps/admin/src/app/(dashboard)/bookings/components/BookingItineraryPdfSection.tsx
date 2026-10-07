@@ -9,6 +9,7 @@ import { apiClient } from '@/lib/api/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { usePermission } from '@/hooks/use-permission';
+import { isBookingLocked } from '@/lib/booking-lock';
 
 type DetailLevel = 'full' | 'short';
 
@@ -66,11 +67,11 @@ async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'sa
  *   • View  — preview the Full / Short Detail PDF (read-only, saves nothing)
  *   • Edit  — open that itinerary's Edit PDF page with the version pre-built
  *             (unsaved until Save is clicked there); "Back" returns to this booking
- * While the booking is frozen, View still works but every Edit action is locked.
+ * Once the booking is confirmed (locked), View still works but every Edit action is locked.
  */
 export function BookingItineraryPdfSection({ booking }: { booking: Booking }) {
   const { toast } = useToast();
-  const frozen = !!booking.isFrozen;
+  const frozen = isBookingLocked(booking);
   // Building Full / Short versions and opening the editor both need itinerary.edit.
   const canEditPdf = usePermission('itinerary.edit');
   const sources = sourcesFor(booking);
@@ -138,7 +139,7 @@ export function BookingItineraryPdfSection({ booking }: { booking: Booking }) {
         {frozen && (
           <span className="inline-flex items-center gap-1 text-[11px] text-sky-700 bg-sky-50 border border-sky-200 rounded-full px-2 py-0.5">
             <Lock className="w-3 h-3" />
-            Frozen — view only
+            Locked — view only
           </span>
         )}
       </div>
@@ -188,7 +189,7 @@ export function BookingItineraryPdfSection({ booking }: { booking: Booking }) {
                       View
                     </button>
                     {frozen ? (
-                      <span className={lockedBtn} title="Booking is frozen — unfreeze it to edit the PDF">
+                      <span className={lockedBtn} title="Booking is confirmed and locked — the PDF can no longer be edited">
                         <Lock className="w-3.5 h-3.5" />
                         Edit
                       </span>

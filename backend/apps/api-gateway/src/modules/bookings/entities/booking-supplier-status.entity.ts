@@ -66,6 +66,17 @@ export class BookingSupplierStatus {
     @Column({ type: 'text', nullable: true })
     notes: string | null;
 
+    /** Flights — ticketing time limit date (YYYY-MM-DD). */
+    @Column({ name: 'ttl_date', type: 'date', nullable: true })
+    ttlDate: string | null;
+
+    /**
+     * Transport — one entry per booked vehicle (vehicle number + road captain),
+     * in the same order as the vehicle slots shown on the booking itinerary.
+     */
+    @Column({ name: 'vehicle_assignments', type: 'jsonb', nullable: true })
+    vehicleAssignments: { vehicleNumber: string; roadCaptainId: string | null; roadCaptainName: string | null }[] | null;
+
     @Column({ name: 'confirmed_at', type: 'timestamptz', nullable: true })
     confirmedAt: Date | null;
 

@@ -149,8 +149,16 @@ permissions:
   # bookings, PDFs and quotation emails are generated from. Records are
   # scoped to their creator at the data layer (see ItineraryService); these
   # permissions gate the capability, not the specific record.
+  # `itinerary.lookup` — pick / read itineraries inside other screens (e.g.
+  # creating a booking) WITHOUT the Itinerary menu or pages. `itinerary.view`
+  # = the full Itinerary pages (menu + pages) and also covers lookup, so a
+  # role never needs both ticked.
+  - name: itinerary.lookup
+    displayName: Use Itineraries in Forms (no menu / page access)
+    module: itinerary
+    action: lookup
   - name: itinerary.view
-    displayName: View Itineraries
+    displayName: View Itineraries — Full Page & Menu
     module: itinerary
     action: view
   - name: itinerary.create
@@ -395,6 +403,14 @@ permissions:
     displayName: Delete Vouchers
     module: operations
     action: vouchers.delete
+
+  # ── Dashboard (main landing dashboard at /dashboard) ─────────────────────────
+  # Controls whether the "Dashboard" navbar item and the /dashboard page are
+  # available. Users without it land on /department-dashboard after login.
+  - name: dashboard.view
+    displayName: View Main Dashboard
+    module: dashboard
+    action: view
 
   # ── Reports / Dashboards (M6) ────────────────────────────────────────────────
   - name: reports.view
@@ -748,6 +764,7 @@ roles:
     description: Full access to guides, CRM, bookings, vouchers; read-only on finance and reports
     isSystem: true
     permissions:
+      - dashboard.view
       # M1 - Guides (full)
       - guides.view
       - guides.create
@@ -845,6 +862,7 @@ roles:
     description: Full finance, bookings and reports; read-only on all other modules
     isSystem: true
     permissions:
+      - dashboard.view
       # M1 - Guides (read)
       - guides.view
       - guides.roster.view
@@ -904,6 +922,7 @@ roles:
     description: Full CRM and packages access; read-only on bookings and reports
     isSystem: true
     permissions:
+      - dashboard.view
       # M2 - CRM / Sales (full)
       - crm.leads.view
       - crm.leads.create
@@ -960,6 +979,7 @@ roles:
     description: Create and edit own leads and quotations; view packages
     isSystem: false
     permissions:
+      - dashboard.view
       - crm.leads.view
       - crm.leads.create
       - crm.leads.edit_own
@@ -993,6 +1013,7 @@ roles:
     description: Full guide profiles, roster, assignments and operations; read-only on bookings
     isSystem: true
     permissions:
+      - dashboard.view
       # M1 - Guides (full)
       - guides.view
       - guides.create
@@ -1026,6 +1047,7 @@ roles:
     description: View finance data, enter receipts and manage bank reconciliation
     isSystem: false
     permissions:
+      - dashboard.view
       - finance.view
       - finance.budgets.view
       - finance.invoices.view
@@ -1050,6 +1072,7 @@ roles:
     description: View reports and dashboards only; no editing anywhere
     isSystem: false
     permissions:
+      - dashboard.view
       - reports.view
       - reports.dashboards.view
 
@@ -1061,6 +1084,7 @@ roles:
     description: Administrative access with user management; no financial approvals
     isSystem: true
     permissions:
+      - dashboard.view
       - crm.leads.view
       - crm.leads.create
       - crm.leads.edit
@@ -1137,6 +1161,7 @@ roles:
     description: External agent — view packages, create bookings, view documents
     isSystem: false
     permissions:
+      - dashboard.view
       - packages.view
       - itinerary.view
       - bookings.view

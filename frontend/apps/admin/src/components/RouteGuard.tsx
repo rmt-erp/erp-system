@@ -3,7 +3,11 @@
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth.store";
-import { requiredPermissionForPath } from "@/lib/route-permissions";
+import {
+  requiredPermissionForPath,
+  isMainDashboardPath,
+  DEPARTMENT_DASHBOARD_PATH,
+} from "@/lib/route-permissions";
 
 /**
  * Client-side counterpart of the edge proxy's route→permission check.
@@ -29,7 +33,9 @@ export function RouteGuard() {
 
     const required = requiredPermissionForPath(pathname);
     if (required && !hasPermission(required)) {
-      router.replace("/403");
+      // No access to the main dashboard is not an "access denied" situation —
+      // just send the user to their department dashboard.
+      router.replace(isMainDashboardPath(pathname) ? DEPARTMENT_DASHBOARD_PATH : "/403");
     }
   }, [hasHydrated, user, pathname, hasPermission, router]);
 

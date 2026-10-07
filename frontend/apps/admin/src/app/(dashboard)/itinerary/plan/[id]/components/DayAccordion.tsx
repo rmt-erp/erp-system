@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { Plus, ChevronDown, Image as ImageIcon, X, Loader2, Trash2 } from "lucide-react";
+import { Plus, ChevronDown, Image as ImageIcon, X, Loader2, Trash2, PackagePlus } from "lucide-react";
 import { Itinerary, ItineraryDay, ItineraryDayImage } from "@/lib/api/itineraryApi";
 import { apiClient } from "@/lib/api/client";
 import { uploadItineraryDayImages } from "@/lib/api/inventory";
@@ -98,6 +98,16 @@ interface DayAccordionProps {
    * BookingAddedServicesAccordion) — such callers can pass their own message.
    */
   deleteConfirmMessage?: string;
+  /**
+   * Booking pages (New Booking's service builder, Edit Booking) pass this to
+   * swap the "Add images" button for an "Add package" button. Called with the
+   * day it was clicked on; the caller opens its package picker and merges the
+   * chosen itinerary in. Left unset on the itinerary plan page, which keeps
+   * "Add images" exactly as before.
+   */
+  onAddPackage?: (day: ItineraryDay) => void;
+  /** Hides "Add images" without adding anything in its place. */
+  hideAddImages?: boolean;
 }
 
 export function DayAccordion({
@@ -120,6 +130,8 @@ export function DayAccordion({
   canDelete = false,
   onDeleteDay,
   deleteConfirmMessage,
+  onAddPackage,
+  hideAddImages = false,
 }: DayAccordionProps) {
   const { bg, accent } = DAY_COLORS[(day.dayNumber - 1) % DAY_COLORS.length];
   const [localItems, setLocalItems] = useState<LocalDayItem[]>([]);
@@ -1298,52 +1310,85 @@ export function DayAccordion({
                 <Plus size={14} /> Add item
               </button>
 
-              <button
-                onClick={handleAddImagesClick}
-                disabled={isUploadingImages}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "9px 14px",
-                  borderRadius: 10,
-                  border: "1.5px dashed #E2E8F0",
-                  background: "none",
-                  cursor: isUploadingImages ? "default" : "pointer",
-                  color: "#94A3B8",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  opacity: isUploadingImages ? 0.7 : 1,
-                }}
-                onMouseEnter={(e) => {
-                  if (isUploadingImages) return;
-                  e.currentTarget.style.borderColor = accent;
-                  e.currentTarget.style.color = accent;
-                }}
-                onMouseLeave={(e) => {
-                  if (isUploadingImages) return;
-                  e.currentTarget.style.borderColor = "#E2E8F0";
-                  e.currentTarget.style.color = "#94A3B8";
-                }}
-              >
-                {isUploadingImages ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" /> Uploading...
-                  </>
-                ) : (
-                  <>
-                    <ImageIcon size={14} /> Add images
-                  </>
-                )}
-              </button>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleImagesSelected}
-                style={{ display: "none" }}
-              />
+              {onAddPackage && (
+                <button
+                  type="button"
+                  onClick={() => onAddPackage(day)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "9px 14px",
+                    borderRadius: 10,
+                    border: "1.5px dashed #E2E8F0",
+                    background: "none",
+                    cursor: "pointer",
+                    color: "#94A3B8",
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.borderColor = accent;
+                    e.currentTarget.style.color = accent;
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.borderColor = "#E2E8F0";
+                    e.currentTarget.style.color = "#94A3B8";
+                  }}
+                >
+                  <PackagePlus size={14} /> Add package
+                </button>
+              )}
+              {!onAddPackage && !hideAddImages && (
+                <>
+                <button
+                  onClick={handleAddImagesClick}
+                  disabled={isUploadingImages}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "9px 14px",
+                    borderRadius: 10,
+                    border: "1.5px dashed #E2E8F0",
+                    background: "none",
+                    cursor: isUploadingImages ? "default" : "pointer",
+                    color: "#94A3B8",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    opacity: isUploadingImages ? 0.7 : 1,
+                  }}
+                  onMouseEnter={(e) => {
+                    if (isUploadingImages) return;
+                    e.currentTarget.style.borderColor = accent;
+                    e.currentTarget.style.color = accent;
+                  }}
+                  onMouseLeave={(e) => {
+                    if (isUploadingImages) return;
+                    e.currentTarget.style.borderColor = "#E2E8F0";
+                    e.currentTarget.style.color = "#94A3B8";
+                  }}
+                >
+                  {isUploadingImages ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" /> Uploading...
+                    </>
+                  ) : (
+                    <>
+                      <ImageIcon size={14} /> Add images
+                    </>
+                  )}
+                </button>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleImagesSelected}
+                  style={{ display: "none" }}
+                />
+                </>
+              )}
             </div>
           </div>
         )}

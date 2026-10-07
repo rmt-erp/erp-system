@@ -56,9 +56,21 @@
 // items whenever a day turns out to mix more than one package, so the two
 // itineraries stay visually distinguishable even after they're merged onto
 // the same day.
+//
+// ── Multi-day hotel packages ────────────────────────────────────────────────
+// A hotel package such as "2N/3D" is picked on ONE itinerary day, but covers
+// three. Every source's days are therefore run through
+// `expandHotelPackageDays` (lib/package-days.ts) BEFORE they are combined:
+// package days 2..N become real days right after the day that carries the
+// package, with the package's own day titles + activities, and everything
+// after shifts down. `numberOfDays`, the package day-offsets and the day
+// list all include them, so the booking's day count follows the package.
+// (The backend does the same when it builds the saved snapshot — see
+// BookingsService / package-days.util.ts — keep both in sync.)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { expandHotelPackageDays } from "@/lib/package-days";
 
 /** Display metadata for one selected package, mirroring the backend's BookingPackageInfo. */
 export interface CombinedPackageInfo {
@@ -190,6 +202,11 @@ function mergeOverlapDayInto(target: ItineraryDay, incomingDay: ItineraryDay, pr
     target.title = target.title ? `${target.title} / ${incoming.title}` : incoming.title;
   }
 
+  // Keep the hotel-package day info (see lib/package-days.ts) of the folded-in day.
+  if ((incoming as any)._packageDays?.length) {
+    (target as any)._packageDays = [...((target as any)._packageDays ?? []), ...(incoming as any)._packageDays];
+  }
+
   // Tags this shared day with the package that continues on from it, so the
   // UI (BookingDayAccordion) can badge it as a handover day instead of
   // silently absorbing it into the earlier package with no indication.
@@ -214,14 +231,27 @@ export function combineItinerariesForBooking(
     // id, no re-prefixed nested ids, byte-for-byte the same object shape
     // the booking page has always worked with).
     const [only] = sources;
+    // A multi-day hotel package (e.g. 2N/3D) on one of its days adds the
+    // package's remaining days. When there's nothing to expand this is the
+    // very same object as before.
+    const expandedOnly = expandHotelPackageDays(only.days as any[]);
+    const itineraryOut: any = expandedOnly.changed
+      ? {
+          ...only,
+          days: expandedOnly.days,
+          numberOfDays: expandedOnly.days.length || only.numberOfDays,
+          totalDays: expandedOnly.days.length || (only as any).totalDays,
+          totalNights: expandedOnly.days.length > 0 ? expandedOnly.days.length - 1 : (only as any).totalNights,
+        }
+      : only;
     return {
-      itinerary: only,
+      itinerary: itineraryOut,
       packages: [
         {
           itineraryId: only.id,
           title: only.title,
           destination: only.destination ?? null,
-          numberOfDays: only.days?.length ?? only.numberOfDays ?? 0,
+          numberOfDays: itineraryOut.days?.length ?? only.numberOfDays ?? 0,
           dayOffset: 0,
         },
       ],
@@ -239,7 +269,8 @@ export function combineItinerariesForBooking(
 
   sources.forEach((src, idx) => {
     const prefix = `pkg${idx}`;
-    const srcDays = src.days ?? [];
+    // Multi-day hotel packages (e.g. 2N/3D) get their remaining days here.
+    const srcDays = expandHotelPackageDays((src.days ?? []) as any[]).days as ItineraryDay[];
     // idx 0 has no previous package to overlap with, regardless of what was passed in.
     const overlaps = idx > 0 && !!overlapWithPrevious[idx] && srcDays.length > 0 && days.length > 0;
     const dayOffset = overlaps ? dayCursor - 1 : dayCursor;
@@ -304,7 +335,7 @@ export function combineItinerariesForBooking(
       itineraryId: src.id,
       title: src.title,
       destination: src.destination ?? null,
-      numberOfDays: src.days?.length ?? src.numberOfDays ?? 0,
+      numberOfDays: srcDays.length ?? src.numberOfDays ?? 0,
       dayOffset,
       overlapsWithPrevious: overlaps,
     });
