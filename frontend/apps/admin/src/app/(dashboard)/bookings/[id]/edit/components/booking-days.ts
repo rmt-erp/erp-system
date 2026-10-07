@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
+import { expandHotelPackageDays } from "@/lib/package-days";
 
 /** Per-day selection arrays (everything except custom `activities`). */
 export const SELECTION_KEYS = [
@@ -65,7 +66,8 @@ export function dayPackageTitle(day: any): string | undefined {
 
 /** Number of selections + custom activities on a day. */
 export function countDayItems(day: any): number {
-  let n = (day?.activities ?? []).filter((a: any) => a?.type === "custom").length;
+  // Hotel-package day activities (lib/package-days.ts) are descriptive text, not items.
+  let n = (day?.activities ?? []).filter((a: any) => a?.type === "custom" && !a?._fromPackage).length;
   for (const key of SELECTION_KEYS) n += (day?.[key] ?? []).length;
   return n;
 }
@@ -158,6 +160,8 @@ export function mergeDays(
     for (const key of SELECTION_KEYS) target[key] = [...(target[key] ?? []), ...(src[key] ?? [])];
     target.activities = [...(target.activities ?? []), ...(src.activities ?? [])];
     target.images = [...(target.images ?? []), ...(src.images ?? [])];
+    // Keep the hotel-package day info (lib/package-days.ts) of every merged day.
+    if (src._packageDays?.length) target._packageDays = [...(target._packageDays ?? []), ...src._packageDays];
     if (src.title && !titles.includes(src.title)) titles.push(src.title);
     if (src.notes) notes.push(src.notes);
   }
@@ -212,7 +216,7 @@ export function insertEmptyDay(days: ItineraryDay[], position: number): Itinerar
 export function daysFromItinerary(src: Itinerary): ItineraryDay[] {
   const prefix = `p${String(src.id).replace(/-/g, "").slice(0, 8)}`;
   const srcDays = [...((src as any).days ?? [])].sort((a: any, b: any) => a.dayNumber - b.dayNumber);
-  return srcDays.map((day: any) => {
+  const mapped = srcDays.map((day: any) => {
     const c = clone(day) as AnyDay;
     c.activities = (c.activities ?? []).map((a: any) => ({ ...a, id: `${prefix}-${a.id}` }));
     c.images = (c.images ?? []).map((img: any) => ({ ...img, id: `${prefix}-${img.id}` }));
@@ -222,6 +226,9 @@ export function daysFromItinerary(src: Itinerary): ItineraryDay[] {
     c.packageTitle = src.title;
     return c as ItineraryDay;
   });
+  // A multi-day hotel package (e.g. 2N/3D) on one of these days brings its
+  // remaining days along (lib/package-days.ts). Nothing to expand → unchanged.
+  return expandHotelPackageDays(mapped).days;
 }
 
 /** Adds an itinerary's days at the start or end of the booking (keeps every other edit). */
@@ -233,6 +240,61 @@ export function addItineraryDays(
   const incoming = normalizeDays(daysFromItinerary(src));
   const merged = position === "start" ? [...incoming, ...days] : [...days, ...incoming];
   return { days: renumber(merged), added: incoming.length };
+}
+
+/**
+ * Every itinerary that still contributes to `days` — as the owner of a day or
+ * through items carried on a merged day. Used to keep the same itinerary from
+ * being added to a booking twice.
+ */
+export function collectPackageIds(days: ItineraryDay[] | null | undefined): string[] {
+  const out: string[] = [];
+  const push = (id?: string) => {
+    if (id && !out.includes(id)) out.push(id);
+  };
+  for (const d of (days ?? []) as AnyDay[]) {
+    push(dayPackageId(d));
+    for (const key of SELECTION_KEYS) (d[key] ?? []).forEach((it: any) => push(it?._sourcePackageId));
+    (d.activities ?? []).forEach((a: any) => push(a?._sourcePackageId));
+  }
+  return out;
+}
+
+/**
+ * Adds an itinerary (package) AT a given day instead of at the start / end.
+ *
+ *  - The package's Day 1 is MERGED into `dayNumber` (hotels, transport,
+ *    flights, guides, permits, activities, photos and notes are all kept).
+ *  - The package's Day 2..M become new days placed right after it.
+ *  - Every existing day after `dayNumber` moves down by M - 1, so the order is
+ *    e.g. current Day 1 + package Day 1 → package Day 2 → package Day 3 →
+ *    current Day 2 → current Day 3 …
+ *
+ * Pure: never mutates `days`. When `dayNumber` doesn't exist (or the booking
+ * has no days yet) the package is simply appended at the end instead.
+ * `added` is the number of NEW days created (M - 1 when merged, M when appended).
+ */
+export function insertItineraryAtDay(
+  days: ItineraryDay[],
+  src: Itinerary,
+  dayNumber: number,
+): { days: ItineraryDay[]; added: number; targetDayNumber: number; merged: boolean } {
+  const incoming = normalizeDays(daysFromItinerary(src));
+  if (!incoming.length) return { days, added: 0, targetDayNumber: dayNumber, merged: false };
+
+  const idx = days.findIndex((d) => d.dayNumber === dayNumber);
+  if (idx < 0) {
+    const appended = addItineraryDays(days, src, "end");
+    return { days: appended.days, added: appended.added, targetDayNumber: days.length + 1, merged: false };
+  }
+
+  // Lay the package's days out right after the chosen day, number everything,
+  // then fold the package's Day 1 into the chosen day with the same routine
+  // the "merge days" action uses — so both behave identically.
+  const laidOut = renumber([...days.slice(0, idx + 1), ...incoming, ...days.slice(idx + 1)]);
+  const target = laidOut[idx].dayNumber;
+  const result = mergeDays(laidOut, [target, target + 1]);
+  return { days: result.days, added: incoming.length - 1, targetDayNumber: target, merged: true };
 }
 
 /**

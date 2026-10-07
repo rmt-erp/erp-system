@@ -1,5 +1,6 @@
 import { Itinerary, ItineraryDay } from '../../itinerary/entities/itinerary.entity';
 import { BookingPackageInfo } from '../entities/booking.entity';
+import { expandHotelPackageDays } from './package-days.util';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // combineBookingItineraryDays
@@ -22,6 +23,14 @@ import { BookingPackageInfo } from '../entities/booking.entity';
 // end of the combined sequence instead of pushing a new day, and day
 // numbering carries on from there. Defaults to all-false, i.e. the previous
 // plain-concatenation behaviour.
+//
+// Multi-day hotel packages: a package such as "2N/3D" is picked on ONE
+// itinerary day but covers three. Every source's days are run through
+// expandHotelPackageDays (see package-days.util.ts) BEFORE they are combined,
+// so package days 2..N become real days (with the package's own titles and
+// activities) right after the day carrying the package, and everything after
+// shifts down — matching the preview on the New Booking page, which applies
+// the identical expansion (lib/package-days.ts).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAY_SELECTION_KEYS = [
@@ -67,6 +76,11 @@ function mergeOverlapDayInto(target: any, incomingDay: ItineraryDay, prefix: str
     target.title = target.title ? `${target.title} / ${incoming.title}` : incoming.title;
   }
 
+  // Keep the hotel-package day info of the folded-in day.
+  if (incoming._packageDays?.length) {
+    target._packageDays = [...(target._packageDays ?? []), ...incoming._packageDays];
+  }
+
   // Tags this shared day with the package that continues on from it, so the
   // booking's day accordion (and PDF) can badge it as a handover day instead
   // of silently absorbing it into the earlier package with no indication —
@@ -103,7 +117,8 @@ export function combineBookingItineraryDays(
 
   sources.forEach((src, idx) => {
     const prefix = `pkg${idx}`;
-    const srcDays = (src as any).days ?? [];
+    // Multi-day hotel packages (e.g. 2N/3D) get their remaining days here.
+    const srcDays: any[] = expandHotelPackageDays<any>((src as any).days ?? []).days;
     // idx 0 has no previous package to overlap with, regardless of what was passed in.
     const overlaps = idx > 0 && !!overlapWithPrevious[idx] && srcDays.length > 0 && days.length > 0;
     const dayOffset = overlaps ? dayCursor - 1 : dayCursor;

@@ -84,11 +84,13 @@ const COOKIE_SAFE_LIMIT = 3800; // measured AFTER URL-encoding
 // Permissions proxy.ts checks (ROUTE_PERMISSIONS) + the settings blanket ones.
 // Keep in sync with proxy.ts.
 const SERVER_ROUTE_PERMISSIONS = new Set([
+  "dashboard.view",
   "settings.view",
   "settings.manage",
   "finance.view",
   "reports.view",
   "vendors.view",
+  "itinerary.view",
   "crm.leads.view",
   "bookings.view",
   "guides.view",

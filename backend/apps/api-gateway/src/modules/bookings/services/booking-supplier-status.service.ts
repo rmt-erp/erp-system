@@ -19,7 +19,9 @@ export class BookingSupplierStatusService {
   async list(bookingId: string): Promise<BookingSupplierStatus[]> {
     return this.repo.find({
       where: { bookingId },
-      order: { supplierType: 'ASC', dayNumber: 'ASC', createdAt: 'ASC' },
+      // `id` is only a tie-breaker so rows created in the same instant keep a stable order
+      // (the booking itinerary pairs the Nth selection with the Nth row of its type/day).
+      order: { supplierType: 'ASC', dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
     });
   }
 
@@ -35,13 +37,21 @@ export class BookingSupplierStatusService {
     if (!Array.isArray(days) || days.length === 0) return this.list(booking.id);
 
     const existing = await this.repo.find({ where: { bookingId: booking.id } });
-    const seen = new Set(existing.map((e) => `${e.supplierType}:${e.vendorId ?? ''}:${e.dayNumber ?? ''}`));
+    // Count-based: two selections of the same vendor on the same day need TWO
+    // rows (one per selection), so only the missing ones are created.
+    const have = new Map<string, number>();
+    for (const e of existing) {
+      const key = `${e.supplierType}:${e.vendorId ?? ''}:${e.dayNumber ?? ''}`;
+      have.set(key, (have.get(key) ?? 0) + 1);
+    }
+    const need = new Map<string, number>();
 
     const toCreate: Partial<BookingSupplierStatus>[] = [];
     const pushIfNew = (row: Partial<BookingSupplierStatus>) => {
       const key = `${row.supplierType}:${row.vendorId ?? ''}:${row.dayNumber ?? ''}`;
-      if (seen.has(key)) return;
-      seen.add(key);
+      const n = (need.get(key) ?? 0) + 1;
+      need.set(key, n);
+      if (n <= (have.get(key) ?? 0)) return;
       toCreate.push(row);
     };
 
@@ -87,8 +97,10 @@ export class BookingSupplierStatusService {
       }
     }
 
-    if (toCreate.length) {
-      await this.repo.save(toCreate.map((r) => this.repo.create(r)));
+    // One at a time (not one bulk insert) so every row gets its own createdAt —
+    // that timestamp is what keeps the rows in itinerary order.
+    for (const r of toCreate) {
+      await this.repo.save(this.repo.create(r));
     }
     return this.list(booking.id);
   }
@@ -118,6 +130,16 @@ export class BookingSupplierStatusService {
     if (dto.supplierName !== undefined) row.supplierName = dto.supplierName;
     if (dto.confirmationNumber !== undefined) row.confirmationNumber = dto.confirmationNumber;
     if (dto.notes !== undefined) row.notes = dto.notes;
+    if (dto.ttlDate !== undefined) row.ttlDate = dto.ttlDate ? String(dto.ttlDate).slice(0, 10) : null;
+    if (dto.vehicleAssignments !== undefined) {
+      row.vehicleAssignments = dto.vehicleAssignments
+        ? dto.vehicleAssignments.map((a) => ({
+            vehicleNumber: (a.vehicleNumber ?? '').trim(),
+            roadCaptainId: a.roadCaptainId ?? null,
+            roadCaptainName: a.roadCaptainName ?? null,
+          }))
+        : null;
+    }
     if (dto.status !== undefined) {
       row.status = dto.status;
       row.confirmedAt = dto.status === SupplierBookingStatusValue.CONFIRMED ? new Date() : row.confirmedAt;

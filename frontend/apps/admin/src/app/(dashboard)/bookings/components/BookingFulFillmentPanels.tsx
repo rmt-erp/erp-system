@@ -1,14 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Hotel, Bus, UserRound, Plane, CheckCircle2, Clock, Ban,
-  RefreshCw, FileText, Download, Send, Plus, History, CalendarClock, Users2,
+  RefreshCw, FileText, Download, Send, Plus, History, CalendarClock, Users2, AlertTriangle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { ConfirmDialog } from '@/components/confirm-model';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { getConfirmBlockers } from './booking-confirm-readiness';
 import {
   bookingApi,
   type Booking,
@@ -36,21 +45,44 @@ function Shell({
   );
 }
 
-// ── 1. One-click "confirm booking" action ────────────────────────────────────
+// ── 1. "Confirm booking" action ──────────────────────────────────────────────
+//
+// A booking can only be confirmed once everything on its itinerary is sorted:
+//   • Accommodation  — every status Confirmed
+//   • Transport      — vehicle number + road captain picked for every vehicle, status Confirmed
+//   • Flight         — PNR entered, TTL date set, status Confirmed
+//   • Guide          — guide picked, status Confirmed
+// Until then the button opens a checklist of what's still missing instead of
+// the confirm prompt. Once confirmed the booking is locked (see
+// '@/lib/booking-lock') — nothing in it can be changed any more.
 
 export function ConfirmBookingButton({ booking }: { booking: Booking }) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [checklistOpen, setChecklistOpen] = useState(false);
 
-  // A frozen booking can't change status — unfreeze it first.
-  const canConfirm = (booking.status === 'draft' || booking.status === 'tentative') && !booking.isFrozen;
+  const canConfirm = booking.status === 'draft' || booking.status === 'tentative';
+
+  // Same query (and cache entry) the itinerary table uses.
+  const { data: suppliers, isLoading: suppliersLoading } = useQuery({
+    queryKey: ['booking-suppliers', booking.id],
+    queryFn: () => bookingApi.listSuppliers(booking.id),
+    enabled: canConfirm,
+  });
+
+  const blockers = useMemo(
+    () => (suppliers ? getConfirmBlockers(booking.itinerarySnapshot, suppliers) : []),
+    [booking.itinerarySnapshot, suppliers],
+  );
+  const ready = !!suppliers && blockers.length === 0;
 
   const mutation = useMutation({
     mutationFn: () => bookingApi.confirm(booking.id),
     onSuccess: () => {
-      toast({ title: 'Booking confirmed', description: `${booking.bookingNumber} is now a confirmed booking.` });
+      toast({ title: 'Booking confirmed', description: `${booking.bookingNumber} is now confirmed and locked.` });
       qc.invalidateQueries({ queryKey: ['booking', booking.id] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
       setOpen(false);
     },
     onError: (e: any) => {
@@ -61,22 +93,63 @@ export function ConfirmBookingButton({ booking }: { booking: Booking }) {
 
   if (!canConfirm) return null;
 
+  const handleClick = () => {
+    if (ready) setOpen(true);
+    else setChecklistOpen(true);
+  };
+
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)} className="gap-1.5">
-        <CheckCircle2 className="w-4 h-4" />
+      <Button
+        size="sm"
+        variant={ready ? 'default' : 'outline'}
+        onClick={handleClick}
+        disabled={suppliersLoading}
+        className="gap-1.5"
+        title={ready ? undefined : 'Some itinerary items still need to be completed before this booking can be confirmed'}
+      >
+        {ready || suppliersLoading ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4 text-amber-500" />}
         Confirm Booking
       </Button>
+
       <ConfirmDialog
         open={open}
         title="Confirm this booking?"
-        description="The customer's accepted quotation becomes a confirmed booking immediately — nothing needs to be re-entered."
+        description="Everything on the itinerary is in place. Once confirmed, the booking is locked and nothing in it can be changed."
         confirmLabel="Confirm Booking"
         variant="info"
         isLoading={mutation.isPending}
         onConfirm={() => mutation.mutate()}
         onCancel={() => setOpen(false)}
       />
+
+      <Dialog open={checklistOpen} onOpenChange={setChecklistOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Can&apos;t confirm yet</DialogTitle>
+            <DialogDescription>
+              Complete the items below on the Itinerary tab, then confirm the booking.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[50vh] overflow-y-auto space-y-3 pr-1">
+            {blockers.map((b, i) => (
+              <div key={i} className="rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2.5">
+                <p className="text-sm font-semibold text-slate-800">
+                  {b.section} <span className="font-normal text-slate-500">· Day {b.dayNumber} · {b.label}</span>
+                </p>
+                <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                  {b.issues.map((issue, j) => (
+                    <li key={j} className="text-xs text-slate-600">{issue}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setChecklistOpen(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

@@ -18,7 +18,8 @@ import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
-import { BookingFreezeButton, BookingFrozenBanner } from '../components/BookingFreezeButton';
+import { BookingLockedBanner } from '../components/BookingLockedBanner';
+import { isBookingLocked } from '@/lib/booking-lock';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -69,12 +70,11 @@ export default function BookingDetailPage() {
     queryFn: () => bookingApi.getOne(bookingId),
   });
 
-  // Editing a booking: the user who created it, Super Admin, Admin or Sales Admin —
-  // and never while the booking is frozen (see BookingFreezeButton).
+  // Who may open the Edit page: the user who created the booking, Super Admin,
+  // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
+  // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
-  // Same check ignoring the freeze, so the locked "Edit" button only shows for
-  // people who could edit this booking if it weren't frozen.
-  const couldEditIfUnfrozen = useCanEditBooking(booking ? { createdBy: booking.createdBy } : booking);
+  const locked = isBookingLocked(booking);
 
   // Cost Breakdown (and, when re-enabled, Office Sheet / Client Sheet) render the live itinerary
   // (not the frozen itinerarySnapshot) so they always reflect the current
@@ -154,32 +154,24 @@ export default function BookingDetailPage() {
             <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ml-1 ${sc.className}`}>
               {sc.icon}{sc.label}
             </span>
-            {booking.isFrozen && (
+            {locked && (
               <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
                 <Lock className="w-3 h-3" />
-                Frozen
+                Locked
               </span>
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <BookingFreezeButton booking={booking} />
             {canEditBooking && (
               <Link href={`/bookings/${booking.id}/edit`}>
-                <button className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors">
-                  <Pencil className="w-3.5 h-3.5" />
+                <button
+                  title={locked ? 'This booking is confirmed — the edit page is view-only' : undefined}
+                  className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
+                >
+                  {locked ? <Lock className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
                   Edit
                 </button>
               </Link>
-            )}
-            {booking.isFrozen && couldEditIfUnfrozen && (
-              <button
-                disabled
-                title="This booking is frozen — unfreeze it to edit"
-                className="flex items-center gap-1.5 text-sm font-medium text-slate-300 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 cursor-not-allowed"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                Edit
-              </button>
             )}
             <ConfirmBookingButton booking={booking} />
             <SendItineraryPdfDialog booking={booking} />
@@ -187,7 +179,7 @@ export default function BookingDetailPage() {
         </div>
       </div>
 
-      <BookingFrozenBanner booking={booking} />
+      <BookingLockedBanner booking={booking} />
 
       {/* Hero strip */}
       <div className="bg-white border-b border-slate-100 px-6 py-5">
