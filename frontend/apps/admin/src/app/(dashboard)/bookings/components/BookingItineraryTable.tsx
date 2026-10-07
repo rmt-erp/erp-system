@@ -946,6 +946,8 @@ interface BookingItineraryTableProps {
   days: any[];
   departureDate: string | null;
   returnDate: string | null;
+  /** Fully read-only view (used for saved versions): no edits, no auto-sync, no re-sync button. */
+  readOnly?: boolean;
 }
 
 // ── Horizontal scroll with a scrollbar on BOTH the top and the bottom ───────
@@ -1048,7 +1050,7 @@ function DualScrollbar({ children }: { children: ReactNode }) {
   );
 }
 
-export function BookingItineraryTable({ bookingId, days, departureDate, returnDate }: BookingItineraryTableProps) {
+export function BookingItineraryTable({ bookingId, days, departureDate, returnDate, readOnly = false }: BookingItineraryTableProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
@@ -1127,7 +1129,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // A confirmed booking is locked for everyone — no status / PNR / TTL / guide
   // / vehicle / sync changes (the API enforces the same rule on every supplier
   // endpoint).
-  const isLocked = isBookingLocked(booking);
+  const isLocked = readOnly || isBookingLocked(booking);
 
   const canEditStatus = useMemo(() => {
     if (!hasHydrated || !user) return false;
@@ -1627,7 +1629,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             </div>
           )}
 
-          {hasAnyTrackableItems && (
+          {hasAnyTrackableItems && !readOnly && (
             <Button
               size="sm"
               variant="outline"

@@ -786,6 +786,9 @@ export class BookingsService {
 
   async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+    // Confirming locks the booking, so it needs the same right as editing it:
+    // the creator, Super Admin / Admin / Administrator, or Sales Admin.
+    this.assertCanEdit(booking, currentUser);
     if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) {
       throw new BadRequestException(
         `Booking is already "${booking.status}" — only a draft or tentative (sent) booking can be confirmed this way.`,

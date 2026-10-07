@@ -12,7 +12,7 @@ export function BookingLockedBanner({ booking }: { booking: Booking }) {
       <div className="max-w-7xl mx-auto flex items-center gap-2 text-sm text-sky-800">
         <Lock className="w-4 h-4 shrink-0" />
         <span>
-          <span className="font-semibold">This booking is confirmed and locked</span> — nothing in it can be changed.
+          <span className="font-semibold">This booking is confirmed and locked</span>. Changes are made through an amendment, and every version is kept.
         </span>
       </div>
     </div>
