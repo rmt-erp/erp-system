@@ -6,6 +6,7 @@ import { BookingsController } from './controllers/bookings.controller';
 import { PaymentsController } from './controllers/payments.controller';
 import { BookingFulfillmentController } from './controllers/booking-fulfillment.controller';
 import { MyTasksController } from './controllers/my-tasks.controller';
+import { BookingRevisionsController } from './controllers/booking-revisions.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -15,6 +16,7 @@ import { BookingSupplierStatusService } from './services/booking-supplier-status
 import { BookingVoucherService } from './services/booking-voucher.service';
 import { BookingAmendmentService } from './services/booking-amendment.service';
 import { BookingTaskService } from './services/booking-task.service';
+import { BookingRevisionService } from './services/booking-revision.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -24,6 +26,7 @@ import { PaymentSchedule } from './entities/payment-schedule.entity';
 import { BookingSupplierStatus } from './entities/booking-supplier-status.entity';
 import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
+import { BookingRevision } from './entities/booking-revision.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
@@ -46,6 +49,7 @@ import { NotificationsModule } from '@app/notification';
             BookingSupplierStatus,
             BookingVoucher,
             BookingAmendment,
+            BookingRevision,
             BookingTask,
             BookingTaskReply,
             BookingTaskView,
@@ -74,7 +78,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, MyTasksController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -82,6 +86,7 @@ import { NotificationsModule } from '@app/notification';
         BookingSupplierStatusService,
         BookingVoucherService,
         BookingAmendmentService,
+        BookingRevisionService,
         BookingTaskService,
     ],
     exports: [BookingsService, PaymentsService],
