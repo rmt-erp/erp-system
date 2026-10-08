@@ -1,7 +1,7 @@
 // dto/inventory.dto.ts
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
-    IsEmail, IsIn, IsArray, Length, Min, Max, Matches,
+    IsEmail, IsIn, IsArray, IsUUID, Length, Min, Max, Matches,
     ValidateNested, ValidateIf,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
@@ -351,6 +351,41 @@ export class UpdatePersonDto {
     @IsOptional() @IsEmail() email?: string;
     @IsOptional() @IsString() @Length(0, 50) phone?: string;
     @IsOptional() @IsString() @Length(0, 1000) imageUrl?: string;
+    @IsOptional() @IsArray() @IsString({ each: true }) resourceUrls?: string[];
+    @IsOptional() @IsBoolean() isActive?: boolean;
+    @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;
+}
+
+// ── In-house Vehicle ──────────────────────────────────────────────────────────
+const INHOUSE_CONDITIONS = ['working', 'in_repair', 'damaged'];
+
+export class CreateInhouseVehicleDto {
+    @ApiProperty({ example: 'BA 1 KHA 2345' })
+    @IsString() @Length(1, 50)
+    vehicleNumber: string;
+
+    @ApiPropertyOptional({ example: 'Hiace #2' })
+    @IsOptional() @IsString() @Length(0, 255)
+    vehicleName?: string | null;
+
+    @ApiPropertyOptional({ description: 'Road captain assigned to this vehicle' })
+    @IsOptional() @IsUUID()
+    roadCaptainId?: string | null;
+
+    @ApiPropertyOptional({ enum: INHOUSE_CONDITIONS })
+    @IsOptional() @IsIn(INHOUSE_CONDITIONS)
+    condition?: 'working' | 'in_repair' | 'damaged' | null;
+
+    @ApiPropertyOptional({ example: ['https://.../bluebook.pdf'] })
+    @IsOptional() @IsArray() @IsString({ each: true })
+    resourceUrls?: string[];
+}
+
+export class UpdateInhouseVehicleDto {
+    @IsOptional() @IsString() @Length(1, 50) vehicleNumber?: string;
+    @IsOptional() @IsString() @Length(0, 255) vehicleName?: string | null;
+    @IsOptional() @IsUUID() roadCaptainId?: string | null;
+    @IsOptional() @IsIn(INHOUSE_CONDITIONS) condition?: 'working' | 'in_repair' | 'damaged' | null;
     @IsOptional() @IsArray() @IsString({ each: true }) resourceUrls?: string[];
     @IsOptional() @IsBoolean() isActive?: boolean;
     @IsOptional() @Transform(toNum) @IsInt() @Min(0) sortOrder?: number;

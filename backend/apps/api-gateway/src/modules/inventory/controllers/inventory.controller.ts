@@ -19,6 +19,8 @@ import {
     CreateTransportServiceDto, UpdateTransportServiceDto,
     CreatePersonDto,
     UpdatePersonDto,
+    CreateInhouseVehicleDto,
+    UpdateInhouseVehicleDto,
     CreateGuideStaffMemberDto,
     UpdateGuideStaffMemberDto,
     CreateActivityDto,
@@ -252,6 +254,21 @@ export class InventoryController {
 
     @Delete('road-captains/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.roadCaptains.manage', 'settings.manage')
     deleteRoadCaptain(@Param('id', UUID) id: string) { return this.svc.deleteRoadCaptain(id); }
+
+    // ── In-house Vehicles ─────────────────────────────────────────────────────────
+    // GET is also open to anyone who can view bookings: the booking itinerary's
+    // Vehicle Number dropdown reads this list.
+    @Get('inhouse-vehicles')    @RequirePermission('inventory.lookups.inhouseVehicles.view', 'settings.view', 'bookings.view')
+    getInhouseVehicles() { return this.svc.getInhouseVehicles(); }
+
+    @Post('inhouse-vehicles')   @RequirePermission('inventory.lookups.inhouseVehicles.manage', 'settings.manage')
+    createInhouseVehicle(@Body() dto: CreateInhouseVehicleDto) { return this.svc.createInhouseVehicle(dto); }
+
+    @Patch('inhouse-vehicles/:id') @RequirePermission('inventory.lookups.inhouseVehicles.manage', 'settings.manage')
+    updateInhouseVehicle(@Param('id', UUID) id: string, @Body() dto: UpdateInhouseVehicleDto) { return this.svc.updateInhouseVehicle(id, dto); }
+
+    @Delete('inhouse-vehicles/:id') @HttpCode(HttpStatus.NO_CONTENT) @RequirePermission('inventory.lookups.inhouseVehicles.manage', 'settings.manage')
+    deleteInhouseVehicle(@Param('id', UUID) id: string) { return this.svc.deleteInhouseVehicle(id); }
 
     // ── Vehicle Consultants ───────────────────────────────────────────────────────
     @Get('vehicle-consultants')    @RequirePermission('inventory.lookups.vehicleConsultants.view', 'settings.view')

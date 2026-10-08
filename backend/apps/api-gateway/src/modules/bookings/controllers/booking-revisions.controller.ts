@@ -4,6 +4,7 @@ import { CurrentUser, RequirePermission } from '@app/auth';
 import { BookingsService } from '../services/bookings.service';
 import { BookingRevisionService } from '../services/booking-revision.service';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
+import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -55,5 +56,20 @@ export class BookingRevisionsController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.revisionService.apply(bookingId, dto, user);
+  }
+
+  @Post('trip-details')
+  @ApiOperation({
+    summary: 'Amend a locked booking\'s travel dates, pax size and travellers. Removing a traveller needs an explicit list of who stays.',
+  })
+  // Same route-level gate and in-service rule as the day amendment above.
+  @RequirePermission('bookings.view')
+  @HttpCode(HttpStatus.CREATED)
+  createTripDetails(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: CreateTripRevisionDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.revisionService.applyTripDetails(bookingId, dto, user);
   }
 }

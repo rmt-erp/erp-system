@@ -1,0 +1,330 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Pure helpers for amending a locked booking's TRIP DETAILS: travel dates,
+// pax counts and the pax (traveller) details.
+//
+// No Nest / TypeORM imports on purpose, so every rule that protects the
+// travellers' data can be unit tested in isolation.
+//
+// The one rule that matters most: a traveller is NEVER removed implicitly.
+// Lowering the pax size only works when the caller says exactly which pax
+// survive, and the survivors must be a subset of the current travellers.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { RevisionValidationError } from './booking-revision.util';
+
+export interface TripPax {
+  id: string;
+  label: string;
+  paxName: string;
+  email: string | null;
+  nationality: string | null;
+  gender: 'male' | 'female' | 'other' | '' | null;
+  dob: string | null;
+  passportNo: string | null;
+  passportExpiry: string | null;
+  dietaryRestriction: string | null;
+  roomTypeId: string | null;
+  roomTypeName: string | null;
+}
+
+export interface TripRoom {
+  id: string;
+  roomTypeId: string | null;
+  roomTypeName: string | null;
+  paxIds: string[];
+}
+
+export interface TripCurrent {
+  departureDate: string | null;
+  returnDate: string | null;
+  adultsCount: number;
+  childrenCount: number;
+  infantsCount: number;
+  paxSize: number;
+  paxDetails: TripPax[];
+  roomAssignments: TripRoom[];
+}
+
+export interface TripInput {
+  departureDate?: string;
+  returnDate?: string;
+  adultsCount?: number;
+  childrenCount?: number;
+  infantsCount?: number;
+  /** The COMPLETE list of travellers after the amendment (survivors + any new ones). */
+  paxDetails?: any[];
+  roomAssignments?: any[];
+}
+
+export interface TripChangeLine {
+  field: string;
+  label: string;
+  oldValue: string | number | null;
+  newValue: string | number | null;
+}
+
+export interface TripPlan {
+  departureDate: string | null;
+  returnDate: string | null;
+  adultsCount: number;
+  childrenCount: number;
+  infantsCount: number;
+  paxSize: number;
+  paxDetails: TripPax[];
+  roomAssignments: TripRoom[];
+  /** Whole days the departure moved (+ later, − earlier). 0 when it did not move. */
+  departureShiftDays: number;
+  removedPaxIds: string[];
+  addedPaxIds: string[];
+  changes: TripChangeLine[];
+}
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function toIsoDate(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null;
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10);
+  const s = String(v).slice(0, 10);
+  return ISO_DATE.test(s) ? s : null;
+}
+
+function utcMs(iso: string): number {
+  const m = ISO_DATE.exec(iso)!;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+}
+
+/** Whole days from `a` to `b` (b − a). Both must be YYYY-MM-DD. */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((utcMs(b) - utcMs(a)) / 86400000);
+}
+
+/** Adds whole days to a date string without any timezone drift. Keeps a time suffix ("T…") if present. */
+export function shiftDateString(value: string, days: number): string {
+  const day = toIsoDate(value);
+  if (!day || days === 0) return value;
+  const shifted = new Date(utcMs(day) + days * 86400000).toISOString().slice(0, 10);
+  return shifted + String(value).slice(10);
+}
+
+/**
+ * Moves every hotel check-in / check-out in the itinerary by `days`. Hotels are
+ * the only place the snapshot stores absolute calendar dates (all other days are
+ * "Day N" relative to departure), so this keeps them in step with a new departure.
+ * Returns a new array; the input is not mutated.
+ */
+export function shiftItineraryDates(days: any[], delta: number): any[] {
+  const list = Array.isArray(days) ? days : [];
+  if (!delta) return list;
+  return list.map((d) => {
+    if (!d || !Array.isArray(d.hotelSelections) || d.hotelSelections.length === 0) return d;
+    return {
+      ...d,
+      hotelSelections: d.hotelSelections.map((h: any) => {
+        if (!h || typeof h !== 'object') return h;
+        const next = { ...h };
+        if (typeof next.checkIn === 'string' && toIsoDate(next.checkIn)) next.checkIn = shiftDateString(next.checkIn, delta);
+        if (typeof next.checkOut === 'string' && toIsoDate(next.checkOut)) next.checkOut = shiftDateString(next.checkOut, delta);
+        return next;
+      }),
+    };
+  });
+}
+
+const str = (v: unknown): string | null => {
+  if (v === null || v === undefined) return null;
+  const s = String(v).trim();
+  return s === '' ? null : s;
+};
+
+function normalizePax(raw: any, fallbackLabel: string): TripPax {
+  return {
+    id: String(raw?.id ?? '').trim(),
+    label: str(raw?.label) ?? fallbackLabel,
+    paxName: typeof raw?.paxName === 'string' ? raw.paxName : '',
+    email: str(raw?.email),
+    nationality: str(raw?.nationality),
+    gender: raw?.gender === 'male' || raw?.gender === 'female' || raw?.gender === 'other' ? raw.gender : raw?.gender === '' ? '' : null,
+    dob: str(raw?.dob),
+    passportNo: str(raw?.passportNo),
+    passportExpiry: str(raw?.passportExpiry),
+    dietaryRestriction: str(raw?.dietaryRestriction),
+    roomTypeId: str(raw?.roomTypeId),
+    roomTypeName: str(raw?.roomTypeName),
+  };
+}
+
+function paxEqual(a: TripPax, b: TripPax): boolean {
+  return (
+    a.paxName === b.paxName && a.email === b.email && a.nationality === b.nationality && a.gender === b.gender &&
+    a.dob === b.dob && a.passportNo === b.passportNo && a.passportExpiry === b.passportExpiry &&
+    a.dietaryRestriction === b.dietaryRestriction
+  );
+}
+
+const nonNegInt = (v: unknown, name: string): number => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new RevisionValidationError(`${name} must be a whole number of 0 or more`);
+  return n;
+};
+
+/**
+ * Validates an amendment request against the booking as it stands and returns
+ * exactly what the booking should look like afterwards, plus the diff.
+ * Throws RevisionValidationError for anything unsafe.
+ */
+export function planTripAmendment(current: TripCurrent, input: TripInput): TripPlan {
+  const changes: TripChangeLine[] = [];
+
+  // ── Dates ────────────────────────────────────────────────────────────────
+  let departureDate = current.departureDate;
+  let returnDate = current.returnDate;
+
+  if (input.departureDate !== undefined) {
+    const d = toIsoDate(input.departureDate);
+    if (!d) throw new RevisionValidationError('Departure date must be a valid date (YYYY-MM-DD)');
+    departureDate = d;
+  }
+  if (input.returnDate !== undefined) {
+    const d = toIsoDate(input.returnDate);
+    if (!d) throw new RevisionValidationError('Return date must be a valid date (YYYY-MM-DD)');
+    returnDate = d;
+  }
+  if (departureDate && returnDate && daysBetween(departureDate, returnDate) < 0) {
+    throw new RevisionValidationError('The return date cannot be before the departure date');
+  }
+  if (departureDate !== current.departureDate) {
+    changes.push({ field: 'departureDate', label: 'Departure date', oldValue: current.departureDate, newValue: departureDate });
+  }
+  if (returnDate !== current.returnDate) {
+    changes.push({ field: 'returnDate', label: 'Return date', oldValue: current.returnDate, newValue: returnDate });
+  }
+  const departureShiftDays =
+    departureDate && current.departureDate && departureDate !== current.departureDate
+      ? daysBetween(current.departureDate, departureDate)
+      : 0;
+
+  // ── Counts ───────────────────────────────────────────────────────────────
+  const adultsCount = input.adultsCount !== undefined ? nonNegInt(input.adultsCount, 'Adults') : current.adultsCount;
+  const childrenCount = input.childrenCount !== undefined ? nonNegInt(input.childrenCount, 'Children') : current.childrenCount;
+  const infantsCount = input.infantsCount !== undefined ? nonNegInt(input.infantsCount, 'Infants') : current.infantsCount;
+  // Same convention as the rest of the booking code: infants do not count towards pax size.
+  const paxSize = adultsCount + childrenCount;
+  if (paxSize < 1) throw new RevisionValidationError('A booking needs at least one adult or child');
+
+  if (adultsCount !== current.adultsCount) changes.push({ field: 'adultsCount', label: 'Adults', oldValue: current.adultsCount, newValue: adultsCount });
+  if (childrenCount !== current.childrenCount) changes.push({ field: 'childrenCount', label: 'Children', oldValue: current.childrenCount, newValue: childrenCount });
+  if (infantsCount !== current.infantsCount) changes.push({ field: 'infantsCount', label: 'Infants', oldValue: current.infantsCount, newValue: infantsCount });
+  if (paxSize !== current.paxSize) changes.push({ field: 'paxSize', label: 'Total pax', oldValue: current.paxSize, newValue: paxSize });
+
+  // ── Travellers ───────────────────────────────────────────────────────────
+  const before = current.paxDetails ?? [];
+  const beforeIds = new Set(before.map((p) => p.id));
+  const beforeById = new Map(before.map((p) => [p.id, p]));
+
+  let paxDetails: TripPax[] = before;
+  let removedPaxIds: string[] = [];
+  let addedPaxIds: string[] = [];
+
+  if (input.paxDetails !== undefined) {
+    if (!Array.isArray(input.paxDetails)) throw new RevisionValidationError('paxDetails must be a list');
+    const next = input.paxDetails.map((raw, i) => normalizePax(raw, String(i + 1)));
+
+    const seen = new Set<string>();
+    for (const p of next) {
+      if (!p.id) throw new RevisionValidationError('Every traveller needs an id');
+      if (seen.has(p.id)) throw new RevisionValidationError('Two travellers share the same id — nothing was changed');
+      seen.add(p.id);
+    }
+
+    if (next.length > 0) {
+      if (next.length !== paxSize) {
+        throw new RevisionValidationError(
+          `Pax size is ${paxSize} but ${next.length} traveller${next.length === 1 ? ' was' : 's were'} sent — the two must match`,
+        );
+      }
+    } else if (before.length === 0) {
+      // Legacy booking with no traveller details yet and none being added: nothing to validate.
+    } else {
+      // Empty list sent for a booking that has travellers: refuse rather than wipe them.
+      throw new RevisionValidationError('An empty traveller list would delete everyone — choose which travellers to keep');
+    }
+
+    removedPaxIds = before.filter((p) => !seen.has(p.id)).map((p) => p.id);
+    addedPaxIds = next.filter((p) => !beforeIds.has(p.id)).map((p) => p.id);
+
+    // Removing is only allowed as part of lowering the pax size, and adding only when raising it.
+    if (paxSize < before.length) {
+      if (addedPaxIds.length) throw new RevisionValidationError('Travellers cannot be added while the pax size is being lowered');
+      if (removedPaxIds.length !== before.length - paxSize) {
+        throw new RevisionValidationError('The travellers to remove do not add up to the change in pax size');
+      }
+    } else {
+      if (removedPaxIds.length) {
+        throw new RevisionValidationError('Travellers can only be removed when the pax size is lowered');
+      }
+    }
+
+    // Labels follow list order so they stay 1, 2, 3 …
+    paxDetails = next.map((p, i) => ({ ...p, label: String(i + 1) }));
+  } else if (before.length > paxSize) {
+    // The size was lowered but nobody said who goes. Never guess.
+    throw new RevisionValidationError(
+      `Pax size is going down to ${paxSize} but ${before.length} travellers are on the booking — choose which ones to remove`,
+    );
+  }
+
+  for (const id of removedPaxIds) {
+    const p = beforeById.get(id)!;
+    changes.push({ field: 'paxRemoved', label: 'Traveller removed', oldValue: p.paxName?.trim() || `Pax ${p.label}`, newValue: null });
+  }
+  for (const p of paxDetails) {
+    if (addedPaxIds.includes(p.id)) {
+      changes.push({ field: 'paxAdded', label: 'Traveller added', oldValue: null, newValue: p.paxName?.trim() || `Pax ${p.label}` });
+      continue;
+    }
+    const old = beforeById.get(p.id);
+    if (old && !paxEqual(old, p)) {
+      changes.push({
+        field: 'paxEdited',
+        label: 'Traveller details updated',
+        oldValue: old.paxName?.trim() || `Pax ${old.label}`,
+        newValue: p.paxName?.trim() || `Pax ${p.label}`,
+      });
+    }
+  }
+
+  // ── Rooms ────────────────────────────────────────────────────────────────
+  const survivors = new Set(paxDetails.map((p) => p.id));
+  let roomAssignments: TripRoom[];
+  if (input.roomAssignments !== undefined) {
+    if (!Array.isArray(input.roomAssignments)) throw new RevisionValidationError('roomAssignments must be a list');
+    const used = new Set<string>();
+    roomAssignments = input.roomAssignments.map((r: any, i: number) => {
+      const paxIds: string[] = Array.isArray(r?.paxIds) ? r.paxIds.map(String) : [];
+      for (const pid of paxIds) {
+        if (!survivors.has(pid)) throw new RevisionValidationError('A room refers to a traveller who is not on the booking');
+        if (used.has(pid)) throw new RevisionValidationError('A traveller cannot be in two rooms');
+        used.add(pid);
+      }
+      return {
+        id: str(r?.id) ?? `room-${i + 1}`,
+        roomTypeId: str(r?.roomTypeId),
+        roomTypeName: str(r?.roomTypeName),
+        paxIds,
+      };
+    });
+  } else {
+    // Keep the existing rooms, minus anyone who was removed. A room left with nobody in it is dropped.
+    roomAssignments = (current.roomAssignments ?? [])
+      .map((r) => ({ ...r, paxIds: (r.paxIds ?? []).filter((pid) => survivors.has(pid)) }))
+      .filter((r) => r.paxIds.length > 0 || (current.roomAssignments ?? []).find((o) => o.id === r.id)?.paxIds.length === 0);
+  }
+  if (JSON.stringify(roomAssignments) !== JSON.stringify(current.roomAssignments ?? [])) {
+    changes.push({ field: 'roomAssignments', label: 'Room sharing', oldValue: `${(current.roomAssignments ?? []).length} room(s)`, newValue: `${roomAssignments.length} room(s)` });
+  }
+
+  return {
+    departureDate, returnDate, adultsCount, childrenCount, infantsCount, paxSize,
+    paxDetails, roomAssignments, departureShiftDays, removedPaxIds, addedPaxIds, changes,
+  };
+}

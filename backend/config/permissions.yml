@@ -733,6 +733,15 @@ permissions:
     module: inventory
     action: lookups.roadCaptains.manage
 
+  - name: inventory.lookups.inhouseVehicles.view
+    displayName: View In-house Vehicles
+    module: inventory
+    action: lookups.inhouseVehicles.view
+  - name: inventory.lookups.inhouseVehicles.manage
+    displayName: Manage In-house Vehicles
+    module: inventory
+    action: lookups.inhouseVehicles.manage
+
   - name: inventory.lookups.airportSectors.view
     displayName: View Airport Sectors
     module: inventory

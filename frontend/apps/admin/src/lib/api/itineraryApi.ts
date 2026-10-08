@@ -375,6 +375,8 @@ export interface Itinerary {
   notes: string | null;
   fiscalYearId: string | null;
   createdBy: string | null;
+  /** Display name of whoever created this itinerary (null if unknown). Filled in by the API on the list endpoint. */
+  createdByName?: string | null;
   createdAt: string;
   updatedAt: string;
   singleSupplement?: number | null;

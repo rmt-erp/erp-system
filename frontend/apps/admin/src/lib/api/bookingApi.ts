@@ -95,6 +95,8 @@ export interface Booking {
   bookingNumber: string;
   /** User id of whoever created this booking (null on very old rows). Drives who may edit it. */
   createdBy?: string | null;
+  /** Display name of whoever created this booking (null if unknown). Filled in by the API on the list and detail endpoints. */
+  createdByName?: string | null;
   /**
    * Freeze (edit lock). While true the booking is read-only for everyone —
    * including admins — until a Super Admin / Admin / Administrator / Sales
@@ -445,6 +447,15 @@ export interface RevisionChanges {
   days: RevisionDayChange[];
   /** null when the amendment left the costing alone (itinerary details only). */
   costing: RevisionCostingChange | null;
+  /** Trip-detail amendments only: one before → after line per change. */
+  trip?: RevisionTripChange[];
+}
+
+export interface RevisionTripChange {
+  field: string;
+  label: string;
+  oldValue: string | number | null;
+  newValue: string | number | null;
 }
 
 /** A revision as shown in the history list (no snapshot). */
@@ -454,7 +465,7 @@ export interface BookingRevisionSummary {
   /** 1 = the booking as locked; 2.. = each amendment. */
   revisionNumber: number;
   kind: 'original' | 'amendment';
-  scope: RevisionScope | null;
+  scope: RevisionScope | 'trip' | null;
   amendedDayNumbers: number[];
   costingChanged: boolean;
   changes: RevisionChanges;
@@ -480,6 +491,9 @@ export interface BookingRevisionSnapshot {
   paxSize: number;
   itineraryTitle: string | null;
   destination: string | null;
+  /** Absent on versions saved before trip-detail amendments existed. */
+  paxDetails?: BookingPaxDetail[];
+  roomAssignments?: BookingRoomAssignment[];
 }
 
 export interface BookingRevision extends BookingRevisionSummary {
@@ -504,6 +518,28 @@ export interface CreateBookingRevisionResult {
   booking: Booking;
   revision: BookingRevisionSummary;
   /** true when the booking has a hand-edited PDF that does not follow the day changes on its own. */
+  pdfBodyStale: boolean;
+}
+
+/** Amend travel dates / pax size / travellers of a locked booking. Every field is optional. */
+export interface CreateTripRevisionPayload {
+  departureDate?: string;
+  returnDate?: string;
+  adultsCount?: number;
+  childrenCount?: number;
+  infantsCount?: number;
+  /** The COMPLETE traveller list after the change. Anyone missing from it is removed. */
+  paxDetails?: BookingPaxDetail[];
+  roomAssignments?: BookingRoomAssignment[];
+  reason?: string;
+}
+
+export interface CreateTripRevisionResult {
+  booking: Booking;
+  revision: BookingRevisionSummary;
+  /** Number of supplier lines whose date moved with the departure. */
+  supplierDatesShifted: number;
+  priceUnchanged: boolean;
   pdfBodyStale: boolean;
 }
 
@@ -791,6 +827,9 @@ export const bookingApi = {
 
   createRevision: (bookingId: string, payload: CreateBookingRevisionPayload) =>
     apiClient.post<CreateBookingRevisionResult>(`/bookings/${bookingId}/revisions`, payload).then((r) => r.data),
+
+  createTripRevision: (bookingId: string, payload: CreateTripRevisionPayload) =>
+    apiClient.post<CreateTripRevisionResult>(`/bookings/${bookingId}/revisions/trip-details`, payload).then((r) => r.data),
 
   // ── Comments (discussion thread — used by BookingCommentsPanel) ─────────
 

@@ -22,6 +22,7 @@ import { VehicleTypesTab, ActivityTab } from "./components/VehicleAndActivityTab
 import { AgentsTab } from "./components/AgentsTab";
 import { AgentFormDrawer } from "./components/AgentFormDrawer";
 import { RoadCaptainsTab, VehicleConsultantsTab, PersonFormDrawer } from "./components/PersonTabs";
+import { InhouseVehiclesTab } from "./components/InhouseVehiclesTab";
 import { GuideStaffInventoryTab } from "./components/GuideStaffInvetoryTab";
 import { AirportSectorTab } from "./components/AirportSectorTab";
 import { RoomTypesTab } from "./components/RoomTypes";
@@ -38,7 +39,7 @@ const TAB_GROUPS = [
   },
   {
     label: "People",
-    ids: ["guide-roles", "guide-staff", "vehicle-consultants", "agents", "road-captains"],
+    ids: ["guide-roles", "guide-staff", "vehicle-consultants", "agents", "road-captains", "inhouse-vehicles"],
   },
   {
     label: "Airline",
@@ -163,6 +164,7 @@ export default function InventorySetupPage() {
       case "guide-staff": return <GuideStaffInventoryTab />;
       case "agents": return <AgentsTab onAdd={openCreate} onEdit={openEdit} />;
       case "road-captains": return <RoadCaptainsTab onAdd={openCreateRC} onEdit={openEditRC} />;
+      case "inhouse-vehicles": return <InhouseVehiclesTab />;
       case "vehicle-consultants": return <VehicleConsultantsTab onAdd={openCreateVC} onEdit={openEditVC} />;
       case "airport-sectors": return <AirportSectorTab />;
       default: return null;

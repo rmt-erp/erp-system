@@ -22,6 +22,24 @@ export const SCOPE_LABEL: Record<RevisionScope, string> = {
   both: 'Itinerary and invoice',
 };
 
+/** Label for any revision scope, including trip-detail amendments. */
+export function scopeLabel(scope: BookingRevisionSummary['scope']): string | null {
+  if (!scope) return null;
+  return scope === 'trip' ? 'Trip details' : SCOPE_LABEL[scope];
+}
+
+/** "Departure date: 2026-11-01 → 2026-11-03" style lines for a trip amendment. */
+export function tripChangeLines(r: Pick<BookingRevisionSummary, 'changes'>): string[] {
+  return (r.changes?.trip ?? []).map((c) => {
+    const oldV = c.oldValue === null || c.oldValue === '' ? null : String(c.oldValue);
+    const newV = c.newValue === null || c.newValue === '' ? null : String(c.newValue);
+    if (oldV && newV) return `${c.label}: ${oldV} → ${newV}`;
+    if (newV) return `${c.label}: ${newV}`;
+    if (oldV) return `${c.label}: ${oldV}`;
+    return c.label;
+  });
+}
+
 export function itemLabel(item: any): string {
   for (const k of NAME_KEYS) {
     const v = item?.[k];

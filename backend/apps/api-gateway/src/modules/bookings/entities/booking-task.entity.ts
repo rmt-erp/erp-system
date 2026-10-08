@@ -75,6 +75,15 @@ export class BookingTask {
     @Column({ name: 'due_date', type: 'date', nullable: true })
     dueDate: Date | null;
 
+    /**
+     * Set when the task was created with "Assign Task" on a coloured header band of the
+     * booking's Itinerary table (stay, transport, flight, guide, permit, activities,
+     * suppliers). Null for ordinary Communication-tab tasks. Section tasks are visible
+     * to every member of the owning department — see BookingTaskService#canSeeTask.
+     */
+    @Column({ name: 'section', type: 'varchar', length: 20, nullable: true })
+    section: string | null;
+
     /** Departments this task is routed to (ids from Settings → Departments). */
     @Column({ name: 'department_ids', type: 'jsonb', default: () => "'[]'" })
     departmentIds: string[];

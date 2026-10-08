@@ -23,6 +23,9 @@ export interface BookingRevisionSnapshot {
     paxSize: number;
     itineraryTitle: string | null;
     destination: string | null;
+    /** Absent on revisions saved before trip-detail amendments existed. */
+    paxDetails?: any[];
+    roomAssignments?: any[];
 }
 
 /**

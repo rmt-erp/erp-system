@@ -855,7 +855,37 @@ export class ItineraryService {
     }
 
     const results = await qb.orderBy('it.created_at', 'DESC').getMany();
-    return results.map((it) => this.normalizeTourLeaderFields(it));
+    const normalized = results.map((it) => this.normalizeTourLeaderFields(it));
+    return this.attachCreatorNames(normalized);
+  }
+
+  /**
+   * Fills `createdByName` on each itinerary with ONE bulk user lookup.
+   * `created_by` is a varchar (not a uuid column), so only values that
+   * actually look like user ids are queried — anything else is skipped
+   * rather than risking a Postgres uuid-cast error. Read-only, never persisted.
+   */
+  private async attachCreatorNames(itineraries: Itinerary[]): Promise<Itinerary[]> {
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const ids = Array.from(
+      new Set(itineraries.map((it) => it.createdBy).filter((id): id is string => !!id && uuidRe.test(id))),
+    );
+    let nameById = new Map<string, string>();
+    if (ids.length) {
+      try {
+        const users = await this.userRepo.find({ where: { id: In(ids) } });
+        nameById = new Map(
+          users.map((u) => [
+            u.id,
+            [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || '',
+          ]),
+        );
+      } catch {
+        /* a failed name lookup must never break the itinerary list */
+      }
+    }
+    itineraries.forEach((it) => { it.createdByName = (it.createdBy && nameById.get(it.createdBy)) || null; });
+    return itineraries;
   }
 
   async findOne(id: string, currentUser?: RequestUser): Promise<Itinerary> {

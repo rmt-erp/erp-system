@@ -3,6 +3,7 @@
 import React from "react";
 import { User, Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble } from "lucide-react";
 import type { BookingPaxDetail } from "@/lib/api/bookingApi";
+import { nextFreePaxId } from "@/lib/booking-pax";
 
 const cardStyle: React.CSSProperties = {
   background: "#F8FAFC",
@@ -215,7 +216,9 @@ export function resizePaxList(current: BookingPaxDetail[], size: number): Bookin
   const grown = current.slice();
   for (let i = current.length; i < size; i++) {
     grown.push({
-      id: `pax-${i + 1}`,
+      // Unique even after a pax from the middle of the list was removed
+      // (ids are not always pax-1..pax-N any more).
+      id: nextFreePaxId(grown.map((x) => x.id), i + 1),
       label: String(i + 1),
       paxName: "",
       email: null,

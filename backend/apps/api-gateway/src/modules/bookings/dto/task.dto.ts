@@ -1,9 +1,10 @@
 import {
   IsNotEmpty, IsString, IsOptional, IsEnum, IsDateString, MaxLength,
-  IsArray, ArrayNotEmpty, ArrayUnique, IsUUID,
+  IsArray, ArrayNotEmpty, ArrayUnique, IsUUID, IsIn,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingTaskStatus, BookingTaskPriority } from '../entities/booking-task.entity';
+import { TASK_SECTIONS, TaskSection } from '../utils/task-section.util';
 
 export class CreateTaskDto {
   @ApiProperty({ description: 'Department ids (Settings → Departments) this task is routed to — at least one', type: [String] })
@@ -25,6 +26,39 @@ export class CreateTaskDto {
   priority?: BookingTaskPriority;
 
   @ApiPropertyOptional({ description: 'User ids to assign this task to (they are all notified)', type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('all', { each: true })
+  assigneeIds?: string[];
+}
+
+/** "Assign Task" on a header band of the booking's Itinerary table. The department is derived from `section` server-side. */
+export class AssignSectionTaskDto {
+  @ApiProperty({ enum: TASK_SECTIONS, description: 'The Itinerary-table band the task is assigned from' })
+  @IsIn(TASK_SECTIONS as unknown as string[])
+  section: TaskSection;
+
+  @ApiPropertyOptional({ description: 'Optional instruction for the department', example: 'Please confirm the hotel rooms.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  note?: string;
+
+  @ApiPropertyOptional({ enum: BookingTaskPriority, default: BookingTaskPriority.MEDIUM })
+  @IsOptional()
+  @IsEnum(BookingTaskPriority)
+  priority?: BookingTaskPriority;
+
+  @ApiPropertyOptional({ description: 'Due date (yyyy-MM-dd)' })
+  @IsOptional()
+  @IsDateString()
+  dueDate?: string;
+
+  @ApiPropertyOptional({
+    description: 'Only notify these department members (omit to notify the whole department)',
+    type: [String],
+  })
   @IsOptional()
   @IsArray()
   @ArrayUnique()
