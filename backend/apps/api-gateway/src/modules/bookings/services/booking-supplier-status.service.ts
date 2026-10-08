@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -8,12 +8,16 @@ import {
 } from '../entities/booking-supplier-status.entity';
 import { Booking } from '../entities/booking.entity';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
+import { BookingStatus } from '../entities/booking.entity';
+import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
 
 @Injectable()
 export class BookingSupplierStatusService {
   constructor(
     @InjectRepository(BookingSupplierStatus)
     private readonly repo: Repository<BookingSupplierStatus>,
+    @InjectRepository(Booking)
+    private readonly bookingRepo: Repository<Booking>,
   ) {}
 
   async list(bookingId: string): Promise<BookingSupplierStatus[]> {
@@ -123,9 +127,28 @@ export class BookingSupplierStatusService {
     id: string,
     dto: UpdateSupplierStatusDto,
     userId?: string,
+    /**
+     * `enforceVehicleNumbers` is passed by the booking itinerary endpoint. Other callers (e.g. the
+     * Department Dashboard) keep their existing behaviour; the booking itself still cannot be
+     * confirmed without vehicle numbers (see assertVehicleNumbersForConfirm).
+     */
+    opts?: { enforceVehicleNumbers?: boolean },
   ): Promise<BookingSupplierStatus> {
     const row = await this.repo.findOne({ where: { id, bookingId } });
     if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+
+    // A transport line cannot be (or stay) Confirmed while a booked vehicle has no vehicle number.
+    // Only checked when this request confirms it or touches the vehicles, so editing notes etc. on an
+    // older line is never blocked by this rule.
+    const finalStatus = dto.status ?? row.status;
+    if (
+      opts?.enforceVehicleNumbers &&
+      row.supplierType === SupplierType.TRANSPORT &&
+      finalStatus === SupplierBookingStatusValue.CONFIRMED &&
+      (dto.status === SupplierBookingStatusValue.CONFIRMED || dto.vehicleAssignments !== undefined)
+    ) {
+      await this.assertRowHasVehicleNumbers(row, dto.vehicleAssignments !== undefined ? dto.vehicleAssignments : row.vehicleAssignments);
+    }
 
     if (dto.supplierName !== undefined) row.supplierName = dto.supplierName;
     if (dto.confirmationNumber !== undefined) row.confirmationNumber = dto.confirmationNumber;
@@ -147,6 +170,52 @@ export class BookingSupplierStatusService {
     row.updatedBy = userId ?? row.updatedBy;
 
     return this.repo.save(row);
+  }
+
+  /** Throws unless every vehicle booked on this transport selection has a vehicle number. */
+  private async assertRowHasVehicleNumbers(
+    row: BookingSupplierStatus,
+    assignments: { vehicleNumber?: string | null }[] | null | undefined,
+  ): Promise<void> {
+    const booking = await this.bookingRepo.findOne({ where: { id: row.bookingId } });
+    const days: any[] = Array.isArray(booking?.itinerarySnapshot) ? (booking!.itinerarySnapshot as any[]) : [];
+    const day = days.find((d) => Number(d?.dayNumber) === row.dayNumber);
+    const selections: any[] = Array.isArray(day?.transportSelections) ? day.transportSelections : [];
+
+    // Which transport selection of that day this row belongs to (Nth row ↔ Nth selection).
+    const sameDay = (await this.list(row.bookingId)).filter(
+      (r) => r.supplierType === SupplierType.TRANSPORT && r.dayNumber === row.dayNumber,
+    );
+    const index = sameDay.findIndex((r) => r.id === row.id);
+    const selection = index >= 0 ? selections[index] : undefined;
+    // A line that does not come from an itinerary selection has no vehicle slots to fill.
+    if (!selection) return;
+
+    const missing = missingVehicleSlots(vehicleQty(selection._vehicleQty), assignments);
+    if (missing.length) {
+      const qty = vehicleQty(selection._vehicleQty);
+      throw new BadRequestException(
+        qty > 1
+          ? `Select a vehicle number for vehicle ${missing.join(', ')} of ${qty} before confirming this transport.`
+          : 'Select a vehicle number before confirming this transport.',
+      );
+    }
+  }
+
+  /**
+   * Called before a draft / tentative booking is confirmed: every booked vehicle must have a vehicle
+   * number. Bookings in any other status are skipped so the normal "already confirmed" error is shown.
+   */
+  async assertVehicleNumbersForConfirm(bookingId: string): Promise<void> {
+    const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+    if (!booking) return;
+    if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) return;
+    const missing = findMissingVehicleNumbers(booking.itinerarySnapshot as any[], await this.list(bookingId));
+    if (missing.length) {
+      throw new BadRequestException(
+        `This booking cannot be confirmed yet — every vehicle needs a vehicle number. ${missing.map(describeMissingVehicle).join('; ')}.`,
+      );
+    }
   }
 
   async remove(bookingId: string, id: string): Promise<{ success: true }> {

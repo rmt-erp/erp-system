@@ -5,6 +5,12 @@ import { User } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
 import { Booking, BookingStatus, BookingCostingLine, BookingCostingSummary } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
+import {
+  BookingSupplierStatus,
+  SupplierType,
+  SupplierBookingStatusValue,
+} from '../bookings/entities/booking-supplier-status.entity';
+import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
 import { MailService } from '../mail/services/mail.service';
@@ -14,6 +20,7 @@ import { EmailTemplateService } from '../mail/services/email-template.service';
 import { UserGmailCredentialService } from '../mail/services/user-gmail-credential.service';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../mail/utils/email-design.utils';
 import { SendVendorEmailDto } from './dto/send-vendor-email.dto';
+import { DashboardLineStatus, DASHBOARD_LINE_STATUSES } from './dto/update-line-status.dto';
 
 // ── Query shape ──────────────────────────────────────────────────────────────
 
@@ -39,7 +46,16 @@ interface BookingContext {
   customerName: string | null;
   departureDate: string | null;
   returnDate: string | null;
+  /**
+   * Status of THIS row only (one of DASHBOARD_LINE_STATUSES, or '' when
+   * nobody has set one and the booking itself isn't confirmed/cancelled).
+   * Set per row — see lineKey and BookingContext#bookingStatus.
+   */
   status: string;
+  /** Status of the booking as a whole (BookingStatus) — what the Bookings list shows. */
+  bookingStatus: string;
+  /** Identifies this single row: `<DEPT_CODE>:<dayNumber>:<index within that day>`. */
+  lineKey: string;
   dayNumber: number;
 }
 
@@ -207,6 +223,9 @@ export class DepartmentDashboardService {
     private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(Vendor)
     private readonly vendorRepo: Repository<Vendor>,
+    @InjectRepository(BookingSupplierStatus)
+    private readonly supplierRepo: Repository<BookingSupplierStatus>,
+    private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
@@ -238,6 +257,17 @@ export class DepartmentDashboardService {
 
   // ── Selection-array key per department code ───────────────────────────────
   private static readonly SUPPORTED_CODES = new Set(['TRANSPORT', 'HOTEL', 'PERMIT', 'TICKETING', 'GUIDE', 'ACTIVITY_SUPPLIER']);
+  /**
+   * Departments whose rows are ALSO tracked on the booking detail page's
+   * Itinerary table (booking_supplier_statuses). For these, the itinerary
+   * table and this dashboard share one status — see effectiveLineStatus().
+   */
+  private static readonly SUPPLIER_TYPE_BY_CODE: Record<string, SupplierType> = {
+    HOTEL: SupplierType.HOTEL,
+    TRANSPORT: SupplierType.TRANSPORT,
+    GUIDE: SupplierType.GUIDE,
+    TICKETING: SupplierType.FLIGHT,
+  };
   /** Departments whose line items carry a vendor (Permit is service-based; Guide is an internal service — neither is vendor-based). */
   private static readonly VENDOR_BACKED_CODES = new Set(['TRANSPORT', 'HOTEL', 'TICKETING', 'ACTIVITY_SUPPLIER']);
 
@@ -303,7 +333,17 @@ export class DepartmentDashboardService {
     }
 
     const bookings = await this.queryBookings(query);
-    const { items, bookingIdsWithItems } = this.buildItems(code, bookings);
+    const supplierRows = await this.loadSupplierRows(code, bookings.map((b) => b.id));
+    const built = this.buildItems(code, bookings, supplierRows);
+    let items = built.items;
+    let bookingIdsWithItems = built.bookingIdsWithItems;
+
+    // Status filter — matches the row-level Status column.
+    const wantedStatus = query.status?.trim().toLowerCase();
+    if (wantedStatus) {
+      items = items.filter((it) => it.status === wantedStatus);
+      bookingIdsWithItems = new Set(items.map((it) => it.bookingId));
+    }
 
     // ── Vendor contact enrichment ────────────────────────────────────────────
     // Selections only carry vendorId/vendorName (frozen at booking time) —
@@ -379,6 +419,121 @@ export class DepartmentDashboardService {
     booking.status = status;
     await this.bookingRepo.save(booking);
     return { bookingId: booking.id, status: booking.status };
+  }
+
+  /**
+   * Status shown on one dashboard row: the status explicitly set on that
+   * row if there is one, otherwise whatever the booking itself implies
+   * (confirmed-or-later → "confirmed", cancelled → "cancelled"), otherwise
+   * '' (not set yet). Used so rows of already-confirmed bookings keep
+   * showing Confirmed until somebody changes that specific row.
+   */
+  private static effectiveLineStatus(
+    booking: Booking,
+    lineKey: string,
+    itineraryStatus?: SupplierBookingStatusValue,
+  ): string {
+    // Confirmed / cancelled on the booking's Itinerary table wins — that's
+    // the same status, so it must show here too.
+    if (itineraryStatus === SupplierBookingStatusValue.CONFIRMED) return 'confirmed';
+    if (itineraryStatus === SupplierBookingStatusValue.CANCELLED) return 'cancelled';
+    const stored = booking.lineStatuses?.[lineKey];
+    if (stored && (DASHBOARD_LINE_STATUSES as readonly string[]).includes(stored)) return stored;
+    switch (booking.status) {
+      case BookingStatus.CONFIRMED:
+      case BookingStatus.PARTIALLY_PAID:
+      case BookingStatus.FULLY_PAID:
+      case BookingStatus.IN_PROGRESS:
+      case BookingStatus.COMPLETED:
+        return 'confirmed';
+      case BookingStatus.CANCELLED:
+        return 'cancelled';
+      default:
+        return '';
+    }
+  }
+
+  // ── Update ONE row's status (inline "Status" dropdown) ────────────────────
+  //
+  // Writes only to `bookings.line_statuses[lineKey]` — never to
+  // `bookings.status` — so changing one row can't change the booking's other
+  // rows (or the Bookings list, locking, payments, etc.).
+  //
+  // Access mirrors updateBookingStatus(): super_admin can update any row; any
+  // other user can only update a row of their OWN department's table that
+  // actually exists on the booking.
+  async updateLineStatus(
+    bookingId: string,
+    lineKey: string,
+    status: DashboardLineStatus,
+    currentUser?: RequestUser,
+  ): Promise<{ bookingId: string; lineKey: string; status: DashboardLineStatus }> {
+    const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+    if (!booking) throw new NotFoundException(`Booking ${bookingId} not found`);
+
+    const code = lineKey.split(':')[0]?.toUpperCase();
+    if (!code || !DepartmentDashboardService.SUPPORTED_CODES.has(code)) {
+      throw new BadRequestException('Invalid row reference');
+    }
+
+    if (!this.canSwitchDepartment(currentUser)) {
+      const ownDepartment = await this.resolveOwnDepartment(currentUser);
+      const ownCode = ownDepartment?.code?.toUpperCase();
+      if (!ownCode || ownCode !== code) {
+        throw new ForbiddenException('You can only update rows on your own department\'s dashboard');
+      }
+    }
+
+    const { items } = this.buildItems(code, [booking]);
+    if (!items.some((it) => it.lineKey === lineKey)) {
+      throw new NotFoundException('That row no longer exists on this booking');
+    }
+
+    // Hotel / Transport / Guide / Ticketing rows are the SAME rows shown in
+    // the Itinerary table on the booking detail page, which keeps its own
+    // Pending / Confirmed / Cancelled status per supplier. Keep both in sync:
+    //   confirmed / cancelled  → set on that itinerary row (and no separate override needed)
+    //   not available / wait listed → itinerary row goes back to Pending (it has no
+    //                                 such states) and the dashboard keeps the override.
+    let clearOverride = false;
+    const supplierType = DepartmentDashboardService.SUPPLIER_TYPE_BY_CODE[code];
+    if (supplierType) {
+      const [, dayStr, idxStr] = lineKey.split(':');
+      const dayNumber = Number(dayStr);
+      const index = Number(idxStr);
+      const rows = await this.supplierStatusService.autoSeedFromItinerary(booking);
+      const row = rows.filter((r) => r.supplierType === supplierType && r.dayNumber === dayNumber)[index];
+      if (row) {
+        const target =
+          status === 'confirmed' ? SupplierBookingStatusValue.CONFIRMED
+          : status === 'cancelled' ? SupplierBookingStatusValue.CANCELLED
+          : SupplierBookingStatusValue.PENDING;
+        if (row.status !== target) {
+          await this.supplierStatusService.update(bookingId, row.id, { status: target }, currentUser?.id);
+        }
+        clearOverride = status === 'confirmed' || status === 'cancelled';
+      }
+    }
+
+    // Atomic jsonb update — two people updating different rows of the same
+    // booking at once can't overwrite each other's change.
+    const qb = this.bookingRepo.createQueryBuilder().update(Booking).where('id = :bookingId', { bookingId });
+    if (clearOverride) {
+      await qb
+        .set({ lineStatuses: () => `COALESCE("line_statuses", '{}'::jsonb) - CAST(:lineKey AS text)` })
+        .setParameters({ lineKey })
+        .execute();
+    } else {
+      await qb
+        .set({
+          lineStatuses: () =>
+            `COALESCE("line_statuses", '{}'::jsonb) || jsonb_build_object(CAST(:lineKey AS text), CAST(:lineStatus AS text))`,
+        })
+        .setParameters({ lineKey, lineStatus: status })
+        .execute();
+    }
+
+    return { bookingId, lineKey, status };
   }
 
   private async listAvailableDepartments() {
@@ -540,9 +695,9 @@ export class DepartmentDashboardService {
   private async queryBookings(query: DepartmentDashboardQuery): Promise<Booking[]> {
     let qb = this.bookingRepo.createQueryBuilder('b');
 
-    if (query.status) {
-      qb = qb.andWhere('b.status = :status', { status: query.status });
-    }
+    // NOTE: `query.status` is deliberately NOT applied here. The dashboard's
+    // Status column is per-row, so that filter is applied to the built rows
+    // in getSummary() instead of to the booking as a whole.
     if (query.search) {
       qb = qb.andWhere(
         '(b.booking_number ILIKE :q OR b.customer_name ILIKE :q OR b.itinerary_title ILIKE :q)',
@@ -559,7 +714,27 @@ export class DepartmentDashboardService {
     return qb.orderBy('b.departure_date', 'ASC').getMany();
   }
 
-  private buildItems(code: string, bookings: Booking[]): { items: DashboardItem[]; bookingIdsWithItems: Set<string> } {
+  /** Itinerary-table status rows for these bookings, grouped by booking, in the same order the itinerary table pairs them with selections. */
+  private async loadSupplierRows(code: string, bookingIds: string[]): Promise<Map<string, BookingSupplierStatus[]>> {
+    const byBooking = new Map<string, BookingSupplierStatus[]>();
+    const supplierType = DepartmentDashboardService.SUPPLIER_TYPE_BY_CODE[code];
+    if (!supplierType || !bookingIds.length) return byBooking;
+    const rows = await this.supplierRepo.find({
+      where: { bookingId: In(bookingIds), supplierType },
+      order: { dayNumber: 'ASC', createdAt: 'ASC', id: 'ASC' },
+    });
+    for (const r of rows) {
+      if (!byBooking.has(r.bookingId)) byBooking.set(r.bookingId, []);
+      byBooking.get(r.bookingId)!.push(r);
+    }
+    return byBooking;
+  }
+
+  private buildItems(
+    code: string,
+    bookings: Booking[],
+    supplierRowsByBooking?: Map<string, BookingSupplierStatus[]>,
+  ): { items: DashboardItem[]; bookingIdsWithItems: Set<string> } {
     const items: DashboardItem[] = [];
     const bookingIdsWithItems = new Set<string>();
 
@@ -579,6 +754,15 @@ export class DepartmentDashboardService {
       // Costing-sheet lookup for this booking/department — see the
       // "Costing-sheet lookup" section above for why this is scoped per
       // booking and keyed by label rather than day/index.
+      // Itinerary-table status rows for this booking, by day — the Nth row of
+      // a day pairs with the Nth selection of that day (same as the itinerary table).
+      const supplierByDay = new Map<string, BookingSupplierStatus[]>();
+      for (const r of supplierRowsByBooking?.get(booking.id) ?? []) {
+        const k = String(r.dayNumber ?? '');
+        if (!supplierByDay.has(k)) supplierByDay.set(k, []);
+        supplierByDay.get(k)!.push(r);
+      }
+
       const costingLabelCounts = this.countCostingLabels(days, code);
       const costingCategory = DepartmentDashboardService.COSTING_CATEGORY_BY_CODE[code];
       const costingIndex = this.buildCostingIndex(booking.costing, costingCategory);
@@ -591,7 +775,11 @@ export class DepartmentDashboardService {
         customerName: booking.customerName,
         departureDate: booking.departureDate ? this.toDateString(booking.departureDate) : null,
         returnDate: booking.returnDate ? this.toDateString(booking.returnDate) : null,
-        status: booking.status,
+        // Row-level status + key are filled in per row at the end of each
+        // day below (they depend on the row's position within the day).
+        status: '',
+        bookingStatus: booking.status,
+        lineKey: '',
       };
 
       for (const day of days) {
@@ -599,6 +787,7 @@ export class DepartmentDashboardService {
         // the day's position in the array so a malformed/legacy record
         // still renders instead of showing "Day undefined".
         const dayNumber = day?.dayNumber ?? days.indexOf(day) + 1;
+        const dayStart = items.length;
 
         if (code === 'TRANSPORT') {
           for (const sel of day.transportSelections ?? []) {
@@ -775,6 +964,16 @@ export class DepartmentDashboardService {
             });
             bookingIdsWithItems.add(booking.id);
           }
+        }
+
+        // Every selection above pushed exactly one row, in order, and only
+        // the current department's block runs — so a row's position among
+        // the rows added for this day is its stable index within the day.
+        for (let i = dayStart; i < items.length; i++) {
+          const lineKey = `${code}:${dayNumber}:${i - dayStart}`;
+          items[i].lineKey = lineKey;
+          const supplier = supplierByDay.get(String(dayNumber))?.[i - dayStart];
+          items[i].status = DepartmentDashboardService.effectiveLineStatus(booking, lineKey, supplier?.status);
         }
       }
     }

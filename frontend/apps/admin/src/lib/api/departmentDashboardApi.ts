@@ -19,7 +19,12 @@ export interface BookingContext {
   customerName: string | null;
   departureDate: string | null;
   returnDate: string | null;
+  /** Status of THIS row only: a DashboardLineStatus, or '' when none has been set yet. */
   status: string;
+  /** Status of the booking as a whole (what the Bookings list shows). */
+  bookingStatus: string;
+  /** Identifies this single row: `<DEPT_CODE>:<dayNumber>:<index within that day>`. */
+  lineKey: string;
   dayNumber: number;
 }
 
@@ -194,6 +199,15 @@ export type BookingStatusValue =
   | 'completed'
   | 'cancelled';
 
+/** The only statuses a single dashboard row can be set to. Keep in sync with DASHBOARD_LINE_STATUSES in the backend's update-line-status.dto.ts */
+export type DashboardLineStatus = 'confirmed' | 'cancelled' | 'not_available' | 'wait_listed';
+
+export interface UpdateLineStatusResponse {
+  bookingId: string;
+  lineKey: string;
+  status: DashboardLineStatus;
+}
+
 export interface UpdateBookingStatusResponse {
   bookingId: string;
   status: BookingStatusValue;
@@ -211,7 +225,13 @@ export const departmentDashboardApi = {
       .post<SendVendorEmailResponse>('/department-dashboard/send-vendor-email', payload)
       .then((r) => r.data),
 
-  /** Inline "Status" dropdown on the dashboard table — PATCH /department-dashboard/bookings/:bookingId/status */
+  /** Inline "Status" dropdown on ONE dashboard row — PATCH /department-dashboard/bookings/:bookingId/line-status. Only that row changes. */
+  updateLineStatus: (bookingId: string, lineKey: string, status: DashboardLineStatus) =>
+    apiClient
+      .patch<UpdateLineStatusResponse>(`/department-dashboard/bookings/${bookingId}/line-status`, { lineKey, status })
+      .then((r) => r.data),
+
+  /** Whole-booking status — PATCH /department-dashboard/bookings/:bookingId/status (no longer used by the dashboard table). */
   updateBookingStatus: (bookingId: string, status: BookingStatusValue) =>
     apiClient
       .patch<UpdateBookingStatusResponse>(`/department-dashboard/bookings/${bookingId}/status`, { status })

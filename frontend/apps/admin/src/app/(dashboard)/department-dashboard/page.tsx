@@ -24,8 +24,10 @@ import {
   GuideDashboardItem,
   ActivitySupplierDashboardItem,
   BookingStatusValue,
+  DashboardLineStatus,
 } from "@/lib/api/departmentDashboardApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
+import { isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
 import { emailTemplateApi } from "@/lib/api/emailApi";
 import type { EmailTemplate } from "@/app/types/email";
 
@@ -132,6 +134,8 @@ const STATUS_STYLE: Record<string, { bg: string; text: string }> = {
   progress:       { bg: "#FDF4FF", text: "#A21CAF" },
   completed:      { bg: "#EEF2FF", text: "#4F46E5" },
   cancelled:      { bg: "#FEF2F2", text: "#DC2626" },
+  not_available:  { bg: "#FFF7ED", text: "#EA580C" },
+  wait_listed:    { bg: "#FFFBEB", text: "#B45309" },
 };
 
 /** Keep option list/labels in sync with BookingStatus in booking.entity.ts. */
@@ -146,8 +150,25 @@ const STATUS_OPTIONS: { value: BookingStatusValue; label: string }[] = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
+/**
+ * The only options a single row's Status dropdown offers. These are stored
+ * per row (see lineKey) — they are NOT the booking's own status, which is
+ * what STATUS_OPTIONS above (used by the Bookings panel chip) describes.
+ */
+const LINE_STATUS_OPTIONS: { value: DashboardLineStatus; label: string }[] = [
+  { value: "confirmed", label: "Confirmed" },
+  { value: "cancelled", label: "Cancelled" },
+  { value: "not_available", label: "Not Available" },
+  { value: "wait_listed", label: "Wait Listed" },
+];
+
 function statusLabel(status: string) {
-  return STATUS_OPTIONS.find((o) => o.value === status?.toLowerCase())?.label ?? status ?? "—";
+  return (
+    STATUS_OPTIONS.find((o) => o.value === status?.toLowerCase())?.label ??
+    LINE_STATUS_OPTIONS.find((o) => o.value === status?.toLowerCase())?.label ??
+    status ??
+    "—"
+  );
 }
 
 function StatusChip({ status }: { status: string }) {
@@ -162,15 +183,17 @@ function StatusChip({ status }: { status: string }) {
 /**
  * Editable "Status" cell used in every department table — a colored select
  * styled to look like the StatusChip above, but that PATCHes
- * /department-dashboard/bookings/:bookingId/status on change. Optimistic:
- * flips immediately, rolls back if the request fails.
+ * /department-dashboard/bookings/:bookingId/line-status on change. It only
+ * ever changes THIS row (identified by lineKey), never the booking's other
+ * rows. Optimistic: flips immediately, rolls back if the request fails.
  */
 function StatusCell({
-  bookingId, status, onStatusChange,
+  bookingId, lineKey, status, onStatusChange,
 }: {
   bookingId: string;
+  lineKey: string;
   status: string;
-  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+  onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
 }) {
   const [localStatus, setLocalStatus] = useState(status);
   const [saving, setSaving] = useState(false);
@@ -178,12 +201,12 @@ function StatusCell({
   useEffect(() => { setLocalStatus(status); }, [status]);
 
   const handleChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const next = e.target.value as BookingStatusValue;
+    const next = e.target.value as DashboardLineStatus;
     const previous = localStatus;
     setLocalStatus(next);
     setSaving(true);
     try {
-      await onStatusChange(bookingId, next);
+      await onStatusChange(bookingId, lineKey, next);
     } catch {
       setLocalStatus(previous);
     } finally {
@@ -203,7 +226,7 @@ function StatusCell({
           value={localStatus}
           onChange={handleChange}
           disabled={saving}
-          title="Change booking status"
+          title="Change status of this row"
           style={{
             appearance: "none",
             WebkitAppearance: "none",
@@ -219,7 +242,13 @@ function StatusCell({
             opacity: saving ? 0.7 : 1,
           }}
         >
-          {STATUS_OPTIONS.map((o) => (
+          {/* Shown only while no status has been set on this row yet. */}
+          {!localStatus && (
+            <option value="" disabled style={{ color: "#94A3B8", background: "#fff", fontWeight: 500 }}>
+              Set status
+            </option>
+          )}
+          {LINE_STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value} style={{ color: "#0F172A", background: "#fff", fontWeight: 500 }}>
               {o.label}
             </option>
@@ -410,7 +439,7 @@ function TransportTable({
   items: TransportDashboardItem[];
   selected: Set<string>;
   onToggle: (id: string) => void;
-  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+  onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
 }) {
   return (
@@ -453,7 +482,7 @@ function TransportTable({
             <Td>{it.capacity ?? "—"}</Td>
             <Td>{it.isReserved ? "Yes" : "No"}</Td>
             <Td bold>{formatMoney(it.exactNettPayable ?? it.totalPrice, it.currency)}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -467,7 +496,7 @@ function HotelTable({
   items: HotelDashboardItem[];
   selected: Set<string>;
   onToggle: (id: string) => void;
-  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+  onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
 }) {
   return (
@@ -530,7 +559,7 @@ function HotelTable({
                 : it.addOns.join(", ")}
             </Td>
             <Td bold>{formatMoney(it.exactNettPayable ?? it.rooms.reduce((s, r) => s + (r.nettPayable || 0), 0), it.currency)}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -540,7 +569,7 @@ function HotelTable({
 
 function PermitTable({
   items, onStatusChange, onRowClick,
-}: { items: PermitDashboardItem[]; onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>; onRowClick: (bookingId: string) => void }) {
+}: { items: PermitDashboardItem[]; onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>; onRowClick: (bookingId: string) => void }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
@@ -573,7 +602,7 @@ function PermitTable({
             <Td>{it.permitName ?? "—"}</Td>
             <Td>{(it.exactTotalNpr ?? it.totalNpr) ? `NPR ${(it.exactTotalNpr ?? it.totalNpr).toLocaleString()}` : "—"}</Td>
             <Td>{(it.exactTotalUsd ?? it.totalUsd) ? `USD ${(it.exactTotalUsd ?? it.totalUsd).toLocaleString()}` : "—"}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -587,7 +616,7 @@ function TicketingTable({
   items: TicketingDashboardItem[];
   selected: Set<string>;
   onToggle: (id: string) => void;
-  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+  onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
 }) {
   return (
@@ -625,7 +654,7 @@ function TicketingTable({
             <Td>{it.sectorName ?? "—"}</Td>
             <Td>{it.flightNumber ?? "—"}</Td>
             <Td bold>{formatMoney(it.exactNettPayable ?? it.sellingPrice, it.currency)}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -635,7 +664,7 @@ function TicketingTable({
 
 function GuideTable({
   items, onStatusChange, onRowClick,
-}: { items: GuideDashboardItem[]; onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>; onRowClick: (bookingId: string) => void }) {
+}: { items: GuideDashboardItem[]; onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>; onRowClick: (bookingId: string) => void }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
@@ -668,7 +697,7 @@ function GuideTable({
             <Td>{it.roleName ?? "—"}</Td>
             <Td bold>{formatMoney(it.exactNettPayable ?? it.totalPrice, it.currency)}</Td>
             <Td>{it.perPersonPrice != null ? formatMoney(it.perPersonPrice, it.currency) : "—"}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -682,7 +711,7 @@ function ActivitySupplierTable({
   items: ActivitySupplierDashboardItem[];
   selected: Set<string>;
   onToggle: (id: string) => void;
-  onStatusChange: (bookingId: string, next: BookingStatusValue) => Promise<void>;
+  onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
 }) {
   return (
@@ -725,7 +754,7 @@ function ActivitySupplierTable({
             </Td>
             <Td>{it.activityName ?? "—"}</Td>
             <Td bold>{formatMoney(it.exactNettPayable ?? it.totalUsd, it.currency)}</Td>
-            <StatusCell bookingId={it.bookingId} status={it.status} onStatusChange={onStatusChange} />
+            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
           </tr>
         ))}
       </tbody>
@@ -926,11 +955,20 @@ function TasksPanel() {
       ) : isError ? (
         <PanelEmpty Icon={AlertTriangle} text="Couldn't load your tasks" />
       ) : sorted.length === 0 ? (
-        <PanelEmpty Icon={Inbox} text="No tasks assigned to or created by you" />
+        <PanelEmpty Icon={Inbox} text="No tasks assigned to you, your department, or created by you" />
       ) : (
         <div>
           {sorted.map((t) => {
             const bookingLabel = [t.bookingNumber, t.customerName].filter(Boolean).join(" — ") || "Booking";
+            // "Assign Task" from the booking's Itinerary table → "You have a new task for booking file …"
+            // (clicking it opens that booking's Itinerary tab at the exact section).
+            const section = isTaskSection(t.section) ? t.section : null;
+            const sentByMe = t.relation === "assigned_by_me";
+            const headline = section
+              ? sentByMe
+                ? `You assigned a ${TASK_SECTION_LABEL[section]} task for booking file ${t.bookingNumber ?? "—"}`
+                : sectionTaskHeadline(t.bookingNumber)
+              : t.title || "Task";
             return (
               <Link
                 key={t.id}
@@ -940,8 +978,13 @@ function TasksPanel() {
               >
                 <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" }}>
-                    {t.title || "Task"}
+                    {headline}
                   </span>
+                  {section && (
+                    <span style={{ background: "#FFEDD5", color: "#C2410C", borderRadius: 20, padding: "1px 8px", fontSize: 10.5, fontWeight: 700 }}>
+                      {TASK_SECTION_LABEL[section]}
+                    </span>
+                  )}
                   {t.unseen && (
                     <span style={{ background: "#EF4444", color: "#fff", borderRadius: 20, padding: "1px 7px", fontSize: 9.5, fontWeight: 800, textTransform: "uppercase" }}>New</span>
                   )}
@@ -950,7 +993,7 @@ function TasksPanel() {
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", marginTop: 4, fontSize: 11.5, color: "#94A3B8" }}>
                   <span style={{ fontWeight: 600, color: "#64748B" }}>{bookingLabel}</span>
-                  <span>{TASK_RELATION[t.relation]}</span>
+                  <span>{section && !sentByMe ? "Your department's task" : TASK_RELATION[t.relation]}</span>
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
                     <MessageSquare size={11} /> {t.replyCount}
                   </span>
@@ -1268,7 +1311,9 @@ export default function DepartmentDashboardPage() {
       bookingId: it.bookingId,
       bookingNumber: it.bookingNumber,
       arrival: it.departureDate,
-      status: it.status,
+      // The panel lists whole bookings, so it shows the booking's own
+      // status — not the status of whichever row happened to come first.
+      status: it.bookingStatus,
     }));
   }, [groupedItems]);
   const vendorsById = useMemo(() => new Map((data?.vendors ?? []).map((v) => [v.id, v])), [data]);
@@ -1287,16 +1332,18 @@ export default function DepartmentDashboardPage() {
 
   const clearSelection = useCallback(() => setSelectedVendorIds(new Set()), []);
 
-  // Inline "Status" dropdown — PATCHes the booking, then patches every
-  // matching row (a booking can have several line items/rows) in local
-  // state so the table reflects it immediately without a full reload.
-  const updateStatus = useCallback(async (bookingId: string, next: BookingStatusValue) => {
-    await departmentDashboardApi.updateBookingStatus(bookingId, next);
+  // Inline "Status" dropdown — PATCHes ONE row (bookingId + lineKey), then
+  // patches only that row in local state so the table reflects it
+  // immediately without a full reload. A booking's other rows are untouched.
+  const updateStatus = useCallback(async (bookingId: string, lineKey: string, next: DashboardLineStatus) => {
+    await departmentDashboardApi.updateLineStatus(bookingId, lineKey, next);
     setData((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
-        items: prev.items.map((it) => (it.bookingId === bookingId ? { ...it, status: next } : it)),
+        items: prev.items.map((it) =>
+          it.bookingId === bookingId && it.lineKey === lineKey ? { ...it, status: next } : it,
+        ),
       };
     });
   }, []);
@@ -1390,10 +1437,9 @@ export default function DepartmentDashboardPage() {
           style={{ padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", fontSize: 12.5, color: "#334155" }}
         >
           <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="pending">Pending</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="cancelled">Cancelled</option>
+          {LINE_STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
         </select>
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff" }}>
           <Calendar size={13} color="#94A3B8" />

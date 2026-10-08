@@ -9,6 +9,7 @@ import {
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
+import { isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -56,6 +57,15 @@ function TaskRow({ task }: { task: MyTask }) {
   const priority = PRIORITY_META[task.priority];
   const StatusIcon = status.icon;
   const bookingLabel = [task.bookingNumber, task.customerName].filter(Boolean).join(" — ") || "Booking";
+  // "Assign Task" from the booking's Itinerary table: the department's headline, with the band it came from.
+  const section = isTaskSection(task.section) ? task.section : null;
+  const sentByMe = task.relation === "assigned_by_me";
+  const headline = section
+    ? sentByMe
+      ? `You assigned a ${TASK_SECTION_LABEL[section]} task for booking file ${task.bookingNumber ?? "—"}`
+      : sectionTaskHeadline(task.bookingNumber)
+    : task.title || "Task";
+  const relationLabel = section && !sentByMe ? "Your department's task" : RELATION_LABEL[task.relation];
   const people = task.relation === "assigned_to_me"
     ? task.authorName ? `From ${task.authorName}` : null
     : task.assignees.length
@@ -76,8 +86,13 @@ function TaskRow({ task }: { task: MyTask }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-sm font-semibold text-foreground">
-            {task.title || "Task"}
+            {headline}
           </span>
+          {section && (
+            <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold", TASK_SECTION_CHIP[section])}>
+              {TASK_SECTION_LABEL[section]}
+            </span>
+          )}
           {task.unseen && (
             <span className="rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
               New
@@ -97,7 +112,7 @@ function TaskRow({ task }: { task: MyTask }) {
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
           <span className="font-medium text-foreground/80">{bookingLabel}</span>
-          <span>{RELATION_LABEL[task.relation]}</span>
+          <span>{relationLabel}</span>
           {people && <span>{people}</span>}
           <span className="inline-flex items-center gap-1">
             <MessageSquare className="h-3 w-3" />
@@ -144,6 +159,7 @@ export default function MyTasksPage() {
       if (!q) return true;
       const hay = [
         t.title, t.description, t.bookingNumber, t.customerName, t.authorName,
+        t.section ? TASK_SECTION_LABEL[t.section] : null,
         ...t.departmentNames, ...t.assignees.map((a) => a.name),
       ].filter(Boolean).join(" ").toLowerCase();
       return hay.includes(q);
@@ -162,7 +178,8 @@ export default function MyTasksPage() {
       <div>
         <h1 className="text-xl font-semibold text-foreground">My Tasks</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Tasks you created or that were assigned to you, across all bookings. Click one to open its conversation.
+          Tasks you created or that were assigned to you or your department, across all bookings. Click one to open it — a task
+          assigned from a booking&apos;s Itinerary table opens that exact section.
         </p>
       </div>
 

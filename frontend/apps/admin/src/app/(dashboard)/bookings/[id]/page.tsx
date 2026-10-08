@@ -28,7 +28,7 @@ import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
   CheckCircle2, Clock, Ban, Plane, Pencil,
-  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock,
+  Globe2, Cake, BookKey, CalendarClock, Utensils, BedDouble, Mail, Lock, User,
 } from 'lucide-react';
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
@@ -64,13 +64,16 @@ export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
   const bookingId = params.id;
   const router = useRouter();
-  // Notifications deep-link here with ?tab=communication&task=<id> — open that tab straight away.
+  // Notifications deep-link here with ?tab=communication&task=<id> — or, for an "Assign Task" from the
+  // Itinerary table, ?tab=itinerary&section=<band>&task=<id> — open that tab straight away.
   const searchParams = useSearchParams();
   const linkedTab = searchParams?.get('tab')?.toLowerCase();
-  const [activeTab, setActiveTab] = useState<Tab>(linkedTab === 'communication' ? 'Communication' : 'Pax Detail');
+  const linkedTabName: Tab | null =
+    linkedTab === 'communication' ? 'Communication' : linkedTab === 'itinerary' ? 'Itinerary' : null;
+  const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
-    if (linkedTab === 'communication') setActiveTab('Communication');
-  }, [linkedTab]);
+    if (linkedTabName) setActiveTab(linkedTabName);
+  }, [linkedTabName]);
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
@@ -213,6 +216,10 @@ export default function BookingDetailPage() {
                 <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber}</h1>
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
               </div>
+              <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
+                <User className="w-3.5 h-3.5 text-slate-400" />
+                Created by <span className="font-medium text-slate-700">{booking.createdByName || '—'}</span>
+              </p>
               {lastAmendment && (
                 <p className="text-xs text-slate-500 mt-1">
                   Last amended <span className="font-medium text-slate-700">{formatWhen(lastAmendment.createdAt)}</span>

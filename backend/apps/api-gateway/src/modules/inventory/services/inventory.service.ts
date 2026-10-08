@@ -10,6 +10,7 @@ import {
     TransportService,
     VehicleConsultant,
     RoadCaptain,
+    InhouseVehicle,
     GuideRole,
     GuideStaffMember,
     Activity,
@@ -29,6 +30,8 @@ import {
     CreateTransportServiceDto, UpdateTransportServiceDto,
     CreatePersonDto,
     UpdatePersonDto,
+    CreateInhouseVehicleDto,
+    UpdateInhouseVehicleDto,
     CreateGuideStaffMemberDto,
     UpdateGuideStaffMemberDto,
     CreateActivityDto,
@@ -141,6 +144,7 @@ export class InventoryService {
         @InjectRepository(Agent)                  private agentRepo:               Repository<Agent>,
         @InjectRepository(TransportService)       private transportServiceRepo:    Repository<TransportService>,
         @InjectRepository(RoadCaptain)            private roadCaptainRepo:         Repository<RoadCaptain>,
+        @InjectRepository(InhouseVehicle)         private inhouseVehicleRepo:      Repository<InhouseVehicle>,
         @InjectRepository(VehicleConsultant)      private vehicleConsultantRepo:   Repository<VehicleConsultant>,
         @InjectRepository(GuideRole)              private guideRoleRepo:           Repository<GuideRole>,
         @InjectRepository(GuideStaffMember)       private guideStaffRepo:          Repository<GuideStaffMember>,
@@ -429,6 +433,91 @@ export class InventoryService {
         const item = await this.roadCaptainRepo.findOne({ where: { id } });
         if (!item) throw new NotFoundException('Road captain not found');
         await this.roadCaptainRepo.softRemove(item);
+    }
+
+    // ── In-house Vehicles ─────────────────────────────────────────────────────
+
+    /** Vehicle numbers compare ignoring case, spaces and dashes ("BA 1 KHA 2345" == "ba-1-kha-2345"). */
+    private normVehicleNo(v: string) {
+        return (v ?? '').toLowerCase().replace(/[\s-]+/g, '');
+    }
+
+    /** Attaches the road captain's current name (null if none / since deleted). */
+    private async withCaptainNames(items: InhouseVehicle[]) {
+        const captains = await this.roadCaptainRepo.find();
+        const names = new Map(captains.map((c) => [c.id, c.name]));
+        return items.map((v) => ({
+            ...v,
+            roadCaptainId: v.roadCaptainId && names.has(v.roadCaptainId) ? v.roadCaptainId : null,
+            roadCaptainName: v.roadCaptainId ? names.get(v.roadCaptainId) ?? null : null,
+        }));
+    }
+
+    private async assertCaptainExists(roadCaptainId?: string | null) {
+        if (!roadCaptainId) return;
+        const rc = await this.roadCaptainRepo.findOne({ where: { id: roadCaptainId } });
+        if (!rc) throw new BadRequestException('Selected road captain does not exist');
+    }
+
+    private async assertVehicleNoFree(vehicleNumber: string, exceptId?: string) {
+        const key = this.normVehicleNo(vehicleNumber);
+        const all = await this.inhouseVehicleRepo.find();
+        if (all.some((v) => v.id !== exceptId && this.normVehicleNo(v.vehicleNumber) === key)) {
+            throw new ConflictException(`Vehicle number "${vehicleNumber}" already exists`);
+        }
+    }
+
+    async getInhouseVehicles() {
+        const items = await this.inhouseVehicleRepo.find({ order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+        return this.withCaptainNames(items);
+    }
+
+    async createInhouseVehicle(dto: CreateInhouseVehicleDto) {
+        const vehicleNumber = dto.vehicleNumber.trim();
+        if (!vehicleNumber) throw new BadRequestException('Vehicle number is required');
+        await this.assertVehicleNoFree(vehicleNumber);
+        await this.assertCaptainExists(dto.roadCaptainId);
+        const count = await this.inhouseVehicleRepo.count();
+        const item = this.inhouseVehicleRepo.create({
+            vehicleNumber,
+            vehicleName:   dto.vehicleName?.trim() || null,
+            roadCaptainId: dto.roadCaptainId || null,
+            condition:     dto.condition || null,
+            resourceUrls:  dto.resourceUrls ?? [],
+            sortOrder:     count,
+        });
+        const saved = await this.inhouseVehicleRepo.save(item);
+        return (await this.withCaptainNames([saved]))[0];
+    }
+
+    async updateInhouseVehicle(id: string, dto: UpdateInhouseVehicleDto) {
+        const item = await this.inhouseVehicleRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('In-house vehicle not found');
+
+        if (dto.vehicleNumber !== undefined) {
+            const vehicleNumber = dto.vehicleNumber.trim();
+            if (!vehicleNumber) throw new BadRequestException('Vehicle number is required');
+            await this.assertVehicleNoFree(vehicleNumber, id);
+            item.vehicleNumber = vehicleNumber;
+        }
+        if (dto.vehicleName !== undefined) item.vehicleName = dto.vehicleName?.trim() || null;
+        if (dto.roadCaptainId !== undefined) {
+            await this.assertCaptainExists(dto.roadCaptainId);
+            item.roadCaptainId = dto.roadCaptainId || null;
+        }
+        if (dto.condition !== undefined) item.condition = dto.condition || null;
+        if (dto.resourceUrls !== undefined) item.resourceUrls = dto.resourceUrls;
+        if (dto.isActive !== undefined) item.isActive = dto.isActive;
+        if (dto.sortOrder !== undefined) item.sortOrder = dto.sortOrder;
+
+        const saved = await this.inhouseVehicleRepo.save(item);
+        return (await this.withCaptainNames([saved]))[0];
+    }
+
+    async deleteInhouseVehicle(id: string) {
+        const item = await this.inhouseVehicleRepo.findOne({ where: { id } });
+        if (!item) throw new NotFoundException('In-house vehicle not found');
+        await this.inhouseVehicleRepo.softRemove(item);
     }
 
     // ── Vehicle Consultants ───────────────────────────────────────────────────

@@ -106,6 +106,22 @@ export interface RoadCaptain {
     isActive: boolean;
 }
 
+export type InhouseVehicleCondition = 'working' | 'in_repair' | 'damaged';
+
+/** In-house (company-owned) vehicle — Inventory Setup → People → In-house Vehicles */
+export interface InhouseVehicle {
+    id: string;
+    vehicleNumber: string;
+    vehicleName: string | null;
+    roadCaptainId: string | null;
+    /** Resolved server-side from roadCaptainId (null when none / since deleted). */
+    roadCaptainName: string | null;
+    condition: InhouseVehicleCondition | null;
+    resourceUrls: string[];
+    sortOrder: number;
+    isActive: boolean;
+}
+
 /** Vehicle Consultant — assigned to transport operations */
 export interface VehicleConsultant {
     id: string;
@@ -247,6 +263,20 @@ export const useRoadCaptains      = () => useQuery<RoadCaptain[]>({ queryKey: ['
 export const useUpdateRoadCaptain = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<RoadCaptain>) => patch<RoadCaptain>(`${BASE}/road-captains/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['road-captains'] }) }); };
 export const useDeleteRoadCaptain = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/road-captains/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['road-captains'] }) }); };
 
+// ── In-house Vehicles ─────────────────────────────────────────────────────────
+export type InhouseVehicleInput = {
+  vehicleNumber: string;
+  vehicleName?: string | null;
+  roadCaptainId?: string | null;
+  condition?: InhouseVehicleCondition | null;
+  resourceUrls?: string[];
+  isActive?: boolean;
+};
+export const useInhouseVehicles      = () => useQuery<InhouseVehicle[]>({ queryKey: ['inhouse-vehicles'], queryFn: () => get(`${BASE}/inhouse-vehicles`) });
+export const useCreateInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: InhouseVehicleInput) => post<InhouseVehicle>(`${BASE}/inhouse-vehicles`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };
+export const useUpdateInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<InhouseVehicleInput>) => patch<InhouseVehicle>(`${BASE}/inhouse-vehicles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };
+export const useDeleteInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/inhouse-vehicles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };
+
 // ── Vehicle Consultants ───────────────────────────────────────────────────────
 export const useCreateRoadCaptain = () => { const qc = useQueryClient(); return useMutation({
   mutationFn: (dto: { name: string; email?: string | null; phone?: string | null; imageUrl?: string | null; resourceUrls: string[] }) =>
@@ -347,7 +377,7 @@ export async function uploadAgentLogo(file: File): Promise<{ url: string }> {
 
 export async function uploadPersonImage(
   file: File,
-  type: 'road-captain' | 'vehicle-consultant' | 'sales-person',
+  type: 'road-captain' | 'vehicle-consultant' | 'sales-person' | 'inhouse-vehicle',
 ): Promise<{ url: string }> {
   const form = new FormData();
   form.append('file', file);
@@ -361,7 +391,7 @@ export async function uploadPersonImage(
 
 export async function uploadPersonResource(
   file: File,
-  type: 'road-captain' | 'vehicle-consultant' | 'sales-person',
+  type: 'road-captain' | 'vehicle-consultant' | 'sales-person' | 'inhouse-vehicle',
 ): Promise<{ url: string }> {
   const form = new FormData();
   form.append('files', file);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search } from "lucide-react";
@@ -26,6 +27,11 @@ import {
   type VehicleAssignment,
 } from "@/lib/api/bookingApi";
 import { isBookingLocked } from "@/lib/booking-lock";
+import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
+import { usePermission } from "@/hooks/use-permission";
+import { isTaskSection, type TaskSection } from "@/lib/task-sections";
+import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
+import { SectionTaskCallout } from "./SectionTaskCallout";
 
 // ── Row item shape ──────────────────────────────────────────────────────────
 
@@ -79,6 +85,22 @@ interface TransportVehicle {
   roadCaptainId: string | null;
   roadCaptainName: string | null;
 }
+
+/** An in-house (company-owned) vehicle from the inventory (GET /inventory/inhouse-vehicles). */
+interface InhouseVehicleOpt {
+  id: string;
+  vehicleNumber: string;
+  vehicleName: string | null;
+  roadCaptainId: string | null;
+  roadCaptainName: string | null;
+  condition: "working" | "in_repair" | "damaged" | null;
+}
+
+const INHOUSE_CONDITION_LABEL: Record<string, string> = {
+  working: "Working",
+  in_repair: "In repair",
+  damaged: "Damaged",
+};
 
 /** One option in a PickerCell dropdown. */
 interface PickerOption {
@@ -334,6 +356,33 @@ async function fetchRoadCaptains(): Promise<RoadCaptainOpt[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Every active in-house vehicle from the inventory, A→Z. Never throws: if the
+ * list can't be loaded (e.g. no access) the vehicle dropdown simply keeps
+ * showing the vendor's vehicles, exactly as before.
+ */
+async function fetchInhouseVehicles(): Promise<InhouseVehicleOpt[]> {
+  try {
+    const res = await apiClient.get<any>("/inventory/inhouse-vehicles");
+    const raw = res.data;
+    const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
+    return list
+      .filter((v) => v?.isActive !== false)
+      .map((v) => ({
+        id: String(v.id),
+        vehicleNumber: String(v.vehicleNumber ?? "").trim(),
+        vehicleName: v.vehicleName ? String(v.vehicleName) : null,
+        roadCaptainId: v.roadCaptainId ? String(v.roadCaptainId) : null,
+        roadCaptainName: v.roadCaptainName ? String(v.roadCaptainName) : null,
+        condition: v.condition === "working" || v.condition === "in_repair" || v.condition === "damaged" ? v.condition : null,
+      }))
+      .filter((v) => v.vehicleNumber)
+      .sort((a, b) => a.vehicleNumber.localeCompare(b.vehicleNumber));
+  } catch {
+    return [];
+  }
+}
+
 /** The vehicles registered on a transport vendor (multi-vehicle `vehicles[]`, or the legacy single vehicle). */
 function vehiclesFromVendor(vendor: any): TransportVehicle[] {
   const v = vendor && !Array.isArray(vendor.vehicles) && vendor.data && typeof vendor.data === "object" ? vendor.data : vendor;
@@ -496,11 +545,11 @@ const TD_BASE = "px-3 py-3 text-xs align-top border-b";
 
 /** Column-heading cell classes; `first` puts a coloured divider on the group's left edge. */
 const thc = (g: GroupKey, first = false) =>
-  `${TH_BASE} ${THEME[g].th}${first ? ` border-l-2 ${THEME[g].edge}` : ""}`;
+  `${TH_BASE} ${THEME[g].th} sec-${g}${first ? ` border-l-2 ${THEME[g].edge}` : ""}`;
 
 /** Body cell classes for a group (alternating tint per row); `extra` adds sizing/typography. */
 const tdc = (g: GroupKey, odd: boolean, extra = "", first = false) =>
-  `${TD_BASE} ${odd ? THEME[g].tdOdd : THEME[g].tdEven}${extra ? ` ${extra}` : ""}${
+  `${TD_BASE} ${odd ? THEME[g].tdOdd : THEME[g].tdEven} sec-${g}${extra ? ` ${extra}` : ""}${
     first ? ` border-l-2 ${THEME[g].edge}` : ""
   }`;
 
@@ -754,10 +803,13 @@ function StatusCell({
   disabled,
   canEdit,
   locked,
+  confirmBlockedReason,
 }: {
   supplier: BookingSupplierStatus | undefined;
   onChange: (id: string, status: SupplierBookingStatusValue) => void;
   disabled: boolean;
+  /** When set, "Confirmed" cannot be picked and this says why (e.g. a vehicle number is missing). */
+  confirmBlockedReason?: string | null;
   /** Only the booking's creator, a Super Admin or an Admin may change a status. */
   canEdit: boolean;
   /** The booking is confirmed — nothing can be changed any more. */
@@ -786,16 +838,21 @@ function StatusCell({
     >
       <SelectTrigger
         size="sm"
+        title={confirmBlockedReason && supplier.status !== "confirmed" ? confirmBlockedReason : undefined}
         className={`h-7 px-2 text-[11px] font-semibold rounded-full border ${STATUS_CLASS[supplier.status]}`}
       >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {(Object.keys(STATUS_LABEL) as SupplierBookingStatusValue[]).map((s) => (
-          <SelectItem key={s} value={s} className="text-xs">
-            {STATUS_LABEL[s]}
-          </SelectItem>
-        ))}
+        {(Object.keys(STATUS_LABEL) as SupplierBookingStatusValue[]).map((s) => {
+          const blocked = s === "confirmed" && !!confirmBlockedReason && supplier.status !== "confirmed";
+          return (
+            <SelectItem key={s} value={s} className="text-xs" disabled={blocked} title={blocked ? confirmBlockedReason ?? undefined : undefined}>
+              {STATUS_LABEL[s]}
+              {blocked ? " — select vehicle number first" : ""}
+            </SelectItem>
+          );
+        })}
       </SelectContent>
     </Select>
   );
@@ -941,6 +998,34 @@ function GuideCell({
   );
 }
 
+// ── "Assign Task" on the coloured header bands ──────────────────────────────
+
+/** A banner label with the "Assign Task" button (when there is one) next to it. */
+function BannerContent({ label, action }: { label: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+      <span>{label}</span>
+      {action}
+    </div>
+  );
+}
+
+/** Which column group a task section belongs to (Activity Suppliers shares the Activities group's access). */
+const accessKeyForTaskSection = (s: TaskSection): SectionKey => (s === "suppliers" ? "activities" : s);
+
+/** Flashes the columns of the section a task was assigned from, for ~6s after arriving from a notification. */
+const SECTION_FLASH_CSS = `
+@keyframes section-flash {
+  0%, 100% { box-shadow: inset 0 0 0 9999px rgba(249, 115, 22, 0); }
+  50% { box-shadow: inset 0 0 0 9999px rgba(249, 115, 22, 0.28); }
+}
+${(["stay", "transport", "flight", "guide", "permit", "activities", "suppliers"] as const)
+  .map((k) => `.flash-${k} .sec-${k}`)
+  .join(",\n")} {
+  animation: section-flash 1.2s ease-in-out 5;
+}
+`;
+
 interface BookingItineraryTableProps {
   bookingId: string;
   days: any[];
@@ -1055,6 +1140,18 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
+  const canAssignTasks = usePermission("bookings.edit");
+
+  // Arriving from a task notification / My Tasks card:
+  //   /bookings/<id>?tab=itinerary&section=<band>&task=<taskId>
+  // → scroll to that band, flash its columns, and show the task card above the table.
+  const searchParams = useSearchParams();
+  const onItineraryLink = !readOnly && searchParams?.get("tab")?.toLowerCase() === "itinerary";
+  const linkedSectionParam = onItineraryLink ? searchParams?.get("section") : null;
+  const linkedSection: TaskSection | null = isTaskSection(linkedSectionParam) ? linkedSectionParam : null;
+  const linkedTaskId = onItineraryLink ? searchParams?.get("task") : null;
+  const [flashSection, setFlashSection] = useState<TaskSection | null>(null);
+  const flashedForRef = useRef<string | null>(null);
 
   // Which table sections this user may see.
   //   • Admin-tier / Sales Admin / Travel Consultant → everything, in the
@@ -1081,6 +1178,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return { sections: { ...NO_SECTIONS, [only]: true, stay: true }, ready: true, stayLast: true };
   }, [hasHydrated, user, isSuperAdmin]);
 
+  // A department user (restricted view) never gets "Assign Task" on their OWN department's band —
+  // that band is theirs to work, not to hand out. Everyone else sees it on every band.
+  const ownSection = useMemo<SectionKey | null>(
+    () => (stayLast && user ? sectionForDepartment(user.department) : null),
+    [stayLast, user],
+  );
+  const showAssign = !readOnly && canAssignTasks && ready;
+  const assignFor = (section: TaskSection): ReactNode => {
+    if (!showAssign || ownSection === accessKeyForTaskSection(section)) return null;
+    return (
+      <AssignSectionTaskButton
+        bookingId={bookingId}
+        bookingNumber={booking?.bookingNumber ?? null}
+        section={section}
+        openCount={openTaskCount[section] ?? 0}
+      />
+    );
+  };
+
   const { data: suppliers = [], isLoading, isError: suppliersError } = useQuery({
     queryKey: ["booking-suppliers", bookingId],
     queryFn: () => bookingApi.listSuppliers(bookingId),
@@ -1093,6 +1209,22 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     queryFn: () => bookingApi.getOne(bookingId),
     staleTime: 60_000,
   });
+
+  // Tasks already assigned from each band (only the ones this user can see) — shown as a count on the button.
+  const { data: bookingTasks = [] } = useQuery({
+    queryKey: ["booking-tasks", bookingId],
+    queryFn: () => bookingTasksApi.list(bookingId),
+    enabled: showAssign,
+    staleTime: 30_000,
+  });
+  const openTaskCount = useMemo(() => {
+    const out: Partial<Record<TaskSection, number>> = {};
+    for (const t of bookingTasks) {
+      if (!t.section || t.status === "done" || t.status === "cancelled") continue;
+      out[t.section] = (out[t.section] ?? 0) + 1;
+    }
+    return out;
+  }, [bookingTasks]);
 
   // Every guide/staff member in the inventory.
   const {
@@ -1115,6 +1247,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   } = useQuery({
     queryKey: ["booking-itinerary-road-captains"],
     queryFn: fetchRoadCaptains,
+    enabled: sections.transport,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+  // Every active in-house vehicle (Transport → Vehicle Number dropdown). Failures are swallowed in the fetcher.
+  const { data: inhouseVehicles = [], isLoading: inhouseQueryLoading } = useQuery({
+    queryKey: ["booking-itinerary-inhouse-vehicles"],
+    queryFn: fetchInhouseVehicles,
     enabled: sections.transport,
     staleTime: 5 * 60_000,
     retry: false,
@@ -1158,7 +1299,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       bookingApi.updateSupplier(bookingId, id, { status }),
     onSuccess: invalidate,
     onError: (e: any) =>
-      toast({ title: "Could not update status", description: e?.message, variant: "destructive" }),
+      toast({ title: "Could not update status", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
   });
 
   // Assigning a guide saves the chosen guide's name onto that slot's guide
@@ -1258,7 +1399,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     retry: false,
   });
   const vehiclesByVendor: Record<string, TransportVehicle[] | null> = vehiclesByVendorData ?? {};
-  const vehiclesLoading = sections.transport && transportVendorIds.length > 0 && vehiclesQueryLoading;
+  const vehiclesLoading =
+    sections.transport && ((transportVendorIds.length > 0 && vehiclesQueryLoading) || inhouseQueryLoading);
 
   // A supplier-status row has to exist for a hotel / transport / flight / guide
   // selection before its status, vehicle, PNR, TTL date or guide can be saved.
@@ -1379,6 +1521,21 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     };
   }
 
+  /**
+   * Why a transport line cannot be set to Confirmed yet: every booked vehicle needs a vehicle number.
+   * null when all of them are picked.
+   */
+  function transportConfirmBlock(dayNumber: number, index: number, qty: number): string | null {
+    const missing: number[] = [];
+    for (let k = 0; k < qty; k++) {
+      if (!assignmentFor(dayNumber, index, k).vehicleNumber) missing.push(k + 1);
+    }
+    if (missing.length === 0) return null;
+    return qty > 1
+      ? `Select a vehicle number for vehicle ${missing.join(", ")} of ${qty} before confirming`
+      : "Select a vehicle number before confirming";
+  }
+
   // date → (slot → value) for every vehicle number / road captain already picked,
   // so one vehicle or one captain can't be put on two vehicles on the same date.
   const assignmentsTakenByDate = useMemo(() => {
@@ -1439,16 +1596,30 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       .filter((v) => !used.has(normName(v.vehicleNumber)))
       .map((v) => ({ id: v.vehicleNumber, label: v.vehicleNumber, sub: v.vehicleTypeName }));
 
+    // In-house vehicles are offered on every transport selection, after the
+    // vendor's own vehicles (a number already listed above isn't repeated).
+    const listed = new Set(options.map((o) => normName(o.id)));
+    const inhouseOptions: PickerOption[] = inhouseVehicles
+      .filter((v) => !used.has(normName(v.vehicleNumber)) && !listed.has(normName(v.vehicleNumber)))
+      .map((v) => ({
+        id: v.vehicleNumber,
+        label: v.vehicleNumber,
+        sub: ["In-house", v.vehicleName, v.condition ? INHOUSE_CONDITION_LABEL[v.condition] : null]
+          .filter(Boolean)
+          .join(" · "),
+      }));
+    const hasPool = pool.length > 0 || inhouseVehicles.length > 0;
+
     return {
-      options,
+      options: [...options, ...inhouseOptions],
       failed,
       notice: fallback
         ? `No “${item.vehicleTypeName ?? "matching"}” vehicle is registered under ${item.name || "this vendor"} — showing all its vehicles.`
         : undefined,
-      emptyText: failed
-        ? "Couldn’t load this vendor’s vehicles"
-        : pool.length > 0
-          ? "Every matching vehicle is already assigned on this date"
+      emptyText: hasPool
+        ? "Every matching vehicle is already assigned on this date"
+        : failed
+          ? "Couldn’t load this vendor’s vehicles"
           : "No vehicles are registered under this transport vendor",
     };
   }
@@ -1493,9 +1664,30 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   function handlePickVehicle(dayNumber: number, index: number, k: number, item: RowItem, vehicleNumber: string) {
     const patch: Partial<VehicleAssignment> = { vehicleNumber };
-    // Convenience: if this slot has no road captain yet and the vendor's record
-    // names one for this vehicle, pre-fill it (still changeable afterwards).
-    if (!assignmentFor(dayNumber, index, k).roadCaptainId) {
+
+    const inhouse = inhouseVehicles.find((v) => looseKey(v.vehicleNumber) === looseKey(vehicleNumber));
+    if (inhouse) {
+      // In-house vehicle: its assigned road captain is filled in automatically
+      // (replacing any captain already on this slot). The captain dropdown stays
+      // editable, so it can still be changed afterwards.
+      if (inhouse.roadCaptainId) {
+        const rc = roadCaptains.find((r) => r.id === inhouse.roadCaptainId);
+        const rcName = rc?.name ?? inhouse.roadCaptainName;
+        if (rcName) {
+          if (takenElsewhere("captains", dayNumber, index, k).has(inhouse.roadCaptainId)) {
+            toast({
+              title: "Road captain not filled in",
+              description: `${rcName} is already assigned to another vehicle on this date. Pick a road captain manually.`,
+            });
+          } else {
+            patch.roadCaptainId = inhouse.roadCaptainId;
+            patch.roadCaptainName = rcName;
+          }
+        }
+      }
+    } else if (!assignmentFor(dayNumber, index, k).roadCaptainId) {
+      // Convenience: if this slot has no road captain yet and the vendor's record
+      // names one for this vehicle, pre-fill it (still changeable afterwards).
       const reg = item.vendorId ? vehiclesByVendor[item.vendorId] : null;
       const rcId = reg?.find((v) => v.vehicleNumber === vehicleNumber)?.roadCaptainId;
       const rc = rcId ? roadCaptains.find((r) => r.id === rcId) : undefined;
@@ -1552,6 +1744,29 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     0,
   );
 
+  const tableShown = ready && rows.length > 0;
+  useEffect(() => {
+    if (!tableShown || !linkedSection) return;
+    // Once per arrival — never re-fire when the tasks / suppliers refetch.
+    const arrivalKey = `${linkedSection}:${linkedTaskId ?? ""}`;
+    if (flashedForRef.current === arrivalKey) return;
+
+    let stopTimer: number | undefined;
+    const startTimer = window.setTimeout(() => {
+      // The band may not be on screen for a restricted user (e.g. Hotel staff opening a Transport task) — then there is nothing to flash.
+      const el = document.querySelector<HTMLElement>(`[data-task-section="${linkedSection}"]`);
+      if (!el) return;
+      flashedForRef.current = arrivalKey;
+      el.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+      setFlashSection(linkedSection);
+      stopTimer = window.setTimeout(() => setFlashSection(null), 6200);
+    }, 350);
+    return () => {
+      window.clearTimeout(startTimer);
+      if (stopTimer) window.clearTimeout(stopTimer);
+    };
+  }, [tableShown, linkedSection, linkedTaskId]);
+
   if (!ready) {
     return <div className="py-10 text-center text-sm text-slate-400">Loading…</div>;
   }
@@ -1592,7 +1807,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // Accommodation header cells — rendered either in their original spot (full
   // table) or as the LAST columns (department view). See `stayLast`.
   const stayBannerTh = (
-    <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>Stay</th>
+    <th colSpan={2} data-task-section="stay" className={`sec-stay px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>
+      <BannerContent label="Stay" action={assignFor("stay")} />
+    </th>
   );
   const stayHeadThs = (
     <>
@@ -1645,28 +1862,45 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         </div>
       </div>
 
+      {linkedTaskId && !readOnly && (
+        <SectionTaskCallout bookingId={bookingId} bookingNumber={booking?.bookingNumber ?? null} taskId={linkedTaskId} />
+      )}
+
+      <style>{SECTION_FLASH_CSS}</style>
       <DualScrollbar>
-        <table className="w-full border-collapse" style={{ minWidth: tableMinWidth }}>
+        <table className={`w-full border-collapse${flashSection ? ` flash-${flashSection}` : ""}`} style={{ minWidth: tableMinWidth }}>
           <thead>
             <tr>
               <th colSpan={2} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest ${THEME.day.banner}`}>Day</th>
               {sections.stay && !stayLast && stayBannerTh}
               {sections.transport && (
-                <th colSpan={5} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>Transport</th>
+                <th colSpan={5} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
+                  <BannerContent label="Transport" action={assignFor("transport")} />
+                </th>
               )}
               {sections.flight && (
-                <th colSpan={6} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>Flight</th>
+                <th colSpan={6} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
+                  <BannerContent label="Flight" action={assignFor("flight")} />
+                </th>
               )}
               {sections.guide && (
-                <th colSpan={3} className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>Guide</th>
+                <th colSpan={3} data-task-section="guide" className={`sec-guide px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>
+                  <BannerContent label="Guide" action={assignFor("guide")} />
+                </th>
               )}
               {sections.permit && (
-                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>Permit</th>
+                <th data-task-section="permit" className={`sec-permit px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.permit.banner}`}>
+                  <BannerContent label="Permit" action={assignFor("permit")} />
+                </th>
               )}
               {sections.activities && (
                 <>
-                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>Activities</th>
-                <th className={`px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>Suppliers</th>
+                <th data-task-section="activities" className={`sec-activities px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>
+                  <BannerContent label="Activities" action={assignFor("activities")} />
+                </th>
+                <th data-task-section="suppliers" className={`sec-suppliers px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>
+                  <BannerContent label="Suppliers" action={assignFor("suppliers")} />
+                </th>
                 </>
               )}
               {sections.stay && stayLast && stayBannerTh}
@@ -1849,8 +2083,16 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                   {k === 0 ? (
                                     <StatusCell
                                       supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
+                                      confirmBlockedReason={transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1)}
                                       onChange={(id, status) => {
                                         if (!canEditStatus) return;
+                                        if (status === "confirmed") {
+                                          const why = transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1);
+                                          if (why) {
+                                            toast({ title: "Vehicle number needed", description: why, variant: "destructive" });
+                                            return;
+                                          }
+                                        }
                                         updateMutation.mutate({ id, status });
                                       }}
                                       disabled={updateMutation.isPending}

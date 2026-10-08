@@ -4,13 +4,12 @@ import { useState, useEffect } from "react";
 import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import { useRouter } from "next/navigation";
 import {
-  Plus, Search, Calendar, MapPin, Clock,
+  Plus, Search, MapPin, Clock,
   Loader2, ChevronRight, Trash2, Compass,
   Mountain, TreePine, X, Users, Globe,
   DollarSign, ChevronDown, ChevronUp,
-  GitMerge, Check, Copy,
+  GitMerge, Check, Copy, User,
 } from "lucide-react";
-import { format, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
 import { Can } from "@/components/can";
@@ -1062,11 +1061,9 @@ function TripCard({
 
         <div className="mt-auto space-y-1.5">
           <div className="flex items-center gap-2 text-[12px] text-slate-500">
-            <Calendar className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
-            <span>
-              {it.startDate && it.endDate
-                ? `${format(parseISO(it.startDate), "MMM d")} – ${format(parseISO(it.endDate), "MMM d, yyyy")}`
-                : `${it.numberOfDays ?? it.totalDays ?? 0} day${(it.numberOfDays ?? it.totalDays ?? 0) !== 1 ? "s" : ""}`}
+            <User className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
+            <span className="truncate" title={it.createdByName ?? undefined}>
+              {it.createdByName || "—"}
             </span>
           </div>
           <div className="flex items-center gap-2 text-[12px] text-slate-500">

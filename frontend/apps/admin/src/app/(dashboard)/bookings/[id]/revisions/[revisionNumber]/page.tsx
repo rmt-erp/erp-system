@@ -18,7 +18,8 @@ import { BookingInvoicePanel } from '../../../components/BookingInvoicePanel';
 import { BookingTasksPanel } from '../../../components/BookingTasksPanel';
 import { costingSummary } from '../../../components/BookingRevisionHistory';
 import {
-  SCOPE_LABEL,
+  scopeLabel,
+  tripChangeLines,
   daysLabel,
   formatWhen,
   latestRevisionNumber,
@@ -276,14 +277,22 @@ export default function BookingRevisionPage() {
                   <div className="px-5 py-3.5 border-b border-slate-100">
                     <h2 className="text-sm font-semibold text-slate-800">What changed in this version</h2>
                     <p className="text-xs text-slate-400 mt-0.5">
-                      {[revision.scope ? SCOPE_LABEL[revision.scope] : null, daysLabel(revision.amendedDayNumbers) || null, costingSummary(revision)]
+                      {[scopeLabel(revision.scope), daysLabel(revision.amendedDayNumbers) || null, costingSummary(revision)]
                         .filter(Boolean)
                         .join(', ')}
                     </p>
                   </div>
                   <div className="px-5 py-4 space-y-2">
+                    {tripChangeLines(revision).length > 0 && (
+                      <div className="rounded-lg bg-slate-50 px-3 py-2">
+                        <p className="text-xs font-semibold text-slate-700">Trip details</p>
+                        <ul className="mt-1 space-y-0.5">
+                          {tripChangeLines(revision).map((l, i) => <li key={i} className="text-xs text-slate-600">{l}</li>)}
+                        </ul>
+                      </div>
+                    )}
                     {(revision.changes?.days ?? []).length === 0 ? (
-                      <p className="text-xs text-slate-400">No itinerary content changed.</p>
+                      tripChangeLines(revision).length === 0 ? <p className="text-xs text-slate-400">No itinerary content changed.</p> : null
                     ) : (
                       revision.changes.days.map((d) => (
                         <div key={d.dayNumber} className="rounded-lg bg-slate-50 px-3 py-2">

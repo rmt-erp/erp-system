@@ -4,6 +4,7 @@ import { CurrentUser } from '@app/auth';
 import { DepartmentDashboardService } from './department-dashboard.service';
 import { SendVendorEmailDto } from './dto/send-vendor-email.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
+import { UpdateLineStatusDto } from './dto/update-line-status.dto';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
 
 /**
@@ -53,6 +54,20 @@ export class DepartmentDashboardController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.service.updateBookingStatus(bookingId, dto.status, user ?? undefined);
+  }
+
+  /**
+   * Inline "Status" dropdown on ONE dashboard row — updates only that row
+   * (Confirmed / Cancelled / Not Available / Wait Listed). Does not touch the
+   * booking's own status or any other row. Same access rules as above.
+   */
+  @Patch('bookings/:bookingId/line-status')
+  updateLineStatus(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: UpdateLineStatusDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.service.updateLineStatus(bookingId, dto.lineKey, dto.status, user ?? undefined);
   }
 
   /**

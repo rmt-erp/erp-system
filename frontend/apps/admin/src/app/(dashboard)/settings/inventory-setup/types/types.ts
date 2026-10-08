@@ -13,6 +13,7 @@ export const TABS = [
   { id: "vehicle-consultants", label: "Travel Consultants" },
   { id: "agents",            label: "Agents" },
   { id: "road-captains",     label: "Road Captains" },
+  { id: "inhouse-vehicles",  label: "In-house Vehicles" },
   { id: "airport-sectors",     label: "Airport Sectors" },
 ] as const;
 
@@ -38,6 +39,7 @@ export const TAB_PERMISSIONS: Record<TabId, { view: string; manage: string }> = 
   "vehicle-consultants": { view: "inventory.lookups.vehicleConsultants.view", manage: "inventory.lookups.vehicleConsultants.manage" },
   "agents":              { view: "inventory.lookups.agents.view",            manage: "inventory.lookups.agents.manage" },
   "road-captains":       { view: "inventory.lookups.roadCaptains.view",      manage: "inventory.lookups.roadCaptains.manage" },
+  "inhouse-vehicles":    { view: "inventory.lookups.inhouseVehicles.view",  manage: "inventory.lookups.inhouseVehicles.manage" },
   "airport-sectors":     { view: "inventory.lookups.airportSectors.view",    manage: "inventory.lookups.airportSectors.manage" },
 };
 
