@@ -10,7 +10,7 @@ import { BookingTaskService } from '../services/booking-task.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
-import { CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto } from '../dto/task.dto';
+import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -83,7 +83,7 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);
-    return this.supplierStatusService.update(bookingId, id, dto, user?.id);
+    return this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
   }
 
   @Delete('suppliers/:id')
@@ -212,6 +212,35 @@ export class BookingFulfillmentController {
   async taskOptions(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.taskService.options();
+  }
+
+  // NOTE: declared after the fixed `tasks/summary` and `tasks/options` routes so `:id` never swallows them.
+  @Get('tasks/:id')
+  @ApiOperation({ summary: 'One task (used by the Itinerary tab when opened from a task notification); marks it as seen' })
+  @RequirePermission('bookings.view')
+  async getTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.getOne(bookingId, id, user ?? undefined);
+  }
+
+  @Post('tasks/assign-section')
+  @ApiOperation({
+    summary:
+      '"Assign Task" on an Itinerary-table header band — sends a task to the department that owns that section (notifies the whole department or the people picked)',
+  })
+  @RequirePermission('bookings.edit')
+  async assignSectionTask(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: AssignSectionTaskDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    // Deliberately NOT blocked on confirmed bookings: handing work to operations is exactly what sales does once a booking is confirmed.
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.assignSection(bookingId, dto, user ?? undefined);
   }
 
   @Post('tasks')

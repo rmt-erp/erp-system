@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import type { Response, Request as ExpressRequest } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { BookingsService } from '../services/bookings.service';
+import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
@@ -56,7 +57,10 @@ const imageFilter = (_req: any, file: Express.Multer.File, cb: any) => {
 @ApiBearerAuth()
 @Controller('bookings')
 export class BookingsController {
-  constructor(private readonly bookingsService: BookingsService) {}
+  constructor(
+    private readonly bookingsService: BookingsService,
+    private readonly supplierStatusService: BookingSupplierStatusService,
+  ) {}
 
   private baseUrl(req: ExpressRequest): string {
     return process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}`;
@@ -87,7 +91,7 @@ export class BookingsController {
   @ApiOperation({ summary: 'Get booking by ID' })
   @RequirePermission('bookings.view')
   findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
-    return this.bookingsService.findOne(id, user ?? undefined);
+    return this.bookingsService.findOneWithCreator(id, user ?? undefined);
   }
 
   // ── Step 1: costing preview before creating the booking ────────────────────
@@ -141,7 +145,10 @@ export class BookingsController {
   // creator may not hold bookings.edit. The real rule is enforced in
   // BookingsService#confirmBooking → assertCanEdit.
   @RequirePermission('bookings.view')
-  confirmBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+  async confirmBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    // Existence / ownership first, then the vehicle-number rule, then the status change.
+    await this.bookingsService.findOne(id, user ?? undefined);
+    await this.supplierStatusService.assertVehicleNumbersForConfirm(id);
     return this.bookingsService.confirmBooking(id, user ?? undefined);
   }
 

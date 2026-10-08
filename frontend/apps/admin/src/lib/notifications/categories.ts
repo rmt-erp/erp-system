@@ -30,6 +30,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'booking_comment_commented',
       // Booking task chat (Communication tab) — assignment, replies, resolve/reopen.
       'booking_task_assigned',
+      // "Assign Task" from the Itinerary table — "You have a new task for booking file …".
+      'booking_task_section_assigned',
       'booking_task_reply',
       'booking_task_resolved',
       'booking_task_reopened',
@@ -77,6 +79,7 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   itinerary_comment_mentioned: 'bg-violet-500',
   booking_comment_commented: 'bg-blue-500',
   booking_task_assigned: 'bg-violet-500',
+  booking_task_section_assigned: 'bg-orange-500',
   booking_task_reply: 'bg-blue-500',
   booking_task_resolved: 'bg-emerald-500',
   booking_task_reopened: 'bg-amber-500',

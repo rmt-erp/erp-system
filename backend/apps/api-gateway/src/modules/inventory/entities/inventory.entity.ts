@@ -177,6 +177,28 @@ export class RoadCaptain {
     @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
 }
 
+// ── In-house Vehicle ──────────────────────────────────────────────────────────
+// Company-owned vehicles (as opposed to vehicles registered under a transport
+// vendor). Each can be tied to a default road captain; the booking itinerary's
+// Vehicle Number dropdown lists these and pre-fills the road captain from here.
+export const INHOUSE_VEHICLE_CONDITIONS = ['working', 'in_repair', 'damaged'] as const;
+export type InhouseVehicleCondition = (typeof INHOUSE_VEHICLE_CONDITIONS)[number];
+
+@Entity({ schema: 'inventory_schema', name: 'inhouse_vehicles' })
+export class InhouseVehicle {
+    @PrimaryGeneratedColumn('uuid') id: string;
+    @Column({ name: 'vehicle_number', type: 'varchar', length: 50 }) vehicleNumber: string;
+    @Column({ name: 'vehicle_name', type: 'varchar', length: 255, nullable: true }) vehicleName: string | null;
+    @Column({ name: 'road_captain_id', type: 'uuid', nullable: true }) roadCaptainId: string | null;
+    @Column({ name: 'condition', type: 'varchar', length: 20, nullable: true }) condition: InhouseVehicleCondition | null;
+    @Column({ name: 'resource_urls', type: 'text', array: true, default: [] }) resourceUrls: string[];
+    @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
+    @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;
+    @CreateDateColumn({ name: 'created_at' }) createdAt: Date;
+    @UpdateDateColumn({ name: 'updated_at' }) updatedAt: Date;
+    @DeleteDateColumn({ name: 'deleted_at' }) deletedAt: Date;
+}
+
 // ── Vehicle Consultant ────────────────────────────────────────────────────────
 @Entity({ schema: 'inventory_schema', name: 'vehicle_consultants' })
 export class VehicleConsultant {

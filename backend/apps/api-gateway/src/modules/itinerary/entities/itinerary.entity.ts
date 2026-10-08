@@ -473,6 +473,12 @@ export class Itinerary {
   @Column({ name: 'created_by', type: 'varchar', length: 255, nullable: true })
   createdBy: string | null;
 
+  /**
+   * Display name of `createdBy`. NOT a column — filled in by
+   * ItineraryService#findAll so list cards can show who created the itinerary.
+   */
+  createdByName?: string | null;
+
   // ── Merge provenance ──────────────────────────────────────────────────────
   // Set on an itinerary created by ItineraryService#mergeItineraries — the
   // list of every source itinerary (id + title snapshot) that was combined

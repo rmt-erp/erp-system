@@ -370,6 +370,20 @@ export class Booking {
     @Column({ name: 'created_by', type: 'uuid', nullable: true })
     createdBy: string;
 
+    /**
+     * Display name of `createdBy`. NOT a column — filled in by
+     * BookingsService (list + detail) so the UI can show who created the booking.
+     */
+    createdByName?: string | null;
+
+    /**
+     * Per-row status set from the Department Dashboard, keyed by line key
+     * (`<DEPT_CODE>:<dayNumber>:<index>`). Independent of `status` above, so
+     * changing one dashboard row never touches the booking or its other rows.
+     */
+    @Column({ name: 'line_statuses', type: 'jsonb', default: {} })
+    lineStatuses: Record<string, string>;
+
     @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
     createdAt: Date;
 

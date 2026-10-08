@@ -1,11 +1,6 @@
 import { apiClient } from './client';
 import type { BookingTask, BookingTaskPriority } from './bookingApi';
-
-/**
- * Department-routed, multi-assignee task chat on a booking (Communication tab).
- * Kept in its own file so bookingApi.ts stays untouched — this extends the
- * existing BookingTask shape with the new fields.
- */
+import type { TaskSection } from '../task-sections';
 
 export interface TaskAssignee {
   id: string;
@@ -14,6 +9,8 @@ export interface TaskAssignee {
 }
 
 export interface BookingTaskItem extends BookingTask {
+  /** Itinerary-table band this task was assigned from ("Assign Task"); null for ordinary Communication-tab tasks. */
+  section: TaskSection | null;
   departmentIds: string[];
   departmentNames: string[];
   assignees: TaskAssignee[];
@@ -28,7 +25,6 @@ export interface BookingTaskReply {
   id: string;
   taskId: string;
   bookingId: string;
-  /** 'message' = typed by a person, 'system' = event line ("X marked this task as resolved"). */
   kind: 'message' | 'system';
   message: string;
   authorId: string | null;
@@ -63,6 +59,16 @@ export interface CreateBookingTaskPayload {
   assigneeIds?: string[];
 }
 
+export interface AssignSectionTaskPayload {
+  section: TaskSection;
+  note?: string;
+  priority?: BookingTaskPriority;
+  /** yyyy-MM-dd */
+  dueDate?: string;
+  /** Only notify these department members; omit to notify the whole department. */
+  assigneeIds?: string[];
+}
+
 const base = (bookingId: string) => `/bookings/${bookingId}/tasks`;
 
 export const bookingTasksApi = {
@@ -74,6 +80,12 @@ export const bookingTasksApi = {
 
   create: (bookingId: string, payload: CreateBookingTaskPayload) =>
     apiClient.post<BookingTaskItem>(base(bookingId), payload).then((r) => r.data),
+
+  assignSection: (bookingId: string, payload: AssignSectionTaskPayload) =>
+    apiClient.post<BookingTaskItem>(`${base(bookingId)}/assign-section`, payload).then((r) => r.data),
+
+  getOne: (bookingId: string, id: string) =>
+    apiClient.get<BookingTaskItem>(`${base(bookingId)}/${id}`).then((r) => r.data),
 
   remove: (bookingId: string, id: string) =>
     apiClient.delete<{ success: true }>(`${base(bookingId)}/${id}`).then((r) => r.data),

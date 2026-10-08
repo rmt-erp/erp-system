@@ -5,6 +5,8 @@ import { hasBookingEditorRole, User } from '@app/auth';
 import { Booking } from '../entities/booking.entity';
 import { BookingRevision, BookingRevisionSnapshot } from '../entities/booking-revision.entity';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
+import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
+import { BookingSupplierStatus } from '../entities/booking-supplier-status.entity';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
 import {
@@ -17,6 +19,7 @@ import {
   pickTotal,
   summarizeDayChange,
 } from '../utils/booking-revision.util';
+import { planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
 
 const isoDate = (d: Date | string | null | undefined): string | null => {
   if (!d) return null;
@@ -42,6 +45,8 @@ function snapshotOf(b: Booking): BookingRevisionSnapshot {
     paxSize: b.paxSize,
     itineraryTitle: b.itineraryTitle ?? null,
     destination: b.destination ?? null,
+    paxDetails: clone(b.paxDetails ?? []),
+    roomAssignments: clone(b.roomAssignments ?? []),
   };
 }
 
@@ -254,6 +259,139 @@ export class BookingRevisionService {
     );
 
     return { booking: savedBooking, revision, contentChanged: changedDayNumbers.length > 0 };
+  }
+
+  // ── Amend trip details: travel dates, pax size, travellers ─────────────────
+
+  async applyTripDetails(bookingId: string, dto: CreateTripRevisionDto, user?: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+
+    let result: { booking: Booking; revision: BookingRevision; supplierDatesShifted: number; datesMoved: boolean };
+    try {
+      result = await this.repo.manager.transaction(async (em) => this.applyTripInTransaction(em, bookingId, dto, user));
+    } catch (err) {
+      if (err instanceof RevisionValidationError) throw new BadRequestException(err.message);
+      throw err;
+    }
+
+    const { booking, revision, supplierDatesShifted, datesMoved } = result;
+
+    // Hotel dates live in the itinerary, so a moved departure changes the PDF too. Best effort, as for day amendments.
+    let latest = booking;
+    if (datesMoved) {
+      try {
+        latest = await this.bookingsService.regeneratePdfHtml(bookingId, user ?? undefined);
+      } catch (e: any) {
+        this.logger.warn(`PDF html refresh failed after trip amendment on ${bookingId}: ${e?.message ?? e}`);
+      }
+    }
+
+    const { snapshot: _omit, ...summary } = revision;
+    return {
+      booking: latest,
+      revision: summary as BookingRevisionSummary,
+      supplierDatesShifted,
+      // Dates / pax size do not reprice the booking; the invoice is amended separately.
+      priceUnchanged: true,
+      pdfBodyStale: datesMoved && !!latest.pdfBodyHtml,
+    };
+  }
+
+  private async applyTripInTransaction(em: EntityManager, bookingId: string, dto: CreateTripRevisionDto, user?: RequestUser | null) {
+    const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
+    if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
+
+    if (user && !hasBookingEditorRole(user.roles) && !(booking.createdBy && booking.createdBy === user.id)) {
+      throw new ForbiddenException('Only the user who created this booking, a super admin, admin or sales admin can amend it');
+    }
+    if (!LOCKED_BOOKING_STATUSES.includes(booking.status)) {
+      throw new BadRequestException(
+        'Only a confirmed (locked) booking is amended. This booking is not locked yet — edit it directly instead.',
+      );
+    }
+
+    const plan = planTripAmendment(
+      {
+        departureDate: toIsoDate(booking.departureDate),
+        returnDate: toIsoDate(booking.returnDate),
+        adultsCount: booking.adultsCount,
+        childrenCount: booking.childrenCount,
+        infantsCount: booking.infantsCount,
+        paxSize: booking.paxSize,
+        paxDetails: (booking.paxDetails ?? []) as any,
+        roomAssignments: (booking.roomAssignments ?? []) as any,
+      },
+      dto as any,
+    );
+    if (plan.changes.length === 0) {
+      throw new RevisionValidationError('Nothing changed — the submitted values match the current booking');
+    }
+
+    // Baseline (revision 1 = the booking as locked), captured the first time it is amended.
+    const last = await em.findOne(BookingRevision, { where: { bookingId }, order: { revisionNumber: 'DESC' } });
+    if (!last) {
+      await em.save(
+        em.create(BookingRevision, {
+          bookingId,
+          revisionNumber: 1,
+          kind: 'original',
+          scope: null,
+          amendedDayNumbers: [],
+          costingChanged: false,
+          changes: { days: [], costing: null },
+          reason: null,
+          createdBy: null,
+          createdByName: null,
+          snapshot: snapshotOf(booking),
+        }),
+      );
+    }
+    const revisionNumber = (last?.revisionNumber ?? 1) + 1;
+
+    // ── Apply to the live booking ───────────────────────────────────────────
+    if (plan.departureDate) booking.departureDate = new Date(plan.departureDate);
+    if (plan.returnDate) booking.returnDate = new Date(plan.returnDate);
+    booking.adultsCount = plan.adultsCount;
+    booking.childrenCount = plan.childrenCount;
+    booking.infantsCount = plan.infantsCount;
+    booking.paxSize = plan.paxSize;
+    booking.paxDetails = plan.paxDetails as any;
+    booking.roomAssignments = plan.roomAssignments as any;
+
+    // Hotel check-in / check-out are absolute dates inside the itinerary, so they move with the departure.
+    let supplierDatesShifted = 0;
+    if (plan.departureShiftDays !== 0 && Number.isInteger(plan.departureShiftDays)) {
+      const days = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+      booking.itinerarySnapshot = shiftItineraryDates(days, plan.departureShiftDays) as any;
+      const res = await em
+        .createQueryBuilder()
+        .update(BookingSupplierStatus)
+        .set({ date: () => `"date" + (${plan.departureShiftDays})::int` })
+        .where('booking_id = :bookingId AND "date" IS NOT NULL', { bookingId })
+        .execute();
+      supplierDatesShifted = res.affected ?? 0;
+    }
+
+    const savedBooking = await em.save(booking);
+
+    const createdByName = await this.resolveName(em, user);
+    const revision = await em.save(
+      em.create(BookingRevision, {
+        bookingId,
+        revisionNumber,
+        kind: 'amendment',
+        scope: 'trip',
+        amendedDayNumbers: [],
+        costingChanged: false,
+        changes: { days: [], costing: null, trip: plan.changes },
+        reason: dto.reason?.trim() || null,
+        createdBy: user?.id ?? null,
+        createdByName,
+        snapshot: snapshotOf(savedBooking),
+      }),
+    );
+
+    return { booking: savedBooking, revision, supplierDatesShifted, datesMoved: plan.departureShiftDays !== 0 };
   }
 
   private async resolveName(em: EntityManager, user?: RequestUser | null): Promise<string | null> {

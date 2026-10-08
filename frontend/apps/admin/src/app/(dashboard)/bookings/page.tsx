@@ -20,7 +20,7 @@ import {
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import {
   Search, Plus, ChevronLeft, ChevronRight,
-  Calendar, Users, FileText, Send, Eye, Download, Loader2, ExternalLink,
+  Calendar, Users, FileText, User, Eye, Download, Loader2, ExternalLink,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -337,7 +337,7 @@ export default function BookingsPage() {
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Group</th>
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
-                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">PDF</th>
+                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Created By</th>
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Actions</th>
                   </tr>
                 </thead>
@@ -403,16 +403,12 @@ export default function BookingsPage() {
                           </span>
                         </td>
                         <td className="px-4 py-3.5">
-                          {b.pdfSentAt ? (
-                            <div className="flex items-center gap-1 text-emerald-600">
-                              <Send className="w-3 h-3" />
-                              <span className="text-[10px] font-medium">
-                                Sent{b.pdfSendCount > 1 ? ` ×${b.pdfSendCount}` : ''}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="text-[10px] text-slate-300">Not sent</span>
-                          )}
+                          <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                            <User className="w-3 h-3 text-slate-300 shrink-0" />
+                            <span className="truncate max-w-[140px]" title={b.createdByName ?? undefined}>
+                              {b.createdByName || <span className="text-slate-400">—</span>}
+                            </span>
+                          </div>
                         </td>
                         <td className="px-4 py-3.5 text-right">
                           <div className="flex items-center justify-end gap-0.5">
@@ -500,7 +496,7 @@ export default function BookingsPage() {
                 {qsc.label}
               </span>
             )],
-            ['PDF', q.pdfSentAt ? `Sent${q.pdfSendCount > 1 ? ` ×${q.pdfSendCount}` : ''}` : 'Not sent'],
+            ['Created By', q.createdByName || '—'],
           ];
           return (
             <>
@@ -519,15 +515,6 @@ export default function BookingsPage() {
                 ))}
               </div>
               <DialogFooter>
-                <Button
-                  variant="outline"
-                  className="gap-1.5"
-                  disabled={downloadingId === q.id}
-                  onClick={() => handleDownloadPdf(q)}
-                >
-                  {downloadingId === q.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                  Download PDF
-                </Button>
                 <Link href={`/bookings/${q.id}`}>
                   <Button className="gap-1.5 bg-slate-900 hover:bg-slate-700 text-white">
                     <ExternalLink className="w-3.5 h-3.5" />

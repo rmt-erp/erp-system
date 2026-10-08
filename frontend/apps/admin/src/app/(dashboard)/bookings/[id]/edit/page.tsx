@@ -21,6 +21,8 @@ import { expandHotelPackageDays } from "@/lib/package-days";
 import type { PackageDayInfo } from "@/lib/package-days";
 import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
+import { PaxSizeField, PaxRemovalDialog } from "../../new/[itineraryId]/components/PaxRemoval";
+import { removePaxByIds } from "@/lib/booking-pax";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
 import { DayAccordion } from "../../../itinerary/plan/[id]/components/DayAccordion";
 import {
@@ -67,8 +69,8 @@ import { AmendBookingEditor } from "./components/AmendBookingEditor";
 //   • add or remove the items (hotels, transport, flights, guides, permits,
 //     activities…) of any day — original items included,
 //   • add, re-order or remove whole itineraries — down to none at all.
-// There is no draft / "apply" / "save" step: every change is saved
-// automatically a moment after it is made, and Undo / Redo (buttons or
+// Nothing is saved automatically: edit freely, then press the Save button
+// (top bar) to store EVERYTHING on the page at once. Undo / Redo (buttons or
 // Ctrl/Cmd+Z) step through the history of day-list changes.
 //
 // How it is stored (no migration needed):
@@ -87,7 +89,6 @@ const EDITOR_KEY = "_editor";
 /** Reserved key the previous Edit page used for blank days inserted mid-itinerary (read once, to convert old bookings). */
 const INSERTED_DAYS_KEY = "_insertedDayNumbers";
 
-const AUTOSAVE_DELAY_MS = 900;
 const HISTORY_LIMIT = 60;
 const COALESCE_MS = 1200;
 
@@ -555,7 +556,7 @@ function EditBookingPage() {
 
         // Nothing is saved just for opening the page: what's on screen IS what's stored.
         syncedRef.current = {
-          // When repaired, a different object makes autosave write the restored days back right away.
+          // When repaired, a different object keeps the page marked as having unsaved changes until Save is pressed.
           plan: repaired ? { ...firstPlan } : firstPlan,
           paxSize: size,
           paxList: loadedPax,
@@ -627,13 +628,32 @@ function EditBookingPage() {
   // Pax size can be adjusted just like on the New Booking page — either down
   // or up past the itinerary's original group size. Resizing preserves
   // already-entered pax details for anyone still within the new size.
+  //
+  // Growing adds blank forms at the end. SHRINKING never removes anyone by
+  // itself: it opens a dialog and the user ticks exactly which travellers go
+  // (see confirmPaxRemoval) — nothing changes until then.
+  const [pendingPaxSize, setPendingPaxSize] = useState<number | null>(null);
+
   function handlePaxSizeChange(raw: number) {
     if (!base) return;
     const next = Math.max(1, Math.round(raw) || 1);
+    if (next === paxList.length) return;
+    if (next < paxList.length) {
+      setPendingPaxSize(next);
+      return;
+    }
     const resized = resizePaxList(paxList, next);
     setPaxSize(next);
     setPaxList(resized);
-    // Drop any pax ids that no longer exist from room assignments too.
+  }
+
+  function confirmPaxRemoval(removeIds: string[]) {
+    const resized = removePaxByIds(paxList, removeIds);
+    setPendingPaxSize(null);
+    if (resized.length === 0) return;
+    setPaxSize(resized.length);
+    setPaxList(resized);
+    // Drop the removed pax from room assignments too.
     setRooms((prevRooms) => pruneRoomAssignments(prevRooms, resized));
   }
 
@@ -721,12 +741,11 @@ function EditBookingPage() {
   const updatedTotalsFlat = Object.entries(updatedSide.totalsByCurrency).map(([k, v]) => `${k}:${v}`).join(",");
   const showComparison = !!booking?.originalCosting && (addedServices.length > 0 || originalTotalsFlat !== updatedTotalsFlat);
 
-  // ── Auto-save ──────────────────────────────────────────────────────────────
+  // ── Manual save (the Save button) ──────────────────────────────────────────
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
-  const saver = useRef<{ timer: ReturnType<typeof setTimeout> | null; dirty: boolean; running: Promise<boolean> | null }>({
-    timer: null,
+  const saver = useRef<{ dirty: boolean; running: Promise<boolean> | null }>({
     dirty: false,
     running: null,
   });
@@ -820,10 +839,6 @@ function EditBookingPage() {
   /** Saves right now (joins a save that's already running). Resolves false if it failed. */
   const saveNow = useCallback((): Promise<boolean> => {
     const s = saver.current;
-    if (s.timer) {
-      clearTimeout(s.timer);
-      s.timer = null;
-    }
     if (s.running) return s.running;
     s.running = (async () => {
       let ok = true;
@@ -850,19 +865,17 @@ function EditBookingPage() {
     return s.running;
   }, [doSave]);
 
+  // Only FLAGS the page as having unsaved changes — it never saves by itself and
+  // does no work per keystroke beyond this (the state setters below bail out
+  // without re-rendering once the value is already "dirty" / true).
   const markDirty = useCallback(() => {
     const s = saver.current;
     s.dirty = true;
     setTouched(true);
     setSaveState((prev) => (s.running ? prev : "dirty"));
-    if (s.timer) clearTimeout(s.timer);
-    s.timer = setTimeout(() => {
-      s.timer = null;
-      void saveNow();
-    }, AUTOSAVE_DELAY_MS);
-  }, [saveNow]);
+  }, []);
 
-  // Any change to anything that's saved schedules a save.
+  // Any change to anything that's saved marks the page as unsaved.
   useEffect(() => {
     if (!hydrated) return;
     const sy = syncedRef.current;
@@ -871,7 +884,13 @@ function EditBookingPage() {
       sy.plan === plan && sy.paxSize === paxSize && sy.paxList === paxList &&
       sy.rooms === rooms && sy.agentId === agentId && sy.bookingFileName === bookingFileName
     ) {
-      return; // identical to what's already stored
+      // Identical to what's already stored (e.g. everything undone back to the saved state).
+      const s = saver.current;
+      if (!s.running) {
+        s.dirty = false;
+        setSaveState((prev) => (prev === "dirty" ? "idle" : prev));
+      }
+      return;
     }
     markDirty();
   }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, markDirty]);
@@ -885,18 +904,15 @@ function EditBookingPage() {
     });
   }, [queryClient]);
 
-  // Leaving the page (any way) must not lose a change that's still waiting for its turn.
+  // Leaving the page: nothing is saved automatically, but if the Save button
+  // was used, make sure other pages refetch the updated booking.
   useEffect(() => {
     return () => {
-      const s = saver.current;
-      void (async () => {
-        if (s.dirty || s.running) await saveNow();
-        if (hasSavedRef.current) invalidateBooking();
-      })();
+      if (hasSavedRef.current) invalidateBooking();
     };
-  }, [saveNow, invalidateBooking]);
+  }, [invalidateBooking]);
 
-  // Warn if the tab is closed while something isn't saved yet.
+  // Warn if the tab is closed / reloaded while there are unsaved changes.
   useEffect(() => {
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       const s = saver.current;
@@ -942,13 +958,14 @@ function EditBookingPage() {
   }
 
   async function handleBack() {
-    const ok = await saveNow();
-    if (!ok && !window.confirm("Your latest changes couldn't be saved. Leave this page anyway?")) return;
+    const s = saver.current;
+    if (s.running) await s.running; // let a save that's already in flight finish first
+    if (s.dirty && !window.confirm("You have unsaved changes. Leave this page without saving?")) return;
     invalidateBooking();
     router.push(`/bookings/${bookingId}`);
   }
 
-  // ── Day-list actions (all instant, all undoable, all auto-saved) ──────────
+  // ── Day-list actions (all instant, all undoable; stored when Save is pressed) ──
   const dateFor = (n: number): string | null => (departureDate ? shiftIsoDate(departureDate, n - 1) : null);
   const openOnly = (uid: string | undefined) => {
     if (uid) setOpenUids((prev) => ({ ...prev, [uid]: true }));
@@ -1221,7 +1238,7 @@ function EditBookingPage() {
   const statusPill = (() => {
     const base: React.CSSProperties = { display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, fontWeight: 600, padding: "6px 10px", borderRadius: 8 };
     if (saveState === "saving") return <span style={{ ...base, color: "#475569", background: "#F1F5F9" }}><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> Saving…</span>;
-    if (saveState === "dirty") return <span style={{ ...base, color: "#B45309", background: "#FFFBEB" }}><Loader2 size={13} style={{ animation: "spin 1s linear infinite" }} /> Saving shortly…</span>;
+    if (saveState === "dirty") return <span style={{ ...base, color: "#B45309", background: "#FFFBEB" }}><AlertCircle size={13} /> Unsaved changes</span>;
     if (saveState === "error") {
       return (
         <button
@@ -1312,7 +1329,7 @@ function EditBookingPage() {
             type="button"
             onClick={() => void handleSaveClick()}
             disabled={isSaving}
-            title="Save all changes now"
+            title="Save all changes"
             style={{
               background: "#1D4ED8", border: "none", color: "#fff", borderRadius: 8, padding: "8px 16px",
               cursor: isSaving ? "default" : "pointer", opacity: isSaving ? 0.7 : 1,
@@ -1383,16 +1400,7 @@ function EditBookingPage() {
                 <div style={{ display: "flex", gap: 12 }}>
                   <div style={{ flex: 1 }}>
                     <label style={fieldLabelStyle}>Pax Size</label>
-                    <div style={{ position: "relative" }}>
-                      <Users size={14} color="#94A3B8" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
-                      <input
-                        type="number"
-                        min={1}
-                        value={paxSize}
-                        onChange={(e) => handlePaxSizeChange(Number(e.target.value))}
-                        style={{ ...inputStyle, fontWeight: 700 }}
-                      />
-                    </div>
+                    <PaxSizeField value={paxSize} onCommit={handlePaxSizeChange} inputStyle={inputStyle} />
                     {pricingTierChanged && (
                       <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
                         <Users size={11} />
@@ -1445,6 +1453,15 @@ function EditBookingPage() {
                 subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · adjust Pax Size above to add or remove travellers`}
               />
               <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+              {pendingPaxSize !== null && pendingPaxSize < paxList.length && (
+                <PaxRemovalDialog
+                  paxList={paxList}
+                  targetSize={pendingPaxSize}
+                  roomLabelForPax={roomLabelForPax}
+                  onConfirm={confirmPaxRemoval}
+                  onCancel={() => setPendingPaxSize(null)}
+                />
+              )}
             </div>
 
             <div style={cardStyle}>

@@ -2,14 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, FilePenLine, ListChecks, Receipt, Layers } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FilePenLine, ListChecks, Receipt, Layers, Users } from 'lucide-react';
 import type { Booking, RevisionScope } from '@/lib/api/bookingApi';
 import { Modal } from '@/components/ui/modal';
 import { Checkbox } from '@/components/ui/checkbox';
 import { buildAmendQuery } from '@/lib/booking-amend';
+import { AmendTripDetailsModal } from './AmendTripDetailsModal';
 
 const SCOPE_OPTIONS: {
-  value: RevisionScope;
+  value: RevisionScope | 'trip';
   title: string;
   description: string;
   icon: React.ReactNode;
@@ -31,6 +32,12 @@ const SCOPE_OPTIONS: {
     title: 'Itinerary and invoice',
     description: 'Change both the plan and the costing for the days you pick.',
     icon: <Layers className="w-4 h-4" />,
+  },
+  {
+    value: 'trip',
+    title: 'Trip details',
+    description: 'Change the travel dates, pax size or traveller details (names, passports, who stays). The price stays as it is.',
+    icon: <Users className="w-4 h-4" />,
   },
 ];
 
@@ -101,7 +108,8 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<'scope' | 'days'>('scope');
-  const [scope, setScope] = useState<RevisionScope | null>(null);
+  const [scope, setScope] = useState<RevisionScope | 'trip' | null>(null);
+  const [tripOpen, setTripOpen] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const rows = useMemo(() => buildDayRows(booking), [booking]);
@@ -133,7 +141,7 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
   };
 
   const handleContinue = () => {
-    if (!scope || selected.size === 0) return;
+    if (!scope || scope === 'trip' || selected.size === 0) return;
     const query = buildAmendQuery({ scope, dayNumbers: Array.from(selected) });
     setOpen(false);
     router.push(`/bookings/${booking.id}/edit?${query}`);
@@ -209,7 +217,15 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
               <button
                 type="button"
                 disabled={!scope}
-                onClick={() => setStep('days')}
+                onClick={() => {
+                  if (scope === 'trip') {
+                    // Trip details are edited in their own window — no day picker.
+                    handleOpenChange(false);
+                    setTripOpen(true);
+                  } else {
+                    setStep('days');
+                  }
+                }}
                 className="flex items-center gap-1.5 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed rounded-lg px-3.5 py-2 transition-colors"
               >
                 Next
@@ -310,6 +326,8 @@ export function AmendBookingButton({ booking }: { booking: Booking }) {
           </div>
         )}
       </Modal>
+
+      {tripOpen && <AmendTripDetailsModal booking={booking} open onClose={() => setTripOpen(false)} />}
     </>
   );
 }

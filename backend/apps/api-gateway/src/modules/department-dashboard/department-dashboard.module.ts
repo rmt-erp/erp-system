@@ -4,6 +4,8 @@ import { User } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
 import { Booking } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
+import { BookingSupplierStatus } from '../bookings/entities/booking-supplier-status.entity';
+import { BookingsModule } from '../bookings/bookings.module';
 import { MailModule } from '../mail/mail.module';
 import { DepartmentDashboardService } from './department-dashboard.service';
 import { DepartmentDashboardController } from './department-dashboard.controller';
@@ -20,7 +22,9 @@ import { DepartmentDashboardController } from './department-dashboard.controller
 // UserGmailCredentialService (used by the "Email Vendors" feature) is
 // visible from its own imports array.
 @Module({
-  imports: [TypeOrmModule.forFeature([User, Department, Booking, Vendor]), MailModule],
+  // BookingsModule is imported (it exports BookingSupplierStatusService) so a row's status here
+  // and its status in the booking's Itinerary table are one and the same.
+  imports: [TypeOrmModule.forFeature([User, Department, Booking, Vendor, BookingSupplierStatus]), MailModule, BookingsModule],
   controllers: [DepartmentDashboardController],
   providers: [DepartmentDashboardService],
 })

@@ -6,7 +6,8 @@ import { BookingTaskReply } from '../entities/booking-task-reply.entity';
 import { BookingTaskView } from '../entities/booking-task-view.entity';
 import { Booking } from '../entities/booking.entity';
 import { Department } from '../../departments/entities/department.entity';
-import { CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
+import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
+import { departmentOwnsSection, isTaskSection, sectionTaskLink, TASK_SECTION_LABEL } from '../utils/task-section.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { User } from '@app/auth';
 import { NotificationService } from '@app/notification';
@@ -14,6 +15,12 @@ import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 
 type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened';
+
+/** The signed-in user plus their department — what task visibility is decided on. */
+interface Viewer {
+  id: string;
+  departmentId: string | null;
+}
 
 /** A task as returned by the list endpoint — the row plus a little chat roll-up. */
 export type BookingTaskWithActivity = BookingTask & { replyCount: number; lastReplyAt: Date | null };
@@ -28,6 +35,9 @@ export interface MyTaskItem {
   description: string | null;
   status: BookingTaskStatus;
   priority: BookingTaskPriority;
+  /** Itinerary-table band this task was assigned from ("Assign Task"), or null for an ordinary task. */
+  section: string | null;
+  dueDate: Date | null;
   departmentNames: string[];
   assignees: BookingTaskAssignee[];
   authorId: string | null;
@@ -74,6 +84,13 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
  * it is assigned to — see canSeeTask(). Nobody else, including admins and
  * other people who can open the booking, can list it, read its chat, or act
  * on it. Every read and write in this service goes through that one rule.
+ *
+ * ONE EXCEPTION — "Assign Task" (see assignSection): a task created from a
+ * header band of the booking's Itinerary table carries a `section` and is
+ * ALSO visible to every member of the department that owns that section, so
+ * the whole team sees it in its dashboard and My Tasks. Department members
+ * may reply, resolve and reopen it; only the assigner and the named
+ * assignees may edit or delete it.
  */
 @Injectable()
 export class BookingTaskService {
@@ -102,8 +119,9 @@ export class BookingTaskService {
    * reply time — ONLY the tasks the current user created or is assigned to.
    */
   async history(bookingId: string, user?: RequestUser | null): Promise<BookingTaskWithActivity[]> {
+    const viewer = await this.viewerOf(user);
     const all = await this.repo.find({ where: { bookingId }, order: { createdAt: 'ASC' } });
-    const tasks = all.filter((t) => this.canSeeTask(t, user));
+    const tasks = all.filter((t) => this.canSeeTask(t, viewer));
     if (tasks.length === 0) return [];
 
     const rows = await this.replyRepo
@@ -144,6 +162,18 @@ export class BookingTaskService {
     };
   }
 
+  /**
+   * One task, for the Itinerary tab's "new task" card (opened from a
+   * notification / My Tasks). Opening it counts as seeing it, which stops the
+   * "My Tasks" navbar blink.
+   */
+  async getOne(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTaskWithActivity> {
+    const task = await this.getTask(bookingId, id, user);
+    await this.markSeen(task.id, user);
+    const replyCount = await this.replyRepo.count({ where: { taskId: task.id, kind: 'message' } });
+    return { ...task, replyCount, lastReplyAt: null } as BookingTaskWithActivity;
+  }
+
   async listReplies(bookingId: string, taskId: string, user?: RequestUser | null): Promise<BookingTaskReply[]> {
     await this.getTask(bookingId, taskId, user);
     // Opening a task's chat = the user has now seen everything on it (clears the "My Tasks" blink).
@@ -170,14 +200,20 @@ export class BookingTaskService {
   async listMine(user?: RequestUser | null): Promise<MyTaskItem[]> {
     if (!user?.id) return [];
     const uid = user.id;
+    const viewer = await this.viewerOf(user);
 
-    const tasks = await this.repo
+    const query = this.repo
       .createQueryBuilder('t')
       .where('t.authorId = :uid', { uid })
       .orWhere('t.assigneeId = :uid', { uid })
-      .orWhere('t.assignees @> CAST(:me AS jsonb)', { me: JSON.stringify([{ id: uid }]) })
-      .orderBy('t.createdAt', 'DESC')
-      .getMany();
+      .orWhere('t.assignees @> CAST(:me AS jsonb)', { me: JSON.stringify([{ id: uid }]) });
+    // "Assign Task" tasks are shared with the whole owning department.
+    if (viewer?.departmentId) {
+      query.orWhere('(t.section IS NOT NULL AND t.departmentIds @> CAST(:myDept AS jsonb))', {
+        myDept: JSON.stringify([viewer.departmentId]),
+      });
+    }
+    const tasks = await query.orderBy('t.createdAt', 'DESC').getMany();
     if (tasks.length === 0) return [];
 
     const taskIds = tasks.map((t) => t.id);
@@ -204,7 +240,8 @@ export class BookingTaskService {
 
     const items = tasks.map((t): MyTaskItem => {
       const iAuthored = t.authorId === uid;
-      const iAssigned = t.assigneeId === uid || (t.assignees ?? []).some((a) => a.id === uid);
+      const iAssigned =
+        t.assigneeId === uid || (t.assignees ?? []).some((a) => a.id === uid) || this.isDepartmentMember(t, viewer);
       const rep = replyByTask.get(t.id);
 
       // Latest thing someone ELSE did: created the task for me, or replied / resolved / reopened.
@@ -225,6 +262,8 @@ export class BookingTaskService {
         description: t.description,
         status: t.status,
         priority: t.priority,
+        section: t.section ?? null,
+        dueDate: t.dueDate ?? null,
         departmentNames: t.departmentNames ?? [],
         assignees: t.assignees ?? [],
         authorId: t.authorId,
@@ -281,14 +320,33 @@ export class BookingTaskService {
     return ids;
   }
 
+  /** The signed-in user together with their department (RequestUser doesn't carry it). */
+  private async viewerOf(user?: RequestUser | null): Promise<Viewer | null> {
+    if (!user?.id) return null;
+    const row = await this.userRepo.findOne({ where: { id: user.id }, select: ['id', 'departmentId'] });
+    return { id: user.id, departmentId: row?.departmentId ?? null };
+  }
+
+  /** Is the viewer in a department an "Assign Task" task was routed to? Ordinary tasks never qualify. */
+  private isDepartmentMember(task: BookingTask, viewer?: Viewer | null): boolean {
+    return !!task.section && !!viewer?.departmentId && (task.departmentIds ?? []).includes(viewer.departmentId);
+  }
+
   /**
    * THE visibility rule: a task is visible to the user who created it and to
-   * every user it is assigned to — and to nobody else, not even an admin.
-   * No signed-in user → nothing is visible.
+   * every user it is assigned to — and, for an "Assign Task" (section) task
+   * only, to every member of the department it was routed to. Nobody else,
+   * not even an admin. No signed-in user → nothing is visible.
    */
-  private canSeeTask(task: BookingTask, user?: RequestUser | null): boolean {
-    if (!user?.id) return false;
-    return this.participantIds(task).has(user.id);
+  private canSeeTask(task: BookingTask, viewer?: Viewer | null): boolean {
+    if (!viewer?.id) return false;
+    return this.participantIds(task).has(viewer.id) || this.isDepartmentMember(task, viewer);
+  }
+
+  /** Editing / deleting a task is limited to the assigner and the named assignees (department members can only take part). */
+  private assertCanManage(task: BookingTask, user?: RequestUser | null): void {
+    if (user?.id && this.participantIds(task).has(user.id)) return;
+    throw new ForbiddenException('Only the person who assigned this task or the people it is assigned to can change it');
   }
 
   /**
@@ -298,7 +356,7 @@ export class BookingTaskService {
    */
   private async getTask(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.repo.findOne({ where: { id, bookingId } });
-    if (!task || !this.canSeeTask(task, user)) {
+    if (!task || !this.canSeeTask(task, await this.viewerOf(user))) {
       throw new NotFoundException(`Task ${id} not found on this booking`);
     }
     return task;
@@ -341,8 +399,8 @@ export class BookingTaskService {
    * in its chat / resolve / reopen it. getTask() already enforces this, so
    * this is a belt-and-braces re-check on the loaded task.
    */
-  private assertCanParticipate(task: BookingTask, user?: RequestUser | null): void {
-    if (this.canSeeTask(task, user)) return;
+  private async assertCanParticipate(task: BookingTask, user?: RequestUser | null): Promise<void> {
+    if (this.canSeeTask(task, await this.viewerOf(user))) return;
     throw new ForbiddenException('Only the person who assigned this task or the people it is assigned to can take part in it');
   }
 
@@ -399,8 +457,66 @@ export class BookingTaskService {
     return { ...saved, replyCount: 0, lastReplyAt: null } as BookingTaskWithActivity;
   }
 
+  /**
+   * "Assign Task" on a coloured header band of the Itinerary table. The owning
+   * department is derived from the section (never chosen by the caller), so a
+   * task can't be sent to the wrong team. Everyone in that department — or
+   * only the people picked — gets "You have a new task for booking file …".
+   */
+  async assignSection(bookingId: string, dto: AssignSectionTaskDto, user?: RequestUser | null): Promise<BookingTaskWithActivity> {
+    if (!isTaskSection(dto.section)) throw new BadRequestException('Unknown section');
+    const label = TASK_SECTION_LABEL[dto.section];
+
+    const activeDepartments = await this.departmentRepo.find({ where: { isActive: true } });
+    const owning = activeDepartments.filter((d) => departmentOwnsSection(d, dto.section));
+    if (owning.length === 0) {
+      throw new BadRequestException(
+        `No active department handles the ${label} section yet. Add one under Settings → Departments.`,
+      );
+    }
+    const owningIds = owning.map((d) => d.id);
+
+    // Optional: only notify specific people — each must belong to an owning department.
+    const named = await this.resolveAssignees(dto.assigneeIds ?? []);
+    if (named.length) {
+      const rows = await this.userRepo.find({ where: { id: In(named.map((a) => a.id)) } });
+      if (rows.some((u) => !u.departmentId || !owningIds.includes(u.departmentId))) {
+        throw new BadRequestException(`Selected people must belong to the ${owning.map((d) => d.name).join(' / ')} department`);
+      }
+    }
+
+    const task = this.repo.create({
+      bookingId,
+      title: owning.map((d) => d.name).join(', '),
+      section: dto.section,
+      departmentIds: owningIds,
+      departmentNames: owning.map((d) => d.name),
+      assignees: named,
+      description: dto.note?.trim() || `Please take a look at the ${label} section of this booking.`,
+      dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
+      priority: dto.priority ?? BookingTaskPriority.MEDIUM,
+      status: BookingTaskStatus.TODO,
+      authorId: user?.id ?? null,
+      authorName: fullName(user) ?? null,
+      authorEmail: user?.email ?? null,
+    });
+    this.mirrorLegacyAssignee(task);
+    const saved = await this.repo.save(task);
+
+    // Who gets the notification: the named people, or every active member of the owning department(s).
+    let recipients = named.map((a) => a.id);
+    if (recipients.length === 0) {
+      const members = await this.userRepo.find({ where: { departmentId: In(owningIds), isActive: true } });
+      recipients = members.map((m) => m.id);
+    }
+    void this.notify(saved, 'assigned', user ?? undefined, { recipients, allowDepartment: true });
+
+    return { ...saved, replyCount: 0, lastReplyAt: null } as BookingTaskWithActivity;
+  }
+
   async update(bookingId: string, id: string, dto: UpdateTaskDto, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.getTask(bookingId, id, user);
+    this.assertCanManage(task, user);
 
     const completing = dto.status === BookingTaskStatus.DONE && task.status !== BookingTaskStatus.DONE;
     const reopening = !!dto.status && dto.status !== BookingTaskStatus.DONE && task.status === BookingTaskStatus.DONE;
@@ -455,13 +571,14 @@ export class BookingTaskService {
 
   /** Convenience one-click "mark done" — same effect as update({ status: 'done' }). */
   async complete(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
-    return this.update(bookingId, id, { status: BookingTaskStatus.DONE }, user);
+    // Same effect as update({ status: 'done' }), but department members of a section task may do it too.
+    return this.resolve(bookingId, id, user);
   }
 
   /** Chat: post a message on a task. Creator and assignees only; resolved tasks must be reopened first. */
   async addReply(bookingId: string, id: string, message: string, user?: RequestUser | null): Promise<BookingTaskReply> {
     const task = await this.getTask(bookingId, id, user);
-    this.assertCanParticipate(task, user);
+    await this.assertCanParticipate(task, user);
 
     if (task.status === BookingTaskStatus.DONE || task.status === BookingTaskStatus.CANCELLED) {
       throw new BadRequestException('This task is closed — reopen it to reply');
@@ -494,7 +611,7 @@ export class BookingTaskService {
   /** Mark a task resolved (creator or an assignee). Idempotent. */
   async resolve(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.getTask(bookingId, id, user);
-    this.assertCanParticipate(task, user);
+    await this.assertCanParticipate(task, user);
     if (task.status === BookingTaskStatus.DONE) return task;
 
     this.applyResolved(task, user);
@@ -507,7 +624,7 @@ export class BookingTaskService {
   /** Reopen a resolved (or cancelled) task so the conversation can continue. */
   async reopen(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.getTask(bookingId, id, user);
-    this.assertCanParticipate(task, user);
+    await this.assertCanParticipate(task, user);
     if (task.status !== BookingTaskStatus.DONE && task.status !== BookingTaskStatus.CANCELLED) return task;
 
     const messages = await this.replyRepo.count({ where: { taskId: task.id, kind: 'message' } });
@@ -528,6 +645,7 @@ export class BookingTaskService {
    */
   async remove(bookingId: string, id: string, user?: RequestUser | null): Promise<{ success: true }> {
     const task = await this.getTask(bookingId, id, user);
+    this.assertCanManage(task, user);
     await this.repo.remove(task);
     return { success: true };
   }
@@ -537,7 +655,8 @@ export class BookingTaskService {
     total: number; todo: number; inProgress: number; done: number; cancelled: number; overdue: number;
   }> {
     // Counts only the tasks this user can see.
-    const rows = (await this.repo.find({ where: { bookingId } })).filter((t) => this.canSeeTask(t, user));
+    const viewer = await this.viewerOf(user);
+    const rows = (await this.repo.find({ where: { bookingId } })).filter((t) => this.canSeeTask(t, viewer));
     const now = new Date();
     return {
       total: rows.length,
@@ -560,7 +679,7 @@ export class BookingTaskService {
     task: BookingTask,
     kind: TaskNotifyKind,
     currentUser?: RequestUser,
-    opts: { recipients?: string[]; excerpt?: string } = {},
+    opts: { recipients?: string[]; excerpt?: string; allowDepartment?: boolean } = {},
   ): Promise<void> {
     try {
       await this.doNotify(task, kind, currentUser, opts);
@@ -573,7 +692,7 @@ export class BookingTaskService {
     task: BookingTask,
     kind: TaskNotifyKind,
     currentUser: RequestUser | undefined,
-    opts: { recipients?: string[]; excerpt?: string },
+    opts: { recipients?: string[]; excerpt?: string; allowDepartment?: boolean },
   ): Promise<void> {
     const booking = await this.bookingRepo.findOne({ where: { id: task.bookingId } });
     if (!booking) return;
@@ -592,16 +711,48 @@ export class BookingTaskService {
     // Recipients are ALWAYS limited to the people on the task (creator + assignees) —
     // even if a caller passes an explicit list, anyone not on the task is dropped.
     // The actor is never notified of their own action.
+    //
+    // "Assign Task" (section) tasks: the department members the task was just
+    // routed to are explicitly allowed (`allowDepartment`), and once a
+    // department member has taken part in the chat they are "on the task" too.
     const onTask = this.participantIds(task);
+    if (task.section) {
+      if (opts.allowDepartment) for (const id of opts.recipients ?? []) onTask.add(id);
+      const talkers = await this.replyRepo
+        .createQueryBuilder('r')
+        .select('DISTINCT r.authorId', 'authorId')
+        .where('r.taskId = :taskId', { taskId: task.id })
+        .andWhere('r.authorId IS NOT NULL')
+        .getRawMany<{ authorId: string }>();
+      for (const t of talkers) if (t.authorId) onTask.add(t.authorId);
+    }
     const recipientIds = (opts.recipients ?? [...onTask]).filter((id) => !!id && onTask.has(id) && id !== actorId);
     if (recipientIds.length === 0) return;
 
+    // Contact details for people who are on the task only through their department.
+    const missing = recipientIds.filter((id) => !participants.has(id));
+    if (missing.length) {
+      const rows = await this.userRepo.find({ where: { id: In(missing) } });
+      for (const u of rows) participants.set(u.id, { name: fullName(u), email: u.email ?? null });
+    }
+
     const bookingLabel = booking.customerName ? `${booking.bookingNumber} — ${booking.customerName}` : booking.bookingNumber;
-    const link = `/bookings/${task.bookingId}?tab=communication&task=${task.id}`;
+    // Section tasks open the exact spot on the Itinerary tab; ordinary tasks open the Communication tab.
+    const link =
+      task.section && isTaskSection(task.section)
+        ? sectionTaskLink(task.bookingId, task.section, task.id)
+        : `/bookings/${task.bookingId}?tab=communication&task=${task.id}`;
     const dept = task.title; // auto-derived department names
+    const sectionLabel = task.section && isTaskSection(task.section) ? TASK_SECTION_LABEL[task.section] : null;
 
     const copy: Record<TaskNotifyKind, { type: string; title: string; message: string }> = {
-      assigned: { type: 'booking_task_assigned', title: `${actorName} assigned you a task on ${bookingLabel}`, message: `${dept} — ${excerpt(task.description ?? '')}`.replace(/ — $/, '') },
+      assigned: sectionLabel
+        ? {
+            type: 'booking_task_section_assigned',
+            title: `You have a new task for booking file ${booking.bookingNumber}`,
+            message: `${actorName} · ${sectionLabel}${task.description ? ` — ${excerpt(task.description)}` : ''}`,
+          }
+        : { type: 'booking_task_assigned', title: `${actorName} assigned you a task on ${bookingLabel}`, message: `${dept} — ${excerpt(task.description ?? '')}`.replace(/ — $/, '') },
       reply: { type: 'booking_task_reply', title: `${actorName} replied on a task in ${bookingLabel}`, message: opts.excerpt ?? dept },
       resolved: { type: 'booking_task_resolved', title: `${actorName} resolved a task on ${bookingLabel}`, message: dept },
       reopened: { type: 'booking_task_reopened', title: `${actorName} reopened a task on ${bookingLabel}`, message: dept },
@@ -629,7 +780,7 @@ export class BookingTaskService {
           recipientName: who.name || 'there',
           actorName,
           bookingLabel,
-          taskTitle: dept,
+          taskTitle: sectionLabel ? `${sectionLabel} — ${dept}` : dept,
           taskDescription: task.description ?? undefined,
           bookingUrl: buildFrontendUrl(link),
           kind: kind === 'assigned' ? 'assigned' : 'completed',

@@ -3,7 +3,8 @@
 import { ExternalLink } from 'lucide-react';
 import type { BookingRevisionSummary } from '@/lib/api/bookingApi';
 import {
-  SCOPE_LABEL,
+  scopeLabel,
+  tripChangeLines,
   daysLabel,
   formatWhen,
   latestRevisionNumber,
@@ -54,6 +55,7 @@ export function BookingRevisionHistory({
       {sorted.map((r) => {
         const price = costingSummary(r);
         const dayChanges = r.changes?.days ?? [];
+        const tripLines = tripChangeLines(r);
         return (
           <li
             key={r.id}
@@ -91,7 +93,7 @@ export function BookingRevisionHistory({
             {r.kind === 'amendment' && (
               <div className="px-5 py-3.5 space-y-3">
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
-                  {r.scope && <span>Amended: <span className="font-medium text-slate-700">{SCOPE_LABEL[r.scope]}</span></span>}
+                  {r.scope && <span>Amended: <span className="font-medium text-slate-700">{scopeLabel(r.scope)}</span></span>}
                   {daysLabel(r.amendedDayNumbers) && <span>Selected: <span className="font-medium text-slate-700">{daysLabel(r.amendedDayNumbers)}</span></span>}
                   {price && <span className="font-medium text-slate-700">{price}</span>}
                 </div>
@@ -109,8 +111,19 @@ export function BookingRevisionHistory({
                       </div>
                     ))}
                   </div>
-                ) : (
+                ) : tripLines.length === 0 ? (
                   <p className="text-xs text-slate-400">No itinerary content changed in this version.</p>
+                ) : null}
+
+                {tripLines.length > 0 && (
+                  <div className="rounded-lg bg-slate-50 px-3 py-2">
+                    <p className="text-xs font-semibold text-slate-700">Trip details</p>
+                    <ul className="mt-1 space-y-0.5">
+                      {tripLines.map((line, i) => (
+                        <li key={i} className="text-xs text-slate-600">{line}</li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
                 {r.reason && (

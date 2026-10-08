@@ -1,0 +1,75 @@
+/**
+ * "Assign Task" on the booking detail page's Itinerary table.
+ *
+ * Every coloured header band of that table (Stay, Transport, Flight, Guide,
+ * Permit, Activities, Activity Suppliers) owns one SECTION. Pressing
+ * "Assign Task" on a band creates a task routed to the department that owns
+ * that section — see BookingTaskService#assignSection.
+ *
+ * The department <-> section matching below deliberately mirrors
+ * `sectionForDepartment` in the front end (lib/task-sections.ts and
+ * BookingItineraryTable): it is loose on both the department's CODE and NAME,
+ * so "HOTEL", "Accommodation" and "Accomodations" all own the Stay section.
+ * Keep the three in step if you ever add a department type.
+ */
+
+export const TASK_SECTIONS = [
+  'stay',
+  'transport',
+  'flight',
+  'guide',
+  'permit',
+  'activities',
+  'suppliers',
+] as const;
+
+export type TaskSection = (typeof TASK_SECTIONS)[number];
+
+export const TASK_SECTION_LABEL: Record<TaskSection, string> = {
+  stay: 'Stay',
+  transport: 'Transport',
+  flight: 'Flight',
+  guide: 'Guide',
+  permit: 'Permit',
+  activities: 'Activities',
+  suppliers: 'Activity Suppliers',
+};
+
+export const isTaskSection = (v: unknown): v is TaskSection =>
+  typeof v === 'string' && (TASK_SECTIONS as readonly string[]).includes(v);
+
+/** "Trekking Guide", "trekking-guide" and "TREKKING  GUIDE" all compare equal. */
+const looseKey = (s: string | null | undefined) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * The single table section a department owns, or null for a department we
+ * don't recognise. `suppliers` is never returned: Activities and Activity
+ * Suppliers are one department (see departmentOwnsSection).
+ */
+export function sectionForDepartment(
+  dept: { code?: string | null; name?: string | null } | null | undefined,
+): Exclude<TaskSection, 'suppliers'> | null {
+  const keys = [looseKey(dept?.code), looseKey(dept?.name)].filter(Boolean);
+  const has = (...needles: string[]) => keys.some((k) => needles.some((n) => k.includes(n)));
+  if (has('hotel', 'accom', 'acom', 'lodg', 'stay')) return 'stay';
+  if (has('transport', 'transfer', 'vehicle')) return 'transport';
+  if (has('ticket', 'airline', 'flight', 'air')) return 'flight';
+  if (has('guide')) return 'guide';
+  if (has('permit')) return 'permit';
+  if (has('activit', 'supplier')) return 'activities';
+  return null;
+}
+
+/** Does this department own the given section? (Activity Suppliers belong to the Activities department.) */
+export function departmentOwnsSection(
+  dept: { code?: string | null; name?: string | null },
+  section: TaskSection,
+): boolean {
+  const owned = sectionForDepartment(dept);
+  if (!owned) return false;
+  return owned === (section === 'suppliers' ? 'activities' : section);
+}
+
+/** Where a section task's notification / My Tasks card should open: the Itinerary tab, scrolled to that section. */
+export const sectionTaskLink = (bookingId: string, section: TaskSection, taskId: string) =>
+  `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;

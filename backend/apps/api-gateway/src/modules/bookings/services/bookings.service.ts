@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { hasBookingEditorRole } from '@app/auth';
+import { hasBookingEditorRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
@@ -39,6 +39,8 @@ export class BookingsService {
     private readonly bookingRepository: Repository<Booking>,
     @InjectRepository(BookingPdfImage)
     private readonly imageRepository: Repository<BookingPdfImage>,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
     private readonly itineraryService: ItineraryService,
     private readonly pdfService: BookingPdfService,
     private readonly mailService: MailService,
@@ -128,8 +130,44 @@ export class BookingsService {
     }
     qb.skip((page - 1) * limit).take(limit);
 
-    const [data, total] = await qb.getManyAndCount();
+    const [rows, total] = await qb.getManyAndCount();
+    const data = await this.attachCreatorNames(rows);
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  }
+
+  /**
+   * Fills `createdByName` (display name of whoever created the booking) on
+   * each booking, using ONE bulk user lookup for the whole list. Falls back
+   * to the user's email when they have no name, and to null when the
+   * creator is unknown / was deleted. Read-only — never persisted.
+   */
+  async attachCreatorNames<T extends Booking>(bookings: T[]): Promise<T[]> {
+    const ids = Array.from(new Set(bookings.map((b) => b.createdBy).filter((id): id is string => !!id)));
+    if (!ids.length) {
+      bookings.forEach((b) => { b.createdByName = null; });
+      return bookings;
+    }
+    let nameById = new Map<string, string>();
+    try {
+      const users = await this.userRepository.find({ where: { id: In(ids) } });
+      nameById = new Map(
+        users.map((u) => [
+          u.id,
+          [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || '',
+        ]),
+      );
+    } catch {
+      /* a failed name lookup must never break the bookings list */
+    }
+    bookings.forEach((b) => { b.createdByName = (b.createdBy && nameById.get(b.createdBy)) || null; });
+    return bookings;
+  }
+
+  /** Same as findOne, plus `createdByName` — used only by the detail endpoint. */
+  async findOneWithCreator(id: string, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(id, currentUser);
+    await this.attachCreatorNames([booking]);
+    return booking;
   }
 
   async findOne(id: string, currentUser?: RequestUser): Promise<Booking> {

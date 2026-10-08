@@ -89,6 +89,6 @@ import { NotificationsModule } from '@app/notification';
         BookingRevisionService,
         BookingTaskService,
     ],
-    exports: [BookingsService, PaymentsService],
+    exports: [BookingsService, PaymentsService, BookingSupplierStatusService],
 })
 export class BookingsModule { }

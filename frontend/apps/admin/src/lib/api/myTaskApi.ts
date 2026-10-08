@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type { BookingTaskPriority, BookingTaskStatus } from './bookingApi';
 import type { TaskAssignee } from './bookingTasksApi';
+import { communicationTaskHref, isTaskSection, sectionTaskHref, type TaskSection } from '../task-sections';
 
 /**
  * Cross-booking task inbox ("My Tasks"). The backend only ever returns tasks
@@ -18,6 +19,9 @@ export interface MyTask {
   description: string | null;
   status: BookingTaskStatus;
   priority: BookingTaskPriority;
+  /** Itinerary-table band this task was assigned from ("Assign Task"), or null for an ordinary task. */
+  section: TaskSection | null;
+  dueDate: string | null;
   departmentNames: string[];
   assignees: TaskAssignee[];
   authorId: string | null;
@@ -45,6 +49,9 @@ export const myTasksApi = {
   summary: () => apiClient.get<MyTasksSummary>('/my-tasks/summary').then((r) => r.data),
 };
 
-/** Where clicking a task should go: the booking's Communication tab with that task opened. */
-export const taskHref = (t: Pick<MyTask, 'bookingId' | 'id'>) =>
-  `/bookings/${t.bookingId}?tab=communication&task=${t.id}`;
+/**
+ * Where clicking a task should go: a section ("Assign Task") task opens the booking's Itinerary tab
+ * at the exact band it was assigned from; any other task opens its chat on the Communication tab.
+ */
+export const taskHref = (t: Pick<MyTask, 'bookingId' | 'id' | 'section'>) =>
+  isTaskSection(t.section) ? sectionTaskHref(t.bookingId, t.section, t.id) : communicationTaskHref(t.bookingId, t.id);

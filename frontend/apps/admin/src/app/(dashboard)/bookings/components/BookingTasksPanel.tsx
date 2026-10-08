@@ -16,6 +16,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { Can } from '@/components/can';
+import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
 
 // ── Small helpers ───────────────────────────────────────────────────────────
 
@@ -535,8 +536,13 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     const assignees = task.assignees ?? [];
     // Only the person who created the task and the people it is assigned to may reply / resolve / reopen
     // (the API enforces the same rule — admins get no special access to someone else's task).
-    const canParticipate =
+    // "Assign Task" (section) tasks are shared with the whole department they were routed to, so
+    // its members may take part too. Only the assigner / named assignees may delete one (isOwner).
+    const isOwner =
       !!user && (task.authorId === user.id || assignees.some((a) => a.id === user.id) || task.assigneeId === user.id);
+    const isDepartmentMember =
+      !!user && !!task.section && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
+    const canParticipate = isOwner || isDepartmentMember;
 
     return (
       <div
@@ -562,6 +568,14 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
               ) : (
                 // Tasks created before departments existed keep their old typed title.
                 <p className={`text-sm font-semibold text-slate-800 ${isClosed(task.status) ? 'line-through opacity-60' : ''}`}>{task.title}</p>
+              )}
+              {isTaskSection(task.section) && (
+                <span
+                  title="Assigned from the Itinerary table"
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${TASK_SECTION_CHIP[task.section]}`}
+                >
+                  {TASK_SECTION_LABEL[task.section]} section
+                </span>
               )}
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${PRIORITY_META[task.priority].className}`}>
                 {PRIORITY_META[task.priority].label}
@@ -594,7 +608,10 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
                   {task.assigneeName}
                 </span>
               ) : (
-                <span className="italic text-slate-300">Unassigned</span>
+                // A section task with nobody named is the whole department's.
+                <span className={task.section ? 'text-slate-500' : 'italic text-slate-300'}>
+                  {task.section ? 'Whole department' : 'Unassigned'}
+                </span>
               )}
               <span>·</span>
               <span>{author} added {timeAgo(task.createdAt)}</span>
@@ -612,7 +629,7 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
               <MessageSquare className="h-3.5 w-3.5" />
               {task.replyCount > 0 ? task.replyCount : 'Reply'}
             </button>
-            {!readOnly && (
+            {!readOnly && isOwner && (
             <Can permission="bookings.edit">
               <button
                 onClick={() => handleDelete(task)}
