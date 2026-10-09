@@ -189,8 +189,15 @@ export class InhouseVehicle {
     @PrimaryGeneratedColumn('uuid') id: string;
     @Column({ name: 'vehicle_number', type: 'varchar', length: 50 }) vehicleNumber: string;
     @Column({ name: 'vehicle_name', type: 'varchar', length: 255, nullable: true }) vehicleName: string | null;
+    @Column({ name: 'vehicle_type_id', type: 'uuid', nullable: true }) vehicleTypeId: string | null;
     @Column({ name: 'road_captain_id', type: 'uuid', nullable: true }) roadCaptainId: string | null;
     @Column({ name: 'condition', type: 'varchar', length: 20, nullable: true }) condition: InhouseVehicleCondition | null;
+    // Document expiry dates (YYYY-MM-DD). Drive the Transport department's expiry notifications + alerts.
+    @Column({ name: 'blue_book_expiry', type: 'date', nullable: true }) blueBookExpiry: string | null;
+    @Column({ name: 'insurance_expiry', type: 'date', nullable: true }) insuranceExpiry: string | null;
+    @Column({ name: 'road_tax_expiry', type: 'date', nullable: true }) roadTaxExpiry: string | null;
+    @Column({ name: 'route_permit_expiry', type: 'date', nullable: true }) routePermitExpiry: string | null;
+    @Column({ name: 'pollution_expiry', type: 'date', nullable: true }) pollutionExpiry: string | null;
     @Column({ name: 'resource_urls', type: 'text', array: true, default: [] }) resourceUrls: string[];
     @Column({ name: 'sort_order', type: 'int', default: 0 }) sortOrder: number;
     @Column({ name: 'is_active', type: 'boolean', default: true }) isActive: boolean;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useFiscalYear } from "@/hooks/use-fiscal-year";
 import { useRouter } from "next/navigation";
 import {
@@ -11,7 +11,7 @@ import {
   GitMerge, Check, Copy, User,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { itineraryApi, Itinerary } from "@/lib/api/itineraryApi";
+import { itineraryApi, Itinerary, ItineraryStatusCounts } from "@/lib/api/itineraryApi";
 import { Can } from "@/components/can";
 import {
   costPerPax, buildHotelPricing,
@@ -1288,13 +1288,27 @@ function MergeItinerariesModal({
   );
 }
 
+/** Trips fetched per "Load more" click. 24 divides evenly into the 1/2/3/4-column grid. */
+const PAGE_SIZE = 24;
+
 export default function AllItinerariesPage() {
   const router = useRouter();
   const { selectedFyId, setSelectedFyId } = useFiscalYear();
   const [items, setItems] = useState<Itinerary[]>([]);
+  // `loading` = first load / fiscal-year switch (skeleton). `refreshing` = a new search or
+  // status tab while the current list stays on screen (dimmed) so typing never flashes.
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [counts, setCounts] = useState<ItineraryStatusCounts | null>(null);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [status, setStatus] = useState("");
+  // Bumped on every fresh fetch so a slow, superseded response can never overwrite newer data.
+  const requestRef = useRef(0);
+  const lastFyRef = useRef<string | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
   const [breakdownIt, setBreakdownIt] = useState<Itinerary | null>(null);
@@ -1325,22 +1339,95 @@ export default function AllItinerariesPage() {
     router.push(`/itinerary/plan/${merged.id}`);
   };
 
-  const load = async (q = "", s = "", fyId?: string | null) => {
-    setLoading(true);
-    const data = await itineraryApi
-      .list({ search: q || undefined, status: s || undefined, fiscalYearId: fyId || undefined })
-      .catch(() => []);
-    setItems(data);
-    setLoading(false);
-  };
+  // Search is applied by the server now (only a page of trips is in memory), so wait for a
+  // short pause in typing before asking. Clearing the box applies immediately.
+  useEffect(() => {
+    if (!search.trim()) { setDebouncedSearch(""); return; }
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  useEffect(() => { load("", "", selectedFyId); }, [selectedFyId]);
+  // First page — runs on mount and whenever the fiscal year, search or status tab changes.
+  // Fetches one extra row: if it comes back, there is another page (no separate count query).
+  useEffect(() => {
+    const reqId = ++requestRef.current;
+    const fyChanged = lastFyRef.current !== selectedFyId;
+    lastFyRef.current = selectedFyId;
+    if (fyChanged) setLoading(true);
+    else setRefreshing(true);
+    setLoadingMore(false);
+    setLoadMoreError(false);
+
+    itineraryApi
+      .list({
+        search: debouncedSearch || undefined,
+        status: status || undefined,
+        fiscalYearId: selectedFyId || undefined,
+        limit: PAGE_SIZE + 1,
+        offset: 0,
+      })
+      .catch(() => [] as Itinerary[])
+      .then((data) => {
+        if (reqId !== requestRef.current) return;
+        setItems(data.slice(0, PAGE_SIZE));
+        setHasMore(data.length > PAGE_SIZE);
+        setLoading(false);
+        setRefreshing(false);
+      });
+  }, [selectedFyId, debouncedSearch, status]);
+
+  // Tab badges + header total (whole-fiscal-year numbers, independent of search/status).
+  useEffect(() => {
+    let cancelled = false;
+    itineraryApi
+      .statusCounts(selectedFyId || undefined)
+      .then((c) => { if (!cancelled) setCounts(c); })
+      .catch(() => { if (!cancelled) setCounts(null); });
+    return () => { cancelled = true; };
+  }, [selectedFyId]);
+
+  const loadMore = async () => {
+    if (loadingMore || !hasMore) return;
+    const reqId = requestRef.current;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+    try {
+      const data = await itineraryApi.list({
+        search: debouncedSearch || undefined,
+        status: status || undefined,
+        fiscalYearId: selectedFyId || undefined,
+        limit: PAGE_SIZE + 1,
+        offset: items.length,
+      });
+      if (reqId !== requestRef.current) return;
+      // De-dupe by id in case trips were added/removed between clicks.
+      setItems((prev) => {
+        const seen = new Set(prev.map((i) => i.id));
+        return [...prev, ...data.slice(0, PAGE_SIZE).filter((i) => !seen.has(i.id))];
+      });
+      setHasMore(data.length > PAGE_SIZE);
+    } catch {
+      if (reqId === requestRef.current) setLoadMoreError(true);
+    } finally {
+      if (reqId === requestRef.current) setLoadingMore(false);
+    }
+  };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this itinerary?")) return;
     setDeleting(id);
+    const removed = items.find((i) => i.id === id);
     await itineraryApi.remove(id).catch(() => null);
     setItems((prev) => prev.filter((i) => i.id !== id));
+    // Keep the badges in step without refetching.
+    setCounts((prev) => {
+      if (!prev || !removed) return prev;
+      const next = { ...prev, total: Math.max(0, prev.total - 1) };
+      if (removed.status === "draft" || removed.status === "confirmed" || removed.status === "cancelled") {
+        next[removed.status] = Math.max(0, next[removed.status] - 1);
+      }
+      return next;
+    });
     setDeleting(null);
   };
 
@@ -1354,23 +1441,50 @@ export default function AllItinerariesPage() {
     if (cloned) router.push(`/itinerary/plan/${cloned.id}`);
   };
 
-  const filtered = items.filter((it) => {
-    const matchQ =
-      !search ||
-      it.title.toLowerCase().includes(search.toLowerCase()) ||
-      (it.destination ?? "").toLowerCase().includes(search.toLowerCase());
-    const matchS = !status || it.status === status;
-    return matchQ && matchS;
-  });
+  // Search + status are applied server-side, so what's loaded is already the filtered list.
+  const filtered = items;
 
   const selectedItems = filtered.filter((it) => selectedIds.has(it.id));
 
+  // Badges come from the server (the loaded page is only part of the list); until they
+  // arrive, fall back to counting what's loaded.
   const STATUS_TABS = [
-    { value: "", label: "All", count: items.length },
-    { value: "draft", label: "Draft", count: items.filter((i) => i.status === "draft").length },
-    { value: "confirmed", label: "Confirmed", count: items.filter((i) => i.status === "confirmed").length },
-    { value: "cancelled", label: "Cancelled", count: items.filter((i) => i.status === "cancelled").length },
+    { value: "", label: "All", count: counts?.total ?? items.length },
+    { value: "draft", label: "Draft", count: counts?.draft ?? items.filter((i) => i.status === "draft").length },
+    { value: "confirmed", label: "Confirmed", count: counts?.confirmed ?? items.filter((i) => i.status === "confirmed").length },
+    { value: "cancelled", label: "Cancelled", count: counts?.cancelled ?? items.filter((i) => i.status === "cancelled").length },
   ];
+
+  // Total matching the current tab (unknown while a search is active — the server only counts per status).
+  const matchingTotal = debouncedSearch
+    ? null
+    : counts
+      ? (status === "draft" || status === "confirmed" || status === "cancelled" ? counts[status] : counts.total)
+      : null;
+
+  // Build the cards once per real change. Clicking "Load more" (loadingMore flipping) re-renders
+  // the page, but unchanged cards keep the same element and React skips them — so appending
+  // the next batch doesn't re-render the ones already on screen.
+  const tripCards = useMemo(
+    () =>
+      filtered.map((it) => (
+        <TripCard
+          key={it.id}
+          it={it}
+          onOpen={() => router.push(`/itinerary/plan/${it.id}`)}
+          onDelete={(e) => { e.stopPropagation(); handleDelete(it.id); }}
+          deleting={deleting === it.id}
+          onClone={(e) => { e.stopPropagation(); handleClone(it.id); }}
+          cloning={cloning === it.id}
+          onBreakdown={(e) => { e.stopPropagation(); setBreakdownIt(it); }}
+          selectMode={mergeMode}
+          selected={selectedIds.has(it.id)}
+          onToggleSelect={() => toggleSelected(it.id)}
+        />
+      )),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filtered, deleting, cloning, mergeMode, selectedIds],
+  );
 
   return (
     <div className="min-h-screen bg-[#f7f8fc] font-sans">
@@ -1392,7 +1506,10 @@ export default function AllItinerariesPage() {
                     ? "Loading…"
                     : mergeMode
                     ? `${selectedIds.size} selected`
-                    : `${items.length} trip${items.length !== 1 ? "s" : ""} planned`}
+                    : (() => {
+                        const n = counts?.total ?? items.length;
+                        return `${n}${counts || !hasMore ? "" : "+"} trip${n !== 1 ? "s" : ""} planned`;
+                      })()}
                 </p>
               </div>
             </div>
@@ -1499,7 +1616,7 @@ export default function AllItinerariesPage() {
 
       {/* ── Content ── */}
       <div className="max-w-6xl mx-auto px-6 py-8">
-        {loading ? (
+        {loading || (refreshing && filtered.length === 0) ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {Array.from({ length: 8 }).map((_, i) => (
               <SkeletonCard key={i} />
@@ -1533,30 +1650,49 @@ export default function AllItinerariesPage() {
             <p className="text-[13px] text-slate-400">Try a different search or filter.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {/* New trip card */}
-            {!mergeMode && (
-              <Can permission="itinerary.create">
-                <NewTripCard onClick={() => router.push("/itinerary")} />
-              </Can>
-            )}
+          <>
+            <div
+              className={cn(
+                "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 transition-opacity duration-150",
+                refreshing && "opacity-50",
+              )}
+            >
+              {/* New trip card */}
+              {!mergeMode && (
+                <Can permission="itinerary.create">
+                  <NewTripCard onClick={() => router.push("/itinerary")} />
+                </Can>
+              )}
 
-            {filtered.map((it) => (
-              <TripCard
-                key={it.id}
-                it={it}
-                onOpen={() => router.push(`/itinerary/plan/${it.id}`)}
-                onDelete={(e) => { e.stopPropagation(); handleDelete(it.id); }}
-                deleting={deleting === it.id}
-                onClone={(e) => { e.stopPropagation(); handleClone(it.id); }}
-                cloning={cloning === it.id}
-                onBreakdown={(e) => { e.stopPropagation(); setBreakdownIt(it); }}
-                selectMode={mergeMode}
-                selected={selectedIds.has(it.id)}
-                onToggleSelect={() => toggleSelected(it.id)}
-              />
-            ))}
-          </div>
+              {tripCards}
+            </div>
+
+            {/* Load more */}
+            <div className="flex flex-col items-center gap-3 mt-8">
+              <p className="text-[12px] text-slate-400">
+                Showing {filtered.length}
+                {matchingTotal !== null && matchingTotal >= filtered.length ? ` of ${matchingTotal}` : hasMore ? "+" : ""}{" "}
+                trip{filtered.length !== 1 ? "s" : ""}
+              </p>
+              {hasMore && (
+                <button
+                  type="button"
+                  onClick={loadMore}
+                  disabled={loadingMore || refreshing}
+                  className="inline-flex items-center justify-center gap-2 h-10 min-w-[160px] px-5 rounded-xl border border-slate-200 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                >
+                  {loadingMore ? (
+                    <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…</>
+                  ) : (
+                    <><ChevronDown className="h-3.5 w-3.5" /> Load more</>
+                  )}
+                </button>
+              )}
+              {loadMoreError && (
+                <p className="text-[12px] text-rose-500">Couldn&apos;t load more trips. Please try again.</p>
+              )}
+            </div>
+          </>
         )}
       </div>
       <div>

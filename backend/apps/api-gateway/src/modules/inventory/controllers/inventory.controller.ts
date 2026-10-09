@@ -261,6 +261,10 @@ export class InventoryController {
     @Get('inhouse-vehicles')    @RequirePermission('inventory.lookups.inhouseVehicles.view', 'settings.view', 'bookings.view')
     getInhouseVehicles() { return this.svc.getInhouseVehicles(); }
 
+    /** Blue Book / Insurance / … documents that are expired or expire within `days` (default 30), most urgent first. */
+    @Get('inhouse-vehicles/expiry-alerts') @RequirePermission('inventory.lookups.inhouseVehicles.view', 'settings.view', 'bookings.view')
+    getInhouseVehicleExpiryAlerts(@Query('days') days?: string) { return this.svc.getInhouseVehicleExpiryAlerts(days ? Number(days) : undefined); }
+
     @Post('inhouse-vehicles')   @RequirePermission('inventory.lookups.inhouseVehicles.manage', 'settings.manage')
     createInhouseVehicle(@Body() dto: CreateInhouseVehicleDto) { return this.svc.createInhouseVehicle(dto); }
 

@@ -430,7 +430,13 @@ async function loadTransportVendorVehicles(id: string, name: string): Promise<Tr
         exact[0];
       if (pick) return vehiclesFromVendor(pick);
     }
-    return vehiclesFromVendor(await vendorApi.get(id));
+    // Last resort: by id. A stale id answers 404 — expected here (the vendor was replaced or
+    // removed), so accept it as "not found" instead of letting the API client log an error.
+    const byId = await apiClient.get<any>(`/vendors/${id}`, {
+      validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
+    });
+    if (byId.status === 404) return null;
+    return vehiclesFromVendor(byId.data);
   } catch {
     return null;
   }

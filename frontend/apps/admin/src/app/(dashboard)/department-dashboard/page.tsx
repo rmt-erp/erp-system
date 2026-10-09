@@ -30,6 +30,7 @@ import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
 import { emailTemplateApi } from "@/lib/api/emailApi";
 import type { EmailTemplate } from "@/app/types/email";
+import { InhouseVehicleExpiryAlerts } from "@/components/InhouseVehicleExpiryAlerts";
 
 // CKEditor touches `window` on mount — must be client-only, no SSR. This is
 // the same shared editor used by the itinerary Send Email modal and the
@@ -1493,6 +1494,9 @@ export default function DepartmentDashboardPage() {
           </div>
         </div>
       )}
+
+      {/* ── In-house vehicle document expiry alerts (Transport only) ── */}
+      {code === "TRANSPORT" && <InhouseVehicleExpiryAlerts className="mb-4" />}
 
       {/* ── Body ── */}
       {loading && !data ? (

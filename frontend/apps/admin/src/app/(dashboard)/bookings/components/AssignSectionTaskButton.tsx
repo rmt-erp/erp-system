@@ -54,7 +54,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
-  const [dueDate, setDueDate] = useState("");
   const [onlySelected, setOnlySelected] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
 
@@ -79,7 +78,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
   function reset() {
     setNote("");
     setPriority("medium");
-    setDueDate("");
     setOnlySelected(false);
     setPicked([]);
   }
@@ -90,7 +88,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
         section,
         note: note.trim() || undefined,
         priority,
-        dueDate: dueDate || undefined,
         assigneeIds: onlySelected && picked.length ? picked : undefined,
       }),
     onSuccess: () => {
@@ -189,7 +186,7 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4">
               <div className="space-y-1.5">
                 <span className="text-xs font-semibold text-slate-600">Priority</span>
                 <div className="flex flex-wrap gap-1.5">
@@ -206,19 +203,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
                     </button>
                   ))}
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-600" htmlFor={`assign-due-${section}`}>
-                  Due date <span className="font-normal text-slate-400">(optional)</span>
-                </label>
-                <input
-                  id={`assign-due-${section}`}
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="h-8 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                />
               </div>
             </div>
 
