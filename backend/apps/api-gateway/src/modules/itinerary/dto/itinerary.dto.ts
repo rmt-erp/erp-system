@@ -1,6 +1,6 @@
 import {
   IsString, IsOptional, IsArray, IsIn, IsInt,
-  IsDateString, IsBoolean, Min, IsObject, IsUUID,
+  IsDateString, IsBoolean, Min, Max, IsObject, IsUUID,
   IsNumber, ValidateNested, ArrayMinSize, ArrayUnique,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
@@ -221,6 +221,22 @@ export class ItineraryQueryDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   isLocked?: boolean;
+
+  // Optional pagination (used by the "All itineraries" page's Load more). When
+  // `limit` is omitted the endpoint returns EVERYTHING exactly as before, so
+  // every other caller (pickers, Agent 360, dashboard…) is unaffected.
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
 }
 
 // ── Merge ────────────────────────────────────────────────────────────────────

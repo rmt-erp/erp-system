@@ -854,7 +854,13 @@ export class ItineraryService {
       qb = qb.andWhere('it.is_locked = :isLocked', { isLocked: query.isLocked });
     }
 
-    const results = await qb.orderBy('it.created_at', 'DESC').getMany();
+    qb = qb.orderBy('it.created_at', 'DESC');
+    if (query.limit) {
+      // Paginated: `id` as a tie-breaker keeps the order stable between pages
+      // (several rows can share a created_at), so no row is skipped or repeated.
+      qb = qb.addOrderBy('it.id', 'DESC').limit(query.limit).offset(query.offset ?? 0);
+    }
+    const results = await qb.getMany();
     const normalized = results.map((it) => this.normalizeTourLeaderFields(it));
     return this.attachCreatorNames(normalized);
   }
@@ -1047,6 +1053,54 @@ export class ItineraryService {
 
     const rows = await qb.groupBy('it.status').getRawMany();
     return rows.map(r => ({ status: r.status, count: Number(r.count) }));
+  }
+
+  /**
+   * Per-status totals for the "All itineraries" page (tab badges + header count).
+   * Scoped EXACTLY like findAll() — the caller's own itineraries plus any that
+   * quote an agent they're co-assigned to (stats() above only covers "own").
+   * Ignores search/status on purpose: the badges always show the whole picture.
+   */
+  async statusCounts(
+    fiscalYearId?: string,
+    currentUser?: RequestUser,
+  ): Promise<{ total: number; draft: number; confirmed: number; cancelled: number }> {
+    let qb = this.repo
+      .createQueryBuilder('it')
+      .select('it.status', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .where('it.deleted_at IS NULL');
+
+    if (!this.canBypassOwnership(currentUser)) {
+      const myAgentIds = await this.userAssignedAgentIds(currentUser);
+      if (myAgentIds.size > 0) {
+        const sharedAgentParams: Record<string, string> = {};
+        const sharedAgentClauses = [...myAgentIds].map((agentId, i) => {
+          const key = `sharedAgent${i}`;
+          sharedAgentParams[key] = JSON.stringify([agentId]);
+          return `it.selected_agent_ids @> :${key}`;
+        });
+        qb = qb.andWhere(
+          `(it.created_by = :ownerId OR ${sharedAgentClauses.join(' OR ')})`,
+          { ownerId: currentUser!.id, ...sharedAgentParams },
+        );
+      } else {
+        qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
+      }
+    }
+
+    if (fiscalYearId) {
+      qb = qb.andWhere('it.fiscal_year_id = :fyId', { fyId: fiscalYearId });
+    }
+
+    const rows = await qb.groupBy('it.status').getRawMany();
+    const out = { total: 0, draft: 0, confirmed: 0, cancelled: 0 };
+    for (const r of rows) {
+      const n = Number(r.count) || 0;
+      out.total += n;
+      if (r.status === 'draft' || r.status === 'confirmed' || r.status === 'cancelled') out[r.status as 'draft' | 'confirmed' | 'cancelled'] = n;
+    }
+    return out;
   }
 
   // ── Import: copy records from another fiscal year ─────────────────────────────

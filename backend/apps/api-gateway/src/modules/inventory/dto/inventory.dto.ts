@@ -2,7 +2,7 @@
 import {
     IsString, IsOptional, IsBoolean, IsInt, IsNumber,
     IsEmail, IsIn, IsArray, IsUUID, Length, Min, Max, Matches,
-    ValidateNested, ValidateIf,
+    ValidateNested, ValidateIf, IsDateString,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -368,9 +368,33 @@ export class CreateInhouseVehicleDto {
     @IsOptional() @IsString() @Length(0, 255)
     vehicleName?: string | null;
 
+    @ApiPropertyOptional({ description: 'Vehicle type (Inventory → Vehicle Types). When set, the vehicle name is taken from it.' })
+    @IsOptional() @IsUUID()
+    vehicleTypeId?: string | null;
+
     @ApiPropertyOptional({ description: 'Road captain assigned to this vehicle' })
     @IsOptional() @IsUUID()
     roadCaptainId?: string | null;
+
+    @ApiPropertyOptional({ example: '2027-03-31', description: 'Blue Book expiry (YYYY-MM-DD)' })
+    @IsOptional() @IsDateString()
+    blueBookExpiry?: string | null;
+
+    @ApiPropertyOptional({ example: '2027-03-31', description: 'Insurance expiry (YYYY-MM-DD)' })
+    @IsOptional() @IsDateString()
+    insuranceExpiry?: string | null;
+
+    @ApiPropertyOptional({ example: '2027-03-31', description: 'Road tax expiry (YYYY-MM-DD)' })
+    @IsOptional() @IsDateString()
+    roadTaxExpiry?: string | null;
+
+    @ApiPropertyOptional({ example: '2027-03-31', description: 'Route permit expiry (YYYY-MM-DD)' })
+    @IsOptional() @IsDateString()
+    routePermitExpiry?: string | null;
+
+    @ApiPropertyOptional({ example: '2027-03-31', description: 'Pollution test expiry (YYYY-MM-DD)' })
+    @IsOptional() @IsDateString()
+    pollutionExpiry?: string | null;
 
     @ApiPropertyOptional({ enum: INHOUSE_CONDITIONS })
     @IsOptional() @IsIn(INHOUSE_CONDITIONS)
@@ -384,7 +408,13 @@ export class CreateInhouseVehicleDto {
 export class UpdateInhouseVehicleDto {
     @IsOptional() @IsString() @Length(1, 50) vehicleNumber?: string;
     @IsOptional() @IsString() @Length(0, 255) vehicleName?: string | null;
+    @IsOptional() @IsUUID() vehicleTypeId?: string | null;
     @IsOptional() @IsUUID() roadCaptainId?: string | null;
+    @IsOptional() @IsDateString() blueBookExpiry?: string | null;
+    @IsOptional() @IsDateString() insuranceExpiry?: string | null;
+    @IsOptional() @IsDateString() roadTaxExpiry?: string | null;
+    @IsOptional() @IsDateString() routePermitExpiry?: string | null;
+    @IsOptional() @IsDateString() pollutionExpiry?: string | null;
     @IsOptional() @IsIn(INHOUSE_CONDITIONS) condition?: 'working' | 'in_repair' | 'damaged' | null;
     @IsOptional() @IsArray() @IsString({ each: true }) resourceUrls?: string[];
     @IsOptional() @IsBoolean() isActive?: boolean;

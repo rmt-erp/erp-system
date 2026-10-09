@@ -10,9 +10,10 @@ import { cn } from "@/lib/utils";
 import { usePermission } from "@/hooks/use-permission";
 import {
   useInhouseVehicles, useCreateInhouseVehicle, useUpdateInhouseVehicle, useDeleteInhouseVehicle,
-  useRoadCaptains, uploadPersonResource,
-  type InhouseVehicle, type InhouseVehicleCondition,
+  useRoadCaptains, uploadPersonResource, useVehicleTypes, useInhouseVehicleExpiryAlerts,
+  type InhouseVehicle, type InhouseVehicleCondition, type InhouseVehicleDocKey,
 } from "@/lib/api/inventory";
+import { InhouseVehicleExpiryAlerts, expiryChipCls, expiryLabel } from "@/components/InhouseVehicleExpiryAlerts";
 import {
   DrawerShell, DrawerHeader, DrawerFooter, Field, SectionHeading,
   EmptyState, TabPage, inputCls, selectCls,
@@ -26,13 +27,42 @@ const CONDITION_OPTIONS: { value: InhouseVehicleCondition; label: string; cls: s
   { value: "damaged",   label: "Damaged",   cls: "bg-rose-50 text-rose-500 border-rose-200" },
 ];
 
+/** Document expiry fields (Blue Book, Insurance, …) — same keys the backend/scheduler use. */
+const DOC_FIELDS: { key: InhouseVehicleDocKey; label: string }[] = [
+  { key: "blueBookExpiry",    label: "Blue Book" },
+  { key: "insuranceExpiry",   label: "Insurance" },
+  { key: "roadTaxExpiry",     label: "Road Tax" },
+  { key: "routePermitExpiry", label: "Route Permit" },
+  { key: "pollutionExpiry",   label: "Pollution Test" },
+];
+
+/** Dropdown value for a vehicle that only has an old free-text name (no vehicle type yet). */
+const LEGACY_NAME = "__legacy__";
+
 const EMPTY_FORM = {
   vehicleNumber: "",
-  vehicleName: "",
+  /** A Vehicle Type id, LEGACY_NAME (keep the old typed name), or "" (none). */
+  vehicleTypeId: "",
   roadCaptainId: "",
   condition: "" as "" | InhouseVehicleCondition,
+  blueBookExpiry: "",
+  insuranceExpiry: "",
+  roadTaxExpiry: "",
+  routePermitExpiry: "",
+  pollutionExpiry: "",
   resourceUrls: [] as string[],
 };
+
+const todayUtc = () => new Date().toISOString().slice(0, 10);
+
+/** Whole days from today (UTC) to a YYYY-MM-DD date — same basis as the server's alerts. */
+function daysUntil(date: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  if (!m) return null;
+  const t = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  const n = todayUtc().split("-").map(Number);
+  return Math.round((t - Date.UTC(n[0], n[1] - 1, n[2])) / 86_400_000);
+}
 
 // ── Add / Edit drawer ─────────────────────────────────────────────────────────
 function InhouseVehicleDrawer({
@@ -48,6 +78,7 @@ function InhouseVehicleDrawer({
   const canManage = canManageGranular || canManageFromSettings;
 
   const { data: captains = [], isLoading: captainsLoading } = useRoadCaptains();
+  const { data: vehicleTypes = [], isLoading: vehicleTypesLoading } = useVehicleTypes();
   const createVehicle = useCreateInhouseVehicle();
   const updateVehicle = useUpdateInhouseVehicle();
 
@@ -68,9 +99,14 @@ function InhouseVehicleDrawer({
     if (initial) {
       setForm({
         vehicleNumber: initial.vehicleNumber ?? "",
-        vehicleName: initial.vehicleName ?? "",
+        vehicleTypeId: initial.vehicleTypeId ?? (initial.vehicleName ? LEGACY_NAME : ""),
         roadCaptainId: initial.roadCaptainId ?? "",
         condition: initial.condition ?? "",
+        blueBookExpiry: initial.blueBookExpiry?.slice(0, 10) ?? "",
+        insuranceExpiry: initial.insuranceExpiry?.slice(0, 10) ?? "",
+        roadTaxExpiry: initial.roadTaxExpiry?.slice(0, 10) ?? "",
+        routePermitExpiry: initial.routePermitExpiry?.slice(0, 10) ?? "",
+        pollutionExpiry: initial.pollutionExpiry?.slice(0, 10) ?? "",
         resourceUrls: initial.resourceUrls ?? [],
       });
     } else {
@@ -79,7 +115,7 @@ function InhouseVehicleDrawer({
   }, [open, initial]);
 
   const setText = useCallback(
-    (key: "vehicleNumber" | "vehicleName") => (e: React.ChangeEvent<HTMLInputElement>) =>
+    (key: "vehicleNumber") => (e: React.ChangeEvent<HTMLInputElement>) =>
       setForm((f) => ({ ...f, [key]: e.target.value })),
     [],
   );
@@ -107,11 +143,27 @@ function InhouseVehicleDrawer({
     if (!canManage || !form.vehicleNumber.trim()) return;
     setPending(true);
     try {
+      // Vehicle name: picked from Vehicle Types. The server stores the type's name as the
+      // vehicle name, so we only send the type id. A legacy typed name (or a type that has
+      // since been deleted) is left untouched by simply not sending either field.
+      const typeSelected = !!form.vehicleTypeId && form.vehicleTypeId !== LEGACY_NAME;
+      const typeStillExists = vehicleTypes.some((t) => t.id === form.vehicleTypeId);
+      const typeFields =
+        typeSelected && typeStillExists
+          ? { vehicleTypeId: form.vehicleTypeId }
+          : form.vehicleTypeId === ""
+            ? { vehicleTypeId: null, vehicleName: null }
+            : {};
       const payload = {
         vehicleNumber: form.vehicleNumber.trim(),
-        vehicleName: form.vehicleName.trim() || null,
+        ...typeFields,
         roadCaptainId: form.roadCaptainId || null,
         condition: form.condition || null,
+        blueBookExpiry: form.blueBookExpiry || null,
+        insuranceExpiry: form.insuranceExpiry || null,
+        roadTaxExpiry: form.roadTaxExpiry || null,
+        routePermitExpiry: form.routePermitExpiry || null,
+        pollutionExpiry: form.pollutionExpiry || null,
         resourceUrls: form.resourceUrls,
       };
       if (initial) await updateVehicle.mutateAsync({ id: initial.id, ...payload });
@@ -129,6 +181,11 @@ function InhouseVehicleDrawer({
   // Keep a saved captain selectable even if they have since been removed from the list.
   const savedCaptainMissing =
     !!form.roadCaptainId && !captains.some((c) => c.id === form.roadCaptainId);
+
+  // Same for the vehicle type: keep the saved one selectable even if it was since deactivated/deleted.
+  const savedTypeMissing =
+    !!form.vehicleTypeId && form.vehicleTypeId !== LEGACY_NAME && !vehicleTypes.some((t) => t.id === form.vehicleTypeId);
+  const hasLegacyName = form.vehicleTypeId === LEGACY_NAME;
 
   return (
     <DrawerShell open={open} onClose={onClose}>
@@ -152,14 +209,29 @@ function InhouseVehicleDrawer({
                 disabled={!canManage}
               />
             </Field>
-            <Field label="Vehicle Name">
-              <Input
-                value={form.vehicleName}
-                onChange={setText("vehicleName")}
-                placeholder="e.g. Hiace #2 (optional)"
-                className={inputCls}
-                disabled={!canManage}
-              />
+            <Field label="Vehicle Type">
+              <select
+                value={form.vehicleTypeId}
+                onChange={(e) => setForm((f) => ({ ...f, vehicleTypeId: e.target.value }))}
+                className={selectCls}
+                disabled={!canManage || vehicleTypesLoading}
+              >
+                <option value="">{vehicleTypesLoading ? "Loading vehicle types…" : "— Not specified —"}</option>
+                {hasLegacyName && (
+                  <option value={LEGACY_NAME}>{initial?.vehicleName ?? "Current name"} (current — pick a type to replace)</option>
+                )}
+                {savedTypeMissing && (
+                  <option value={form.vehicleTypeId}>{initial?.vehicleName ?? "Current vehicle type"} (unavailable)</option>
+                )}
+                {vehicleTypes
+                  .filter((t) => t.isActive !== false || t.id === form.vehicleTypeId)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+              </select>
+              <p className="text-xs text-slate-400">
+                Types come from Inventory Setup → Vehicle Types.
+              </p>
             </Field>
             <Field label="Road Captain">
               <select
@@ -195,6 +267,34 @@ function InhouseVehicleDrawer({
                 ))}
               </select>
             </Field>
+          </div>
+        </div>
+
+        <div>
+          <SectionHeading icon={FileText} label="Document Expiry" />
+          <p className="text-xs text-slate-400 mb-3">
+            Optional — the Transport department is notified as each date approaches.
+          </p>
+          <div className="grid grid-cols-2 gap-4">
+            {DOC_FIELDS.map(({ key, label }) => {
+              const days = form[key] ? daysUntil(form[key]) : null;
+              return (
+                <Field key={key} label={`${label} expiry`}>
+                  <Input
+                    type="date"
+                    value={form[key]}
+                    onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+                    className={inputCls}
+                    disabled={!canManage}
+                  />
+                  {days !== null && days <= 30 && (
+                    <p className={cn("text-xs font-medium", days < 0 ? "text-rose-500" : days <= 7 ? "text-orange-500" : "text-amber-500")}>
+                      {expiryLabel(days)}
+                    </p>
+                  )}
+                </Field>
+              );
+            })}
           </div>
         </div>
 
@@ -266,6 +366,7 @@ function InhouseVehicleDrawer({
 // ── Tab ───────────────────────────────────────────────────────────────────────
 export function InhouseVehiclesTab() {
   const { data: vehicles = [], isLoading } = useInhouseVehicles();
+  const { data: expiryAlerts = [] } = useInhouseVehicleExpiryAlerts();
   const remove = useDeleteInhouseVehicle();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<InhouseVehicle | null>(null);
@@ -296,6 +397,8 @@ export function InhouseVehiclesTab() {
           </Can>
         }
       >
+        <>
+        <InhouseVehicleExpiryAlerts />
         {isLoading ? (
           <div className="flex justify-center py-10">
             <Loader2 className="w-5 h-5 animate-spin text-slate-300" />
@@ -306,6 +409,7 @@ export function InhouseVehiclesTab() {
           <div className="rounded-xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
             {vehicles.map((v) => {
               const cond = CONDITION_OPTIONS.find((c) => c.value === v.condition);
+              const docAlerts = expiryAlerts.filter((a) => a.vehicleId === v.id);
               return (
                 <div
                   key={v.id}
@@ -333,6 +437,14 @@ export function InhouseVehiclesTab() {
                           {v.resourceUrls.length} doc{v.resourceUrls.length > 1 ? "s" : ""}
                         </span>
                       )}
+                      {docAlerts.map((a) => (
+                        <span
+                          key={a.documentKey}
+                          className={cn("text-[10px] font-semibold px-2 py-0.5 rounded-full border", expiryChipCls(a.daysLeft))}
+                        >
+                          {a.documentLabel}: {expiryLabel(a.daysLeft)}
+                        </span>
+                      ))}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
@@ -356,6 +468,7 @@ export function InhouseVehiclesTab() {
             })}
           </div>
         )}
+        </>
       </TabPage>
 
       <InhouseVehicleDrawer open={drawerOpen} onClose={closeDrawer} initial={editing} />

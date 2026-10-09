@@ -495,6 +495,17 @@ export interface ItineraryQuery {
   // Bookings module's itinerary picker (bookings/new page) so a booking can
   // never be started from an itinerary that's still a draft/unverified.
   isLocked?: boolean;
+  // Optional pagination. Omit `limit` to get every itinerary (the default, as before).
+  limit?: number;
+  offset?: number;
+}
+
+/** Per-status totals behind the tab badges on the All itineraries page. */
+export interface ItineraryStatusCounts {
+  total: number;
+  draft: number;
+  confirmed: number;
+  cancelled: number;
 }
 
 // ── Merge ────────────────────────────────────────────────────────────────────
@@ -515,6 +526,11 @@ export interface MergeItinerariesPayload {
 export const itineraryApi = {
   list: (query?: ItineraryQuery) =>
     apiClient.get<Itinerary[]>('/itineraries', { params: query }).then(r => r.data),
+
+  statusCounts: (fiscalYearId?: string) =>
+    apiClient
+      .get<ItineraryStatusCounts>('/itineraries/status-counts', { params: fiscalYearId ? { fiscalYearId } : undefined })
+      .then(r => r.data),
 
   get: (id: string) =>
     apiClient.get<Itinerary>(`/itineraries/${id}`).then(r => r.data),
