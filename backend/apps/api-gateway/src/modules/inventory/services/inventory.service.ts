@@ -3,6 +3,7 @@ import { Injectable, NotFoundException, ConflictException, BadRequestException }
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as XLSX from 'xlsx';
+import { computeExpiryAlerts } from '../utils/inhouse-vehicle-expiry';
 import {
     VendorCategory, RoomType, VehicleType, ProductType,
     MealPlanCode, DestinationCode, WorldAreaCode, SeasonDefinition, PassengerTypeThreshold,
@@ -442,15 +443,34 @@ export class InventoryService {
         return (v ?? '').toLowerCase().replace(/[\s-]+/g, '');
     }
 
-    /** Attaches the road captain's current name (null if none / since deleted). */
+    /**
+     * Attaches the road captain's current name (null if none / since deleted) and the
+     * vehicle type's current name. When a vehicle type is set, `vehicleName` is resolved
+     * live from it, so renaming a type in Inventory → Vehicle Types is reflected here and
+     * in the booking itinerary's vehicle picker. Legacy vehicles keep their stored name.
+     */
     private async withCaptainNames(items: InhouseVehicle[]) {
         const captains = await this.roadCaptainRepo.find();
         const names = new Map(captains.map((c) => [c.id, c.name]));
-        return items.map((v) => ({
-            ...v,
-            roadCaptainId: v.roadCaptainId && names.has(v.roadCaptainId) ? v.roadCaptainId : null,
-            roadCaptainName: v.roadCaptainId ? names.get(v.roadCaptainId) ?? null : null,
-        }));
+        const types = await this.vehicleTypeRepo.find({ withDeleted: true });
+        const typeNames = new Map(types.map((t) => [t.id, t.name]));
+        return items.map((v) => {
+            const typeName = v.vehicleTypeId ? typeNames.get(v.vehicleTypeId) ?? null : null;
+            return {
+                ...v,
+                vehicleTypeName: typeName,
+                vehicleName: typeName ?? v.vehicleName,
+                roadCaptainId: v.roadCaptainId && names.has(v.roadCaptainId) ? v.roadCaptainId : null,
+                roadCaptainName: v.roadCaptainId ? names.get(v.roadCaptainId) ?? null : null,
+            };
+        });
+    }
+
+    private async assertVehicleTypeExists(vehicleTypeId?: string | null): Promise<VehicleType | null> {
+        if (!vehicleTypeId) return null;
+        const vt = await this.vehicleTypeRepo.findOne({ where: { id: vehicleTypeId } });
+        if (!vt) throw new BadRequestException('Selected vehicle type does not exist');
+        return vt;
     }
 
     private async assertCaptainExists(roadCaptainId?: string | null) {
@@ -472,17 +492,34 @@ export class InventoryService {
         return this.withCaptainNames(items);
     }
 
+    /** Document expiry alerts for active in-house vehicles — expired, or expiring within `days` (default 30, max 365). */
+    async getInhouseVehicleExpiryAlerts(days?: number) {
+        const windowDays = Number.isFinite(days) && (days as number) >= 0 ? Math.min(Math.floor(days as number), 365) : 30;
+        const items = await this.inhouseVehicleRepo.find({ where: { isActive: true }, order: { sortOrder: 'ASC', createdAt: 'ASC' } });
+        const named = await this.withCaptainNames(items);
+        return computeExpiryAlerts(named, windowDays);
+    }
+
     async createInhouseVehicle(dto: CreateInhouseVehicleDto) {
         const vehicleNumber = dto.vehicleNumber.trim();
         if (!vehicleNumber) throw new BadRequestException('Vehicle number is required');
         await this.assertVehicleNoFree(vehicleNumber);
         await this.assertCaptainExists(dto.roadCaptainId);
+        const vehicleType = await this.assertVehicleTypeExists(dto.vehicleTypeId);
         const count = await this.inhouseVehicleRepo.count();
         const item = this.inhouseVehicleRepo.create({
             vehicleNumber,
-            vehicleName:   dto.vehicleName?.trim() || null,
+            vehicleTypeId: vehicleType?.id ?? null,
+            // The vehicle name now comes from the chosen vehicle type (kept in the same
+            // column so the booking itinerary's picker keeps working unchanged).
+            vehicleName:   vehicleType ? vehicleType.name : (dto.vehicleName?.trim() || null),
             roadCaptainId: dto.roadCaptainId || null,
             condition:     dto.condition || null,
+            blueBookExpiry:    dto.blueBookExpiry || null,
+            insuranceExpiry:   dto.insuranceExpiry || null,
+            roadTaxExpiry:     dto.roadTaxExpiry || null,
+            routePermitExpiry: dto.routePermitExpiry || null,
+            pollutionExpiry:   dto.pollutionExpiry || null,
             resourceUrls:  dto.resourceUrls ?? [],
             sortOrder:     count,
         });
@@ -501,11 +538,21 @@ export class InventoryService {
             item.vehicleNumber = vehicleNumber;
         }
         if (dto.vehicleName !== undefined) item.vehicleName = dto.vehicleName?.trim() || null;
+        if (dto.vehicleTypeId !== undefined) {
+            const vehicleType = await this.assertVehicleTypeExists(dto.vehicleTypeId);
+            item.vehicleTypeId = vehicleType?.id ?? null;
+            if (vehicleType) item.vehicleName = vehicleType.name;
+        }
         if (dto.roadCaptainId !== undefined) {
             await this.assertCaptainExists(dto.roadCaptainId);
             item.roadCaptainId = dto.roadCaptainId || null;
         }
         if (dto.condition !== undefined) item.condition = dto.condition || null;
+        if (dto.blueBookExpiry !== undefined)    item.blueBookExpiry    = dto.blueBookExpiry || null;
+        if (dto.insuranceExpiry !== undefined)   item.insuranceExpiry   = dto.insuranceExpiry || null;
+        if (dto.roadTaxExpiry !== undefined)     item.roadTaxExpiry     = dto.roadTaxExpiry || null;
+        if (dto.routePermitExpiry !== undefined) item.routePermitExpiry = dto.routePermitExpiry || null;
+        if (dto.pollutionExpiry !== undefined)   item.pollutionExpiry   = dto.pollutionExpiry || null;
         if (dto.resourceUrls !== undefined) item.resourceUrls = dto.resourceUrls;
         if (dto.isActive !== undefined) item.isActive = dto.isActive;
         if (dto.sortOrder !== undefined) item.sortOrder = dto.sortOrder;

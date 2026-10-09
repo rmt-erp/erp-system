@@ -112,11 +112,21 @@ export type InhouseVehicleCondition = 'working' | 'in_repair' | 'damaged';
 export interface InhouseVehicle {
     id: string;
     vehicleNumber: string;
+    /** Resolved from the vehicle type when one is set (legacy vehicles keep their typed name). */
     vehicleName: string | null;
+    /** Inventory → Vehicle Types entry this vehicle was picked from (null for legacy free-text vehicles). */
+    vehicleTypeId: string | null;
+    vehicleTypeName: string | null;
     roadCaptainId: string | null;
     /** Resolved server-side from roadCaptainId (null when none / since deleted). */
     roadCaptainName: string | null;
     condition: InhouseVehicleCondition | null;
+    /** Document expiry dates, YYYY-MM-DD. */
+    blueBookExpiry: string | null;
+    insuranceExpiry: string | null;
+    roadTaxExpiry: string | null;
+    routePermitExpiry: string | null;
+    pollutionExpiry: string | null;
     resourceUrls: string[];
     sortOrder: number;
     isActive: boolean;
@@ -264,15 +274,43 @@ export const useUpdateRoadCaptain = () => { const qc = useQueryClient(); return 
 export const useDeleteRoadCaptain = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/road-captains/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['road-captains'] }) }); };
 
 // ── In-house Vehicles ─────────────────────────────────────────────────────────
+export type InhouseVehicleDocKey = 'blueBookExpiry' | 'insuranceExpiry' | 'roadTaxExpiry' | 'routePermitExpiry' | 'pollutionExpiry';
+
+/** Expired / expiring document, as returned by GET /inventory/inhouse-vehicles/expiry-alerts (most urgent first). */
+export interface InhouseVehicleExpiryAlert {
+  vehicleId: string;
+  vehicleNumber: string;
+  vehicleName: string | null;
+  documentKey: InhouseVehicleDocKey;
+  documentLabel: string;
+  expiryDate: string;
+  /** Negative = already expired, 0 = expires today. */
+  daysLeft: number;
+  status: 'expired' | 'expiring';
+}
+
 export type InhouseVehicleInput = {
   vehicleNumber: string;
   vehicleName?: string | null;
+  vehicleTypeId?: string | null;
   roadCaptainId?: string | null;
   condition?: InhouseVehicleCondition | null;
+  blueBookExpiry?: string | null;
+  insuranceExpiry?: string | null;
+  roadTaxExpiry?: string | null;
+  routePermitExpiry?: string | null;
+  pollutionExpiry?: string | null;
   resourceUrls?: string[];
   isActive?: boolean;
 };
 export const useInhouseVehicles      = () => useQuery<InhouseVehicle[]>({ queryKey: ['inhouse-vehicles'], queryFn: () => get(`${BASE}/inhouse-vehicles`) });
+// Key is nested under ['inhouse-vehicles'] so every create/update/delete below refreshes the alerts too.
+export const useInhouseVehicleExpiryAlerts = (days = 30) => useQuery<InhouseVehicleExpiryAlert[]>({
+  queryKey: ['inhouse-vehicles', 'expiry-alerts', days],
+  queryFn: () => get(`${BASE}/inhouse-vehicles/expiry-alerts?days=${days}`),
+  retry: false,
+  staleTime: 60_000,
+});
 export const useCreateInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (dto: InhouseVehicleInput) => post<InhouseVehicle>(`${BASE}/inhouse-vehicles`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };
 export const useUpdateInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: ({ id, ...dto }: { id: string } & Partial<InhouseVehicleInput>) => patch<InhouseVehicle>(`${BASE}/inhouse-vehicles/${id}`, dto), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };
 export const useDeleteInhouseVehicle = () => { const qc = useQueryClient(); return useMutation({ mutationFn: (id: string) => del(`${BASE}/inhouse-vehicles/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['inhouse-vehicles'] }) }); };

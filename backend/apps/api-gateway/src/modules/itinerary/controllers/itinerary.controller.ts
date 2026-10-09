@@ -68,6 +68,14 @@ export class ItineraryController {
     return this.itineraryService.stats(fiscalYearId, user ?? undefined);
   }
 
+  // Tab badges / header total on the All itineraries page. Same visibility as the list.
+  // Declared above the `:id` routes so "status-counts" isn't parsed as an id.
+  @Get('status-counts')
+  @RequirePermission('itinerary.view', 'itinerary.lookup')
+  statusCounts(@Query('fiscalYearId') fiscalYearId: string | undefined, @CurrentUser() user: RequestUser | null) {
+    return this.itineraryService.statusCounts(fiscalYearId, user ?? undefined);
+  }
+
   /**
    * Feed behind the dashboard "Verify & Lock Requests" widget. Declared
    * above the `:id` routes below so Nest doesn't try to parse "requests" as
