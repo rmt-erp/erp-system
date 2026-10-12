@@ -9,6 +9,7 @@ import { MyTasksController } from './controllers/my-tasks.controller';
 import { BookingRevisionsController } from './controllers/booking-revisions.controller';
 import { VendorEmailRemindersController } from './controllers/vendor-email-reminders.controller';
 import { BookingVendorInvoicesController, VendorInvoiceQueueController } from './controllers/booking-vendor-invoice.controller';
+import { BookingTicketingController, TicketingOverviewController } from './controllers/booking-ticketing.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -22,6 +23,8 @@ import { BookingRevisionService } from './services/booking-revision.service';
 import { BookingVendorEmailService } from './services/booking-vendor-email.service';
 import { BookingVendorReminderService } from './services/booking-vendor-reminder.service';
 import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
+import { BookingTicketingService } from './services/booking-ticketing.service';
+import { BookingTicketingReminderService } from './services/booking-ticketing-reminder.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -36,6 +39,7 @@ import { BookingVendorEmail } from './entities/booking-vendor-email.entity';
 import { BookingVendorEmailReminder } from './entities/booking-vendor-email-reminder.entity';
 import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
 import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-change.entity';
+import { BookingTicketing } from './entities/booking-ticketing.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
@@ -68,6 +72,7 @@ import { NotificationsModule } from '@app/notification';
             BookingVendorEmailReminder,
             BookingVendorInvoice,
             BookingVendorInvoiceChange,
+            BookingTicketing,
             Department,
             Vendor,
             Quotation,
@@ -98,7 +103,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -111,6 +116,8 @@ import { NotificationsModule } from '@app/notification';
         BookingVendorEmailService,
         BookingVendorReminderService,
         BookingVendorInvoiceService,
+        BookingTicketingService,
+        BookingTicketingReminderService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService],
 })

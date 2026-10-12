@@ -1,0 +1,198 @@
+import { apiClient } from './client';
+
+/**
+ * Ticketing workflow — per-airline-line PNR, ACTUAL fare and ticketing time limit, plus the airline
+ * email for STOL / International sectors. Mirrors
+ * backend/.../bookings/services/booking-ticketing.service.ts.
+ *
+ * The actual fare is typed in by Ticketing and is deliberately NOT linked to the costing portal.
+ */
+
+export type TicketingSectorClass = 'stol' | 'international' | 'other';
+export type TicketingStatus = 'not_started' | 'pnr_added' | 'emailed' | 'ticketed';
+
+export const SECTOR_CLASS_LABEL: Record<TicketingSectorClass, string> = {
+  stol: 'STOL',
+  international: 'International',
+  other: 'Other',
+};
+
+export const SECTOR_CLASS_CHIP: Record<TicketingSectorClass, string> = {
+  stol: 'border-orange-200 bg-orange-50 text-orange-700',
+  international: 'border-sky-200 bg-sky-50 text-sky-700',
+  other: 'border-slate-200 bg-slate-50 text-slate-600',
+};
+
+export const TICKETING_STATUS_LABEL: Record<TicketingStatus, string> = {
+  not_started: 'Not started',
+  pnr_added: 'PNR added',
+  emailed: 'Airline emailed',
+  ticketed: 'Ticketed',
+};
+
+export const TICKETING_STATUS_CHIP: Record<TicketingStatus, string> = {
+  not_started: 'border-slate-200 bg-slate-50 text-slate-600',
+  pnr_added: 'border-amber-200 bg-amber-50 text-amber-700',
+  emailed: 'border-sky-200 bg-sky-50 text-sky-700',
+  ticketed: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+};
+
+/** The reminder goes out this many days before the ticketing time limit (server-side cron, 08:00 Kathmandu). */
+export const TTL_REMINDER_DAYS = 5;
+
+export interface TicketingLine {
+  /** "<dayNumber>:<index within that day's airline selections>" — same key the dashboard uses. */
+  lineKey: string;
+  dayNumber: number;
+  airlineId: string | null;
+  airlineName: string;
+  sectorName: string | null;
+  flightNumber: string | null;
+  travelDate: string | null;
+  itineraryTitle: string | null;
+  sectorClass: TicketingSectorClass;
+  sectorClassOverridden: boolean;
+  /** STOL + International sectors are emailed to the airline. */
+  requiresEmail: boolean;
+  pnr: string | null;
+  actualFare: number | null;
+  fareCurrency: string;
+  /** ISO date-time. */
+  ticketingTimeLimit: string | null;
+  /** Negative = overdue. */
+  daysToTtl: number | null;
+  ttlReminderSentAt: string | null;
+  emailSentAt: string | null;
+  emailSentByName: string | null;
+  ticketedAt: string | null;
+  notes: string | null;
+  status: TicketingStatus;
+  updatedByName: string | null;
+  updatedAt: string | null;
+}
+
+export interface TicketingListResponse {
+  canEdit: boolean;
+  lines: TicketingLine[];
+}
+
+export interface SaveTicketingLinePayload {
+  pnr?: string | null;
+  actualFare?: number | null;
+  fareCurrency?: string;
+  /** ISO date-time. */
+  ticketingTimeLimit?: string | null;
+  sectorClass?: TicketingSectorClass;
+  ticketed?: boolean;
+  notes?: string | null;
+}
+
+export interface TicketingEmailCompose {
+  bookingNumber: string;
+  airline: { id: string; name: string; contactPerson: string | null };
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  bodyHtml: string;
+  templateName: string;
+  lineKeys: string[];
+  sectors: { lineKey: string; sectorName: string | null; sectorClass: TicketingSectorClass; travelDate: string | null; emailSentAt: string | null }[];
+  /** Lines still missing PNR / Actual fare / Ticketing time limit — sending is blocked until filled in. */
+  missing: { lineKey: string; sector: string; fields: string[] }[];
+  alreadySent: { lineKey: string; sentAt: string | null }[];
+}
+
+export interface SendTicketingEmailPayload {
+  lineKeys: string[];
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  bodyHtml: string;
+}
+
+export interface TicketingBookingSummary {
+  bookingId: string;
+  totalLines: number;
+  emailLines: number;
+  emailsSent: number;
+  withPnr: number;
+  ticketed: number;
+  nextTtl: string | null;
+  nextTtlDays: number | null;
+  overdue: boolean;
+  status: TicketingStatus;
+}
+
+/** A ticket whose time limit is overdue or close (dashboard panel). */
+export interface TicketingTtlDueItem {
+  bookingId: string;
+  bookingNumber: string;
+  customerName: string | null;
+  lineKey: string;
+  airlineName: string;
+  sectorName: string | null;
+  flightNumber: string | null;
+  travelDate: string | null;
+  pnr: string | null;
+  ticketingTimeLimit: string;
+  daysToTtl: number;
+  overdue: boolean;
+  /** Inside the 5-day reminder window. */
+  reminderDue: boolean;
+  reminderSentAt: string | null;
+  emailSentAt: string | null;
+}
+
+/** Per-line state shown as columns on the Ticketing dashboard (actual fare is never included). */
+export interface TicketingLineState {
+  bookingId: string;
+  lineKey: string;
+  sectorClass: TicketingSectorClass;
+  requiresEmail: boolean;
+  pnr: string | null;
+  ticketingTimeLimit: string | null;
+  daysToTtl: number | null;
+  emailSentAt: string | null;
+  ticketedAt: string | null;
+  status: TicketingStatus;
+}
+
+const base = (bookingId: string) => `/bookings/${bookingId}/ticketing`;
+
+export const bookingTicketingApi = {
+  list: (bookingId: string) => apiClient.get<TicketingListResponse>(base(bookingId)).then((r) => r.data),
+
+  save: (bookingId: string, lineKey: string, payload: SaveTicketingLinePayload) =>
+    apiClient.put<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}`, payload).then((r) => r.data),
+
+  compose: (bookingId: string, lineKeys: string[]) =>
+    apiClient
+      .get<TicketingEmailCompose>(`${base(bookingId)}/emails/compose`, { params: { lineKeys: lineKeys.join(',') } })
+      .then((r) => r.data),
+
+  send: (bookingId: string, payload: SendTicketingEmailPayload) =>
+    apiClient
+      .post<{ sentTo: string[]; lineKeys: string[]; sentAt: string }>(`${base(bookingId)}/emails/send`, payload)
+      .then((r) => r.data),
+
+  /** Progress per booking — used by All Bookings. */
+  summary: (bookingIds: string[]) =>
+    bookingIds.length === 0
+      ? Promise.resolve<TicketingBookingSummary[]>([])
+      : apiClient
+          .get<TicketingBookingSummary[]>('/booking-ticketing/summary', { params: { bookingIds: bookingIds.join(',') } })
+          .then((r) => r.data),
+
+  /** PNR / time limit / email state of every flight line of these bookings — Ticketing dashboard columns. */
+  lines: (bookingIds: string[]) =>
+    bookingIds.length === 0
+      ? Promise.resolve<TicketingLineState[]>([])
+      : apiClient
+          .get<TicketingLineState[]>('/booking-ticketing/lines', { params: { bookingIds: bookingIds.join(',') } })
+          .then((r) => r.data),
+
+  /** Tickets with an overdue / close time limit — Ticketing dashboard. */
+  ttlDue: () => apiClient.get<TicketingTtlDueItem[]>('/booking-ticketing/ttl-due').then((r) => r.data),
+};

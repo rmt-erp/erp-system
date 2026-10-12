@@ -34,6 +34,8 @@ import type { EmailTemplate } from "@/app/types/email";
 import { InhouseVehicleExpiryAlerts } from "@/components/InhouseVehicleExpiryAlerts";
 import { FinalEmailDuePanel } from "./FInalEmailDuePanel";
 import { VendorInvoiceQueuePanel } from "./VendorInvoiceQueuePanel";
+import { TicketingTtlDuePanel } from "./TicketingTtlDuePanel";
+import { bookingTicketingApi, SECTOR_CLASS_LABEL, type TicketingLineState } from "@/lib/api/bookingTicketingApi";
 import { VendorResponseControl } from "@/app/(dashboard)/bookings/components/VendorResponseControl";
 
 // CKEditor touches `window` on mount — must be client-only, no SSR. This is
@@ -164,7 +166,7 @@ const LINE_STATUS_OPTIONS: { value: DashboardLineStatus; label: string }[] = [
   { value: "confirmed", label: "Confirmed" },
   { value: "cancelled", label: "Cancelled" },
   { value: "not_available", label: "Not Available" },
-  { value: "wait_listed", label: "Wait Listed" },
+  { value: "wait_listed", label: "Waitlisted" },
 ];
 
 function statusLabel(status: string) {
@@ -746,6 +748,12 @@ function PermitTable({
   );
 }
 
+/** "21 Nov 2026, 14:30" in Nepal time. */
+const fmtTtl = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", {
+    day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kathmandu",
+  });
+
 function TicketingTable({
   items, selected, onToggle, onStatusChange, onRowClick,
 }: {
@@ -755,6 +763,21 @@ function TicketingTable({
   onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
 }) {
+  // PNR / time limit / airline-email state of every flight line on this page (one request, no fares).
+  const bookingIds = useMemo(() => [...new Set(items.map((i) => i.bookingId))], [items]);
+  const { data: states = [] } = useQuery({
+    queryKey: ["ticketing-line-states", bookingIds.join(",")],
+    queryFn: () => bookingTicketingApi.lines(bookingIds),
+    enabled: bookingIds.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const stateOf = useMemo(() => {
+    const m = new Map<string, TicketingLineState>();
+    states.forEach((st) => m.set(`${st.bookingId}|${st.lineKey}`, st));
+    return m;
+  }, [states]);
+
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
       <thead>
@@ -762,37 +785,82 @@ function TicketingTable({
           <Th>Email</Th>
           <Th>Booking</Th><Th>Customer</Th>
           <Th>Flight Date</Th>
-          <Th>Airline</Th><Th>Sector</Th><Th>Flight No.</Th><Th>Selling Price</Th><Th>Status</Th>
+          <Th>Airline</Th><Th>Sector</Th><Th>Flight No.</Th><Th>Selling Price</Th>
+          <Th>PNR</Th><Th>Time Limit</Th><Th>Airline Email</Th>
+          <Th>Status</Th>
         </tr>
       </thead>
       <tbody>
-        {items.map((it, i) => (
-          <tr
-            key={`${it.bookingId}-${i}`}
-            onClick={() => onRowClick(it.bookingId)}
-            title="View booking details"
-            style={{ cursor: "pointer" }}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "#F8FAFC"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-          >
-            <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
-            <Td bold>{it.bookingNumber}</Td>
-            <Td>{it.customerName ?? "—"}</Td>
-            <ServiceDateCell arrival={it.departureDate} dayNumber={it.dayNumber} status={it.status} />
-            <Td>
-              <VendorCell
-                vendorName={it.vendorName}
-                vendorEmail={it.vendorEmail}
-                vendorSalesEmail={it.vendorSalesEmail}
-                vendorPhone={it.vendorPhone}
-              />
-            </Td>
-            <Td>{it.sectorName ?? "—"}</Td>
-            <Td>{it.flightNumber ?? "—"}</Td>
-            <Td bold>{formatMoney(it.exactNettPayable ?? it.sellingPrice, it.currency)}</Td>
-            <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
-          </tr>
-        ))}
+        {items.map((it, i) => {
+          const st = stateOf.get(`${it.bookingId}|${it.lineKey}`);
+          const days = st?.daysToTtl ?? null;
+          const open = !!st?.ticketingTimeLimit && !st?.ticketedAt;
+          const urgent = open && days !== null && days <= 5;
+          return (
+            <tr
+              key={`${it.bookingId}-${i}`}
+              onClick={() => onRowClick(it.bookingId)}
+              title="View booking details"
+              style={{ cursor: "pointer" }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = "#F8FAFC"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+            >
+              <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
+              <Td bold>{it.bookingNumber}</Td>
+              <Td>{it.customerName ?? "—"}</Td>
+              <ServiceDateCell arrival={it.departureDate} dayNumber={it.dayNumber} status={it.status} />
+              <Td>
+                <VendorCell
+                  vendorName={it.vendorName}
+                  vendorEmail={it.vendorEmail}
+                  vendorSalesEmail={it.vendorSalesEmail}
+                  vendorPhone={it.vendorPhone}
+                />
+              </Td>
+              <Td>
+                {it.sectorName ?? "—"}
+                {st && st.sectorClass !== "other" && (
+                  <div style={{ marginTop: 3, fontSize: 10, fontWeight: 700, color: st.sectorClass === "stol" ? "#C2410C" : "#0369A1" }}>
+                    {SECTOR_CLASS_LABEL[st.sectorClass]}
+                  </div>
+                )}
+              </Td>
+              <Td>{it.flightNumber ?? "—"}</Td>
+              <Td bold>{formatMoney(it.exactNettPayable ?? it.sellingPrice, it.currency)}</Td>
+              <Td bold>{st?.pnr ?? <span style={{ color: "#CBD5E1", fontWeight: 500 }}>—</span>}</Td>
+              <Td>
+                {st?.ticketingTimeLimit ? (
+                  <div>
+                    <div style={{ whiteSpace: "nowrap" }}>{fmtTtl(st.ticketingTimeLimit)}</div>
+                    {st.ticketedAt ? (
+                      <div style={{ fontSize: 10.5, fontWeight: 700, color: "#059669" }}>Ticketed</div>
+                    ) : days !== null ? (
+                      <div style={{ fontSize: 10.5, fontWeight: 700, color: urgent ? "#DC2626" : "#64748B" }}>
+                        {days < 0 ? `Overdue by ${Math.abs(days)}d` : days === 0 ? "Due today" : `${days} day${days === 1 ? "" : "s"} left`}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <span style={{ color: "#CBD5E1" }}>—</span>
+                )}
+              </Td>
+              <Td>
+                {!st ? (
+                  <span style={{ color: "#CBD5E1" }}>—</span>
+                ) : !st.requiresEmail ? (
+                  <span style={{ fontSize: 11, color: "#94A3B8" }}>Not required</span>
+                ) : st.emailSentAt ? (
+                  <span style={{ fontSize: 11, fontWeight: 700, color: "#059669" }}>
+                    Sent {new Date(st.emailSentAt).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "Asia/Kathmandu" })}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 11, fontWeight: 700, color: "#B45309" }}>To send</span>
+                )}
+              </Td>
+              <StatusCell bookingId={it.bookingId} lineKey={it.lineKey} status={it.status} onStatusChange={onStatusChange} />
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
@@ -1662,6 +1730,9 @@ export default function DepartmentDashboardPage() {
       {/* ── Final bookings due: send the final email + vouchers ~15 days before the service (Reservation) ── */}
       {code === "HOTEL" && <VendorInvoiceQueuePanel />}
       {code === "HOTEL" && <FinalEmailDuePanel />}
+
+      {/* ── Ticketing time limits due: overdue / inside the 5-day reminder window (Ticketing) ── */}
+      {code === "TICKETING" && <TicketingTtlDuePanel />}
 
       {/* ── In-house vehicle document expiry alerts (Transport only) ── */}
       {code === "TRANSPORT" && <InhouseVehicleExpiryAlerts className="mb-4" />}

@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { User } from '@app/auth';
+import { User, hasAdminTierRole } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
 import { Booking, BookingStatus, BookingCostingLine, BookingCostingSummary } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
@@ -567,7 +567,9 @@ export class DepartmentDashboardService {
       throw new BadRequestException('Invalid row reference');
     }
 
-    if (!this.canSwitchDepartment(currentUser)) {
+    // Admin-tier roles may set a row's status from the booking's Itinerary table too (same override that
+    // table gives them), so only non-admin users are pinned to their own department's rows.
+    if (!this.canSwitchDepartment(currentUser) && !hasAdminTierRole(currentUser?.roles)) {
       const ownDepartment = await this.resolveOwnDepartment(currentUser);
       const ownCode = ownDepartment?.code?.toUpperCase();
       if (!ownCode || ownCode !== code) {

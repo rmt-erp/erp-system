@@ -27,6 +27,8 @@ import {
   type VehicleAssignment,
 } from "@/lib/api/bookingApi";
 import { isBookingLocked } from "@/lib/booking-lock";
+import { bookingTicketingApi, type TicketingLine } from "@/lib/api/bookingTicketingApi";
+import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
 import { isTaskSection, type TaskSection } from "@/lib/task-sections";
@@ -562,26 +564,25 @@ const tdc = (g: GroupKey, odd: boolean, extra = "", first = false) =>
   }`;
 
 /**
- * PNR cell — type it in, it saves on blur / Enter (Esc reverts). Stored as the
- * flight's confirmation number on its supplier-status row. Read-only text for
- * anyone who can't change statuses.
+ * PNR cell — Ticketing types it in; it saves on blur / Enter (Esc reverts). Read-only text for
+ * anyone who isn't Ticketing (or an Admin). Saved through the Ticketing record of that flight, so the
+ * Ticketing tab shows the same PNR.
  */
 function PnrCell({
-  supplier,
+  saved,
   canEdit,
+  saving,
   onSave,
 }: {
-  supplier: BookingSupplierStatus | undefined;
+  saved: string;
   canEdit: boolean;
-  onSave: (id: string, pnr: string) => void;
+  saving?: boolean;
+  onSave: (pnr: string) => void;
 }) {
-  const saved = supplier?.confirmationNumber ?? "";
   const [value, setValue] = useState(saved);
   useEffect(() => {
     setValue(saved);
   }, [saved]);
-
-  if (!supplier) return <span className="text-[10px] text-slate-300 italic">Not synced</span>;
 
   if (!canEdit) {
     return saved ? (
@@ -594,7 +595,7 @@ function PnrCell({
   const commit = () => {
     const next = value.trim().toUpperCase();
     setValue(next);
-    if (next !== saved) onSave(supplier.id, next);
+    if (next !== saved) onSave(next);
   };
 
   return (
@@ -609,51 +610,124 @@ function PnrCell({
           (e.target as HTMLInputElement).blur();
         }
       }}
+      disabled={saving}
       maxLength={20}
       placeholder="Enter PNR"
       spellCheck={false}
-      className="h-8 w-full min-w-[120px] max-w-[150px] rounded-md border border-amber-200 bg-white px-2 font-mono text-xs font-semibold uppercase tracking-widest text-slate-700 shadow-xs outline-none placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-200"
+      className="h-8 w-full min-w-[120px] max-w-[150px] rounded-md border border-amber-200 bg-white px-2 font-mono text-xs font-semibold uppercase tracking-widest text-slate-700 shadow-xs outline-none placeholder:font-sans placeholder:text-[11px] placeholder:font-normal placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-200 disabled:opacity-60"
     />
   );
 }
 
 /**
- * TTL (ticketing time limit) date cell — DD-MM-YYYY input with a calendar
- * button (the app's shared DatePickerInput). Saved on the flight's
- * supplier-status row as YYYY-MM-DD; clearing the box clears it. Read-only text
- * for anyone who can't change statuses.
+ * TTL (ticketing time limit) date cell — DD-MM-YYYY input with a calendar button (the app's shared
+ * DatePickerInput). Ticketing picks the date; the exact time can be refined on the Ticketing tab and
+ * is shown under the date when it isn't the end of the day. Clearing the box clears the time limit.
  */
 function TtlDateCell({
-  supplier,
+  saved,
+  time,
   canEdit,
   onSave,
 }: {
-  supplier: BookingSupplierStatus | undefined;
+  /** YYYY-MM-DD (Nepal calendar day) or "". */
+  saved: string;
+  /** "HH:mm" Nepal time of the saved time limit, if any. */
+  time: string | null;
   canEdit: boolean;
-  onSave: (id: string, ttlDate: string | null) => void;
+  onSave: (ttlDate: string | null) => void;
 }) {
-  if (!supplier) return <span className="text-[10px] text-slate-300 italic">Not synced</span>;
-
-  const saved = (supplier.ttlDate ?? "").slice(0, 10);
+  const timeNote = time && time !== "23:59" ? <div className="mt-0.5 text-[10px] text-slate-400">{time} NPT</div> : null;
 
   if (!canEdit) {
     if (!saved) return <span className="text-slate-300">—</span>;
     const d = new Date(saved + "T00:00:00");
     return (
-      <span className="font-medium text-slate-700">{Number.isNaN(d.getTime()) ? saved : format(d, "d MMM yyyy")}</span>
+      <div>
+        <span className="font-medium text-slate-700">{Number.isNaN(d.getTime()) ? saved : format(d, "d MMM yyyy")}</span>
+        {timeNote}
+      </div>
     );
   }
 
   return (
-    <DatePickerInput
-      value={saved}
-      onChange={(next) => {
-        if ((next || "") !== saved) onSave(supplier.id, next || null);
-      }}
-      className="h-8 rounded-md border-amber-200 bg-white px-2 pr-8 text-xs shadow-xs"
-    />
+    <div>
+      <DatePickerInput
+        value={saved}
+        onChange={(next) => {
+          if ((next || "") !== saved) onSave(next || null);
+        }}
+        className="h-8 rounded-md border-amber-200 bg-white px-2 pr-8 text-xs shadow-xs"
+      />
+      {timeNote}
+    </div>
   );
 }
+
+/** The four booking statuses a flight can have (shared with the Ticketing dashboard's row status). */
+const FLIGHT_STATUS_LABEL: Record<DashboardLineStatus, string> = {
+  confirmed: "Confirmed",
+  wait_listed: "Waitlisted",
+  cancelled: "Cancelled",
+  not_available: "Not Available",
+};
+const FLIGHT_STATUS_CLASS: Record<DashboardLineStatus | "unset", string> = {
+  confirmed: "bg-emerald-50 text-emerald-600 border-emerald-200",
+  wait_listed: "bg-amber-50 text-amber-600 border-amber-200",
+  cancelled: "bg-rose-50 text-rose-500 border-rose-200",
+  not_available: "bg-slate-100 text-slate-600 border-slate-300",
+  unset: "bg-white text-slate-400 border-slate-200",
+};
+const FLIGHT_STATUS_ORDER: DashboardLineStatus[] = ["confirmed", "wait_listed", "cancelled", "not_available"];
+
+/**
+ * Booking status of ONE flight: Confirmed / Waitlisted / Cancelled / Not Available. Only Ticketing (or an
+ * Admin) can change it; everyone else sees it as a chip. It is the same status the Ticketing dashboard
+ * shows for that row, so both screens always agree.
+ */
+function FlightStatusCell({
+  status,
+  canEdit,
+  disabled,
+  onChange,
+}: {
+  status: DashboardLineStatus | "";
+  canEdit: boolean;
+  disabled: boolean;
+  onChange: (next: DashboardLineStatus) => void;
+}) {
+  const cls = FLIGHT_STATUS_CLASS[status || "unset"];
+  if (!canEdit) {
+    return (
+      <span
+        title="Only the Ticketing department (or an Admin) can change this status"
+        className={`inline-flex h-7 items-center px-3 text-[11px] font-semibold rounded-full border ${cls}`}
+      >
+        {status ? FLIGHT_STATUS_LABEL[status] : "—"}
+      </span>
+    );
+  }
+  return (
+    <Select value={status || undefined} onValueChange={(v) => onChange(v as DashboardLineStatus)} disabled={disabled}>
+      <SelectTrigger size="sm" className={`h-7 px-2 text-[11px] font-semibold rounded-full border ${cls}`}>
+        <SelectValue placeholder="Select status" />
+      </SelectTrigger>
+      <SelectContent>
+        {FLIGHT_STATUS_ORDER.map((s) => (
+          <SelectItem key={s} value={s} className="text-xs">
+            {FLIGHT_STATUS_LABEL[s]}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** "yyyy-MM-dd" of an instant on the Nepal calendar. */
+const nptDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kathmandu" });
+/** "HH:mm" of an instant in Nepal time. */
+const nptTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Kathmandu", hour: "2-digit", minute: "2-digit", hour12: false });
 
 /**
  * Generic searchable dropdown (popover list) used for Vehicle Number and Road
@@ -1387,43 +1461,84 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onSettled: invalidate,
   });
 
-  // PNR → the flight's confirmation number. Optimistic, rolled back on failure.
-  const pnrMutation = useMutation({
-    mutationFn: ({ id, pnr }: { id: string; pnr: string }) =>
-      bookingApi.updateSupplier(bookingId, id, { confirmationNumber: pnr }),
-    onMutate: async ({ id, pnr }) => {
-      await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
-      const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);
-      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
-        (old ?? []).map((s) => (s.id === id ? { ...s, confirmationNumber: pnr } : s)),
-      );
-      return { previous };
-    },
-    onError: (e: any, _vars, ctx) => {
-      if (ctx?.previous) qc.setQueryData(["booking-suppliers", bookingId], ctx.previous);
-      toast({ title: "Could not save PNR", description: e?.message, variant: "destructive" });
-    },
-    onSettled: invalidate,
+  // ── Flights: PNR, TTL date and booking status ──────────────────────────────────────────────────────
+  // Ticketing (and Admins) work these even after the booking is confirmed, so — unlike the other
+  // bands — they are not switched off by the confirmed-booking lock. Old (read-only) versions stay read-only.
+  const canWorkFlights = useMemo(() => {
+    if (!hasHydrated || !user || readOnly) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    return sectionForDepartment(user.department) === "flight";
+  }, [hasHydrated, user, isSuperAdmin, readOnly]);
+
+  // PNR / TTL live on the Ticketing record of each flight (same data as the Ticketing tab).
+  const { data: ticketingData } = useQuery({
+    queryKey: ["booking-ticketing", bookingId],
+    queryFn: () => bookingTicketingApi.list(bookingId),
+    enabled: sections.flight,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const ticketingByKey = useMemo(() => {
+    const m = new Map<string, TicketingLine>();
+    (ticketingData?.lines ?? []).forEach((l) => m.set(l.lineKey, l));
+    return m;
+  }, [ticketingData]);
+  const flightLine = (dayNumber: number, i: number) => ticketingByKey.get(`${dayNumber}:${i}`);
+
+  const invalidateTicketing = () => {
+    qc.invalidateQueries({ queryKey: ["booking-ticketing", bookingId] });
+    qc.invalidateQueries({ queryKey: ["booking-ticketing-summary"] });
+    qc.invalidateQueries({ queryKey: ["ticketing-ttl-due"] });
+    qc.invalidateQueries({ queryKey: ["ticketing-line-states"] });
+    invalidate();
+  };
+
+  const ticketingSave = useMutation({
+    mutationFn: ({ lineKey, payload }: { lineKey: string; payload: Parameters<typeof bookingTicketingApi.save>[2] }) =>
+      bookingTicketingApi.save(bookingId, lineKey, payload),
+    onError: (e: any) =>
+      toast({ title: "Could not save", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: invalidateTicketing,
   });
 
-  // TTL date → the flight's ttlDate. Optimistic, rolled back on failure.
-  const ttlMutation = useMutation({
-    mutationFn: ({ id, ttlDate }: { id: string; ttlDate: string | null }) =>
-      bookingApi.updateSupplier(bookingId, id, { ttlDate }),
-    onMutate: async ({ id, ttlDate }) => {
-      await qc.cancelQueries({ queryKey: ["booking-suppliers", bookingId] });
-      const previous = qc.getQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId]);
-      qc.setQueryData<BookingSupplierStatus[]>(["booking-suppliers", bookingId], (old) =>
-        (old ?? []).map((s) => (s.id === id ? { ...s, ttlDate } : s)),
-      );
-      return { previous };
+  const savePnr = (dayNumber: number, i: number, pnr: string) =>
+    ticketingSave.mutate({ lineKey: `${dayNumber}:${i}`, payload: { pnr: pnr || null } });
+
+  // The date picker only has a day: keep the time already saved for this flight, else end of day (Nepal time).
+  const saveTtlDate = (dayNumber: number, i: number, ttlDate: string | null) => {
+    const existing = flightLine(dayNumber, i)?.ticketingTimeLimit;
+    const time = existing ? nptTime(existing) : "23:59";
+    ticketingSave.mutate({
+      lineKey: `${dayNumber}:${i}`,
+      payload: { ticketingTimeLimit: ttlDate ? `${ttlDate}T${time}:00+05:45` : null },
+    });
+  };
+
+  // Booking status of a flight — the same per-row status the Ticketing dashboard uses.
+  const flightStatusMutation = useMutation({
+    mutationFn: ({ lineKey, status }: { lineKey: string; status: DashboardLineStatus }) =>
+      departmentDashboardApi.updateLineStatus(bookingId, lineKey, status),
+    onError: (e: any) =>
+      toast({ title: "Could not update status", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["booking", bookingId] });
+      invalidateTicketing();
     },
-    onError: (e: any, _vars, ctx) => {
-      if (ctx?.previous) qc.setQueryData(["booking-suppliers", bookingId], ctx.previous);
-      toast({ title: "Could not save TTL date", description: e?.message, variant: "destructive" });
-    },
-    onSettled: invalidate,
   });
+
+  /** Mirrors the dashboard's rule: a Confirmed / Cancelled itinerary row wins, then the row's own status, then the booking's. */
+  const flightStatusOf = (dayNumber: number, i: number): DashboardLineStatus | "" => {
+    const sup = supplierFor("flight" as SupplierType, dayNumber, i);
+    if (sup?.status === "confirmed") return "confirmed";
+    if (sup?.status === "cancelled") return "cancelled";
+    const stored = (booking as any)?.lineStatuses?.[`TICKETING:${dayNumber}:${i}`];
+    if (stored && (FLIGHT_STATUS_ORDER as string[]).includes(stored)) return stored as DashboardLineStatus;
+    const b = (booking as any)?.status as string | undefined;
+    if (b && ["confirmed", "partially_paid", "fully_paid", "in_progress", "completed"].includes(b)) return "confirmed";
+    if (b === "cancelled") return "cancelled";
+    return "";
+  };
 
   // Vehicle number / road captain for a booked vehicle → the transport row's
   // vehicleAssignments (whole array is sent). Optimistic, rolled back on failure.
@@ -1989,7 +2104,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("flight")}>PNR</th>
               <th className={thc("flight")}>Flight Date</th>
               <th className={thc("flight")}>TTL Date</th>
-              <th className={thc("flight")}>Flight Status</th>
+              <th className={thc("flight")}>Booking Status</th>
                 </>
               )}
               {sections.guide && (
@@ -2177,7 +2292,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.flight && (
                     <>
-                  {/* Flight: Airline · Sector · PNR · Flight Date · Flight Status */}
+                  {/* Flight: Airline · Sector · PNR · Flight Date · TTL Date · Booking Status */}
                   <td className={tdc("flight", odd, "min-w-[140px]", true)}>
                     {row.airline.length === 0 ? (
                       <span className="text-slate-300">—</span>
@@ -2213,9 +2328,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {row.airline.map((_, i) => (
                           <div key={i} className={SLOT}>
                             <PnrCell
-                              supplier={supplierFor("flight" as SupplierType, row.dayNumber, i)}
-                              canEdit={canEditStatus}
-                              onSave={(id, pnr) => pnrMutation.mutate({ id, pnr })}
+                              saved={flightLine(row.dayNumber, i)?.pnr ?? supplierFor("flight" as SupplierType, row.dayNumber, i)?.confirmationNumber ?? ""}
+                              canEdit={canWorkFlights}
+                              saving={ticketingSave.isPending}
+                              onSave={(pnr) => savePnr(row.dayNumber, i, pnr)}
                             />
                           </div>
                         ))}
@@ -2243,16 +2359,40 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                         {row.airline.map((_, i) => (
                           <div key={i} className={SLOT}>
                             <TtlDateCell
-                              supplier={supplierFor("flight" as SupplierType, row.dayNumber, i)}
-                              canEdit={canEditStatus}
-                              onSave={(id, ttlDate) => ttlMutation.mutate({ id, ttlDate })}
+                              saved={
+                                flightLine(row.dayNumber, i)?.ticketingTimeLimit
+                                  ? nptDay(flightLine(row.dayNumber, i)!.ticketingTimeLimit!)
+                                  : (supplierFor("flight" as SupplierType, row.dayNumber, i)?.ttlDate ?? "").slice(0, 10)
+                              }
+                              time={flightLine(row.dayNumber, i)?.ticketingTimeLimit ? nptTime(flightLine(row.dayNumber, i)!.ticketingTimeLimit!) : null}
+                              canEdit={canWorkFlights}
+                              onSave={(ttlDate) => saveTtlDate(row.dayNumber, i, ttlDate)}
                             />
                           </div>
                         ))}
                       </div>
                     )}
                   </td>
-                  <td className={tdc("flight", odd)}>{renderStatusCells("flight" as SupplierType, row.dayNumber, row.airline.length, true)}</td>
+                  <td className={tdc("flight", odd, "min-w-[150px]")}>
+                    {row.airline.length === 0 ? (
+                      <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {row.airline.map((_, i) => (
+                          <div key={i} className={SLOT}>
+                            <FlightStatusCell
+                              status={flightStatusOf(row.dayNumber, i)}
+                              canEdit={canWorkFlights}
+                              disabled={flightStatusMutation.isPending}
+                              onChange={(status) =>
+                                flightStatusMutation.mutate({ lineKey: `TICKETING:${row.dayNumber}:${i}`, status })
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
                     </>
                   )}
 
