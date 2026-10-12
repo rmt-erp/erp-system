@@ -14,6 +14,13 @@ import { Input } from '@/components/ui/input';
 import { Can } from '@/components/can';
 import { useIsAdmin } from '@/hooks/use-is-admin';
 import { useIsReservation } from '@/hooks/use-is-reservation';
+import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
+import {
+  bookingTicketingApi,
+  TICKETING_STATUS_CHIP,
+  TICKETING_STATUS_LABEL,
+  type TicketingBookingSummary,
+} from '@/lib/api/bookingTicketingApi';
 import { useToast } from '@/hooks/use-toast';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -127,6 +134,37 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: 'cancelled', label: 'Cancelled' },
 ];
 
+/** Ticketing status of one booking: progress chip, "n/m with PNR", and the next time limit. */
+function TicketingCell({ booking, summary }: { booking: Booking; summary?: TicketingBookingSummary }) {
+  if (!summary) return <span className="text-slate-300 text-xs">…</span>;
+  if (summary.totalLines === 0) return <span className="text-slate-400 text-xs">No flights</span>;
+  const days = summary.nextTtlDays;
+  const ttlText =
+    summary.nextTtl && summary.status !== 'ticketed'
+      ? days === null ? null
+        : days < 0 ? `TTL overdue by ${Math.abs(days)}d`
+        : days === 0 ? 'TTL today'
+        : `TTL in ${days}d`
+      : null;
+  const urgent = summary.overdue || (days !== null && days <= 5);
+  return (
+    <Link href={`/bookings/${booking.id}?tab=ticketing`} className="block group/t" title="Open the Ticketing tab">
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${TICKETING_STATUS_CHIP[summary.status]}`}>
+        {TICKETING_STATUS_LABEL[summary.status]}
+      </span>
+      <p className="text-[10px] text-slate-400 mt-0.5">
+        PNR {summary.withPnr}/{summary.totalLines} · Ticketed {summary.ticketed}/{summary.totalLines}
+      </p>
+      {summary.emailLines > 0 && (
+        <p className="text-[10px] text-slate-400">Airline email {summary.emailsSent}/{summary.emailLines}</p>
+      )}
+      {ttlText && (
+        <p className={`text-[10px] font-semibold ${urgent ? 'text-rose-600' : 'text-slate-500'}`}>{ttlText}</p>
+      )}
+    </Link>
+  );
+}
+
 export default function BookingsPage() {
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<BookingStatus | ''>('');
@@ -136,6 +174,8 @@ export default function BookingsPage() {
   const isAdmin = useIsAdmin(); // Delete is restricted to Super Admin / Admin
   // Creating bookings is exclusively a Sales task — Reservation works the tasks Sales sends it.
   const isReservation = useIsReservation();
+  // Ticketing (and Admins) also see how far each booking's flight ticketing has got.
+  const showTicketing = useCanWorkTicketing();
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
@@ -253,6 +293,17 @@ export default function BookingsPage() {
     ? [...searched].sort((a, b) => arrivalTime(a.departureDate) - arrivalTime(b.departureDate))
     : searched;
 
+  // Ticketing progress (PNR / airline email / ticketed, next time limit) for the bookings on this page.
+  const ticketingIds = (filtered ?? []).map((b) => b.id);
+  const { data: ticketingSummaries = [] } = useQuery({
+    queryKey: ['booking-ticketing-summary', ticketingIds.join(',')],
+    queryFn: () => bookingTicketingApi.summary(ticketingIds),
+    enabled: showTicketing && ticketingIds.length > 0,
+    retry: false,
+    staleTime: 60_000,
+  });
+  const ticketingByBooking = new Map<string, TicketingBookingSummary>(ticketingSummaries.map((t) => [t.bookingId, t]));
+
   return (
     <Can
       permission="bookings.view"
@@ -346,6 +397,9 @@ export default function BookingsPage() {
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Group</th>
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
+                    {showTicketing && (
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Ticketing</th>
+                    )}
                     <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Created By</th>
                     <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Actions</th>
                   </tr>
@@ -411,6 +465,11 @@ export default function BookingsPage() {
                             {sc.label}
                           </span>
                         </td>
+                        {showTicketing && (
+                          <td className="px-4 py-3.5">
+                            <TicketingCell booking={b} summary={ticketingByBooking.get(b.id)} />
+                          </td>
+                        )}
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-1.5 text-xs text-slate-600">
                             <User className="w-3 h-3 text-slate-300 shrink-0" />
