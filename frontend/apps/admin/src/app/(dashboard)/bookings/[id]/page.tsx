@@ -36,6 +36,8 @@ import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useIsReservation } from '@/hooks/use-is-reservation';
+import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
+import { BookingTicketingPanel } from '../components/BookingTicketingPanel';
 import { useAuthStore } from '@/store/auth.store';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
@@ -64,7 +66,9 @@ const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communica
 const AMENDMENTS_TAB = 'Amendments' as const;
 // Reservation's invoice verification — only shown to people who may record or approve vendor invoices.
 const VENDOR_INVOICES_TAB = 'Vendor Invoices' as const;
-type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB;
+// Ticketing (Airline / Flight) department — PNR, actual fare, time limit and the airline email.
+const TICKETING_TAB = 'Ticketing' as const;
+type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB;
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -78,6 +82,7 @@ export default function BookingDetailPage() {
     linkedTab === 'communication' ? 'Communication'
       : linkedTab === 'itinerary' ? 'Itinerary'
       : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
+      : linkedTab === 'ticketing' ? TICKETING_TAB
       : null;
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
@@ -97,6 +102,8 @@ export default function BookingDetailPage() {
   const canEditBooking = useCanEditBooking(booking);
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
+  // Ticketing staff (and Admins) get a Ticketing tab on every booking.
+  const canWorkTicketing = useCanWorkTicketing();
   const locked = isBookingLocked(booking);
   // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards still work for
   // Reservation: with a task id they land on Communication (where the task chat lives), else on Pax Detail.
@@ -104,7 +111,10 @@ export default function BookingDetailPage() {
   const currentTab: Tab =
     isReservation && activeTab === 'Itinerary'
       ? (hasTaskLink ? 'Communication' : 'Pax Detail')
-      : activeTab;
+      // A ?tab=ticketing link opened by someone outside Ticketing / Admin falls back to the first tab.
+      : activeTab === TICKETING_TAB && authHydrated && !canWorkTicketing
+        ? 'Pax Detail'
+        : activeTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
   // The booking itself always holds the LATEST version, so every tab below keeps
@@ -177,6 +187,7 @@ export default function BookingDetailPage() {
   const visibleTabs: Tab[] = [
     // Reservation does not get the booking's Itinerary tab.
     ...TABS.filter((t) => !(isReservation && t === 'Itinerary')),
+    ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
     ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
   ];
@@ -451,6 +462,16 @@ export default function BookingDetailPage() {
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Invoice</h1>
             <p className="text-slate-500 text-sm mb-6">Costing this booking was quoted at, and its payment history.</p>
             <BookingInvoicePanel booking={booking} />
+          </div>
+        )}
+
+        {currentTab === TICKETING_TAB && canWorkTicketing && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Ticketing</h1>
+            <p className="text-slate-500 text-sm mb-6">
+              Record the PNR, the actual ticketing fare and the ticketing time limit for each flight, then email the airline for STOL and International sectors. A reminder goes out 5 days before each time limit.
+            </p>
+            <BookingTicketingPanel bookingId={booking.id} bookingNumber={booking.bookingNumber} />
           </div>
         )}
 
