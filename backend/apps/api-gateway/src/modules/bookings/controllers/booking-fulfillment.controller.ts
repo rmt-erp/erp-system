@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, ParseUUIDPipe, Res } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RequirePermission, CurrentUser } from '@app/auth';
@@ -7,10 +7,17 @@ import { BookingSupplierStatusService } from '../services/booking-supplier-statu
 import { BookingVoucherService } from '../services/booking-voucher.service';
 import { BookingAmendmentService } from '../services/booking-amendment.service';
 import { BookingTaskService } from '../services/booking-task.service';
+import { BookingVendorEmailService } from '../services/booking-vendor-email.service';
+import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { CreateAmendmentDto } from '../dto/create-amendment.dto';
-import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto } from '../dto/task.dto';
+import {
+  SendBookingVendorEmailDto,
+  VendorEmailComposeQueryDto,
+  VendorEmailVendorsQueryDto,
+} from '../dto/booking-vendor-email.dto';
+import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto, SetVendorResponseDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
 /**
@@ -30,6 +37,8 @@ export class BookingFulfillmentController {
     private readonly voucherService: BookingVoucherService,
     private readonly amendmentService: BookingAmendmentService,
     private readonly taskService: BookingTaskService,
+    private readonly vendorEmailService: BookingVendorEmailService,
+    private readonly invoices: BookingVendorInvoiceService,
   ) {}
 
   // ── Supplier booking status tracking ────────────────────────────────────
@@ -69,6 +78,7 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);
+    await this.supplierStatusService.assertNewLineAllowed(bookingId, dto.supplierType, dto.supplierName, user);
     return this.supplierStatusService.create(bookingId, dto);
   }
 
@@ -83,6 +93,12 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);
+    // Approved vendor invoice → this vendor's lines are frozen (Admin can still change them).
+    await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
+    // Status changes belong to the department that owns the supplier type (hotel → Reservation, …).
+    if (dto.status !== undefined) {
+      await this.supplierStatusService.assertMayChangeStatus(bookingId, id, user);
+    }
     return this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
   }
 
@@ -96,7 +112,61 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);
+    await this.supplierStatusService.assertRowUnlocked(bookingId, id, user);
     return this.supplierStatusService.remove(bookingId, id);
+  }
+
+  // ── Vendor emails (Reservation workflow: preliminary booking / amendment / final booking + vouchers) ───
+  //
+  // One email goes to ONE vendor about ONE booking (QT number). Who may send is decided in
+  // BookingVendorEmailService (Reservation for every vendor section, the owning department for its
+  // own section, Admin for any; Sales cannot) — so these routes only need bookings.view, which the
+  // Reservation role has even though it cannot edit bookings. They are deliberately NOT blocked on
+  // confirmed bookings: vendor communication happens after a booking is confirmed.
+
+  @Get('vendor-emails')
+  @ApiOperation({ summary: 'Every vendor email sent for this booking, newest first' })
+  @RequirePermission('bookings.view')
+  async vendorEmailHistory(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.vendorEmailService.history(bookingId);
+  }
+
+  // Fixed routes before any `:id` style route.
+  @Get('vendor-emails/vendors')
+  @ApiOperation({ summary: 'The vendors of one Itinerary-table section of this booking, with contact details and what was already sent to each' })
+  @RequirePermission('bookings.view')
+  async vendorEmailVendors(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Query() q: VendorEmailVendorsQueryDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.vendorEmailService.listVendors(booking, q.section, user ?? undefined);
+  }
+
+  @Get('vendor-emails/compose')
+  @ApiOperation({ summary: 'Pre-filled draft (To, CC, subject, body) of a preliminary / amendment / final email to one vendor' })
+  @RequirePermission('bookings.view')
+  async composeVendorEmail(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Query() q: VendorEmailComposeQueryDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.vendorEmailService.compose(booking, q, user ?? undefined);
+  }
+
+  @Post('vendor-emails/send')
+  @ApiOperation({ summary: 'Send the vendor email (final booking attaches the generated service vouchers; preliminary moves Sales\' request to On going)' })
+  @RequirePermission('bookings.view')
+  async sendVendorEmail(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: SendBookingVendorEmailDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.vendorEmailService.send(booking, dto, user ?? undefined);
   }
 
   // ── Voucher generation ───────────────────────────────────────────────────
@@ -185,6 +255,9 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     this.bookingsService.assertNotLocked(booking);
+    if (dto.departureDate || dto.returnDate) {
+      await this.invoices.assertNoApprovedInvoice(bookingId, user);
+    }
     return this.amendmentService.apply(booking, dto, user?.id);
   }
 
@@ -332,6 +405,23 @@ export class BookingFulfillmentController {
   ) {
     await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.taskService.resolve(bookingId, id, user ?? undefined);
+  }
+
+  @Patch('tasks/:id/vendor-response')
+  @ApiOperation({
+    summary: 'Record the vendor\'s answer on a request: Confirmed / Waitlisted / Not able to confirm (department the request was sent to)',
+  })
+  // Same convention as reply / resolve / reopen: bookings.view to reach it, and the service checks that the
+  // caller belongs to the department the request was routed to (so Reservation needs no bookings.edit).
+  @RequirePermission('bookings.view')
+  async setTaskVendorResponse(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetVendorResponseDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.taskService.setVendorResponse(bookingId, id, dto.status, dto.note, user ?? undefined);
   }
 
   @Patch('tasks/:id/reopen')

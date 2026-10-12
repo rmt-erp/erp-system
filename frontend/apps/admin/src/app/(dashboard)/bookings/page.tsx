@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Can } from '@/components/can';
 import { useIsAdmin } from '@/hooks/use-is-admin';
+import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useToast } from '@/hooks/use-toast';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -133,6 +134,8 @@ export default function BookingsPage() {
   const [quickViewBooking, setQuickViewBooking] = useState<Booking | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const isAdmin = useIsAdmin(); // Delete is restricted to Super Admin / Admin
+  // Creating bookings is exclusively a Sales task — Reservation works the tasks Sales sends it.
+  const isReservation = useIsReservation();
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
@@ -269,14 +272,16 @@ export default function BookingsPage() {
               <p className="text-xs text-slate-400 mt-0.5">{data.meta.total} total bookings</p>
             )}
           </div>
-          <Can permission="bookings.create">
-            <Link href="/bookings/new">
-              <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
-                <Plus className="w-4 h-4" />
-                New Booking
-              </Button>
-            </Link>
-          </Can>
+          {!isReservation && (
+            <Can permission="bookings.create">
+              <Link href="/bookings/new">
+                <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
+                  <Plus className="w-4 h-4" />
+                  New Booking
+                </Button>
+              </Link>
+            </Can>
+          )}
         </div>
       </div>
 
@@ -323,7 +328,11 @@ export default function BookingsPage() {
               <FileText className="w-10 h-10 text-slate-200 mx-auto mb-3" />
               <p className="text-sm font-medium text-slate-500">No bookings found</p>
               <p className="text-xs text-slate-400 mt-1">
-                {search ? 'Try a different search term' : 'Create your first booking to get started'}
+                {search
+                  ? 'Try a different search term'
+                  : isReservation
+                    ? 'Bookings will appear here once Sales creates them'
+                    : 'Create your first booking to get started'}
               </p>
             </div>
           ) : (

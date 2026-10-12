@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardPlus, Loader2, Users } from "lucide-react";
+import { AlertTriangle, ClipboardPlus, Layers, Loader2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import type { BookingTaskPriority } from "@/lib/api/bookingApi";
+import { bookingApi, type BookingTaskPriority } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { departmentOwnsSection, TASK_SECTION_LABEL, type TaskSection } from "@/lib/task-sections";
 
@@ -39,12 +39,18 @@ interface AssignSectionTaskButtonProps {
  * booking's Itinerary table (Stay, Transport, Flight, Guide, Permit,
  * Activities, Activity Suppliers).
  *
- * Pressing it opens a small dialog; submitting creates a task routed to the
- * department that owns the section. That department receives it in its
- * dashboard's task panel and its My Tasks page — "You have a new task for
+ * Pressing it opens a small dialog; submitting creates a request (a task)
+ * routed to the department that owns the section. That department receives it
+ * in its dashboard (the Reservation dashboard lists ONLY bookings Sales has
+ * sent a request for) and its My Tasks page — "You have a new task for
  * booking file …" — and clicking it reopens this exact section of the
  * Itinerary tab. The department is never chosen here: the server derives it
- * from the section, so a task can't be sent to the wrong team.
+ * from the section, so a request can't be sent to the wrong team.
+ *
+ * Multi-package bookings: the request can be for the whole booking or for one
+ * or more of its itineraries (one request is created per itinerary picked, so
+ * each can be tracked and resolved on its own). The package list comes from
+ * the booking query the Itinerary table already runs (shared cache entry).
  */
 export function AssignSectionTaskButton({ bookingId, bookingNumber, section, openCount = 0 }: AssignSectionTaskButtonProps) {
   const { toast } = useToast();
@@ -56,6 +62,20 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
   const [onlySelected, setOnlySelected] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const [dueDate, setDueDate] = useState("");
+  // Multi-package bookings: whole booking (default) or a hand-picked set of itineraries.
+  const [wholeBooking, setWholeBooking] = useState(true);
+  const [pickedItineraries, setPickedItineraries] = useState<string[]>([]);
+
+  // Same query (and cache entry) the Itinerary table runs — gives us the booking's packages.
+  const { data: booking } = useQuery({
+    queryKey: ["booking", bookingId],
+    queryFn: () => bookingApi.getOne(bookingId),
+    staleTime: 60_000,
+  });
+  const packages = booking?.packages ?? [];
+  const isMultiPackage = packages.length > 1;
+  const today = new Date().toISOString().slice(0, 10);
 
   // Departments + users — same endpoint the Communication tab's "New task" form uses.
   const { data: options, isLoading: optionsLoading, isError: optionsError } = useQuery({
@@ -80,22 +100,35 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
     setPriority("medium");
     setOnlySelected(false);
     setPicked([]);
+    setDueDate("");
+    setWholeBooking(true);
+    setPickedItineraries([]);
   }
 
   const assign = useMutation({
-    mutationFn: () =>
-      bookingTasksApi.assignSection(bookingId, {
+    mutationFn: async () => {
+      const base = {
         section,
         note: note.trim() || undefined,
         priority,
+        dueDate: dueDate || undefined,
         assigneeIds: onlySelected && picked.length ? picked : undefined,
-      }),
-    onSuccess: () => {
+      };
+      // One request per itinerary picked (each is tracked and resolved on its own); otherwise a single whole-booking request.
+      if (isMultiPackage && !wholeBooking) {
+        return Promise.all(
+          pickedItineraries.map((itineraryId) => bookingTasksApi.assignSection(bookingId, { ...base, itineraryId })),
+        );
+      }
+      return [await bookingTasksApi.assignSection(bookingId, base)];
+    },
+    onSuccess: (created) => {
+      const n = created.length;
       toast({
-        title: `Task sent to ${deptNames || label}`,
+        title: n > 1 ? `${n} requests sent to ${deptNames || label}` : `Request sent to ${deptNames || label}`,
         description: bookingNumber
-          ? `They'll see it for booking file ${bookingNumber} in My Tasks and on their dashboard.`
-          : "They'll see it in My Tasks and on their dashboard.",
+          ? `They'll see ${n > 1 ? "them" : "it"} for booking file ${bookingNumber} on their dashboard and in My Tasks.`
+          : `They'll see ${n > 1 ? "them" : "it"} on their dashboard and in My Tasks.`,
       });
       qc.invalidateQueries({ queryKey: ["booking-tasks", bookingId] });
       qc.invalidateQueries({ queryKey: ["my-tasks"] });
@@ -104,7 +137,7 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
     },
     onError: (e: any) =>
       toast({
-        title: "Could not assign the task",
+        title: "Could not send the request",
         description: e?.response?.data?.message ?? e?.message,
         variant: "destructive",
       }),
@@ -112,7 +145,18 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
 
   const noDepartment = !optionsLoading && !optionsError && owningDepartments.length === 0;
   const needsPeople = onlySelected && picked.length === 0;
-  const canSubmit = !assign.isPending && !optionsLoading && !optionsError && !noDepartment && !needsPeople;
+  const needsItinerary = isMultiPackage && !wholeBooking && pickedItineraries.length === 0;
+  const canSubmit =
+    !assign.isPending && !optionsLoading && !optionsError && !noDepartment && !needsPeople && !needsItinerary;
+
+  const toggleItinerary = (id: string) => {
+    const next = pickedItineraries.includes(id)
+      ? pickedItineraries.filter((p) => p !== id)
+      : [...pickedItineraries, id];
+    setPickedItineraries(next);
+    // Un-picking the last itinerary falls back to "whole booking".
+    setWholeBooking(next.length === 0);
+  };
 
   const togglePerson = (id: string) =>
     setPicked((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
@@ -141,19 +185,21 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
           setOpen(v);
         }}
       >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Assign task — {label}</DialogTitle>
+        <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+          <DialogHeader className="shrink-0 border-b border-slate-100 px-6 pb-4 pt-6 pr-12">
+            <DialogTitle>Assign Task — {label}</DialogTitle>
             <DialogDescription>
               {bookingNumber ? `Booking file ${bookingNumber}. ` : ""}
               {optionsLoading
                 ? "Finding the right department…"
                 : noDepartment
                   ? ""
-                  : `This goes straight to the ${deptNames || label} team's dashboard and My Tasks page.`}
+                  : `This goes straight to the ${deptNames || label} team's dashboard and My Tasks page — it only appears there once you send it.`}
             </DialogDescription>
           </DialogHeader>
 
+          {/* Scrollable body — the dialog is capped to 90% of the screen height, so long content scrolls here */}
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {noDepartment && (
             <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -171,6 +217,50 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
           )}
 
           <div className="space-y-4">
+            {isMultiPackage && (
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-slate-600">Which itinerary is this request for?</span>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWholeBooking(true);
+                      setPickedItineraries([]);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                      wholeBooking ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Layers className="h-3 w-3" />
+                    Whole booking ({packages.length} itineraries)
+                  </button>
+                  {packages.map((pkg) => {
+                    const on = pickedItineraries.includes(pkg.itineraryId);
+                    return (
+                      <button
+                        key={pkg.itineraryId}
+                        type="button"
+                        onClick={() => toggleItinerary(pkg.itineraryId)}
+                        className={`max-w-full truncate rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                          on ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                        }`}
+                        title={pkg.title}
+                      >
+                        {pkg.title}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {wholeBooking
+                    ? "One request covering every itinerary in this booking."
+                    : pickedItineraries.length > 1
+                      ? `A separate request is sent for each of the ${pickedItineraries.length} itineraries you picked, so each can be followed up on its own.`
+                      : "Only this itinerary's rows will show up on their dashboard."}
+                </p>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-600" htmlFor={`assign-note-${section}`}>
                 Instruction <span className="font-normal text-slate-400">(optional)</span>
@@ -186,7 +276,20 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
               />
             </div>
 
-            <div className="grid gap-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-600" htmlFor={`assign-due-${section}`}>
+                  Due date <span className="font-normal text-slate-400">(optional)</span>
+                </label>
+                <input
+                  id={`assign-due-${section}`}
+                  type="date"
+                  value={dueDate}
+                  min={today}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-300"
+                />
+              </div>
               <div className="space-y-1.5">
                 <span className="text-xs font-semibold text-slate-600">Priority</span>
                 <div className="flex flex-wrap gap-1.5">
@@ -262,8 +365,9 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
               </div>
             )}
           </div>
+          </div>
 
-          <DialogFooter>
+          <DialogFooter className="shrink-0 border-t border-slate-100 px-6 py-4">
             <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={assign.isPending}>
               Cancel
             </Button>
@@ -274,7 +378,7 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
                 </>
               ) : (
                 <>
-                  <ClipboardPlus className="h-4 w-4" /> Assign task
+                  <ClipboardPlus className="h-4 w-4" /> Assign Task
                 </>
               )}
             </Button>

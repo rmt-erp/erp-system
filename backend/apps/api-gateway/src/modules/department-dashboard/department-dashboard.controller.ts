@@ -31,10 +31,11 @@ export class DepartmentDashboardController {
     @Query('status') status: string | undefined,
     @Query('fromDate') fromDate: string | undefined,
     @Query('toDate') toDate: string | undefined,
+    @Query('requestStatus') requestStatus: string | undefined,
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.service.getSummary(
-      { departmentCode, search, status, fromDate, toDate },
+      { departmentCode, search, status, fromDate, toDate, requestStatus },
       user ?? undefined,
     );
   }

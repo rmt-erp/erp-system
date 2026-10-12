@@ -267,7 +267,7 @@ export const navLinks: NavLink[] = [
     requiredPermission: "settings.view",
   },
 
-  { id: "docs", name: "Docs", href: "/docs" },
+  { id: "docs", name: "Help", href: "/docs" },
 
   // ── MY TASKS ─────────────────────────────────────────────────────────────
   // Per-user task inbox (tasks you created or are assigned to). The navbar

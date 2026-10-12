@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { hasBookingEditorRole, User } from '@app/auth';
+import { hasAdminTierRole, hasBookingEditorRole, User } from '@app/auth';
 import { Booking } from '../entities/booking.entity';
 import { BookingRevision, BookingRevisionSnapshot } from '../entities/booking-revision.entity';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
@@ -9,6 +9,7 @@ import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
 import { BookingSupplierStatus } from '../entities/booking-supplier-status.entity';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
+import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import {
   RevisionChanges,
   RevisionCostingChange,
@@ -66,6 +67,7 @@ export class BookingRevisionService {
     @InjectRepository(BookingRevision)
     private readonly repo: Repository<BookingRevision>,
     private readonly bookingsService: BookingsService,
+    private readonly invoices: BookingVendorInvoiceService,
   ) {}
 
   // ── Reads ──────────────────────────────────────────────────────────────────
@@ -161,6 +163,10 @@ export class BookingRevisionService {
     // ── Days: merge ONLY the selected days ─────────────────────────────────
     const currentDays: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
     const { days: nextDays, changedDayNumbers } = applyDayUpdates(currentDays, dto.dayUpdates, selected);
+
+    // A vendor whose invoice the Reservation Manager approved is locked: no amendment may touch
+    // that vendor's selections (Admin can). Changes to other vendors go through as normal.
+    if (changedDayNumbers.length) await this.invoices.assertDaysChangeAllowed(bookingId, currentDays, nextDays, user);
 
     // ── Costing (only when the user chose to change it) ────────────────────
     let newCosting: any = null;
@@ -308,6 +314,16 @@ export class BookingRevisionService {
       throw new BadRequestException(
         'Only a confirmed (locked) booking is amended. This booking is not locked yet — edit it directly instead.',
       );
+    }
+
+    // Moving the travel dates moves every hotel check-in / service date, so it is blocked while any
+    // vendor invoice on the booking is approved (pax-only changes are not).
+    if (user && !hasAdminTierRole(user.roles) && (dto.departureDate || dto.returnDate) && (await this.invoices.hasApprovedInvoice(bookingId))) {
+      const cur = isoDate(booking.departureDate);
+      const curReturn = isoDate(booking.returnDate);
+      if ((dto.departureDate && dto.departureDate !== cur) || (dto.returnDate && dto.returnDate !== curReturn)) {
+        throw new ForbiddenException('A vendor invoice on this booking is approved, so the travel dates are locked. Ask an Admin to approve a change on the Vendor Invoices tab.');
+      }
     }
 
     const plan = planTripAmendment(

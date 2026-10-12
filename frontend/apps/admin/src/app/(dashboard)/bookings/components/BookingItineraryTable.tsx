@@ -31,6 +31,8 @@ import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
 import { isTaskSection, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
+import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
+import type { VendorEmailSection } from "@/lib/api/BookingVendorEmailApi";
 import { SectionTaskCallout } from "./SectionTaskCallout";
 
 // ── Row item shape ──────────────────────────────────────────────────────────
@@ -816,7 +818,7 @@ function StatusCell({
   disabled: boolean;
   /** When set, "Confirmed" cannot be picked and this says why (e.g. a vehicle number is missing). */
   confirmBlockedReason?: string | null;
-  /** Only the booking's creator, a Super Admin or an Admin may change a status. */
+  /** Only the department that owns this supplier type, a Super Admin or an Admin may change a status. */
   canEdit: boolean;
   /** The booking is confirmed — nothing can be changed any more. */
   locked?: boolean;
@@ -828,7 +830,7 @@ function StatusCell({
   if (!canEdit) {
     return (
       <span
-        title={locked ? "This booking is confirmed and locked" : "Only the booking creator, an Admin or a Super Admin can change this status"}
+        title={locked ? "This booking is confirmed and locked" : "Only the department that owns this service (or an Admin) can change this status"}
         className={`inline-flex h-7 items-center px-3 text-[11px] font-semibold rounded-full border ${STATUS_CLASS[supplier.status]}`}
       >
         {STATUS_LABEL[supplier.status]}
@@ -1181,6 +1183,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     const only = sectionForDepartment(user.department);
     if (!only) return { sections: ALL_SECTIONS, ready: true, stayLast: false };
+    // Reservation books hotels AND suppliers, so besides Stay it also gets the Activity Suppliers columns
+    // (that is where its "Email vendor" button for suppliers lives).
+    if (only === "stay") {
+      return { sections: { ...NO_SECTIONS, stay: true, activities: true }, ready: true, stayLast: true };
+    }
     return { sections: { ...NO_SECTIONS, [only]: true, stay: true }, ready: true, stayLast: true };
   }, [hasHydrated, user, isSuperAdmin]);
 
@@ -1190,7 +1197,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     () => (stayLast && user ? sectionForDepartment(user.department) : null),
     [stayLast, user],
   );
-  const showAssign = !readOnly && canAssignTasks && ready;
+  // Reservation works the requests Sales sends it — it never sends requests of its own.
+  const isReservationView = ownSection === "stay";
+  const showAssign = !readOnly && canAssignTasks && ready && !isReservationView;
   const assignFor = (section: TaskSection): ReactNode => {
     if (!showAssign || ownSection === accessKeyForTaskSection(section)) return null;
     return (
@@ -1200,6 +1209,42 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
         section={section}
         openCount={openTaskCount[section] ?? 0}
       />
+    );
+  };
+
+  // "Email vendor" on the vendor-backed bands (Stay, Transport, Flight, Suppliers) — one email to ONE vendor
+  // about THIS booking. Reservation (the Stay owner) may email every one of them; any other department only
+  // its own band; the admin tier any. Sales cannot. Mirrors BookingVendorEmailService#canEmailSection — the
+  // API enforces it too. Not blocked on confirmed bookings: vendor communication starts after confirmation.
+  const canEmailVendors = (section: VendorEmailSection): boolean => {
+    if (readOnly || !ready || !hasHydrated || !user) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    const owned = sectionForDepartment(user.department);
+    if (!owned) return false;
+    if (owned === "stay") return true;
+    return owned === (section === "suppliers" ? "activities" : section);
+  };
+  const emailFor = (section: VendorEmailSection): ReactNode => {
+    if (!canEmailVendors(section)) return null;
+    return (
+      <SectionVendorEmailButton
+        bookingId={bookingId}
+        bookingNumber={booking?.bookingNumber ?? null}
+        section={section}
+        packages={booking?.packages ?? []}
+      />
+    );
+  };
+  const bandActions = (task: TaskSection, email?: VendorEmailSection): ReactNode => {
+    const assign = assignFor(task);
+    const mail = email ? emailFor(email) : null;
+    if (!assign && !mail) return null;
+    return (
+      <>
+        {assign}
+        {mail}
+      </>
     );
   };
 
@@ -1286,6 +1331,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     const createdBy = (booking as any)?.createdBy as string | null | undefined;
     return !!createdBy && createdBy === user.id;
   }, [hasHydrated, user, isSuperAdmin, booking, isLocked]);
+
+  // STATUS changes (Pending / Confirmed / Cancelled) belong to the department that owns the section:
+  // hotel lines → Reservation, transport lines → Transport, flight lines → Ticketing, guide lines → Guide.
+  // Admin-tier roles keep an override; the booking's creator (Sales) can no longer change them.
+  // The API enforces the same rule (BookingSupplierStatusService#assertMayChangeStatus).
+  const canEditStatusFor = (type: SupplierType): boolean => {
+    if (!hasHydrated || !user || isLocked) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    const owned = sectionForDepartment(user.department);
+    const sectionOfType: Record<string, SectionKey> = { hotel: "stay", transport: "transport", flight: "flight", guide: "guide" };
+    return !!owned && owned === sectionOfType[type as string];
+  };
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["booking-suppliers", bookingId] });
 
@@ -1795,11 +1853,11 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 key={i}
                 supplier={supplierFor(type, dayNumber, i)}
                 onChange={(id, status) => {
-                  if (!canEditStatus) return;
+                  if (!canEditStatusFor(type)) return;
                   updateMutation.mutate({ id, status });
                 }}
                 disabled={updateMutation.isPending}
-                canEdit={canEditStatus}
+                canEdit={canEditStatusFor(type)}
                 locked={isLocked}
               />
             );
@@ -1814,7 +1872,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // table) or as the LAST columns (department view). See `stayLast`.
   const stayBannerTh = (
     <th colSpan={2} data-task-section="stay" className={`sec-stay px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.stay.banner}`}>
-      <BannerContent label="Stay" action={assignFor("stay")} />
+      <BannerContent label="Stay" action={bandActions("stay", "stay")} />
     </th>
   );
   const stayHeadThs = (
@@ -1881,17 +1939,17 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {sections.stay && !stayLast && stayBannerTh}
               {sections.transport && (
                 <th colSpan={5} data-task-section="transport" className={`sec-transport px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.transport.banner}`}>
-                  <BannerContent label="Transport" action={assignFor("transport")} />
+                  <BannerContent label="Transport" action={bandActions("transport", "transport")} />
                 </th>
               )}
               {sections.flight && (
                 <th colSpan={6} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
-                  <BannerContent label="Flight" action={assignFor("flight")} />
+                  <BannerContent label="Flight" action={bandActions("flight", "flight")} />
                 </th>
               )}
               {sections.guide && (
                 <th colSpan={3} data-task-section="guide" className={`sec-guide px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>
-                  <BannerContent label="Guide" action={assignFor("guide")} />
+                  <BannerContent label="Guide" />
                 </th>
               )}
               {sections.permit && (
@@ -1902,10 +1960,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               {sections.activities && (
                 <>
                 <th data-task-section="activities" className={`sec-activities px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.activities.banner}`}>
-                  <BannerContent label="Activities" action={assignFor("activities")} />
+                  <BannerContent label="Activities" />
                 </th>
                 <th data-task-section="suppliers" className={`sec-suppliers px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.suppliers.banner}`}>
-                  <BannerContent label="Suppliers" action={assignFor("suppliers")} />
+                  <BannerContent label="Suppliers" action={emailFor("suppliers")} />
                 </th>
                 </>
               )}
@@ -2091,7 +2149,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       supplier={supplierFor("transport" as SupplierType, row.dayNumber, i)}
                                       confirmBlockedReason={transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1)}
                                       onChange={(id, status) => {
-                                        if (!canEditStatus) return;
+                                        if (!canEditStatusFor("transport" as SupplierType)) return;
                                         if (status === "confirmed") {
                                           const why = transportConfirmBlock(row.dayNumber, i, row.transport[i]?.vehicleQty ?? 1);
                                           if (why) {
@@ -2102,7 +2160,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         updateMutation.mutate({ id, status });
                                       }}
                                       disabled={updateMutation.isPending}
-                                      canEdit={canEditStatus}
+                                      canEdit={canEditStatusFor("transport" as SupplierType)}
                                       locked={isLocked}
                                     />
                                   ) : null}

@@ -21,6 +21,9 @@ export interface MyTask {
   priority: BookingTaskPriority;
   /** Itinerary-table band this task was assigned from ("Assign Task"), or null for an ordinary task. */
   section: TaskSection | null;
+  /** Multi-package bookings: the itinerary a section request was sent for (null = whole booking). */
+  itineraryId: string | null;
+  itineraryTitle: string | null;
   dueDate: string | null;
   departmentNames: string[];
   assignees: TaskAssignee[];

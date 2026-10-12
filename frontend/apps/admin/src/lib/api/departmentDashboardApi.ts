@@ -11,6 +11,36 @@ export interface DepartmentSummary {
   color: string | null;
 }
 
+/** Priority / status of a Sales request — same values as the booking task it is built on. */
+export type DashboardRequestPriority = 'low' | 'medium' | 'high' | 'urgent';
+/** in_progress = On going; confirmed / waitlisted / not_confirmed = the vendor's answer, recorded by Reservation. */
+export type DashboardRequestStatus =
+  | 'todo'
+  | 'in_progress'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'not_confirmed'
+  | 'done'
+  | 'cancelled';
+
+/** One request Sales sent to this department (Reservation) from the booking's Itinerary table. */
+export interface DashboardRequest {
+  taskId: string;
+  /** Sales' instruction for the department. */
+  note: string | null;
+  sentById: string | null;
+  sentByName: string | null;
+  /** ISO timestamp. */
+  sentAt: string;
+  /** yyyy-MM-dd, or null when Sales set no due date. */
+  dueDate: string | null;
+  priority: DashboardRequestPriority;
+  taskStatus: DashboardRequestStatus;
+  /** Multi-package bookings: the itinerary the request is for (null = whole booking). */
+  itineraryId: string | null;
+  itineraryTitle: string | null;
+}
+
 export interface BookingContext {
   bookingId: string;
   bookingNumber: string;
@@ -26,6 +56,11 @@ export interface BookingContext {
   /** Identifies this single row: `<DEPT_CODE>:<dayNumber>:<index within that day>`. */
   lineKey: string;
   dayNumber: number;
+  /** Multi-package bookings only: the costing package this row's day belongs to. */
+  itineraryId: string | null;
+  /** Reservation only: the Sales request(s) behind this row, most pressing first. `request` is `requests[0]`. */
+  request: DashboardRequest | null;
+  requests: DashboardRequest[];
 }
 
 /** Vendor contact snapshot attached to any item that references a vendor. */
@@ -155,11 +190,15 @@ export interface DepartmentDashboardResponse {
   canSwitchDepartment: boolean;
   availableDepartments: DepartmentSummary[];
   supported: boolean;
+  /** True for Reservation (Hotel): the dashboard only lists bookings Sales has sent a request for. */
+  requestsEnabled: boolean;
   stats: {
     totalBookings: number;
     totalItems: number;
     upcomingCount: number;
     totalsByCurrency: Record<string, number>;
+    /** Distinct Sales requests behind the rows shown (0 unless requestsEnabled). */
+    requestCount: number;
   };
   items: DashboardItem[];
   /** Vendors behind the current items, for the "Email Vendors" feature. Empty for departments (e.g. Permit) with no vendor concept. */
@@ -172,6 +211,8 @@ export interface DepartmentDashboardQuery {
   status?: string;
   fromDate?: string;
   toDate?: string;
+  /** Reservation only: 'open' (default) | 'resolved' | 'all' — which of Sales' requests to list. */
+  requestStatus?: 'open' | 'resolved' | 'all';
 }
 
 export interface SendVendorEmailPayload {

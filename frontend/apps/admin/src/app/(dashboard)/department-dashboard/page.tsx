@@ -25,12 +25,16 @@ import {
   ActivitySupplierDashboardItem,
   BookingStatusValue,
   DashboardLineStatus,
+  DashboardRequest,
 } from "@/lib/api/departmentDashboardApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
 import { emailTemplateApi } from "@/lib/api/emailApi";
 import type { EmailTemplate } from "@/app/types/email";
 import { InhouseVehicleExpiryAlerts } from "@/components/InhouseVehicleExpiryAlerts";
+import { FinalEmailDuePanel } from "./FInalEmailDuePanel";
+import { VendorInvoiceQueuePanel } from "./VendorInvoiceQueuePanel";
+import { VendorResponseControl } from "@/app/(dashboard)/bookings/components/VendorResponseControl";
 
 // CKEditor touches `window` on mount — must be client-only, no SSR. This is
 // the same shared editor used by the itinerary Send Email modal and the
@@ -428,6 +432,25 @@ function VendorSelectCell({
   );
 }
 
+/**
+ * Reservation: vendors are emailed one booking at a time, from that booking's Itinerary (Stay band →
+ * "Email vendor"), never in bulk — so each row gets an Email button that opens exactly that spot.
+ */
+function EmailBookingCell({ bookingId, onEmail }: { bookingId: string; onEmail: (bookingId: string) => void }) {
+  return (
+    <Td>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onEmail(bookingId); }}
+        title="Open this booking's Itinerary to email its vendors"
+        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "4px 10px", borderRadius: 999, border: "1.5px solid #BFDBFE", background: "#EFF6FF", color: "#1D4ED8", fontSize: 11.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}
+      >
+        <Mail size={12} /> Email
+      </button>
+    </Td>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Per-department tables — one component per supported department code so
 // each renders exactly the fields relevant to that team, per the request
@@ -491,14 +514,122 @@ function TransportTable({
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Sales requests (Reservation dashboard) — the request note, who sent it, the due
+// date and the priority. Rows only exist on this dashboard because Sales pressed
+// "Send request" on the Stay section of the booking's Itinerary table.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const REQUEST_PRIORITY_STYLE: Record<string, { label: string; bg: string; text: string }> = {
+  low:    { label: "Low",    bg: "#F1F5F9", text: "#64748B" },
+  medium: { label: "Medium", bg: "#EFF6FF", text: "#2563EB" },
+  high:   { label: "High",   bg: "#FFFBEB", text: "#B45309" },
+  urgent: { label: "Urgent", bg: "#FFF1F2", text: "#E11D48" },
+};
+
+const requestIsOpen = (r: DashboardRequest) => r.taskStatus !== "done" && r.taskStatus !== "cancelled";
+
+/** Status chip colours for a request that is open (On going / the vendor's answer). */
+const REQUEST_STATUS_CHIP: Record<string, { label: string; bg: string; text: string }> = {
+  todo:          { label: "To do",               bg: "#F1F5F9", text: "#64748B" },
+  in_progress:   { label: "On going",            bg: "#EFF6FF", text: "#2563EB" },
+  confirmed:     { label: "Confirmed",           bg: "#ECFDF5", text: "#059669" },
+  waitlisted:    { label: "Waitlisted",          bg: "#FFFBEB", text: "#B45309" },
+  not_confirmed: { label: "Not able to confirm", bg: "#FFF1F2", text: "#E11D48" },
+};
+
+/** Request note + "From <Sales person> · <date>". Extra requests on the same rows are summarised as "+N more". */
+function RequestCell({
+  requests, itineraryTitle, bookingId, onChanged,
+}: {
+  requests: DashboardRequest[];
+  itineraryTitle?: string | null;
+  bookingId: string;
+  onChanged: () => void;
+}) {
+  const first = requests[0];
+  if (!first) return <Td><span style={{ color: "#CBD5E1" }}>—</span></Td>;
+  const more = requests.length - 1;
+  return (
+    <td style={{ padding: "10px 12px", fontSize: 12.5, borderBottom: "1px solid #F8FAFC", verticalAlign: "top", minWidth: 220, maxWidth: 300 }}>
+      {itineraryTitle && (
+        <div style={{ display: "inline-block", maxWidth: "100%", marginBottom: 4, padding: "1px 7px", borderRadius: 999, background: "#F5F3FF", color: "#6D28D9", fontSize: 10.5, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={itineraryTitle}>
+          {itineraryTitle}
+        </div>
+      )}
+      <div
+        title={first.note ?? undefined}
+        style={{ color: "#0F172A", fontWeight: 500, lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", whiteSpace: "pre-wrap" }}
+      >
+        {first.note || <span style={{ color: "#94A3B8" }}>No instruction given</span>}
+      </div>
+      <div style={{ marginTop: 3, fontSize: 11, color: "#94A3B8" }}>
+        From <span style={{ color: "#64748B", fontWeight: 600 }}>{first.sentByName ?? "Sales"}</span> · {formatDate(first.sentAt)}
+      </div>
+      <div style={{ marginTop: 4, display: "flex", flexWrap: "wrap", gap: 4 }}>
+        {!requestIsOpen(first) ? (
+          <span style={{ padding: "1px 7px", borderRadius: 999, background: "#ECFDF5", color: "#059669", fontSize: 10.5, fontWeight: 700 }}>Resolved by Sales</span>
+        ) : (
+          <span style={{ padding: "1px 7px", borderRadius: 999, background: (REQUEST_STATUS_CHIP[first.taskStatus] ?? REQUEST_STATUS_CHIP.todo).bg, color: (REQUEST_STATUS_CHIP[first.taskStatus] ?? REQUEST_STATUS_CHIP.todo).text, fontSize: 10.5, fontWeight: 700 }}>
+            {(REQUEST_STATUS_CHIP[first.taskStatus] ?? REQUEST_STATUS_CHIP.todo).label}
+          </span>
+        )}
+        {more > 0 && (
+          <span
+            title={requests.slice(1).map((r) => `• ${r.sentByName ?? "Sales"}: ${r.note ?? "(no instruction)"}`).join("\n")}
+            style={{ padding: "1px 7px", borderRadius: 999, background: "#F1F5F9", color: "#475569", fontSize: 10.5, fontWeight: 700, cursor: "help" }}
+          >
+            +{more} more request{more === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+      {/* Vendor's answer — Confirmed / Waitlisted / Not able to confirm — recorded by Reservation once the hotel replies. */}
+      {requestIsOpen(first) && (
+        <div style={{ marginTop: 6 }}>
+          <VendorResponseControl bookingId={bookingId} taskId={first.taskId} status={first.taskStatus} variant="select" onChanged={onChanged} />
+        </div>
+      )}
+    </td>
+  );
+}
+
+/** Due date of the most pressing request — red once it has passed while the request is still open. */
+function RequestDueCell({ request }: { request: DashboardRequest | null }) {
+  const due = parseYmd(request?.dueDate);
+  if (!request || !due) return <Td><span style={{ color: "#CBD5E1" }}>—</span></Td>;
+  const days = daysUntilDate(due);
+  const open = requestIsOpen(request);
+  const late = open && days < 0;
+  const soon = open && days >= 0 && days <= 2;
+  return (
+    <td style={{ padding: "10px 12px", fontSize: 12.5, borderBottom: "1px solid #F8FAFC", verticalAlign: "top", whiteSpace: "nowrap" }}>
+      <div style={{ fontWeight: 600, color: late ? "#DC2626" : soon ? "#D97706" : "#475569" }}>{formatDate(request.dueDate)}</div>
+      {late && <div style={{ fontSize: 10.5, fontWeight: 700, color: "#DC2626" }}>Overdue by {-days} day{days === -1 ? "" : "s"}</div>}
+      {!late && soon && <div style={{ fontSize: 10.5, fontWeight: 700, color: "#D97706" }}>{days === 0 ? "Due today" : `Due in ${days} day${days === 1 ? "" : "s"}`}</div>}
+    </td>
+  );
+}
+
+function RequestPriorityCell({ request }: { request: DashboardRequest | null }) {
+  const meta = request ? REQUEST_PRIORITY_STYLE[request.priority] : null;
+  if (!meta) return <Td><span style={{ color: "#CBD5E1" }}>—</span></Td>;
+  return (
+    <td style={{ padding: "10px 12px", borderBottom: "1px solid #F8FAFC", verticalAlign: "top" }}>
+      <span style={{ display: "inline-block", padding: "2px 9px", borderRadius: 999, background: meta.bg, color: meta.text, fontSize: 11, fontWeight: 700, whiteSpace: "nowrap" }}>
+        {meta.label}
+      </span>
+    </td>
+  );
+}
+
 function HotelTable({
-  items, selected, onToggle, onStatusChange, onRowClick,
+  items, onStatusChange, onRowClick, onEmailClick, onRequestChanged,
 }: {
   items: HotelDashboardItem[];
-  selected: Set<string>;
-  onToggle: (id: string) => void;
+  onRequestChanged: () => void;
   onStatusChange: (bookingId: string, lineKey: string, next: DashboardLineStatus) => Promise<void>;
   onRowClick: (bookingId: string) => void;
+  onEmailClick: (bookingId: string) => void;
 }) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse" }}>
@@ -506,6 +637,7 @@ function HotelTable({
         <tr>
           <Th rowSpan={2}>Email</Th>
           <Th rowSpan={2}>Booking</Th><Th rowSpan={2}>Customer</Th>
+          <Th rowSpan={2}>Request from Sales</Th><Th rowSpan={2}>Due</Th><Th rowSpan={2}>Priority</Th>
           <Th colSpan={2} center>Travel Date</Th>
           <Th rowSpan={2}>Check-in</Th><Th rowSpan={2}>Check-out</Th>
           <Th rowSpan={2}>Hotel / Lodge</Th><Th rowSpan={2}>Room Types</Th><Th rowSpan={2}>Meal Plan / Package</Th><Th rowSpan={2}>Add-ons</Th><Th rowSpan={2}>Nett Payable</Th><Th rowSpan={2}>Status</Th>
@@ -525,9 +657,12 @@ function HotelTable({
             onMouseEnter={(e) => { e.currentTarget.style.background = "#F8FAFC"; }}
             onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
           >
-            <VendorSelectCell vendorId={it.vendorId} selected={selected} onToggle={onToggle} />
+            <EmailBookingCell bookingId={it.bookingId} onEmail={onEmailClick} />
             <Td bold>{it.bookingNumber}</Td>
             <Td>{it.customerName ?? "—"}</Td>
+            <RequestCell requests={it.requests ?? []} itineraryTitle={it.itineraryTitle} bookingId={it.bookingId} onChanged={onRequestChanged} />
+            <RequestDueCell request={it.request} />
+            <RequestPriorityCell request={it.request} />
             <TravelDateCells arrival={it.departureDate} departure={it.returnDate} />
             <Td>{it.checkIn ?? "—"}</Td>
             <Td>{it.checkOut ?? "—"}</Td>
@@ -886,7 +1021,10 @@ function BookingsPanel({
 
 const TASK_STATUS: Record<string, { label: string; bg: string; text: string }> = {
   todo:        { label: "To do",       bg: "#F1F5F9", text: "#64748B" },
-  in_progress: { label: "In progress", bg: "#EFF6FF", text: "#2563EB" },
+  in_progress: { label: "On going",    bg: "#EFF6FF", text: "#2563EB" },
+  confirmed:   { label: "Confirmed",   bg: "#ECFDF5", text: "#059669" },
+  waitlisted:  { label: "Waitlisted",  bg: "#FFFBEB", text: "#B45309" },
+  not_confirmed: { label: "Not able to confirm", bg: "#FFF1F2", text: "#E11D48" },
   done:        { label: "Resolved",    bg: "#ECFDF5", text: "#059669" },
   cancelled:   { label: "Cancelled",   bg: "#F1F5F9", text: "#94A3B8" },
 };
@@ -904,7 +1042,7 @@ const TASK_RELATION: Record<MyTask["relation"], string> = {
   both: "Created by & assigned to you",
 };
 
-const isOpenTask = (t: MyTask) => t.status === "todo" || t.status === "in_progress";
+const isOpenTask = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
 function TaskPill({ meta }: { meta: { label: string; bg: string; text: string } }) {
   return (
@@ -984,6 +1122,7 @@ function TasksPanel() {
                   {section && (
                     <span style={{ background: "#FFEDD5", color: "#C2410C", borderRadius: 20, padding: "1px 8px", fontSize: 10.5, fontWeight: 700 }}>
                       {TASK_SECTION_LABEL[section]}
+                      {t.itineraryTitle ? ` · ${t.itineraryTitle}` : ""}
                     </span>
                   )}
                   {t.unseen && (
@@ -1251,6 +1390,8 @@ export default function DepartmentDashboardPage() {
   const [status, setStatus]     = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate]     = useState("");
+  // Reservation only: which of Sales' requests to list (open by default).
+  const [requestStatus, setRequestStatus] = useState<"open" | "resolved" | "all">("open");
   const [deptMenuOpen, setDeptMenuOpen] = useState(false);
 
   // Vendor multi-select for the "Email Vendors" feature — keyed by vendorId,
@@ -1268,6 +1409,7 @@ export default function DepartmentDashboardPage() {
         status: status || undefined,
         fromDate: fromDate || undefined,
         toDate: toDate || undefined,
+        requestStatus,
       })
       .then((res) => {
         setData(res);
@@ -1280,9 +1422,9 @@ export default function DepartmentDashboardPage() {
       .catch((e) => setError(e?.response?.data?.message ?? e?.message ?? "Failed to load dashboard"))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [departmentCode, search, status, fromDate, toDate]);
+  }, [departmentCode, search, status, fromDate, toDate, requestStatus]);
 
-  useEffect(() => { load(); }, [departmentCode, status, fromDate, toDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [departmentCode, status, fromDate, toDate, requestStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Debounce free-text search instead of firing on every keystroke.
   useEffect(() => {
@@ -1295,6 +1437,8 @@ export default function DepartmentDashboardPage() {
   const { icon: DeptIcon, color: deptColor } = deptMeta(dept?.code);
   const code = dept?.code?.toUpperCase();
   const isVendorBacked = !!code && VENDOR_BACKED_CODES.has(code);
+  // Reservation: the dashboard lists only what Sales has sent a request for.
+  const requestsEnabled = !!data?.requestsEnabled;
 
   // Every table below renders rows ordered by booking arrival date.
   const groupedItems = useMemo(
@@ -1360,6 +1504,11 @@ export default function DepartmentDashboardPage() {
     router.push(`/bookings/${bookingId}`);
   }, [router]);
 
+  // Reservation's per-row "Email" → that booking's Itinerary tab, Stay band highlighted, where "Email vendor" lives.
+  const goToBookingEmail = useCallback((bookingId: string) => {
+    router.push(`/bookings/${bookingId}?tab=itinerary&section=stay`);
+  }, [router]);
+
   return (
     <div style={{ fontFamily: "'DM Sans', 'Segoe UI', sans-serif", padding: "28px 32px", maxWidth: 1280, margin: "0 auto" }}>
       <style>{`@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }`}</style>
@@ -1376,7 +1525,9 @@ export default function DepartmentDashboardPage() {
             </h1>
           </div>
           <p style={{ color: "#64748B", fontSize: 13, margin: 0 }}>
-            Booked-itinerary data scoped to your department.
+            {requestsEnabled
+              ? "Booking requests Sales has sent to your department."
+              : "Booked-itinerary data scoped to your department."}
           </p>
         </div>
 
@@ -1432,6 +1583,18 @@ export default function DepartmentDashboardPage() {
             style={{ flex: 1, border: "none", outline: "none", fontSize: 12.5, background: "none" }}
           />
         </div>
+        {requestsEnabled && (
+          <select
+            value={requestStatus}
+            onChange={(e) => setRequestStatus(e.target.value as "open" | "resolved" | "all")}
+            title="Which of Sales' requests to show"
+            style={{ padding: "8px 12px", borderRadius: 10, border: "1.5px solid #E2E8F0", background: "#fff", fontSize: 12.5, color: "#334155", fontWeight: 600 }}
+          >
+            <option value="open">Open requests</option>
+            <option value="resolved">Resolved by Sales</option>
+            <option value="all">All requests</option>
+          </select>
+        )}
         <select
           value={status}
           onChange={(e) => setStatus(e.target.value)}
@@ -1453,6 +1616,7 @@ export default function DepartmentDashboardPage() {
       {/* ── Stats ── */}
       {data && (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 12, marginBottom: 20 }}>
+          {requestsEnabled && <StatCard label="Requests" value={String(data.stats.requestCount)} Icon={Inbox} color="#EF4444" />}
           <StatCard label="Bookings" value={String(data.stats.totalBookings)} Icon={Users} color="#3B82F6" />
           <StatCard label="Line Items" value={String(data.stats.totalItems)} Icon={LayoutGrid} color="#8B5CF6" />
           <StatCard label="Upcoming" value={String(data.stats.upcomingCount)} Icon={Calendar} color="#10B981" />
@@ -1463,7 +1627,7 @@ export default function DepartmentDashboardPage() {
       )}
 
       {/* ── Vendor selection / Email Vendors bar ── */}
-      {isVendorBacked && (data?.vendors?.length ?? 0) > 0 && (
+      {isVendorBacked && code !== "HOTEL" && (data?.vendors?.length ?? 0) > 0 && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12, padding: "10px 14px", marginBottom: 16 }}>
           <div style={{ fontSize: 12.5, color: "#334155" }}>
             <span style={{ fontWeight: 700 }}>{selectedVendorIds.size}</span> of {data?.vendors.length} vendor{data?.vendors.length === 1 ? "" : "s"} selected
@@ -1495,6 +1659,10 @@ export default function DepartmentDashboardPage() {
         </div>
       )}
 
+      {/* ── Final bookings due: send the final email + vouchers ~15 days before the service (Reservation) ── */}
+      {code === "HOTEL" && <VendorInvoiceQueuePanel />}
+      {code === "HOTEL" && <FinalEmailDuePanel />}
+
       {/* ── In-house vehicle document expiry alerts (Transport only) ── */}
       {code === "TRANSPORT" && <InhouseVehicleExpiryAlerts className="mb-4" />}
 
@@ -1521,7 +1689,21 @@ export default function DepartmentDashboardPage() {
         </div>
       ) : groupedItems.length === 0 ? (
         <div style={{ textAlign: "center", padding: "48px 0", color: "#94A3B8", border: "2px dashed #E2E8F0", borderRadius: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No booked items match these filters</div>
+          {requestsEnabled ? (
+            <>
+              <Inbox size={32} style={{ marginBottom: 10, opacity: 0.3 }} />
+              <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>
+                {requestStatus === "open" && !search && !status && !fromDate && !toDate
+                  ? "No open requests from Sales"
+                  : "No requests match these filters"}
+              </div>
+              <div style={{ fontSize: 12, marginTop: 4 }}>
+                Bookings appear here once Sales sends your department a request from the booking&apos;s Itinerary tab.
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#64748B" }}>No booked items match these filters</div>
+          )}
         </div>
       ) : (
         <>
@@ -1529,7 +1711,7 @@ export default function DepartmentDashboardPage() {
         {code === "TICKETING" && <ServiceAlertBanner items={groupedItems} noun="flight bookings" />}
         <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #F1F5F9", overflow: "auto" }}>
           {code === "TRANSPORT" && <TransportTable items={groupedItems as TransportDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
-          {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
+          {code === "HOTEL"     && <HotelTable items={groupedItems as HotelDashboardItem[]} onStatusChange={updateStatus} onRowClick={goToBooking} onEmailClick={goToBookingEmail} onRequestChanged={load} />}
           {code === "PERMIT"    && <PermitTable items={groupedItems as PermitDashboardItem[]} onStatusChange={updateStatus} onRowClick={goToBooking} />}
           {code === "TICKETING" && <TicketingTable items={groupedItems as TicketingDashboardItem[]} selected={selectedVendorIds} onToggle={toggleVendor} onStatusChange={updateStatus} onRowClick={goToBooking} />}
           {code === "GUIDE"     && <GuideTable items={groupedItems as GuideDashboardItem[]} onStatusChange={updateStatus} onRowClick={goToBooking} />}

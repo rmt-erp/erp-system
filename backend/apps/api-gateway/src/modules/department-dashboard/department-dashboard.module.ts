@@ -5,6 +5,7 @@ import { Department } from '../departments/entities/department.entity';
 import { Booking } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { BookingSupplierStatus } from '../bookings/entities/booking-supplier-status.entity';
+import { BookingTask } from '../bookings/entities/booking-task.entity';
 import { BookingsModule } from '../bookings/bookings.module';
 import { MailModule } from '../mail/mail.module';
 import { DepartmentDashboardService } from './department-dashboard.service';
@@ -24,7 +25,7 @@ import { DepartmentDashboardController } from './department-dashboard.controller
 @Module({
   // BookingsModule is imported (it exports BookingSupplierStatusService) so a row's status here
   // and its status in the booking's Itinerary table are one and the same.
-  imports: [TypeOrmModule.forFeature([User, Department, Booking, Vendor, BookingSupplierStatus]), MailModule, BookingsModule],
+  imports: [TypeOrmModule.forFeature([User, Department, Booking, Vendor, BookingSupplierStatus, BookingTask]), MailModule, BookingsModule],
   controllers: [DepartmentDashboardController],
   providers: [DepartmentDashboardService],
 })

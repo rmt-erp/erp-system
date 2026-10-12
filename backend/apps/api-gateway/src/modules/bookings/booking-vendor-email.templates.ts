@@ -1,0 +1,327 @@
+import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
+import type { VendorEmailLine } from './utils/vendor-email-lines.util';
+
+/**
+ * The three vendor emails the Reservation department sends, as built-in defaults.
+ *
+ * Offices can replace any of them in Itinerary → Email Templates by creating a template in one of
+ * the categories below (mark it "Default" to make it the one that is pre-selected). When no saved
+ * template exists for a category, the built-in text here is used — so the feature works from day one.
+ *
+ * Merge fields use the same {{name}} style as the itinerary emails:
+ *   {{vendorName}} {{contactPerson}} {{bookingNumber}} {{guestName}} {{destination}} {{pax}}
+ *   {{arrivalDate}} {{departureDate}} {{servicesTable}} {{voucherNumbers}} {{amendmentNote}}
+ *   {{senderName}} {{senderEmail}} {{companyName}}
+ *   Preliminary-booking fields: {{bookingFileName}} {{qtRefNo}} {{fileRef}} {{paxNames}} {{servicesList}}
+ *   {{serviceArrivalDate}} {{serviceDepartureDate}}
+ */
+
+export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
+  [VendorEmailKind.PRELIMINARY]: 'vendor_preliminary',
+  [VendorEmailKind.AMENDMENT]: 'vendor_amendment',
+  [VendorEmailKind.FINAL]: 'vendor_final',
+};
+
+export const VENDOR_EMAIL_KIND_LABEL: Record<VendorEmailKind, string> = {
+  [VendorEmailKind.PRELIMINARY]: 'Preliminary booking',
+  [VendorEmailKind.AMENDMENT]: 'Amendment',
+  [VendorEmailKind.FINAL]: 'Final booking',
+};
+
+/** Merge fields offered in the template editor for these categories. */
+export const VENDOR_EMAIL_PLACEHOLDERS = [
+  '{{vendorName}}',
+  '{{contactPerson}}',
+  '{{bookingNumber}}',
+  '{{guestName}}',
+  '{{destination}}',
+  '{{pax}}',
+  '{{arrivalDate}}',
+  '{{departureDate}}',
+  '{{servicesTable}}',
+  '{{voucherNumbers}}',
+  '{{amendmentNote}}',
+  '{{senderName}}',
+  '{{senderEmail}}',
+  '{{companyName}}',
+  '{{bookingFileName}}',
+  '{{qtRefNo}}',
+  '{{fileRef}}',
+  '{{paxNames}}',
+  '{{servicesList}}',
+  '{{serviceArrivalDate}}',
+  '{{serviceDepartureDate}}',
+];
+
+/** Left in the body of an amendment email until the sender replaces it with what actually changed. */
+export const AMENDMENT_NOTE_MARKER = '[Describe the change here]';
+
+export interface BuiltInVendorTemplate {
+  name: string;
+  subject: string;
+  bodyHtml: string;
+}
+
+export const DEFAULT_VENDOR_TEMPLATES: Record<VendorEmailKind, BuiltInVendorTemplate> = {
+  [VendorEmailKind.PRELIMINARY]: {
+    name: 'Preliminary booking (standard)',
+    // "Booking for - (<Booking File Name> / <QT Ref No>)" — QT Ref No is dropped when the booking has no quotation.
+    subject: 'Booking for - ({{fileRef}})',
+    bodyHtml: `<p>Dear Sir/ Madam</p>
+<p>We would like to request you to reserve and confirm accommodation and services for our clients as per details given below:</p>
+<p>
+  File Name - {{bookingFileName}}<br/>
+  Pax Name - {{paxNames}}<br/>
+  Services type: {{servicesList}}
+</p>
+<p>
+  Service Required Date:<br/>
+  Date of Arrival: {{serviceArrivalDate}}<br/>
+  Date of Departure: {{serviceDepartureDate}}
+</p>
+<p>Your confirmation on the requested booking at your earliest convenience would be highly appreciated.</p>
+<p>We will keep you updated with any changes to the booking on a timely basis. Service Voucher and billing information shall be shared with you nearer to service date.</p>
+<p>With Best Regards,<br/>{{senderName}}<br/>{{senderEmail}}<br/>{{companyName}}</p>`,
+  },
+
+  [VendorEmailKind.AMENDMENT]: {
+    name: 'Amendment (standard)',
+    subject: 'Amendment – {{bookingNumber}} – {{guestName}}',
+    bodyHtml: `<p>Dear {{contactPerson}},</p>
+<p>Greetings from {{companyName}}.</p>
+<p>Please note the following <strong>amendment</strong> to our booking <strong>{{bookingNumber}}</strong> for {{guestName}}:</p>
+<p>{{amendmentNote}}</p>
+<p>The booking now stands as follows:</p>
+{{servicesTable}}
+<p>Kindly confirm the amended arrangements by reply. If anything cannot be accommodated, please let us know right away.</p>
+<p>Thank you for your understanding.</p>
+<p>Warm regards,<br/>{{senderName}}<br/>{{companyName}}</p>`,
+  },
+
+  [VendorEmailKind.FINAL]: {
+    name: 'Final booking + voucher (standard)',
+    // A reply into the preliminary email's thread. When this vendor already got a preliminary email,
+    // the compose step uses that email's exact subject with "Re: " in front instead of this text.
+    subject: 'Re: Booking for - ({{fileRef}})',
+    bodyHtml: `<p>Dear Sir/ Madam</p>
+<p>Please herewith find the Final Bookings for our clients as per our previous conversation.</p>
+<p>
+  File Name - {{bookingFileName}}<br/>
+  Pax Name - {{paxNames}}<br/>
+  Services type: {{servicesList}}
+</p>
+<p>
+  Service Required Date:<br/>
+  Date of Arrival: {{serviceArrivalDate}}<br/>
+  Date of Departure: {{serviceDepartureDate}}
+</p>
+<p>Attached herewith, please find our Service Voucher.</p>
+<p>
+  Invoicing Details:<br/>
+  Please attach our service voucher along with your invoice addressed to:<br/>
+  Royal Mountain Travel / RM Tours &amp; Trek
+</p>
+<p>With Best Regards,<br/>{{senderName}}<br/>{{senderEmail}}<br/>{{companyName}}</p>`,
+  },
+};
+
+// ── Merge ───────────────────────────────────────────────────────────────────
+
+export const escapeHtml = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const PLACEHOLDER_RE = /\{\{\s*(\w+)\s*\}\}/g;
+
+/** Placeholders still present in `text` after merging (typos, or fields we do not know). */
+export function leftoverPlaceholders(text: string): string[] {
+  return [...new Set([...text.matchAll(PLACEHOLDER_RE)].map((m) => `{{${m[1]}}}`))];
+}
+
+export interface VendorEmailMergeFields {
+  vendorName: string;
+  contactPerson: string;
+  bookingNumber: string;
+  guestName: string;
+  destination: string;
+  pax: string;
+  arrivalDate: string;
+  departureDate: string;
+  voucherNumbers: string;
+  senderName: string;
+  senderEmail: string;
+  companyName: string;
+  /** Booking file name (falls back to the booking number). */
+  bookingFileName: string;
+  /** Quotation (QT) reference of the booking — empty when it has none. */
+  qtRefNo: string;
+  /** "File name / QT ref" — the part of the preliminary subject line inside the brackets. */
+  fileRef: string;
+  /** Names of every pax on the booking file. */
+  paxNames: string;
+  /** Plain-text service types of this vendor (room types etc.), one per line, joined with newlines. */
+  servicesListText: string;
+  /** First / last date this vendor is required (check-in / check-out for hotels). */
+  serviceArrivalDate: string;
+  serviceDepartureDate: string;
+  /** Raw HTML (already safe) — built by buildServicesTableHtml. */
+  servicesTableHtml: string;
+}
+
+/** Subject line: plain text, so values are NOT html-escaped and the table placeholder is dropped. */
+export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): string {
+  const plain: Record<string, string> = {
+    vendorName: f.vendorName,
+    contactPerson: f.contactPerson,
+    bookingNumber: f.bookingNumber,
+    guestName: f.guestName,
+    destination: f.destination,
+    pax: f.pax,
+    arrivalDate: f.arrivalDate,
+    departureDate: f.departureDate,
+    voucherNumbers: f.voucherNumbers,
+    senderName: f.senderName,
+    senderEmail: f.senderEmail,
+    companyName: f.companyName,
+    bookingFileName: f.bookingFileName,
+    qtRefNo: f.qtRefNo,
+    fileRef: f.fileRef,
+    paxNames: f.paxNames,
+    servicesList: f.servicesListText.replace(/\n/g, '; '),
+    serviceArrivalDate: f.serviceArrivalDate,
+    serviceDepartureDate: f.serviceDepartureDate,
+    servicesTable: '',
+    amendmentNote: '',
+  };
+  return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
+}
+
+/** Body: values are escaped, the services table is inserted as HTML. */
+export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: VendorEmailKind): string {
+  const safe: Record<string, string> = {
+    vendorName: escapeHtml(f.vendorName),
+    contactPerson: escapeHtml(f.contactPerson),
+    bookingNumber: escapeHtml(f.bookingNumber),
+    guestName: escapeHtml(f.guestName),
+    destination: escapeHtml(f.destination),
+    pax: escapeHtml(f.pax),
+    arrivalDate: escapeHtml(f.arrivalDate),
+    departureDate: escapeHtml(f.departureDate),
+    voucherNumbers: escapeHtml(f.voucherNumbers),
+    senderName: escapeHtml(f.senderName),
+    senderEmail: escapeHtml(f.senderEmail),
+    companyName: escapeHtml(f.companyName),
+    bookingFileName: escapeHtml(f.bookingFileName),
+    qtRefNo: escapeHtml(f.qtRefNo),
+    fileRef: escapeHtml(f.fileRef),
+    paxNames: escapeHtml(f.paxNames),
+    servicesList: f.servicesListText
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => escapeHtml(l))
+      .join('<br/>'),
+    serviceArrivalDate: escapeHtml(f.serviceArrivalDate),
+    serviceDepartureDate: escapeHtml(f.serviceDepartureDate),
+    servicesTable: f.servicesTableHtml,
+    amendmentNote:
+      kind === VendorEmailKind.AMENDMENT
+        ? `<span style="background:#FEF3C7;">${escapeHtml(AMENDMENT_NOTE_MARKER)}</span>`
+        : '',
+  };
+  return body.replace(PLACEHOLDER_RE, (m, k) => (k in safe ? safe[k] : m));
+}
+
+// ── Services table ──────────────────────────────────────────────────────────
+
+const SECTION_COLUMN_LABEL: Record<VendorEmailSection, string> = {
+  stay: 'Stay',
+  transport: 'Service',
+  flight: 'Flight',
+  suppliers: 'Activity',
+};
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export { fmtDate as formatEmailDate };
+
+/**
+ * Plain-text "service types" of one vendor for the preliminary email — one line per distinct
+ * service, with its details (room type × count, meal plan, vehicle …). Lines are separated by "\n".
+ */
+export function buildServicesListText(lines: VendorEmailLine[]): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of lines) {
+    const text = [l.service, l.details.length ? l.details.join('; ') : ''].filter(Boolean).join(' – ');
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      out.push(text);
+    }
+  }
+  return out.join('\n');
+}
+
+/** Email-safe table of the lines this email is about. */
+export function buildServicesTableHtml(lines: VendorEmailLine[], section: VendorEmailSection): string {
+  if (lines.length === 0) return '';
+  const th = 'padding:8px 10px;border:1px solid #CBD5E1;background:#F1F5F9;text-align:left;font-size:12px;color:#334155;';
+  const td = 'padding:8px 10px;border:1px solid #E2E8F0;font-size:13px;vertical-align:top;color:#1E293B;';
+  const showPackage = lines.some((l) => !!l.itineraryTitle);
+
+  const rows = lines
+    .map((l) => {
+      const when =
+        section === 'stay' && l.endDate
+          ? `${fmtDate(l.date)} → ${fmtDate(l.endDate)}`
+          : fmtDate(l.date);
+      const detail = [
+        ...l.details.map((d) => escapeHtml(d)),
+        ...(l.notes ? [`<em>Note: ${escapeHtml(l.notes)}</em>`] : []),
+      ].join('<br/>');
+      return `<tr>
+  <td style="${td}white-space:nowrap;">${escapeHtml(when)}</td>
+  <td style="${td}"><strong>${escapeHtml(l.service)}</strong>${showPackage && l.itineraryTitle ? `<br/><span style="color:#64748B;font-size:11px;">${escapeHtml(l.itineraryTitle)}</span>` : ''}</td>
+  <td style="${td}">${detail || '—'}</td>
+</tr>`;
+    })
+    .join('\n');
+
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0;">
+  <thead><tr>
+    <th style="${th}">${section === 'stay' ? 'Check-in → Check-out' : 'Date'}</th>
+    <th style="${th}">${SECTION_COLUMN_LABEL[section]}</th>
+    <th style="${th}">Details</th>
+  </tr></thead>
+  <tbody>
+${rows}
+  </tbody>
+</table>`;
+}
+
+// ── Table styling after the rich-text editor ────────────────────────────────
+
+const TABLE_STYLE = 'border-collapse:collapse;width:100%;margin:12px 0;';
+const TH_STYLE = 'padding:8px 10px;border:1px solid #CBD5E1;background:#F1F5F9;text-align:left;font-size:12px;color:#334155;';
+const TD_STYLE = 'padding:8px 10px;border:1px solid #E2E8F0;font-size:13px;vertical-align:top;color:#1E293B;';
+
+/**
+ * The compose dialog's rich-text editor drops inline styles from tables, so the services table
+ * would reach the vendor as an unstyled grid. Before sending, give every table / header cell /
+ * cell that has no style of its own the same look buildServicesTableHtml() produces.
+ */
+export function styleBareTables(html: string): string {
+  const add = (tag: string, style: string) => (m: string, attrs: string) =>
+    /\sstyle\s*=/i.test(attrs) ? m : `<${tag}${attrs} style="${style}">`;
+  return html
+    .replace(/<table((?:\s[^>]*)?)>/gi, add('table', TABLE_STYLE))
+    .replace(/<th((?:\s[^>]*)?)>/gi, add('th', TH_STYLE))
+    .replace(/<td((?:\s[^>]*)?)>/gi, add('td', TD_STYLE));
+}

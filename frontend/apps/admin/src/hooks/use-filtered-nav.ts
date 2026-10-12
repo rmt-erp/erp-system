@@ -4,6 +4,12 @@ import { useMemo, useState, useEffect } from "react";
 import { useAuthStore } from "@/store/auth.store";
 import { navLinks } from "@/app/data/navLinks";
 import type { NavLink } from "@/app/types/types";
+import { useIsReservation } from "@/hooks/use-is-reservation";
+
+// Reservation keeps the full Itinerary menu (itineraries, sent emails, email templates, ...).
+// Only creating new bookings is hidden — it is a Sales job. (The Itinerary tab on the booking
+// detail page is hidden for Reservation inside that page itself, not here.)
+const HIDDEN_FOR_RESERVATION_SUBLINKS = new Set(["new-bookings"]);
 
 export function useFilteredNav() {
   const [mounted, setMounted] = useState(false);
@@ -26,6 +32,8 @@ export function useFilteredNav() {
   const user = useAuthStore((s) => s.user);
   const hasPermission = useAuthStore((s) => s.hasPermission);
 
+  const isReservation = useIsReservation();
+
   useEffect(() => setMounted(true), []);
 
   return useMemo(() => {
@@ -39,9 +47,10 @@ export function useFilteredNav() {
       .map((nav) => ({
         ...nav,
         subLinks: nav.subLinks?.filter((sub) => {
+          if (isReservation && HIDDEN_FOR_RESERVATION_SUBLINKS.has(sub.id)) return false;
           if (!sub.requiredPermission) return true;
           return hasPermission(sub.requiredPermission);
         }),
       }));
-  }, [mounted, user, hasPermission]);
+  }, [mounted, user, hasPermission, isReservation]);
 }

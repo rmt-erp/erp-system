@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Check, CheckCircle2, CheckSquare, ChevronDown, Circle, CircleDot, MessageSquare,
+  Ban, BadgeCheck, Check, CheckCircle2, CheckSquare, ChevronDown, Circle, CircleDot, Hourglass, MessageSquare,
   Plus, RotateCcw, Search, Send, Trash2, X, XCircle,
 } from 'lucide-react';
 import type { BookingTaskPriority, BookingTaskStatus } from '@/lib/api/bookingApi';
@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/use-auth';
 import { Can } from '@/components/can';
 import { isTaskSection, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from '@/lib/task-sections';
+import { VendorResponseControl } from './VendorResponseControl';
 
 // ── Small helpers ───────────────────────────────────────────────────────────
 
@@ -52,7 +53,10 @@ function chipStyle(color?: string | null): React.CSSProperties | undefined {
 
 const STATUS_META: Record<BookingTaskStatus, { label: string; icon: typeof Circle; className: string; badge: string }> = {
   todo: { label: 'To do', icon: Circle, className: 'text-slate-400', badge: 'bg-slate-100 text-slate-500' },
-  in_progress: { label: 'In progress', icon: CircleDot, className: 'text-blue-500', badge: 'bg-blue-50 text-blue-600' },
+  in_progress: { label: 'On going', icon: CircleDot, className: 'text-blue-500', badge: 'bg-blue-50 text-blue-600' },
+  confirmed: { label: 'Confirmed', icon: BadgeCheck, className: 'text-emerald-500', badge: 'bg-emerald-50 text-emerald-700' },
+  waitlisted: { label: 'Waitlisted', icon: Hourglass, className: 'text-amber-500', badge: 'bg-amber-50 text-amber-700' },
+  not_confirmed: { label: 'Not able to confirm', icon: Ban, className: 'text-rose-500', badge: 'bg-rose-50 text-rose-700' },
   done: { label: 'Resolved', icon: CheckCircle2, className: 'text-emerald-500', badge: 'bg-emerald-50 text-emerald-600' },
   cancelled: { label: 'Cancelled', icon: XCircle, className: 'text-slate-300', badge: 'bg-slate-100 text-slate-400' },
 };
@@ -280,6 +284,7 @@ function TaskThread({
   };
 
   const closed = isClosed(task.status);
+  const isCreator = !!currentUserId && task.authorId === currentUserId;
 
   return (
     <div className="border-t border-slate-200 bg-white/60 px-3 pb-3 pt-2.5">
@@ -360,15 +365,22 @@ function TaskThread({
               {sending ? 'Sending…' : 'Send'}
             </button>
           </div>
-          <div className="flex justify-end">
-            <button
-              onClick={() => runAction(() => bookingTasksApi.resolve(bookingId, task.id), 'Failed to resolve task')}
-              disabled={busy}
-              className="flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Mark resolved
-            </button>
+          <div className="flex items-center justify-end gap-2">
+            {/* Only the person who created the task can close it (the API enforces the same rule). */}
+            {isCreator ? (
+              <button
+                onClick={() => runAction(() => bookingTasksApi.resolve(bookingId, task.id), 'Failed to resolve task')}
+                disabled={busy}
+                className="flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Mark resolved
+              </button>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                Only {task.authorName || 'the person who created this task'} can mark it resolved.
+              </p>
+            )}
           </div>
         </div>
       ) : (
@@ -386,8 +398,8 @@ function TaskThread({
  * Communication tab of the booking detail page. Each task is routed to one or
  * more departments, assigned to one or more users (all notified in-app — bell
  * and dashboard — and by email on assignment), and works like a small chat:
- * the assigner and assignees reply on the task and can mark it resolved (or
- * reopen it). Backed by /bookings/:id/tasks (BookingTaskService).
+ * the assigner and assignees reply on the task; only the creator can mark it
+ * resolved (anyone on it can reopen it). Backed by /bookings/:id/tasks (BookingTaskService).
  */
 export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: string; readOnly?: boolean }) {
   const { toast } = useToast();
@@ -585,6 +597,16 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
 
             {task.description && (
               <p className={`mt-1.5 whitespace-pre-wrap text-sm text-slate-700 ${isClosed(task.status) ? 'opacity-60' : ''}`}>{task.description}</p>
+            )}
+
+            {/* The department the request was sent to records the vendor's answer (Reservation → hotels). */}
+            {!readOnly && isTaskSection(task.section) && isDepartmentMember && !isClosed(task.status) && (
+              <VendorResponseControl
+                bookingId={bookingId}
+                taskId={task.id}
+                status={task.status}
+                onChanged={() => qc.invalidateQueries({ queryKey })}
+              />
             )}
 
             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
