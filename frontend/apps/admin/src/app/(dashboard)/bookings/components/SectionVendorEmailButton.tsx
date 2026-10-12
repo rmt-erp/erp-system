@@ -1,0 +1,711 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { format } from "date-fns";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Layers,
+  Loader2,
+  Lock,
+  Mail,
+  Paperclip,
+  Send,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import type { BookingPackageInfo } from "@/lib/api/bookingApi";
+import {
+  bookingVendorEmailApi,
+  FINAL_EMAIL_LEAD_DAYS,
+  VENDOR_EMAIL_KIND_HINT,
+  VENDOR_EMAIL_KIND_LABEL,
+  VENDOR_EMAIL_SECTION_LABEL,
+  type VendorEmailKind,
+  type VendorEmailSection,
+  type VendorEmailVendorRow,
+} from "@/lib/api/BookingVendorEmailApi";
+
+// CKEditor touches `window` on mount — client-only, same editor as every other compose surface.
+const RichTextEditor = dynamic(
+  () => import("@/app/(dashboard)/bookings/components/RichTextEditor").then((m) => m.RichTextEditor),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center text-xs text-muted-foreground" style={{ minHeight: 260 }}>
+        Loading editor…
+      </div>
+    ),
+  },
+);
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const AMENDMENT_NOTE_MARKER = "[Describe the change here]";
+const KINDS: VendorEmailKind[] = ["preliminary", "amendment", "final"];
+
+const KIND_CHIP: Record<VendorEmailKind, string> = {
+  preliminary: "border-sky-200 bg-sky-50 text-sky-700",
+  amendment: "border-amber-200 bg-amber-50 text-amber-800",
+  final: "border-emerald-200 bg-emerald-50 text-emerald-700",
+};
+
+const stripHtml = (html: string) =>
+  html.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+
+const fmtWhen = (iso: string) => {
+  try {
+    return format(new Date(iso), "d MMM, HH:mm");
+  } catch {
+    return iso;
+  }
+};
+
+// ── To / CC / BCC chips ───────────────────────────────────────────────────────────
+
+function EmailChips({
+  label,
+  values,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  values: string[];
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState("");
+
+  const commit = () => {
+    const parts = draft
+      .split(/[,;\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const next = [...values];
+    for (const p of parts) if (!next.some((v) => v.toLowerCase() === p.toLowerCase())) next.push(p);
+    onChange(next);
+    setDraft("");
+  };
+
+  return (
+    <div className="space-y-1">
+      <Label className="text-xs">{label}</Label>
+      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-input bg-card px-2 py-1.5">
+        {values.map((v) => {
+          const ok = EMAIL_RE.test(v);
+          return (
+            <span
+              key={v}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                ok ? "border-slate-200 bg-slate-50 text-slate-700" : "border-rose-200 bg-rose-50 text-rose-700"
+              }`}
+              title={ok ? undefined : "This doesn't look like an email address"}
+            >
+              {v}
+              <button
+                type="button"
+                onClick={() => onChange(values.filter((x) => x !== v))}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X size={10} />
+              </button>
+            </span>
+          );
+        })}
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === "," || e.key === ";") {
+              e.preventDefault();
+              commit();
+            } else if (e.key === "Backspace" && !draft && values.length) {
+              onChange(values.slice(0, -1));
+            }
+          }}
+          onBlur={commit}
+          placeholder={values.length ? "" : placeholder}
+          className="min-w-[160px] flex-1 border-none bg-transparent text-xs outline-none placeholder:text-muted-foreground/80"
+        />
+      </div>
+    </div>
+  );
+}
+
+// ── The button on the coloured band + the compose dialog ───────────────────
+
+interface SectionVendorEmailButtonProps {
+  bookingId: string;
+  /** The QT / booking number — shown in the dialog; the email is about this booking only. */
+  bookingNumber?: string | null;
+  section: VendorEmailSection;
+  /** Multi-package bookings: lets the email be limited to one itinerary. */
+  packages?: BookingPackageInfo[];
+}
+
+/**
+ * "Email vendor" on the Stay / Transport / Flight / Activity-suppliers bands of the booking's
+ * Itinerary table. It opens a compose screen for ONE vendor of ONE booking: pick the email
+ * (preliminary booking · amendment · final booking with vouchers), pick the vendor, review the
+ * pre-filled draft, send. The draft comes from the saved Email Templates of the matching
+ * `vendor_*` category (or the built-in standard text) with the booking's services table merged in.
+ */
+export function SectionVendorEmailButton({ bookingId, bookingNumber, section, packages = [] }: SectionVendorEmailButtonProps) {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+  const sectionLabel = VENDOR_EMAIL_SECTION_LABEL[section];
+  const isMultiPackage = packages.length > 1;
+
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<VendorEmailKind>("preliminary");
+  const [itineraryId, setItineraryId] = useState<string | null>(null);
+  const [vendorId, setVendorId] = useState<string | null>(null);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  /** Bumped on open / after a send so a draft is always built fresh from the server. */
+  const [nonce, setNonce] = useState(0);
+
+  // Draft being edited.
+  const [to, setTo] = useState<string[]>([]);
+  const [cc, setCc] = useState<string[]>([]);
+  const [bcc, setBcc] = useState<string[]>([]);
+  const [subject, setSubject] = useState("");
+  const [bodyHtml, setBodyHtml] = useState("");
+  const [attachVouchers, setAttachVouchers] = useState(true);
+
+  const vendorsQuery = useQuery({
+    queryKey: ["booking-vendor-email-vendors", bookingId, section, nonce],
+    queryFn: () => bookingVendorEmailApi.vendors(bookingId, section),
+    enabled: open,
+    refetchOnWindowFocus: false,
+  });
+
+  const vendors = useMemo<VendorEmailVendorRow[]>(() => {
+    const all = vendorsQuery.data?.vendors ?? [];
+    if (!itineraryId) return all;
+    return all.filter((v) => v.itineraryIds.length === 0 || v.itineraryIds.includes(itineraryId));
+  }, [vendorsQuery.data, itineraryId]);
+
+  const selectedVendor = vendors.find((v) => v.vendorId === vendorId) ?? null;
+
+  const composeQuery = useQuery({
+    queryKey: ["booking-vendor-email-compose", bookingId, section, kind, vendorId, itineraryId, templateId, nonce],
+    queryFn: () =>
+      bookingVendorEmailApi.compose(bookingId, {
+        kind,
+        section,
+        vendorId: vendorId as string,
+        itineraryId: itineraryId ?? undefined,
+        templateId: templateId ?? undefined,
+      }),
+    enabled: open && !!vendorId,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const compose = composeQuery.data;
+
+  // A fresh draft arrived → load it into the form.
+  useEffect(() => {
+    if (!compose) return;
+    setTo(compose.to);
+    setCc(compose.cc);
+    setBcc(compose.bcc ?? []);
+    setSubject(compose.subject);
+    setBodyHtml(compose.bodyHtml);
+    setAttachVouchers(true);
+  }, [compose]);
+
+  const sendMutation = useMutation({
+    mutationFn: () =>
+      bookingVendorEmailApi.send(bookingId, {
+        kind,
+        section,
+        vendorId: vendorId as string,
+        itineraryId: itineraryId ?? undefined,
+        to,
+        cc: cc.length ? cc : undefined,
+        bcc: bcc.length ? bcc : undefined,
+        subject: subject.trim(),
+        bodyHtml,
+        templateId: compose?.templateId ?? undefined,
+        attachVouchers: kind === "final" && compose?.vouchers.supported ? attachVouchers : undefined,
+      }),
+    onSuccess: (res) => {
+      const bits: string[] = [];
+      if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
+      if (res.requestsMovedToOngoing > 0)
+        bits.push(
+          `${res.requestsMovedToOngoing} Sales request${res.requestsMovedToOngoing > 1 ? "s" : ""} moved to On going.`,
+        );
+      toast({
+        title: `${VENDOR_EMAIL_KIND_LABEL[kind]} email sent to ${selectedVendor?.vendorName ?? "the vendor"}`,
+        description: bits.join(" ") || res.sentTo.join(", "),
+      });
+      // Back to the vendor list (so the next vendor is one click away) with fresh "sent on …" badges.
+      qc.invalidateQueries({ queryKey: ["booking-vendor-email-vendors", bookingId] });
+      qc.invalidateQueries({ queryKey: ["booking-vendor-email-history", bookingId] });
+      qc.invalidateQueries({ queryKey: ["booking-tasks", bookingId] });
+      qc.invalidateQueries({ queryKey: ["my-tasks"] });
+      qc.invalidateQueries({ queryKey: ["department-dashboard"] });
+      setVendorId(null);
+      setTemplateId(null);
+      setNonce((n) => n + 1);
+    },
+    onError: (e: any) =>
+      toast({
+        title: "Could not send the email",
+        description: e?.response?.data?.message ?? e?.message,
+        variant: "destructive",
+      }),
+  });
+
+  function openDialog() {
+    setKind("preliminary");
+    setItineraryId(null);
+    setVendorId(null);
+    setTemplateId(null);
+    setNonce((n) => n + 1);
+    setOpen(true);
+  }
+
+  const invalidAddresses = [...to, ...cc, ...bcc].filter((e) => !EMAIL_RE.test(e));
+  const stillAmendmentPlaceholder = kind === "amendment" && stripHtml(bodyHtml).includes(AMENDMENT_NOTE_MARKER);
+  const alreadySent = selectedVendor?.sent[kind];
+  // The vendor's invoice is approved → its services are blocked, so no Amendment email (Preliminary / Final still go out).
+  const amendmentLocked = kind === "amendment" && !!selectedVendor?.serviceBlocked;
+  const canSend =
+    !!compose &&
+    !sendMutation.isPending &&
+    to.length > 0 &&
+    invalidAddresses.length === 0 &&
+    subject.trim().length > 0 &&
+    stripHtml(bodyHtml).length > 0 &&
+    !stillAmendmentPlaceholder &&
+    !amendmentLocked;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={openDialog}
+        title={`Email a ${sectionLabel.toLowerCase()} vendor about this booking${bookingNumber ? ` (${bookingNumber})` : ""}`}
+        className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-white shadow-sm ring-1 ring-white/30 transition-colors hover:bg-white/35 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+      >
+        <Mail className="h-3 w-3" />
+        Email vendor
+      </button>
+
+      <Dialog
+        open={open}
+        onOpenChange={(v) => {
+          if (sendMutation.isPending) return;
+          setOpen(v);
+        }}
+      >
+        <DialogContent className="flex max-h-[92vh] flex-col overflow-hidden sm:max-w-6xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Mail className="h-4 w-4 text-primary" />
+              Email vendor — {sectionLabel}
+              {bookingNumber && (
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
+                  {bookingNumber}
+                </span>
+              )}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              One email goes to one vendor about this booking only. Pick the email, pick the vendor, check the draft, send.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid min-h-0 flex-1 gap-4 overflow-hidden lg:grid-cols-[300px_minmax(0,1fr)]">
+            {/* ── Left: which email, which vendor ───────────────────────────── */}
+            <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
+              <div className="space-y-1.5">
+                <Label className="text-xs">1 · Which email?</Label>
+                <div className="space-y-1.5">
+                  {KINDS.map((k) => {
+                    const locked = k === "amendment" && !!selectedVendor?.serviceBlocked;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        disabled={locked}
+                        title={locked ? "This vendor's invoice is approved, so its services are blocked. Ask the Admin to unblock the service." : undefined}
+                        onClick={() => {
+                          setKind(k);
+                          setTemplateId(null);
+                        }}
+                        className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                          locked
+                            ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60"
+                            : kind === k
+                              ? "border-primary bg-primary/5"
+                              : "border-slate-200 bg-white hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-800">{VENDOR_EMAIL_KIND_LABEL[k]}</span>
+                          {locked && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <Lock className="h-2.5 w-2.5" />
+                              Locked
+                            </span>
+                          )}
+                        </div>
+                        {locked ? (
+                          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                            Invoice approved — services blocked. Ask the Admin to unblock the service first.
+                          </p>
+                        ) : (
+                          kind === k && <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{VENDOR_EMAIL_KIND_HINT[k]}</p>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {isMultiPackage && (
+                <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1 text-xs">
+                    <Layers className="h-3 w-3" /> Itinerary
+                  </Label>
+                  <Select
+                    value={itineraryId ?? "__all"}
+                    onValueChange={(v) => {
+                      setItineraryId(v === "__all" ? null : v);
+                      setVendorId(null);
+                    }}
+                  >
+                    <SelectTrigger className="h-9 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all" className="text-xs">
+                        Whole booking ({packages.length} itineraries)
+                      </SelectItem>
+                      {packages.map((p) => (
+                        <SelectItem key={p.itineraryId} value={p.itineraryId} className="text-xs">
+                          {p.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <Label className="text-xs">2 · Which vendor?</Label>
+                {vendorsQuery.isLoading && (
+                  <div className="space-y-2">
+                    <Skeleton className="h-16 w-full" />
+                    <Skeleton className="h-16 w-full" />
+                  </div>
+                )}
+                {vendorsQuery.isError && (
+                  <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    Couldn&apos;t load the vendors of this booking.
+                  </div>
+                )}
+                {vendorsQuery.data && !vendorsQuery.data.canSend && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                    Your department can&apos;t email {sectionLabel.toLowerCase()} vendors. Reservation, the department that owns
+                    this section, or an admin can.
+                  </div>
+                )}
+                {vendorsQuery.data?.canSend && vendors.length === 0 && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
+                    No {sectionLabel.toLowerCase()} vendor is selected on this booking
+                    {itineraryId ? " for that itinerary" : ""} yet.
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  {vendors.map((v) => {
+                    const on = v.vendorId === vendorId;
+                    const hasEmail = !!(v.email || v.salesEmail);
+                    return (
+                      <button
+                        key={v.vendorId}
+                        type="button"
+                        onClick={() => {
+                          setVendorId(v.vendorId);
+                          setTemplateId(null);
+                          // An approved invoice blocks Amendment — fall back to the preliminary email.
+                          if (v.serviceBlocked && kind === "amendment") setKind("preliminary");
+                        }}
+                        className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                          on ? "border-primary bg-primary/5" : "border-slate-200 bg-white hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-semibold text-slate-800">{v.vendorName}</span>
+                          <span className="shrink-0 text-[10px] text-slate-400">
+                            {v.lineCount} service{v.lineCount === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          {hasEmail ? v.salesEmail || v.email : "No email on file"}
+                          {v.dayNumbers.length > 0 && ` · Day ${v.dayNumbers.join(", ")}`}
+                        </p>
+                        {(() => {
+                          // Reservation sends the final booking (with vouchers) ~15 days before the first service.
+                          if (!v.sent.preliminary || v.sent.final || v.daysToService == null || v.daysToService < 0) return null;
+                          const due = v.daysToService <= FINAL_EMAIL_LEAD_DAYS;
+                          const urgent = v.daysToService <= 7;
+                          const [y, m, d] = (v.finalDueDate ?? "").split("-").map(Number);
+                          return (
+                            <span
+                              title={`The final booking email is due 15 days before the first service (${v.firstServiceDate ?? ""})`}
+                              className={`mt-1.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                urgent
+                                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                                  : due
+                                    ? "border-amber-200 bg-amber-50 text-amber-700"
+                                    : "border-slate-200 bg-slate-50 text-slate-500"
+                              }`}
+                            >
+                              {due
+                                ? `Send final booking now · service ${v.daysToService === 0 ? "starts today" : `in ${v.daysToService} day${v.daysToService === 1 ? "" : "s"}`}`
+                                : y
+                                  ? `Final booking due ${format(new Date(y, m - 1, d), "d MMM")}`
+                                  : "Final booking due 15 days before"}
+                            </span>
+                          );
+                        })()}
+                        {v.serviceBlocked && (
+                          <span
+                            title="The invoice is approved — this vendor's services are blocked, so no Amendment email can be sent."
+                            className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700"
+                          >
+                            <Lock className="h-2.5 w-2.5" />
+                            Invoice approved · Amendment locked
+                          </span>
+                        )}
+                        {Object.keys(v.sent).length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {KINDS.filter((k) => v.sent[k]).map((k) => (
+                              <span
+                                key={k}
+                                title={`${VENDOR_EMAIL_KIND_LABEL[k]} — last sent ${fmtWhen(v.sent[k]!.sentAt)}${
+                                  v.sent[k]!.sentByName ? ` by ${v.sent[k]!.sentByName}` : ""
+                                }`}
+                                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${KIND_CHIP[k]}`}
+                              >
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                {VENDOR_EMAIL_KIND_LABEL[k]} · {format(new Date(v.sent[k]!.sentAt), "d MMM")}
+                                {v.sent[k]!.count > 1 && ` ×${v.sent[k]!.count}`}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* ── Right: the draft ───────────────────────────────────────────── */}
+            <div className="min-h-0 overflow-y-auto pr-1">
+              {!vendorId && (
+                <div className="flex h-full min-h-[240px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 p-6 text-center">
+                  <Mail className="mb-2 h-6 w-6 text-slate-300" />
+                  <p className="text-sm font-medium text-slate-600">Pick a vendor to see the draft</p>
+                  <p className="mt-1 max-w-xs text-xs text-slate-400">
+                    The email is pre-filled with this booking&apos;s services for that vendor. You can edit anything before sending.
+                  </p>
+                </div>
+              )}
+
+              {vendorId && composeQuery.isLoading && (
+                <div className="space-y-3">
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-64 w-full" />
+                </div>
+              )}
+
+              {vendorId && composeQuery.isError && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{(composeQuery.error as any)?.response?.data?.message ?? "Couldn't build the draft."}</span>
+                </div>
+              )}
+
+              {vendorId && compose && (
+                <div className="space-y-3">
+                  {kind === "final" && (
+                    <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-800">
+                      <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {compose.replyTo
+                          ? `Sent as a reply in the preliminary email thread (${fmtWhen(compose.replyTo.sentAt)}).`
+                          : "No preliminary email was sent to this vendor yet, so this goes out as a new email."}
+                      </span>
+                    </div>
+                  )}
+                  {alreadySent && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        A {VENDOR_EMAIL_KIND_LABEL[kind].toLowerCase()} email was already sent to {compose.vendor.name} on{" "}
+                        {fmtWhen(alreadySent.sentAt)}
+                        {alreadySent.sentByName ? ` by ${alreadySent.sentByName}` : ""}. Sending again emails them again.
+                      </span>
+                    </div>
+                  )}
+
+                  {!selectedVendor?.email && !selectedVendor?.salesEmail && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>This vendor has no email address on file — type one below (and add it to the vendor so it&apos;s filled in next time).</span>
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+                    <div className="space-y-1">
+                      <Label className="text-xs">Subject</Label>
+                      <Input value={subject} onChange={(e) => setSubject(e.target.value)} className="h-9 text-sm" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Template</Label>
+                      <Select
+                        value={compose.templateId ?? "__builtin"}
+                        onValueChange={(v) => setTemplateId(v === "__builtin" ? null : v)}
+                      >
+                        <SelectTrigger className="h-9 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {compose.templates.map((t) => (
+                            <SelectItem key={t.id ?? "__builtin"} value={t.id ?? "__builtin"} className="text-xs">
+                              {t.name}
+                              {t.isDefault ? " · default" : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {/* The supplier's email(s) are filled in automatically; type another address and press Enter to add it. */}
+                    <EmailChips label="To" values={to} onChange={setTo} placeholder="Supplier email is added automatically — type to add more, press Enter" />
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <EmailChips label="CC" values={cc} onChange={setCc} placeholder="optional" />
+                      <EmailChips label="BCC" values={bcc} onChange={setBcc} placeholder="optional" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-xs">Message</Label>
+                    <div className="overflow-hidden rounded-lg border border-input">
+                      <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact />
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Covers {compose.serviceCount} service{compose.serviceCount === 1 ? "" : "s"}
+                      {compose.dayNumbers.length > 0 ? ` on Day ${compose.dayNumbers.join(", ")}` : ""}
+                      {compose.itineraryTitles.length > 0 ? ` · ${compose.itineraryTitles.join(", ")}` : ""}.
+                    </p>
+                  </div>
+
+                  {stillAmendmentPlaceholder && (
+                    <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Replace <strong>{AMENDMENT_NOTE_MARKER}</strong> with what changed before you can send.
+                      </span>
+                    </div>
+                  )}
+
+                  {kind === "final" && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2">
+                          <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+                          <div>
+                            <p className="text-xs font-semibold text-slate-800">Service voucher</p>
+                            {compose.vouchers.supported ? (
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                {attachVouchers
+                                  ? "The voucher PDF(s) for this vendor are generated from the itinerary and attached when you send. Vouchers that haven't changed are reused; changed ones are re-issued under a new number."
+                                  : "No voucher will be attached."}
+                                {compose.vouchers.existing.length > 0 && (
+                                  <>
+                                    {" "}
+                                    Already issued: {compose.vouchers.existing.map((v) => v.voucherNumber).join(", ")}.
+                                  </>
+                                )}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                                {sectionLabel} bookings don&apos;t have a service voucher — this email goes out without an attachment.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        {compose.vouchers.supported && <Switch checked={attachVouchers} onCheckedChange={setAttachVouchers} />}
+                      </div>
+                    </div>
+                  )}
+
+                  {kind === "preliminary" && (
+                    <p className="text-[11px] text-slate-400">
+                      Sending this moves Sales&apos; request for this section from To do to On going and lets them know.
+                    </p>
+                  )}
+
+                  {compose.previous.length > 0 && (
+                    <div className="rounded-lg border border-slate-100 bg-white p-2.5">
+                      <p className="mb-1 text-[11px] font-semibold text-slate-500">Earlier emails to {compose.vendor.name} on this booking</p>
+                      <ul className="space-y-0.5">
+                        {compose.previous.map((p, i) => (
+                          <li key={i} className="text-[11px] text-slate-500">
+                            {VENDOR_EMAIL_KIND_LABEL[p.kind]} · {fmtWhen(p.sentAt)}
+                            {p.sentByName ? ` · ${p.sentByName}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter className="mt-1 border-t border-border/60 pt-3">
+            <Button variant="outline" size="sm" onClick={() => setOpen(false)} disabled={sendMutation.isPending}>
+              Close
+            </Button>
+            <Button size="sm" onClick={() => sendMutation.mutate()} disabled={!canSend} className="gap-1.5">
+              {sendMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              {sendMutation.isPending
+                ? kind === "final" && compose?.vouchers.supported && attachVouchers
+                  ? "Creating vouchers & sending…"
+                  : "Sending…"
+                : `Send ${VENDOR_EMAIL_KIND_LABEL[kind].toLowerCase()} email`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

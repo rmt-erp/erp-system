@@ -5,6 +5,7 @@ import { User } from '@app/auth';
 import { Department } from '../departments/entities/department.entity';
 import { Booking, BookingStatus, BookingCostingLine, BookingCostingSummary } from '../bookings/entities/booking.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
+import { BookingTask, BookingTaskPriority, BookingTaskStatus, OPEN_TASK_STATUSES, isOpenTaskStatus } from '../bookings/entities/booking-task.entity';
 import {
   BookingSupplierStatus,
   SupplierType,
@@ -31,6 +32,33 @@ export interface DepartmentDashboardQuery {
   status?: string;
   fromDate?: string;
   toDate?: string;
+  /**
+   * Reservation (Hotel) only — which of Sales' requests to show: 'open' (default, to do + in
+   * progress), 'resolved' (closed by the person who sent them) or 'all'. Ignored for every
+   * other department.
+   */
+  requestStatus?: string;
+}
+
+/**
+ * One request Sales sent to this department from the booking's Itinerary table
+ * ("Send request" on a section band) — what the Reservation dashboard is driven by.
+ */
+export interface DashboardRequest {
+  taskId: string;
+  /** Sales' instruction for the department. */
+  note: string | null;
+  sentById: string | null;
+  sentByName: string | null;
+  /** ISO timestamp the request was sent. */
+  sentAt: string;
+  /** yyyy-MM-dd, or null when Sales set no due date. */
+  dueDate: string | null;
+  priority: BookingTaskPriority;
+  taskStatus: BookingTaskStatus;
+  /** Multi-package bookings: the itinerary the request is for (null = whole booking). */
+  itineraryId: string | null;
+  itineraryTitle: string | null;
 }
 
 // ── One flattened line item per department type ──────────────────────────────
@@ -57,6 +85,18 @@ interface BookingContext {
   /** Identifies this single row: `<DEPT_CODE>:<dayNumber>:<index within that day>`. */
   lineKey: string;
   dayNumber: number;
+  /**
+   * Multi-package bookings only: the costing package (itinerary) this row's day belongs to.
+   * Null on single-package bookings.
+   */
+  itineraryId: string | null;
+  /**
+   * Reservation (Hotel) only: the Sales request(s) that put this row on the dashboard, most
+   * pressing first (open before resolved, then earliest due date, then priority, then newest).
+   * `request` is requests[0]. Always null / [] for other departments.
+   */
+  request: DashboardRequest | null;
+  requests: DashboardRequest[];
 }
 
 /** Vendor contact snapshot attached to any item that references a vendor, so the
@@ -201,11 +241,18 @@ export interface DepartmentDashboardResponse {
   canSwitchDepartment: boolean;
   availableDepartments: { id: string; name: string; code: string; color: string | null }[];
   supported: boolean;
+  /**
+   * True when this department's dashboard is driven by Sales' requests (Reservation / Hotel):
+   * only bookings with a request routed to it appear, and every row carries `request`.
+   */
+  requestsEnabled: boolean;
   stats: {
     totalBookings: number;
     totalItems: number;
     upcomingCount: number;
     totalsByCurrency: Record<string, number>;
+    /** Distinct Sales requests behind the rows currently shown (0 unless requestsEnabled). */
+    requestCount: number;
   };
   items: DashboardItem[];
   /** Vendors behind the current items, for the "Email Vendors" feature. Empty for departments (e.g. Permit) with no vendor concept. */
@@ -225,6 +272,8 @@ export class DepartmentDashboardService {
     private readonly vendorRepo: Repository<Vendor>,
     @InjectRepository(BookingSupplierStatus)
     private readonly supplierRepo: Repository<BookingSupplierStatus>,
+    @InjectRepository(BookingTask)
+    private readonly taskRepo: Repository<BookingTask>,
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
@@ -268,6 +317,15 @@ export class DepartmentDashboardService {
     GUIDE: SupplierType.GUIDE,
     TICKETING: SupplierType.FLIGHT,
   };
+  /**
+   * Departments whose dashboard is DRIVEN BY SALES' REQUESTS: nothing shows up until Sales
+   * presses "Send request" on that department's section of a booking's Itinerary table. The
+   * value is the Itinerary-table section(s) whose requests feed the dashboard.
+   * (Other departments keep showing every booking, as before.)
+   */
+  private static readonly REQUEST_SECTIONS_BY_CODE: Record<string, string[]> = {
+    HOTEL: ['stay'],
+  };
   /** Departments whose line items carry a vendor (Permit is service-based; Guide is an internal service — neither is vendor-based). */
   private static readonly VENDOR_BACKED_CODES = new Set(['TRANSPORT', 'HOTEL', 'TICKETING', 'ACTIVITY_SUPPLIER']);
 
@@ -302,7 +360,8 @@ export class DepartmentDashboardService {
           canSwitchDepartment: canSwitch,
           availableDepartments: canSwitch ? await this.listAvailableDepartments() : [],
           supported: false,
-          stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {} },
+          requestsEnabled: false,
+          stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {}, requestCount: 0 },
           items: [],
           vendors: [],
         };
@@ -326,17 +385,47 @@ export class DepartmentDashboardService {
         canSwitchDepartment: canSwitch,
         availableDepartments,
         supported: false,
-        stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {} },
+        requestsEnabled: false,
+        stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {}, requestCount: 0 },
         items: [],
         vendors: [],
       };
     }
 
-    const bookings = await this.queryBookings(query);
+    // ── Request-driven departments (Reservation / Hotel) ─────────────────────
+    // Only bookings Sales has sent THIS department a request for are shown, and each
+    // row carries the request(s) behind it. A request that names one itinerary of a
+    // multi-package booking only brings in that itinerary's days.
+    const requestSections = DepartmentDashboardService.REQUEST_SECTIONS_BY_CODE[code];
+    const requestsEnabled = !!requestSections;
+    let requestsByBooking: Map<string, BookingTask[]> | undefined;
+    let bookingIdFilter: string[] | undefined;
+    if (requestsEnabled && requestSections) {
+      requestsByBooking = await this.loadRequests(
+        targetDepartment.id,
+        requestSections,
+        DepartmentDashboardService.normalizeRequestStatus(query.requestStatus),
+      );
+      bookingIdFilter = Array.from(requestsByBooking.keys());
+      if (bookingIdFilter.length === 0) {
+        return {
+          department: departmentSummary,
+          canSwitchDepartment: canSwitch,
+          availableDepartments,
+          supported: true,
+          requestsEnabled: true,
+          stats: { totalBookings: 0, totalItems: 0, upcomingCount: 0, totalsByCurrency: {}, requestCount: 0 },
+          items: [],
+          vendors: [],
+        };
+      }
+    }
+
+    const bookings = await this.queryBookings(query, bookingIdFilter);
     const supplierRows = await this.loadSupplierRows(code, bookings.map((b) => b.id));
-    const built = this.buildItems(code, bookings, supplierRows);
+    const built = this.buildItems(code, bookings, supplierRows, requestsByBooking);
     let items = built.items;
-    let bookingIdsWithItems = built.bookingIdsWithItems;
+    let bookingIdsWithItems = requestsEnabled ? new Set(items.map((it) => it.bookingId)) : built.bookingIdsWithItems;
 
     // Status filter — matches the row-level Status column.
     const wantedStatus = query.status?.trim().toLowerCase();
@@ -369,11 +458,13 @@ export class DepartmentDashboardService {
       canSwitchDepartment: canSwitch,
       availableDepartments,
       supported: true,
+      requestsEnabled,
       stats: {
         totalBookings: bookingIdsWithItems.size,
         totalItems: items.length,
         upcomingCount,
         totalsByCurrency,
+        requestCount: new Set(items.flatMap((it) => it.requests.map((r) => r.taskId))).size,
       },
       items,
       vendors,
@@ -504,6 +595,8 @@ export class DepartmentDashboardService {
       const rows = await this.supplierStatusService.autoSeedFromItinerary(booking);
       const row = rows.filter((r) => r.supplierType === supplierType && r.dayNumber === dayNumber)[index];
       if (row) {
+        // Approved vendor invoice → the vendor's lines are frozen here too (Admin can still change them).
+        await this.supplierStatusService.assertRowUnlocked(bookingId, row.id, currentUser);
         const target =
           status === 'confirmed' ? SupplierBookingStatusValue.CONFIRMED
           : status === 'cancelled' ? SupplierBookingStatusValue.CANCELLED
@@ -692,8 +785,14 @@ export class DepartmentDashboardService {
     return costingIndex.has(label) ? (costingIndex.get(label) as number) : null;
   }
 
-  private async queryBookings(query: DepartmentDashboardQuery): Promise<Booking[]> {
+  private async queryBookings(query: DepartmentDashboardQuery, bookingIds?: string[]): Promise<Booking[]> {
     let qb = this.bookingRepo.createQueryBuilder('b');
+
+    // Request-driven departments: only the bookings Sales has sent a request for.
+    if (bookingIds) {
+      if (bookingIds.length === 0) return [];
+      qb = qb.andWhere('b.id IN (:...bookingIds)', { bookingIds });
+    }
 
     // NOTE: `query.status` is deliberately NOT applied here. The dashboard's
     // Status column is per-row, so that filter is applied to the built rows
@@ -734,6 +833,8 @@ export class DepartmentDashboardService {
     code: string,
     bookings: Booking[],
     supplierRowsByBooking?: Map<string, BookingSupplierStatus[]>,
+    /** Request-driven departments only: Sales' requests per booking. When given, a day's rows are kept only if a request covers that day. */
+    requestsByBooking?: Map<string, BookingTask[]>,
   ): { items: DashboardItem[]; bookingIdsWithItems: Set<string> } {
     const items: DashboardItem[] = [];
     const bookingIdsWithItems = new Set<string>();
@@ -763,6 +864,14 @@ export class DepartmentDashboardService {
         supplierByDay.get(k)!.push(r);
       }
 
+      // Multi-package bookings: each snapshot day is tagged with the package it came from
+      // (`packageItineraryId`); a handover day shared with the next package carries that
+      // package in `_overlapPackageItineraryId`.
+      const dayPackageId = (d: any): string | null => d?.packageItineraryId ?? d?._packageItineraryId ?? null;
+      const distinctPackageIds = new Set(days.map(dayPackageId).filter((id): id is string => !!id));
+      const isMultiPackage = distinctPackageIds.size > 1;
+      const bookingRequests = requestsByBooking?.get(booking.id) ?? [];
+
       const costingLabelCounts = this.countCostingLabels(days, code);
       const costingCategory = DepartmentDashboardService.COSTING_CATEGORY_BY_CODE[code];
       const costingIndex = this.buildCostingIndex(booking.costing, costingCategory);
@@ -780,6 +889,9 @@ export class DepartmentDashboardService {
         status: '',
         bookingStatus: booking.status,
         lineKey: '',
+        itineraryId: null,
+        request: null,
+        requests: [],
       };
 
       for (const day of days) {
@@ -974,11 +1086,99 @@ export class DepartmentDashboardService {
           items[i].lineKey = lineKey;
           const supplier = supplierByDay.get(String(dayNumber))?.[i - dayStart];
           items[i].status = DepartmentDashboardService.effectiveLineStatus(booking, lineKey, supplier?.status);
+          if (isMultiPackage) {
+            items[i].itineraryId = dayPackageId(day);
+            items[i].itineraryTitle = (day as any)?.packageTitle ?? null;
+          }
+        }
+
+        // Request-driven departments: keep this day's rows only when a Sales request covers it.
+        // (Done AFTER lineKey/status are assigned — a row's index within its day must not
+        // depend on which rows are hidden.)
+        if (requestsByBooking) {
+          const covering = bookingRequests.filter((t) => {
+            if (!t.itineraryId || !isMultiPackage) return true; // whole-booking request
+            return t.itineraryId === dayPackageId(day) || t.itineraryId === (day as any)?._overlapPackageItineraryId;
+          });
+          if (covering.length === 0) {
+            items.length = dayStart;
+            continue;
+          }
+          const requests = DepartmentDashboardService.sortRequests(covering.map((t) => this.toDashboardRequest(t)));
+          for (let i = dayStart; i < items.length; i++) {
+            items[i].requests = requests;
+            items[i].request = requests[0] ?? null;
+          }
         }
       }
     }
 
     return { items, bookingIdsWithItems };
+  }
+
+  // ── Sales requests (Reservation / Hotel dashboard) ───────────────────────────
+
+  private static normalizeRequestStatus(v?: string): 'open' | 'resolved' | 'all' {
+    const x = (v ?? '').trim().toLowerCase();
+    return x === 'resolved' || x === 'all' ? x : 'open';
+  }
+
+  /**
+   * The requests Sales sent to this department, grouped by booking. A request is an
+   * "Assign Task" / "Send request" task (`section` set) routed to the department; cancelled
+   * ones never show. By default only open ones (to do, on going, and the vendor's answer) do.
+   */
+  private async loadRequests(
+    departmentId: string,
+    sections: string[],
+    wanted: 'open' | 'resolved' | 'all',
+  ): Promise<Map<string, BookingTask[]>> {
+    const qb = this.taskRepo
+      .createQueryBuilder('t')
+      .where('t.section IN (:...sections)', { sections })
+      .andWhere('t.departmentIds @> CAST(:dept AS jsonb)', { dept: JSON.stringify([departmentId]) })
+      .andWhere('t.status != :cancelled', { cancelled: BookingTaskStatus.CANCELLED });
+    if (wanted === 'open') {
+      qb.andWhere('t.status IN (:...open)', { open: OPEN_TASK_STATUSES });
+    } else if (wanted === 'resolved') {
+      qb.andWhere('t.status = :done', { done: BookingTaskStatus.DONE });
+    }
+    const tasks = await qb.orderBy('t.createdAt', 'DESC').getMany();
+
+    const byBooking = new Map<string, BookingTask[]>();
+    for (const t of tasks) {
+      if (!byBooking.has(t.bookingId)) byBooking.set(t.bookingId, []);
+      byBooking.get(t.bookingId)!.push(t);
+    }
+    return byBooking;
+  }
+
+  private toDashboardRequest(t: BookingTask): DashboardRequest {
+    return {
+      taskId: t.id,
+      note: t.description ?? null,
+      sentById: t.authorId ?? null,
+      sentByName: t.authorName ?? null,
+      sentAt: new Date(t.createdAt).toISOString(),
+      dueDate: t.dueDate ? this.toDateString(t.dueDate) : null,
+      priority: t.priority,
+      taskStatus: t.status,
+      itineraryId: t.itineraryId ?? null,
+      itineraryTitle: t.itineraryTitle ?? null,
+    };
+  }
+
+  /** Open before resolved, then earliest due date (none last), then highest priority, then newest. */
+  private static sortRequests(list: DashboardRequest[]): DashboardRequest[] {
+    const isOpen = (r: DashboardRequest) => isOpenTaskStatus(r.taskStatus);
+    const rank: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+    return [...list].sort(
+      (a, b) =>
+        Number(isOpen(b)) - Number(isOpen(a)) ||
+        (a.dueDate ?? '9999-12-31').localeCompare(b.dueDate ?? '9999-12-31') ||
+        (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9) ||
+        b.sentAt.localeCompare(a.sentAt),
+    );
   }
 
   /**

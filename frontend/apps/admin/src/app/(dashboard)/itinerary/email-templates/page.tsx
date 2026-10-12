@@ -26,6 +26,9 @@ const CATEGORY_FILTERS = [
   { value: "general", label: "General" },
   { value: "itinerary", label: "Itinerary" },
   { value: "booking", label: "Booking" },
+  { value: "vendor_preliminary", label: "Vendor · Preliminary" },
+  { value: "vendor_amendment", label: "Vendor · Amendment" },
+  { value: "vendor_final", label: "Vendor · Final + voucher" },
 ];
 
 export default function EmailTemplatesPage() {

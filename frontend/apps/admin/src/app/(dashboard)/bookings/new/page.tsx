@@ -26,6 +26,7 @@ import { ServiceItemsBuilder } from "./components/ServiceItemsBuilder";
 import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "../[id]/edit/components/BookingAddedServicesAccordion";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
+import { useIsReservation } from "@/hooks/use-is-reservation";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /bookings/new — reversed booking creation flow
@@ -178,6 +179,8 @@ function StepperHeader({ step }: { step: Step }) {
 
 export default function NewBookingPage() {
   const router = useRouter();
+  // Creating bookings is exclusively a Sales task — Reservation is kept out even by direct URL.
+  const isReservation = useIsReservation();
 
   const [step, setStep] = useState<Step>("details");
   const [itemMode, setItemMode] = useState<ItemMode>(null);
@@ -777,6 +780,16 @@ export default function NewBookingPage() {
   const canContinueFromItems =
     itemMode === "itinerary" ? !!itinerary : itemMode === "service" ? customDays.some(dayHasItems) : false;
 
+  // Style for the primary action mirrored into the sticky top bar (see TOP BAR
+  // below). Same actions as the buttons at the bottom of each step — they are
+  // kept there too — so the user never has to scroll to the end of a long
+  // page to move on or to confirm the booking.
+  const topBtnStyle = (enabled: boolean, bg: string): React.CSSProperties => ({
+    display: "flex", alignItems: "center", gap: 6, border: "none", borderRadius: 8,
+    padding: "8px 16px", fontSize: 12, fontWeight: 700, color: "#fff",
+    cursor: enabled ? "pointer" : "not-allowed", background: enabled ? bg : "#CBD5E1",
+  });
+
   async function handleSubmit() {
     if (!baseItinerary || !departureDate || !returnDate) return;
     setSubmitting(true);
@@ -872,6 +885,14 @@ export default function NewBookingPage() {
     }
   }
 
+  if (isReservation) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+        <AccessDeniedFallback mode="inline" action="create a booking — new bookings are created by Sales" />
+      </div>
+    );
+  }
+
   return (
     <Can
       permission="bookings.create"
@@ -908,6 +929,58 @@ export default function NewBookingPage() {
             <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
             {bookingNumberLoading ? <Loader2 size={12} className="animate-spin" /> : bookingNumberPreview}
           </div>
+
+          {/* Primary action for the current step, always visible at the top */}
+          {step === "details" && (
+            <button
+              onClick={() => setStep("items")}
+              disabled={!canContinueFromDetails}
+              style={topBtnStyle(canContinueFromDetails, "#1D4ED8")}
+            >
+              Continue to Add Items <ArrowRight size={14} />
+            </button>
+          )}
+          {step === "items" && itemMode === "itinerary" && selectedItineraries.length > 0 && (
+            <button
+              onClick={confirmItinerarySelection}
+              disabled={itineraryConfirmLoading}
+              style={topBtnStyle(!itineraryConfirmLoading, "#1D4ED8")}
+            >
+              {itineraryConfirmLoading ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
+              Continue to Review
+            </button>
+          )}
+          {step === "items" && itemMode === "service" && (
+            <button
+              onClick={() => setStep("review")}
+              disabled={!canContinueFromItems}
+              style={topBtnStyle(canContinueFromItems, "#1D4ED8")}
+            >
+              Continue to Review <ArrowRight size={14} />
+            </button>
+          )}
+          {step === "review" && baseItinerary && (
+            createdBooking ? (
+              <button
+                onClick={() => router.push(`/bookings/${createdBooking.id}`)}
+                style={topBtnStyle(true, "#16A34A")}
+              >
+                <CheckCircle2 size={14} /> View Booking
+              </button>
+            ) : (
+              <button
+                onClick={handleSubmit}
+                disabled={submitting || (itemMode === "itinerary" && !itinerary.isLocked)}
+                style={{
+                  ...topBtnStyle(!(submitting || (itemMode === "itinerary" && !itinerary.isLocked)), "#16A34A"),
+                  opacity: submitting ? 0.7 : 1,
+                }}
+              >
+                {submitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                {submitting ? "Creating…" : "Create Booking"}
+              </button>
+            )
+          )}
         </div>
       </div>
 

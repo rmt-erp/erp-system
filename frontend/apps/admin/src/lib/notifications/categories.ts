@@ -17,7 +17,18 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
   {
     key: 'requests',
     label: 'Requests',
-    types: ['itinerary_lock_requested', 'itinerary_lock_approved', 'itinerary_lock_declined'],
+    types: [
+      'itinerary_lock_requested',
+      'itinerary_lock_approved',
+      'itinerary_lock_declined',
+      // Reservation: send the final booking email + vouchers to a vendor (15 days before arrival).
+      'booking_vendor_final_due',
+      // Vendor invoice verification: awaiting the Manager's approval, change requests for the Admin and their outcome.
+      'booking_invoice_pending',
+      'booking_invoice_approved',
+      'booking_invoice_change_requested',
+      'booking_invoice_change_decided',
+    ],
   },
   {
     key: 'comments',
@@ -36,6 +47,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'booking_task_resolved',
       'booking_task_reopened',
       'booking_task_completed',
+      // Reservation recorded the vendor's answer (Confirmed / Waitlisted / Not able to confirm).
+      'booking_task_vendor_response',
     ],
   },
   {
@@ -88,4 +101,10 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   booking_task_resolved: 'bg-emerald-500',
   booking_task_reopened: 'bg-amber-500',
   booking_task_completed: 'bg-emerald-500',
+  booking_task_vendor_response: 'bg-orange-500',
+  booking_vendor_final_due: 'bg-amber-500',
+  booking_invoice_pending: 'bg-amber-500',
+  booking_invoice_approved: 'bg-emerald-500',
+  booking_invoice_change_requested: 'bg-orange-500',
+  booking_invoice_change_decided: 'bg-blue-500',
 };

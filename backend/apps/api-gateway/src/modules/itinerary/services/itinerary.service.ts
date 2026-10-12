@@ -2,7 +2,7 @@ import {
   Injectable, NotFoundException, BadRequestException, ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository, SelectQueryBuilder } from 'typeorm';
 import { Itinerary, ItineraryDay, ItineraryDayActivity } from '../entities/itinerary.entity';
 import { ItineraryPdfImage } from '../entities/itinerary-pdf-image.entity';
 import { Agent, SalesPerson } from '../../inventory/entities/inventory.entity';
@@ -28,6 +28,7 @@ import {
   ITINERARY_DELETE_DAY_PERMISSION,
 } from '@app/auth';
 import { NotificationService } from '@app/notification';
+import { sectionForDepartment } from '../../bookings/utils/task-section.util';
 import { buildFrontendUrl } from '@app/common';
 import { ItineraryCommentService } from './itinerary-comment.service';
 import {
@@ -173,6 +174,79 @@ export class ItineraryService {
     }
 
     throw new ForbiddenException('You do not have access to this itinerary');
+  }
+
+  // ── Read-only access for the Reservation (Hotel / Accommodation) department ──
+  // Reservation works the tasks Sales sends it, so it has to be able to OPEN any itinerary
+  // (the Itinerary menu, and the itinerary behind a booking: live totals on the Bookings
+  // list, the Cost Breakdown tab, ...) even though it never created them. This is
+  // READ-ONLY: every write path still goes through findOne() -> assertOwner(), which does
+  // not know about this exception, so Reservation still cannot edit, lock, delete, email
+  // or otherwise change someone else's itinerary.
+  private async isReservationViewer(currentUser?: RequestUser | null): Promise<boolean> {
+    if (!currentUser?.id) return false;
+    const row = await this.userRepo.findOne({
+      where: { id: currentUser.id },
+      relations: ['department'],
+    });
+    return sectionForDepartment(row?.department) === 'stay';
+  }
+
+  /** Admin-tier / Sales Admin, or a Reservation user — may SEE every itinerary (read endpoints only). */
+  private async canViewAllItineraries(currentUser?: RequestUser | null): Promise<boolean> {
+    // Lists (findAll / stats / statusCounts) are admin-tier + Sales Admin only.
+    // Department users (Reservation included) see just what they created, what
+    // quotes a shared agent, or what they are assigned to — see
+    // scopeListToCreator. Reservation can still OPEN an itinerary by id
+    // (findOneForView) so booking detail pages keep working.
+    return this.canBypassOwnership(currentUser);
+  }
+
+  /**
+   * Ids of itineraries the user is ASSIGNED to work on: the itinerary behind any
+   * booking task assigned to them (single or multi assignee), or routed to their
+   * department as an "Assign Task" section task. Covers the task's own
+   * itinerary plus the booking's itinerary / combined packages.
+   * Same visibility rule as BookingTaskService#canSeeTask. Best-effort: an error
+   * here just means "nothing extra", never a failed list.
+   */
+  private async assignedItineraryIds(currentUser?: RequestUser | null): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (!currentUser?.id) return out;
+    try {
+      const row = await this.userRepo.findOne({
+        where: { id: currentUser.id },
+        select: ['id', 'departmentId'],
+      });
+      const departmentId = row?.departmentId ?? null;
+      const params: any[] = [currentUser.id, JSON.stringify([{ id: currentUser.id }])];
+      let cond = `(CAST(t.assignee_id AS text) = $1 OR t.assignees @> CAST($2 AS jsonb)`;
+      if (departmentId) {
+        params.push(JSON.stringify([departmentId]));
+        cond += ` OR (t.section IS NOT NULL AND t.department_ids @> CAST($3 AS jsonb))`;
+      }
+      cond += `)`;
+      const rows: { id: string | null }[] = await this.repo.manager.query(
+        `SELECT t.itinerary_id::text AS id
+           FROM booking_schema.booking_tasks t
+          WHERE ${cond} AND t.itinerary_id IS NOT NULL
+         UNION
+         SELECT b.itinerary_id::text AS id
+           FROM booking_schema.bookings b
+           JOIN booking_schema.booking_tasks t ON t.booking_id = b.id
+          WHERE ${cond} AND b.itinerary_id IS NOT NULL
+         UNION
+         SELECT jsonb_array_elements_text(b.itinerary_ids) AS id
+           FROM booking_schema.bookings b
+           JOIN booking_schema.booking_tasks t ON t.booking_id = b.id
+          WHERE ${cond}`,
+        params,
+      );
+      rows.forEach((r) => { if (r.id) out.add(r.id); });
+    } catch {
+      /* assignment lookup is best-effort */
+    }
+    return out;
   }
 
   // ── Verify & Lock / Unlock ────────────────────────────────────────────────────
@@ -775,6 +849,46 @@ export class ItineraryService {
     return this.repo.save(itinerary);
   }
 
+  /**
+   * When true (current setting), the Itineraries list ALSO shows itineraries
+   * that quote an agent the user is co-assigned to (teammates on the same
+   * agent see each other's itineraries). Set to false to show only the
+   * itineraries the user created or is assigned to via a booking task.
+   */
+  private static readonly LIST_INCLUDES_SHARED_AGENT_ITINERARIES = true;
+
+  /**
+   * Limits a list query to what the caller may see: itineraries they created,
+   * ones quoting an agent they're co-assigned to (when
+   * LIST_INCLUDES_SHARED_AGENT_ITINERARIES is on), and ones they are assigned to
+   * via a booking task. Used by findAll + statusCounts so the tab badges always
+   * match the list.
+   */
+  private async scopeListToCreator(
+    qb: SelectQueryBuilder<Itinerary>,
+    currentUser?: RequestUser | null,
+  ): Promise<SelectQueryBuilder<Itinerary>> {
+    const clauses: string[] = ['it.created_by = :ownerId'];
+    const params: Record<string, any> = { ownerId: currentUser!.id };
+
+    if (ItineraryService.LIST_INCLUDES_SHARED_AGENT_ITINERARIES) {
+      const myAgentIds = await this.userAssignedAgentIds(currentUser);
+      [...myAgentIds].forEach((agentId, i) => {
+        const key = `sharedAgent${i}`;
+        params[key] = JSON.stringify([agentId]);
+        clauses.push(`it.selected_agent_ids @> :${key}`);
+      });
+    }
+
+    const assignedIds = [...(await this.assignedItineraryIds(currentUser))];
+    if (assignedIds.length > 0) {
+      params.assignedItineraryIds = assignedIds;
+      clauses.push('it.id IN (:...assignedItineraryIds)');
+    }
+
+    return qb.andWhere(`(${clauses.join(' OR ')})`, params);
+  }
+
   async findAll(query: ItineraryQueryDto = {}, currentUser?: RequestUser): Promise<Itinerary[]> {
     let qb = this.repo.createQueryBuilder('it')
       .where('it.deleted_at IS NULL');
@@ -786,32 +900,11 @@ export class ItineraryService {
     // on the team has quoted them, so ownership scoping would silently hide
     // most of it. The endpoint is still gated by itinerary.view.
     //
-    // "My own" also now includes any itinerary quoting an agent the current
-    // user is co-assigned to (see userAssignedAgentIds/assertOwner above) —
-    // otherwise a teammate sharing the same agent would never see the
-    // itinerary show up in their list at all, even though findOne() already
-    // lets them open it directly by id.
-    if (!this.canBypassOwnership(currentUser) && !query.agentId) {
-      const myAgentIds = await this.userAssignedAgentIds(currentUser);
-      if (myAgentIds.size > 0) {
-        // One `@>` (jsonb containment) clause per shared agent, OR'd
-        // together — same operator/parameter style already used a few
-        // lines below for `query.agentId`, rather than the `?|` "any of
-        // these array elements" operator, whose parameter typing is less
-        // predictable across TypeORM/pg-driver versions.
-        const sharedAgentParams: Record<string, string> = {};
-        const sharedAgentClauses = [...myAgentIds].map((agentId, i) => {
-          const key = `sharedAgent${i}`;
-          sharedAgentParams[key] = JSON.stringify([agentId]);
-          return `it.selected_agent_ids @> :${key}`;
-        });
-        qb = qb.andWhere(
-          `(it.created_by = :ownerId OR ${sharedAgentClauses.join(' OR ')})`,
-          { ownerId: currentUser!.id, ...sharedAgentParams },
-        );
-      } else {
-        qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
-      }
+    // "Mine" = itineraries the user created (see scopeListToCreator, which
+    // also includes shared-agent and assigned itineraries). Only admin-tier
+    // and Sales Admin see everything (canViewAllItineraries).
+    if (!(await this.canViewAllItineraries(currentUser)) && !query.agentId) {
+      qb = await this.scopeListToCreator(qb, currentUser);
     }
 
     if (query.fiscalYearId) {
@@ -832,8 +925,24 @@ export class ItineraryService {
     }
 
     if (query.search) {
+      // Matches the trip itself (title / destination) OR its Travel Consultant
+      // (the creating user's name / email) OR any Agent quoted on the trip
+      // (selected_agent_ids is a jsonb array of agent ids).
+      // created_by is a varchar, so it is compared as text against users.id.
       qb = qb.andWhere(
-        '(it.title ILIKE :q OR it.destination ILIKE :q)',
+        `(it.title ILIKE :q
+          OR it.destination ILIKE :q
+          OR EXISTS (
+            SELECT 1 FROM auth_schema.users su
+            WHERE su.id::text = it.created_by
+              AND (CONCAT_WS(' ', su.first_name, su.last_name) ILIKE :q OR su.email ILIKE :q)
+          )
+          OR EXISTS (
+            SELECT 1 FROM inventory_schema.agents sa
+            WHERE sa.deleted_at IS NULL
+              AND sa.name ILIKE :q
+              AND it.selected_agent_ids @> to_jsonb(sa.id::text)
+          ))`,
         { q: `%${query.search}%` },
       );
     }
@@ -901,6 +1010,32 @@ export class ItineraryService {
     // AI rephrase…) routes through findOne first, so enforcing ownership
     // here is what protects all of them in one place.
     await this.assertOwner(itinerary, currentUser);
+    return this.normalizeTourLeaderFields(itinerary);
+  }
+
+  /**
+   * READ-ONLY twin of findOne(), used only by GET /itineraries/:id. Same as findOne() except
+   * that a Reservation user may open an itinerary they don't own. Never use this from a
+   * write path — those must keep calling findOne() so ownership stays enforced.
+   */
+  async findOneForView(id: string, currentUser?: RequestUser): Promise<Itinerary> {
+    const itinerary = await this.repo.findOne({ where: { id } });
+    if (!itinerary) throw new NotFoundException(`Itinerary ${id} not found`);
+    try {
+      await this.assertOwner(itinerary, currentUser);
+    } catch (err) {
+      if (err instanceof ForbiddenException) {
+        // Read-only exceptions: Reservation (booking detail pages), and anyone
+        // assigned to this itinerary through a booking task.
+        if (await this.isReservationViewer(currentUser)) {
+          return this.normalizeTourLeaderFields(itinerary);
+        }
+        if ((await this.assignedItineraryIds(currentUser)).has(itinerary.id)) {
+          return this.normalizeTourLeaderFields(itinerary);
+        }
+      }
+      throw err;
+    }
     return this.normalizeTourLeaderFields(itinerary);
   }
 
@@ -1043,7 +1178,7 @@ export class ItineraryService {
       .addSelect('COUNT(*)', 'count')
       .where('it.deleted_at IS NULL');
 
-    if (!this.canBypassOwnership(currentUser)) {
+    if (!(await this.canViewAllItineraries(currentUser))) {
       qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
     }
 
@@ -1057,8 +1192,8 @@ export class ItineraryService {
 
   /**
    * Per-status totals for the "All itineraries" page (tab badges + header count).
-   * Scoped EXACTLY like findAll() — the caller's own itineraries plus any that
-   * quote an agent they're co-assigned to (stats() above only covers "own").
+   * Scoped EXACTLY like findAll() — via scopeListToCreator, so the tab badges
+   * always match the list.
    * Ignores search/status on purpose: the badges always show the whole picture.
    */
   async statusCounts(
@@ -1071,22 +1206,8 @@ export class ItineraryService {
       .addSelect('COUNT(*)', 'count')
       .where('it.deleted_at IS NULL');
 
-    if (!this.canBypassOwnership(currentUser)) {
-      const myAgentIds = await this.userAssignedAgentIds(currentUser);
-      if (myAgentIds.size > 0) {
-        const sharedAgentParams: Record<string, string> = {};
-        const sharedAgentClauses = [...myAgentIds].map((agentId, i) => {
-          const key = `sharedAgent${i}`;
-          sharedAgentParams[key] = JSON.stringify([agentId]);
-          return `it.selected_agent_ids @> :${key}`;
-        });
-        qb = qb.andWhere(
-          `(it.created_by = :ownerId OR ${sharedAgentClauses.join(' OR ')})`,
-          { ownerId: currentUser!.id, ...sharedAgentParams },
-        );
-      } else {
-        qb = qb.andWhere('it.created_by = :ownerId', { ownerId: currentUser!.id });
-      }
+    if (!(await this.canViewAllItineraries(currentUser))) {
+      qb = await this.scopeListToCreator(qb, currentUser);
     }
 
     if (fiscalYearId) {

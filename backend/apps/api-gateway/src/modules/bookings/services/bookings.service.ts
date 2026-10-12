@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { hasBookingEditorRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
@@ -102,18 +102,63 @@ export class BookingsService {
 
   // ── Listing / lookup ──────────────────────────────────────────────────────
 
+  /**
+   * Limits the All Bookings list for everyone EXCEPT Super Admin / Admin /
+   * Administrator / Sales Admin (hasBookingEditorRole) and internal calls with
+   * no user. Everyone else — sales users AND department users (Reservation,
+   * Transport, Ticketing, ...) — sees only:
+   *   • bookings they created, and
+   *   • bookings they are assigned to: a booking task assigned to them
+   *     (single or multi assignee), or an "Assign Task" section task routed to
+   *     their department (same visibility rule as BookingTaskService#canSeeTask).
+   */
+  private async scopeListToMine(
+    qb: SelectQueryBuilder<Booking>,
+    currentUser?: RequestUser | null,
+  ): Promise<void> {
+    if (!currentUser?.id) return; // internal / system call
+    if (hasBookingEditorRole(currentUser.roles)) return;
+
+    let departmentId: string | null = null;
+    try {
+      const row = await this.userRepository.findOne({
+        where: { id: currentUser.id },
+        select: ['id', 'departmentId'],
+      });
+      departmentId = row?.departmentId ?? null;
+    } catch {
+      /* department lookup is best-effort: fall back to created + directly-assigned */
+    }
+
+    const deptClause = departmentId
+      ? ' OR (bt.section IS NOT NULL AND bt.department_ids @> CAST(:myDeptJson AS jsonb))'
+      : '';
+    qb.andWhere(
+      `(booking.createdBy = :ownerId OR EXISTS (
+          SELECT 1 FROM booking_schema.booking_tasks bt
+          WHERE bt.booking_id = booking.id
+            AND (CAST(bt.assignee_id AS text) = :meText
+                 OR bt.assignees @> CAST(:meJson AS jsonb)${deptClause})
+        ))`,
+      {
+        ownerId: currentUser.id,
+        meText: currentUser.id,
+        meJson: JSON.stringify([{ id: currentUser.id }]),
+        ...(departmentId ? { myDeptJson: JSON.stringify([departmentId]) } : {}),
+      },
+    );
+  }
+
   async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
     const { status, customerId, leadId, agentId, fromDate, toDate, sortBy, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
-    // Scope to "my own" unless the caller is a super_admin (or this is an
-    // internal call made with no user context at all) — OR unless this is
-    // an agentId lookup, same reasoning as ItineraryService.findAll: Agent
-    // 360 (Phase 4) needs every rep's bookings for that agent, not just the
-    // caller's own. Still gated by bookings.view at the controller.
-    if (!this.canBypassOwnership(currentUser) && !agentId) {
-      qb.andWhere('booking.createdBy = :ownerId', { ownerId: currentUser!.id });
-    }
+    // Scope the LIST to "my bookings" (created by me OR assigned to me) for
+    // everyone except Super Admin / Admin / Administrator / Sales Admin — see
+    // scopeListToMine. Skipped for agentId lookups (Agent 360 needs every
+    // rep's bookings for that agent). This only narrows the list; opening a
+    // booking by id (e.g. from a task link) is unchanged.
+    if (!agentId) await this.scopeListToMine(qb, currentUser);
 
     if (status) qb.andWhere('booking.status = :status', { status });
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });

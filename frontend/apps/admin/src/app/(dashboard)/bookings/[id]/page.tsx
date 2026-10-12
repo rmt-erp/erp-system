@@ -18,6 +18,8 @@ import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
+import { BookingVendorInvoicesPanel } from '../components/BookingVendorInvoicePanel';
+import { vendorInvoiceApi } from '@/lib/api/VendorInvoiceApi';
 import { BookingLockedBanner } from '../components/BookingLockedBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
 import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
@@ -33,6 +35,8 @@ import {
 import { Can } from '@/components/can';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
+import { useIsReservation } from '@/hooks/use-is-reservation';
+import { useAuthStore } from '@/store/auth.store';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNode; className: string }> = {
   draft:          { label: 'Draft',          icon: <FileText className="w-3 h-3" />,     className: 'bg-slate-100 text-slate-600' },
@@ -58,7 +62,9 @@ const STATUS_CONFIG: Record<BookingStatus, { label: string; icon: React.ReactNod
 const TABS = ['Pax Detail', 'Itinerary', 'Cost Breakdown', 'Invoice', 'Communication'] as const;
 // Only shown once the booking has been amended (see the revisions query below).
 const AMENDMENTS_TAB = 'Amendments' as const;
-type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB;
+// Reservation's invoice verification — only shown to people who may record or approve vendor invoices.
+const VENDOR_INVOICES_TAB = 'Vendor Invoices' as const;
+type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB;
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -69,11 +75,17 @@ export default function BookingDetailPage() {
   const searchParams = useSearchParams();
   const linkedTab = searchParams?.get('tab')?.toLowerCase();
   const linkedTabName: Tab | null =
-    linkedTab === 'communication' ? 'Communication' : linkedTab === 'itinerary' ? 'Itinerary' : null;
+    linkedTab === 'communication' ? 'Communication'
+      : linkedTab === 'itinerary' ? 'Itinerary'
+      : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
+      : null;
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
     if (linkedTabName) setActiveTab(linkedTabName);
   }, [linkedTabName]);
+  // Reservation must not see the booking's Itinerary tab. Until the auth store has hydrated we
+  // can't tell who the user is, so the Itinerary content is held back rather than flashed.
+  const authHydrated = useAuthStore((s) => s._hasHydrated);
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
@@ -83,11 +95,30 @@ export default function BookingDetailPage() {
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
+  // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
+  const isReservation = useIsReservation();
   const locked = isBookingLocked(booking);
+  // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards still work for
+  // Reservation: with a task id they land on Communication (where the task chat lives), else on Pax Detail.
+  const hasTaskLink = !!searchParams?.get('task');
+  const currentTab: Tab =
+    isReservation && activeTab === 'Itinerary'
+      ? (hasTaskLink ? 'Communication' : 'Pax Detail')
+      : activeTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
   // The booking itself always holds the LATEST version, so every tab below keeps
   // showing the latest data; older versions open on their own page.
+  // The Vendor Invoices tab exists only for people with invoices.record / invoices.approve (and Admins):
+  // the endpoint answers 403 for everyone else, so the tab simply doesn't appear for them.
+  const { data: vendorInvoices } = useQuery({
+    queryKey: ['booking-vendor-invoices', bookingId],
+    queryFn: () => vendorInvoiceApi.list(bookingId),
+    enabled: !!booking,
+    retry: false,
+  });
+  const showVendorInvoices = !!vendorInvoices?.access.canView;
+
   const { data: revisions = [] } = useQuery({
     queryKey: ['booking-revisions', bookingId],
     queryFn: () => bookingApi.listRevisions(bookingId),
@@ -143,7 +174,12 @@ export default function BookingDetailPage() {
   if (!booking) return null;
 
   const lastAmendment = latestAmendment(revisions);
-  const visibleTabs: Tab[] = revisions.length > 0 ? [...TABS, AMENDMENTS_TAB] : [...TABS];
+  const visibleTabs: Tab[] = [
+    // Reservation does not get the booking's Itinerary tab.
+    ...TABS.filter((t) => !(isReservation && t === 'Itinerary')),
+    ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
+    ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
+  ];
 
   const sc = STATUS_CONFIG[booking.status];
   const paidPct = booking.totalAmount > 0
@@ -196,7 +232,7 @@ export default function BookingDetailPage() {
               </Link>
             )}
             <ConfirmBookingButton booking={booking} />
-            <SendItineraryPdfDialog booking={booking} />
+            {!isReservation && <SendItineraryPdfDialog booking={booking} />}
           </div>
         </div>
       </div>
@@ -285,7 +321,7 @@ export default function BookingDetailPage() {
               key={t}
               onClick={() => setActiveTab(t)}
               className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
-                activeTab === t
+                currentTab === t
                   ? 'border-slate-900 text-slate-900'
                   : 'border-transparent text-slate-400 hover:text-slate-700'
               }`}
@@ -298,14 +334,15 @@ export default function BookingDetailPage() {
 
       {/* Tab content */}
       <div className="max-w-7xl mx-auto px-6 py-6">
-        {activeTab === 'Pax Detail' && (
+        {currentTab === 'Pax Detail' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Travellers — every pax captured at booking creation */}
             <div className="md:col-span-2">
               <PaxDetailsPanel booking={booking} />
             </div>
 
-            {/* PDF Status */}
+            {/* PDF Status — customer-facing, so hidden for Reservation */}
+            {!isReservation && (
             <Panel title="PDF & Communication" icon={<Send className="w-4 h-4" />}>
               {booking.pdfSentAt ? (
                 <>
@@ -335,6 +372,7 @@ export default function BookingDetailPage() {
                 />
               )}
             </Panel>
+            )}
 
             {/* Notes */}
             {booking.notes && (
@@ -345,7 +383,7 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {activeTab === 'Itinerary' && (
+        {currentTab === 'Itinerary' && authHydrated && !isReservation && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Itinerary</h1>
             <p className="text-slate-500 text-sm mb-6">
@@ -357,7 +395,7 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {activeTab === 'Cost Breakdown' && (
+        {currentTab === 'Cost Breakdown' && (
           itineraryLoading || !liveItinerary ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
               <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
@@ -377,7 +415,7 @@ export default function BookingDetailPage() {
             OfficeItinerary / ClientItinerary imports and the query `enabled` condition above,
             and un-comment this block.
 
-        {activeTab === 'Office Sheet' && (
+        {currentTab === 'Office Sheet' && (
           itineraryLoading || !liveItinerary ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
               <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
@@ -392,7 +430,7 @@ export default function BookingDetailPage() {
           )
         )}
 
-        {activeTab === 'Client Sheet' && (
+        {currentTab === 'Client Sheet' && (
           itineraryLoading || !liveItinerary ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
               <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
@@ -408,7 +446,7 @@ export default function BookingDetailPage() {
         )}
         */}
 
-        {activeTab === 'Invoice' && (
+        {currentTab === 'Invoice' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Invoice</h1>
             <p className="text-slate-500 text-sm mb-6">Costing this booking was quoted at, and its payment history.</p>
@@ -416,7 +454,17 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {activeTab === AMENDMENTS_TAB && (
+        {currentTab === VENDOR_INVOICES_TAB && showVendorInvoices && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Vendor Invoices</h1>
+            <p className="text-slate-500 text-sm mb-6">
+              The Reservation Officer records each vendor&apos;s invoice; the Reservation Manager approves it. Once approved, that vendor&apos;s services on this booking are blocked and any change goes to the Admin.
+            </p>
+            <BookingVendorInvoicesPanel bookingId={booking.id} bookingCurrency={booking.currency} />
+          </div>
+        )}
+
+        {currentTab === AMENDMENTS_TAB && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Amendments</h1>
             <p className="text-slate-500 text-sm mb-6">Every version of this booking: who changed what, and when. This page always shows the latest version.</p>
@@ -424,7 +472,7 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {activeTab === 'Communication' && (
+        {currentTab === 'Communication' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Communication</h1>
             <p className="text-slate-500 text-sm mb-6">Route tasks to departments and assign teammates — everyone on a task can reply in its thread until it's marked resolved.</p>

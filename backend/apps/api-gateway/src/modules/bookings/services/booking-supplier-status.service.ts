@@ -1,6 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { User, hasAdminTierRole } from '@app/auth';
+import { TaskSection, TASK_SECTION_LABEL, departmentOwnsSection } from '../utils/task-section.util';
 import {
   BookingSupplierStatus,
   SupplierType,
@@ -9,6 +11,8 @@ import {
 import { Booking } from '../entities/booking.entity';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { BookingStatus } from '../entities/booking.entity';
+import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
+import { sectionOfSupplierType } from '../utils/vendor-invoice-lock.util';
 import { describeMissingVehicle, findMissingVehicleNumbers, missingVehicleSlots, vehicleQty } from '../utils/booking-vehicle.util';
 
 @Injectable()
@@ -18,7 +22,68 @@ export class BookingSupplierStatusService {
     private readonly repo: Repository<BookingSupplierStatus>,
     @InjectRepository(Booking)
     private readonly bookingRepo: Repository<Booking>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    private readonly invoices: BookingVendorInvoiceService,
   ) {}
+
+  /** Which Itinerary-table section (and so which department) owns each kind of supplier line. */
+  private static readonly SECTION_BY_SUPPLIER_TYPE: Record<SupplierType, TaskSection> = {
+    [SupplierType.HOTEL]: 'stay',
+    [SupplierType.TRANSPORT]: 'transport',
+    [SupplierType.GUIDE]: 'guide',
+    [SupplierType.FLIGHT]: 'flight',
+  };
+
+  /**
+   * A supplier line's STATUS (Pending / Confirmed / Cancelled) may only be changed by the
+   * department that owns that kind of supplier — e.g. hotel lines by Reservation, transport
+   * lines by Transport. Admin-tier roles (Super Admin / Admin) keep an override. The booking's
+   * creator (Sales) can no longer change it. Throws 403 otherwise.
+   */
+  async assertMayChangeStatus(
+    bookingId: string,
+    id: string,
+    user?: { id?: string; roles?: string[] } | null,
+  ): Promise<void> {
+    const row = await this.repo.findOne({ where: { id, bookingId } });
+    if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    if (hasAdminTierRole(user?.roles)) return;
+
+    const section = BookingSupplierStatusService.SECTION_BY_SUPPLIER_TYPE[row.supplierType];
+    const dbUser = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+    const dept = dbUser?.department ?? null;
+    if (dept && departmentOwnsSection(dept, section)) return;
+
+    throw new ForbiddenException(
+      `Only the ${TASK_SECTION_LABEL[section]} department can change the status of this line`,
+    );
+  }
+
+  /**
+   * Once the Reservation Manager approves a vendor's invoice, that vendor's lines on the booking
+   * are frozen: no status, PNR, TTL, vehicle, note or name edits, and no deleting. Admin and
+   * Super Admin pass. Guide lines have no vendor invoice and are never locked.
+   */
+  async assertRowUnlocked(bookingId: string, id: string, user?: { roles?: string[] } | null): Promise<void> {
+    const row = await this.repo.findOne({ where: { id, bookingId } });
+    if (!row) throw new NotFoundException('Supplier status line not found on this booking');
+    const section = sectionOfSupplierType(row.supplierType);
+    if (!section) return;
+    await this.invoices.assertVendorUnlocked(bookingId, section, row.vendorId, row.supplierName, user);
+  }
+
+  /** A new line for a vendor whose invoice is already approved is blocked too (matched by name). */
+  async assertNewLineAllowed(
+    bookingId: string,
+    supplierType: SupplierType,
+    supplierName: string,
+    user?: { roles?: string[] } | null,
+  ): Promise<void> {
+    const section = sectionOfSupplierType(supplierType);
+    if (!section) return;
+    await this.invoices.assertVendorUnlocked(bookingId, section, null, supplierName, user);
+  }
 
   async list(bookingId: string): Promise<BookingSupplierStatus[]> {
     return this.repo.find({

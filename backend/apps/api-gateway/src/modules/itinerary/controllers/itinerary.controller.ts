@@ -91,7 +91,8 @@ export class ItineraryController {
   @Get(':id')
   @RequirePermission('itinerary.view', 'itinerary.lookup')
   findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
-    return this.itineraryService.findOne(id, user ?? undefined);
+    // Read-only lookup: also lets the Reservation department open itineraries it didn't create.
+    return this.itineraryService.findOneForView(id, user ?? undefined);
   }
 
   @Patch(':id')

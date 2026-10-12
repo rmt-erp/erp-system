@@ -2,10 +2,43 @@ import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateCol
 
 export enum BookingTaskStatus {
     TODO = 'todo',
+    /** Shown to users as "On going" — the preliminary booking email has gone out. */
     IN_PROGRESS = 'in_progress',
+    /** The vendor answered — set by the department the request was sent to (Reservation). */
+    CONFIRMED = 'confirmed',
+    WAITLISTED = 'waitlisted',
+    /** Shown to users as "Not able to confirm". */
+    NOT_CONFIRMED = 'not_confirmed',
     DONE = 'done',
     CANCELLED = 'cancelled',
 }
+
+/** What a vendor can answer to a preliminary booking email — recorded on the request by the department. */
+export const VENDOR_RESPONSE_STATUSES = [
+    BookingTaskStatus.CONFIRMED,
+    BookingTaskStatus.WAITLISTED,
+    BookingTaskStatus.NOT_CONFIRMED,
+] as const;
+export type VendorResponseStatus = (typeof VENDOR_RESPONSE_STATUSES)[number];
+
+export const VENDOR_RESPONSE_LABEL: Record<VendorResponseStatus, string> = {
+    [BookingTaskStatus.CONFIRMED]: 'Confirmed',
+    [BookingTaskStatus.WAITLISTED]: 'Waitlisted',
+    [BookingTaskStatus.NOT_CONFIRMED]: 'Not able to confirm',
+};
+
+export const isVendorResponseStatus = (s: unknown): s is VendorResponseStatus =>
+    (VENDOR_RESPONSE_STATUSES as readonly unknown[]).includes(s);
+
+/** Everything that is still being worked on (i.e. not resolved by the requester and not cancelled). */
+export const OPEN_TASK_STATUSES: BookingTaskStatus[] = [
+    BookingTaskStatus.TODO,
+    BookingTaskStatus.IN_PROGRESS,
+    BookingTaskStatus.CONFIRMED,
+    BookingTaskStatus.WAITLISTED,
+    BookingTaskStatus.NOT_CONFIRMED,
+];
+export const isOpenTaskStatus = (s: BookingTaskStatus): boolean => OPEN_TASK_STATUSES.includes(s);
 
 export enum BookingTaskPriority {
     LOW = 'low',
@@ -27,8 +60,8 @@ export interface BookingTaskAssignee {
  * still carries a free-text `description` so nothing about the old
  * "leave a note for the team" use case is lost, it's just one field on a
  * richer record now). A task can be assigned to a specific teammate, given a
- * due date and priority, and moved through todo → in_progress → done (or
- * cancelled) — the office's actual to-do list for getting a booking fulfilled
+ * due date and priority, and moved through todo → in_progress (→ confirmed / waitlisted /
+ * not_confirmed once the vendor answers) → done (or cancelled) — the office's actual to-do list for getting a booking fulfilled
  * (e.g. "Call hotel to reconfirm rooms", due before departure, assigned to
  * the ops coordinator), not just a comment log.
  *
@@ -83,6 +116,18 @@ export class BookingTask {
      */
     @Column({ name: 'section', type: 'varchar', length: 20, nullable: true })
     section: string | null;
+
+    /**
+     * Multi-package bookings only: the costing package (itinerary) a section request was sent
+     * for. Null = the request covers the whole booking (every itinerary). Set by
+     * BookingTaskService#assignSection from `Booking.packages`; the title is denormalised so
+     * lists render without loading the booking.
+     */
+    @Column({ name: 'itinerary_id', type: 'uuid', nullable: true })
+    itineraryId: string | null;
+
+    @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })
+    itineraryTitle: string | null;
 
     /** Departments this task is routed to (ids from Settings → Departments). */
     @Column({ name: 'department_ids', type: 'jsonb', default: () => "'[]'" })

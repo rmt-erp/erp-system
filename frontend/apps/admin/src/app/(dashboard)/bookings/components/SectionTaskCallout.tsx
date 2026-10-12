@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
+import { VendorResponseControl } from "./VendorResponseControl";
 import {
   communicationTaskHref,
   sectionTaskHeadline,
@@ -18,7 +19,10 @@ import {
 
 const STATUS: Record<BookingTaskStatus, { label: string; cls: string }> = {
   todo: { label: "To do", cls: "bg-slate-100 text-slate-600" },
-  in_progress: { label: "In progress", cls: "bg-blue-50 text-blue-600" },
+  in_progress: { label: "On going", cls: "bg-blue-50 text-blue-600" },
+  confirmed: { label: "Confirmed", cls: "bg-emerald-50 text-emerald-700" },
+  waitlisted: { label: "Waitlisted", cls: "bg-amber-50 text-amber-700" },
+  not_confirmed: { label: "Not able to confirm", cls: "bg-rose-50 text-rose-700" },
   done: { label: "Resolved", cls: "bg-emerald-50 text-emerald-600" },
   cancelled: { label: "Cancelled", cls: "bg-slate-100 text-slate-400" },
 };
@@ -111,6 +115,11 @@ export function SectionTaskCallout({
   const section = task.section;
   const closed = task.status === "done" || task.status === "cancelled";
   const iAmAssigner = !!user && task.authorId === user.id;
+  // The department the request was sent to (or someone named on it) records the vendor's answer.
+  const inRoutedDepartment =
+    !!user && !!section && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
+  const namedOnTask = !!user && (task.assignees ?? []).some((a) => a.id === user.id);
+  const canRespond = !closed && !!section && (inRoutedDepartment || namedOnTask);
   const status = STATUS[task.status];
   const priority = PRIORITY[task.priority];
   const deptNames = (task.departmentNames ?? []).join(" / ");
@@ -165,6 +174,10 @@ export function SectionTaskCallout({
             )}
           </div>
 
+          {canRespond && (
+            <VendorResponseControl bookingId={bookingId} taskId={taskId} status={task.status} onChanged={refresh} />
+          )}
+
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 text-xs">
               <Link href={communicationTaskHref(bookingId, taskId)} prefetch={false}>
@@ -172,14 +185,21 @@ export function SectionTaskCallout({
               </Link>
             </Button>
             {!closed ? (
-              <Button
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                onClick={() => resolve.mutate()}
-                disabled={resolve.isPending}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" /> Mark resolved
-              </Button>
+              // Only the person who created the request can mark it resolved (the API enforces the same rule).
+              iAmAssigner ? (
+                <Button
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs"
+                  onClick={() => resolve.mutate()}
+                  disabled={resolve.isPending}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Mark resolved
+                </Button>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  Only {task.authorName || "the person who sent this request"} can mark it resolved.
+                </span>
+              )
             ) : (
               <Button
                 size="sm"

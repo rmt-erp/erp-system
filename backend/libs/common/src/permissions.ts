@@ -181,6 +181,12 @@ export const PERMISSIONS = {
     MANAGE: "passengers.manage",
   },
 
+  // Reservation department — vendor invoice verification
+  VENDOR_INVOICES: {
+    RECORD: "invoices.record",
+    APPROVE: "invoices.approve",
+  },
+
   INVOICE: {
     GENERATE: "invoice.generate",
     VIEW: "invoice.view",

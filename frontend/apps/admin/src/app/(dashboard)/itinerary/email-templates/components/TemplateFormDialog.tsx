@@ -45,7 +45,20 @@ const CATEGORY_OPTIONS = [
   { value: "itinerary", label: "Itinerary" },
   { value: "booking", label: "Booking" },
   { value: "vendor", label: "Vendor (Department Dashboard)" },
+  { value: "vendor_preliminary", label: "Vendor email — Preliminary booking" },
+  { value: "vendor_amendment", label: "Vendor email — Amendment" },
+  { value: "vendor_final", label: "Vendor email — Final booking + voucher" },
 ];
+
+/** Merge fields the per-booking vendor emails understand (backend: booking-vendor-email.templates.ts). */
+const VENDOR_EMAIL_FIELDS = [
+  "{{vendorName}}", "{{contactPerson}}", "{{bookingNumber}}", "{{guestName}}", "{{destination}}", "{{pax}}",
+  "{{arrivalDate}}", "{{departureDate}}", "{{servicesTable}}", "{{voucherNumbers}}", "{{amendmentNote}}",
+  "{{senderName}}", "{{senderEmail}}", "{{companyName}}",
+  "{{bookingFileName}}", "{{qtRefNo}}", "{{fileRef}}", "{{paxNames}}", "{{servicesList}}",
+  "{{serviceArrivalDate}}", "{{serviceDepartureDate}}",
+];
+const isVendorEmailCategory = (c?: string) => !!c && c.startsWith("vendor_");
 
 // Simple free-text chip input for merge-field placeholders, e.g. "{{guestName}}".
 // Purely informational (see EmailTemplate.placeholders on the backend) — it
@@ -203,6 +216,34 @@ export function TemplateFormDialog({ open, template, saving, onClose, onSave }: 
               />
             </div>
           </div>
+
+          {isVendorEmailCategory(form.category) && (
+            <div className="rounded-lg border border-sky-100 bg-sky-50 px-3 py-2.5">
+              <p className="text-[11px] font-semibold text-sky-800">Merge fields for vendor emails (click to add to the list)</p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {VENDOR_EMAIL_FIELDS.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() =>
+                      setForm((cur) => ({
+                        ...cur,
+                        placeholders: (cur.placeholders ?? []).includes(f) ? cur.placeholders : [...(cur.placeholders ?? []), f],
+                      }))
+                    }
+                    className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-[10px] font-mono text-sky-700 hover:bg-sky-100"
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-[11px] text-sky-700">
+                Type them into the subject or body. <code>{"{{servicesTable}}"}</code> becomes the table of this booking&apos;s services for the vendor;
+                <code>{" {{voucherNumbers}}"}</code> is filled in when a final email is sent; <code>{"{{amendmentNote}}"}</code> (amendment) must be replaced by what changed.
+                Mark a template <strong>Default</strong> to pre-select it; with none saved, the built-in standard text is used.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <Label className="text-xs">Merge-field placeholders (optional)</Label>

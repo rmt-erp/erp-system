@@ -555,7 +555,18 @@ export interface BookingComment {
 }
 
 /** Task status / priority (see BookingTask entity). */
-export type BookingTaskStatus = 'todo' | 'in_progress' | 'done' | 'cancelled';
+/**
+ * in_progress is shown as "On going". confirmed / waitlisted / not_confirmed ("Not able to confirm") are
+ * the vendor's answer, recorded by the department the request was sent to (see lib/task-status.ts).
+ */
+export type BookingTaskStatus =
+  | 'todo'
+  | 'in_progress'
+  | 'confirmed'
+  | 'waitlisted'
+  | 'not_confirmed'
+  | 'done'
+  | 'cancelled';
 export type BookingTaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
 /** One task on a booking's detail page (Communication tab) — see BookingTask entity. */

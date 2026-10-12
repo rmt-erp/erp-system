@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
-  CheckCircle2, Circle, CircleDot, Inbox, MessageSquare, Search, XCircle,
+  Ban, BadgeCheck, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
@@ -28,7 +28,10 @@ const STATUS_META: Record<
   { label: string; icon: typeof Circle; icon_cls: string; badge: string }
 > = {
   todo: { label: "To do", icon: Circle, icon_cls: "text-slate-400", badge: "bg-slate-100 text-slate-600" },
-  in_progress: { label: "In progress", icon: CircleDot, icon_cls: "text-blue-500", badge: "bg-blue-50 text-blue-600" },
+  in_progress: { label: "On going", icon: CircleDot, icon_cls: "text-blue-500", badge: "bg-blue-50 text-blue-600" },
+  confirmed: { label: "Confirmed", icon: BadgeCheck, icon_cls: "text-emerald-500", badge: "bg-emerald-50 text-emerald-700" },
+  waitlisted: { label: "Waitlisted", icon: Hourglass, icon_cls: "text-amber-500", badge: "bg-amber-50 text-amber-700" },
+  not_confirmed: { label: "Not able to confirm", icon: Ban, icon_cls: "text-rose-500", badge: "bg-rose-50 text-rose-700" },
   done: { label: "Resolved", icon: CheckCircle2, icon_cls: "text-emerald-500", badge: "bg-emerald-50 text-emerald-600" },
   cancelled: { label: "Cancelled", icon: XCircle, icon_cls: "text-slate-300", badge: "bg-slate-100 text-slate-400" },
 };
@@ -46,7 +49,7 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
   both: "Yours",
 };
 
-const isOpen = (t: MyTask) => t.status === "todo" || t.status === "in_progress";
+const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
 type FilterKey = "all" | "open" | "unseen" | "resolved";
 
@@ -91,6 +94,7 @@ function TaskRow({ task }: { task: MyTask }) {
           {section && (
             <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold", TASK_SECTION_CHIP[section])}>
               {TASK_SECTION_LABEL[section]}
+              {task.itineraryTitle ? ` · ${task.itineraryTitle}` : ""}
             </span>
           )}
           {task.unseen && (

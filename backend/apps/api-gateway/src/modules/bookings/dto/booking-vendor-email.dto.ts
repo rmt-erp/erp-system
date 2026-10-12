@@ -1,0 +1,108 @@
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsEmail,
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { VENDOR_EMAIL_SECTIONS, VendorEmailKind, VendorEmailSection } from '../entities/booking-vendor-email.entity';
+
+/** GET bookings/:bookingId/vendor-emails/vendors?section=stay */
+export class VendorEmailVendorsQueryDto {
+  @ApiProperty({ enum: VENDOR_EMAIL_SECTIONS })
+  @IsIn(VENDOR_EMAIL_SECTIONS as unknown as string[])
+  section: VendorEmailSection;
+}
+
+/** GET bookings/:bookingId/vendor-emails/compose */
+export class VendorEmailComposeQueryDto {
+  @ApiProperty({ enum: VendorEmailKind })
+  @IsEnum(VendorEmailKind)
+  kind: VendorEmailKind;
+
+  @ApiProperty({ enum: VENDOR_EMAIL_SECTIONS })
+  @IsIn(VENDOR_EMAIL_SECTIONS as unknown as string[])
+  section: VendorEmailSection;
+
+  @ApiProperty({ description: 'The vendor to email — one vendor per email.' })
+  @IsUUID()
+  vendorId: string;
+
+  @ApiPropertyOptional({ description: 'Multi-package bookings: only include this itinerary\'s days.' })
+  @IsOptional()
+  @IsUUID()
+  itineraryId?: string;
+
+  @ApiPropertyOptional({ description: 'A saved Email Template of the matching vendor_* category. Omit for the default.' })
+  @IsOptional()
+  @IsUUID()
+  templateId?: string;
+}
+
+/** POST bookings/:bookingId/vendor-emails/send */
+export class SendBookingVendorEmailDto {
+  @ApiProperty({ enum: VendorEmailKind })
+  @IsEnum(VendorEmailKind)
+  kind: VendorEmailKind;
+
+  @ApiProperty({ enum: VENDOR_EMAIL_SECTIONS })
+  @IsIn(VENDOR_EMAIL_SECTIONS as unknown as string[])
+  section: VendorEmailSection;
+
+  @ApiProperty()
+  @IsUUID()
+  vendorId: string;
+
+  @ApiPropertyOptional({ description: 'Multi-package bookings: the itinerary the email is about (omit = every itinerary).' })
+  @IsOptional()
+  @IsUUID()
+  itineraryId?: string;
+
+  @ApiProperty({ type: [String], example: ['reservations@hotel.com'] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsEmail({}, { each: true })
+  to: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsEmail({}, { each: true })
+  cc?: string[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsEmail({}, { each: true })
+  bcc?: string[];
+
+  @ApiProperty()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  subject: string;
+
+  @ApiProperty({ description: 'Rich-text HTML from the compose dialog' })
+  @IsString()
+  @MinLength(1)
+  bodyHtml: string;
+
+  @ApiPropertyOptional({ description: 'Saved template the email started from (informational; its design shell is applied).' })
+  @IsOptional()
+  @IsUUID()
+  templateId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Final booking only: attach the auto-generated service voucher(s). Defaults to true. Only hotels (stay) and transport produce vouchers.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  attachVouchers?: boolean;
+}

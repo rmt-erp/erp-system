@@ -17,6 +17,22 @@ function fmtDate(d: string | Date | null | undefined): string {
   return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/**
+ * JSON.stringify with sorted keys — Postgres jsonb does not keep key order, so comparing a voucher
+ * read back from the database with freshly built details needs an order-independent form.
+ */
+function stableStringify(value: unknown): string {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
+    .join(',')}}`;
+}
+
 @Injectable()
 export class BookingVoucherService {
   constructor(
@@ -31,8 +47,13 @@ export class BookingVoucherService {
 
   private async nextVoucherNumber(booking: Booking, type: VoucherType): Promise<string> {
     const tag = type === VoucherType.HOTEL ? 'HV' : 'TV';
-    const count = await this.repo.count({ where: { bookingId: booking.id, voucherType: type } });
-    return `${booking.bookingNumber}-${tag}-${String(count + 1).padStart(2, '0')}`;
+    let n = (await this.repo.count({ where: { bookingId: booking.id, voucherType: type } })) + 1;
+    // Rows can be deleted (remove()), so the count alone could repeat a number — step past any taken one.
+    for (;;) {
+      const candidate = `${booking.bookingNumber}-${tag}-${String(n).padStart(2, '0')}`;
+      if ((await this.repo.count({ where: { voucherNumber: candidate } })) === 0) return candidate;
+      n += 1;
+    }
   }
 
   /**
@@ -78,7 +99,7 @@ export class BookingVoucherService {
       .map((p) => p.paxName || `Pax ${p.label}`);
   }
 
-  private async createHotelVoucher(booking: Booking, day: any, h: any, userId?: string): Promise<BookingVoucher> {
+  private hotelDetails(booking: Booking, h: any): HotelVoucherDetails {
     const checkIn = h.checkIn ?? null;
     const checkOut = h.checkOut ?? null;
     const nights =
@@ -86,7 +107,7 @@ export class BookingVoucherService {
         ? Math.max(1, Math.round((+new Date(checkOut) - +new Date(checkIn)) / 86400000))
         : null;
 
-    const details: HotelVoucherDetails = {
+    return {
       vendorName: h.vendorName,
       checkIn,
       checkOut,
@@ -97,6 +118,10 @@ export class BookingVoucherService {
       })),
       notes: h.notes ?? null,
     };
+  }
+
+  private async createHotelVoucher(booking: Booking, day: any, h: any, userId?: string): Promise<BookingVoucher> {
+    const details = this.hotelDetails(booking, h);
 
     const voucherNumber = await this.nextVoucherNumber(booking, VoucherType.HOTEL);
     const voucher = this.repo.create({
@@ -113,8 +138,8 @@ export class BookingVoucherService {
     return this.repo.save(voucher);
   }
 
-  private async createTransferVoucher(booking: Booking, day: any, t: any, userId?: string): Promise<BookingVoucher> {
-    const details: TransferVoucherDetails = {
+  private transferDetails(booking: Booking, day: any, t: any): TransferVoucherDetails {
+    return {
       vendorName: t.vendorName,
       serviceName: t.serviceName ?? null,
       vehicleTypeName: t.vehicleTypeName ?? null,
@@ -123,6 +148,10 @@ export class BookingVoucherService {
       pax: booking.paxSize ?? null,
       notes: t.notes ?? null,
     };
+  }
+
+  private async createTransferVoucher(booking: Booking, day: any, t: any, userId?: string): Promise<BookingVoucher> {
+    const details = this.transferDetails(booking, day, t);
 
     const voucherNumber = await this.nextVoucherNumber(booking, VoucherType.TRANSFER);
     const voucher = this.repo.create({
@@ -137,6 +166,77 @@ export class BookingVoucherService {
     });
     voucher.pdfHtml = this.buildTransferVoucherHtml(booking, voucherNumber, details);
     return this.repo.save(voucher);
+  }
+
+  /**
+   * Vouchers for ONE vendor of a booking, for the "Final booking" email — safe to call again and
+   * again. Hotels ('stay') get hotel vouchers, transport gets transfer vouchers, every other
+   * section has no voucher (returns []).
+   *
+   * For each of the vendor's selections in the itinerary snapshot: an existing live voucher
+   * with identical details is REUSED (so sending the final email twice never creates duplicates);
+   * otherwise a new voucher is created. Live vouchers of this vendor that no longer match any
+   * selection (the itinerary changed) are marked CANCELLED — their numbers are never reused.
+   */
+  async ensureForVendor(
+    booking: Booking,
+    vendorId: string,
+    section: string,
+    userId?: string,
+  ): Promise<BookingVoucher[]> {
+    const type = section === 'stay' ? VoucherType.HOTEL : section === 'transport' ? VoucherType.TRANSFER : null;
+    if (!type) return [];
+
+    const days: any[] = Array.isArray(booking.itinerarySnapshot) ? booking.itinerarySnapshot : [];
+    const wanted: { day: any; selection: any; details: HotelVoucherDetails | TransferVoucherDetails }[] = [];
+    days.forEach((day, idx) => {
+      const dayNumber = day?.dayNumber ?? idx + 1;
+      const d = { ...day, dayNumber };
+      const picks: any[] = type === VoucherType.HOTEL ? (day?.hotelSelections ?? []) : (day?.transportSelections ?? []);
+      for (const selection of picks) {
+        if (selection?.vendorId !== vendorId) continue;
+        wanted.push({
+          day: d,
+          selection,
+          details:
+            type === VoucherType.HOTEL
+              ? this.hotelDetails(booking, selection)
+              : this.transferDetails(booking, d, selection),
+        });
+      }
+    });
+    if (wanted.length === 0) return [];
+
+    const live = (await this.repo.find({ where: { bookingId: booking.id, vendorId, voucherType: type } })).filter(
+      (v) => v.status !== VoucherStatus.CANCELLED,
+    );
+    const unused = new Set(live.map((v) => v.id));
+    const result: BookingVoucher[] = [];
+
+    for (const w of wanted) {
+      const key = stableStringify(w.details);
+      const match = live.find(
+        (v) => unused.has(v.id) && (v.dayNumber ?? null) === (w.day.dayNumber ?? null) && stableStringify(v.details) === key,
+      );
+      if (match) {
+        unused.delete(match.id);
+        result.push(match);
+        continue;
+      }
+      result.push(
+        type === VoucherType.HOTEL
+          ? await this.createHotelVoucher(booking, w.day, w.selection, userId)
+          : await this.createTransferVoucher(booking, w.day, w.selection, userId),
+      );
+    }
+
+    // Superseded vouchers: keep the row (audit trail) but mark it cancelled.
+    for (const v of live) {
+      if (!unused.has(v.id)) continue;
+      v.status = VoucherStatus.CANCELLED;
+      await this.repo.save(v);
+    }
+    return result;
   }
 
   /** Best-effort calendar date for a given itinerary day number, off the booking's departure date. */

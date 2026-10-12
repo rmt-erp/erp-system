@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type { BookingTask, BookingTaskPriority } from './bookingApi';
 import type { TaskSection } from '../task-sections';
+import type { VendorResponseStatus } from '../task-status';
 
 export interface TaskAssignee {
   id: string;
@@ -11,6 +12,9 @@ export interface TaskAssignee {
 export interface BookingTaskItem extends BookingTask {
   /** Itinerary-table band this task was assigned from ("Assign Task"); null for ordinary Communication-tab tasks. */
   section: TaskSection | null;
+  /** Multi-package bookings: the itinerary this request was sent for; null = the whole booking. */
+  itineraryId: string | null;
+  itineraryTitle: string | null;
   departmentIds: string[];
   departmentNames: string[];
   assignees: TaskAssignee[];
@@ -65,6 +69,8 @@ export interface AssignSectionTaskPayload {
   priority?: BookingTaskPriority;
   /** yyyy-MM-dd */
   dueDate?: string;
+  /** Multi-package bookings: send the request for ONE costing package. Omit for the whole booking. */
+  itineraryId?: string;
   /** Only notify these department members; omit to notify the whole department. */
   assigneeIds?: string[];
 }
@@ -98,6 +104,12 @@ export const bookingTasksApi = {
 
   resolve: (bookingId: string, id: string) =>
     apiClient.patch<BookingTask>(`${base(bookingId)}/${id}/resolve`, {}).then((r) => r.data),
+
+  /** The vendor's answer — only the department the request was sent to may call this. */
+  setVendorResponse: (bookingId: string, id: string, status: VendorResponseStatus, note?: string) =>
+    apiClient
+      .patch<BookingTask>(`${base(bookingId)}/${id}/vendor-response`, { status, note: note?.trim() || undefined })
+      .then((r) => r.data),
 
   reopen: (bookingId: string, id: string) =>
     apiClient.patch<BookingTask>(`${base(bookingId)}/${id}/reopen`, {}).then((r) => r.data),

@@ -7,6 +7,8 @@ import { PaymentsController } from './controllers/payments.controller';
 import { BookingFulfillmentController } from './controllers/booking-fulfillment.controller';
 import { MyTasksController } from './controllers/my-tasks.controller';
 import { BookingRevisionsController } from './controllers/booking-revisions.controller';
+import { VendorEmailRemindersController } from './controllers/vendor-email-reminders.controller';
+import { BookingVendorInvoicesController, VendorInvoiceQueueController } from './controllers/booking-vendor-invoice.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -17,6 +19,9 @@ import { BookingVoucherService } from './services/booking-voucher.service';
 import { BookingAmendmentService } from './services/booking-amendment.service';
 import { BookingTaskService } from './services/booking-task.service';
 import { BookingRevisionService } from './services/booking-revision.service';
+import { BookingVendorEmailService } from './services/booking-vendor-email.service';
+import { BookingVendorReminderService } from './services/booking-vendor-reminder.service';
+import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -27,16 +32,22 @@ import { BookingSupplierStatus } from './entities/booking-supplier-status.entity
 import { BookingVoucher } from './entities/booking-voucher.entity';
 import { BookingAmendment } from './entities/booking-amendment.entity';
 import { BookingRevision } from './entities/booking-revision.entity';
+import { BookingVendorEmail } from './entities/booking-vendor-email.entity';
+import { BookingVendorEmailReminder } from './entities/booking-vendor-email-reminder.entity';
+import { BookingVendorInvoice } from './entities/booking-vendor-invoice.entity';
+import { BookingVendorInvoiceChange } from './entities/booking-vendor-invoice-change.entity';
 import { BookingTask } from './entities/booking-task.entity';
 import { BookingTaskReply } from './entities/booking-task-reply.entity';
 import { BookingTaskView } from './entities/booking-task-view.entity';
 import { Department } from '../departments/entities/department.entity';
+import { Vendor } from '../vendors/entities/vendor.entity';
+import { Quotation } from '../crm/entities/quotation.entity';
 
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
 import { MailModule } from '../mail/mail.module';
 import { CrmModule } from '../crm/crm.module';
-import { User } from '@app/auth';
+import { User, Role, UserRole, RolePermission } from '@app/auth';
 import { NotificationsModule } from '@app/notification';
 
 @Module({
@@ -53,8 +64,17 @@ import { NotificationsModule } from '@app/notification';
             BookingTask,
             BookingTaskReply,
             BookingTaskView,
+            BookingVendorEmail,
+            BookingVendorEmailReminder,
+            BookingVendorInvoice,
+            BookingVendorInvoiceChange,
             Department,
+            Vendor,
+            Quotation,
             User,
+            Role,
+            UserRole,
+            RolePermission,
         ]),
         ItineraryModule,
         MailModule,
@@ -78,7 +98,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -88,7 +108,10 @@ import { NotificationsModule } from '@app/notification';
         BookingAmendmentService,
         BookingRevisionService,
         BookingTaskService,
+        BookingVendorEmailService,
+        BookingVendorReminderService,
+        BookingVendorInvoiceService,
     ],
-    exports: [BookingsService, PaymentsService, BookingSupplierStatusService],
+    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService],
 })
 export class BookingsModule { }

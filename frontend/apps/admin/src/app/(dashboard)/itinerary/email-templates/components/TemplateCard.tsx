@@ -26,6 +26,9 @@ const CATEGORY_DOT: Record<string, string> = {
   general: "bg-slate-400",
   itinerary: "bg-indigo-500",
   booking: "bg-emerald-500",
+  vendor_preliminary: "bg-sky-500",
+  vendor_amendment: "bg-amber-500",
+  vendor_final: "bg-teal-500",
 };
 
 interface TemplateCardProps {

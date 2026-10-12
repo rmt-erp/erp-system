@@ -1,0 +1,573 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
+import { In, Repository } from 'typeorm';
+import { User, hasAdminTierRole } from '@app/auth';
+import { Booking } from '../entities/booking.entity';
+import {
+  BookingVendorEmail,
+  VendorEmailKind,
+  VendorEmailSection,
+} from '../entities/booking-vendor-email.entity';
+import { VoucherStatus } from '../entities/booking-voucher.entity';
+import { Department } from '../../departments/entities/department.entity';
+import { Vendor } from '../../vendors/entities/vendor.entity';
+import { Quotation } from '../../crm/entities/quotation.entity';
+import { BookingVoucherService } from './booking-voucher.service';
+import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
+import { BookingTaskService } from './booking-task.service';
+import { MailService, MailAttachment } from '../../mail/services/mail.service';
+import { EmailLogService } from '../../mail/services/email-log.service';
+import { EmailLogStatus } from '../../mail/entities/email-log.entity';
+import { EmailTemplateService } from '../../mail/services/email-template.service';
+import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
+import type { RequestUser } from '../../itinerary/services/itinerary.service';
+import { departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
+import { collectVendorLines, itineraryIdsOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { lockKey } from '../utils/vendor-invoice-lock.util';
+import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
+import {
+  AMENDMENT_NOTE_MARKER,
+  DEFAULT_VENDOR_TEMPLATES,
+  VENDOR_EMAIL_CATEGORY,
+  VENDOR_EMAIL_KIND_LABEL,
+  buildServicesListText,
+  buildServicesTableHtml,
+  formatEmailDate,
+  leftoverPlaceholders,
+  mergeVendorBody,
+  mergeVendorSubject,
+  styleBareTables,
+  type VendorEmailMergeFields,
+} from '../booking-vendor-email.templates';
+import { SendBookingVendorEmailDto, VendorEmailComposeQueryDto } from '../dto/booking-vendor-email.dto';
+
+const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
+  (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
+
+/** Requests of these Itinerary-table task sections are answered by an email to a vendor of the given section. */
+const TASK_SECTIONS_FOR: Record<VendorEmailSection, TaskSection[]> = {
+  stay: ['stay'],
+  transport: ['transport'],
+  flight: ['flight'],
+  suppliers: ['activities', 'suppliers'],
+};
+
+/**
+ * Every vendor email is sent with a Message-ID we choose (derived from its history row id), so a
+ * later FINAL email can reply into the PRELIMINARY email's thread without storing anything extra.
+ */
+const vendorMessageId = (rowId: string) =>
+  `<vendor-email-${rowId}@${process.env.MAIL_MESSAGE_ID_DOMAIN ?? 'travel-erp.local'}>`;
+
+const withRe = (subject: string) => (/^\s*re\s*:/i.test(subject) ? subject.trim() : `Re: ${subject.trim()}`);
+
+/** Shown in the compose draft until the vouchers exist — replaced with the real numbers when the email is sent. */
+const VOUCHER_TOKEN = '{{voucherNumbers}}';
+
+export interface VendorEmailVendorRow {
+  vendorId: string;
+  vendorName: string;
+  email: string | null;
+  salesEmail: string | null;
+  contactPerson: string | null;
+  phone: string | null;
+  lineCount: number;
+  dayNumbers: number[];
+  itineraryIds: string[];
+  itineraryTitles: string[];
+  /** Earliest service date of this vendor on the booking (yyyy-MM-dd). */
+  firstServiceDate: string | null;
+  /** yyyy-MM-dd — the final booking email is due 15 days before the first service. */
+  finalDueDate: string | null;
+  /** Days from today until the first service (negative = already started). */
+  daysToService: number | null;
+  /** True when this vendor's invoice is approved: the service is locked, so no Amendment email can be sent. */
+  serviceBlocked: boolean;
+  /** Latest successful send per kind, so the UI can show "Preliminary sent 3 Oct". */
+  sent: Partial<Record<VendorEmailKind, { sentAt: string; sentByName: string | null; count: number }>>;
+}
+
+export interface VendorEmailCompose {
+  kind: VendorEmailKind;
+  section: VendorEmailSection;
+  bookingNumber: string;
+  vendor: { id: string; name: string; contactPerson: string | null };
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  bodyHtml: string;
+  templateId: string | null;
+  templateName: string;
+  /** First entry (id null) is the built-in standard text; the rest are saved templates of this kind. */
+  templates: { id: string | null; name: string; isDefault: boolean }[];
+  serviceCount: number;
+  dayNumbers: number[];
+  itineraryTitles: string[];
+  /** Final booking only. `supported` = this section produces vouchers (hotels / transport). */
+  vouchers: { supported: boolean; existing: { id: string; voucherNumber: string; dayNumber: number | null }[] };
+  /** Final booking only: the preliminary email this one will be sent as a reply to (null = none sent yet). */
+  replyTo: { sentAt: string; subject: string } | null;
+  /** Earlier sends of any kind to this vendor on this booking, newest first. */
+  previous: { kind: VendorEmailKind; sentAt: string; sentByName: string | null }[];
+}
+
+@Injectable()
+export class BookingVendorEmailService {
+  private readonly logger = new Logger(BookingVendorEmailService.name);
+
+  constructor(
+    @InjectRepository(BookingVendorEmail)
+    private readonly repo: Repository<BookingVendorEmail>,
+    @InjectRepository(Vendor)
+    private readonly vendorRepo: Repository<Vendor>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(Quotation)
+    private readonly quotationRepo: Repository<Quotation>,
+    private readonly voucherService: BookingVoucherService,
+    private readonly taskService: BookingTaskService,
+    private readonly mailService: MailService,
+    private readonly emailLogService: EmailLogService,
+    private readonly emailTemplateService: EmailTemplateService,
+    private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly invoices: BookingVendorInvoiceService,
+  ) {}
+
+  // ── Who may send ────────────────────────────────────────────────────────
+
+  private async senderContext(user?: RequestUser | null): Promise<{ isAdmin: boolean; dept: Department | null }> {
+    const isAdmin = hasAdminTierRole(user?.roles);
+    const row = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
+    return { isAdmin, dept: row?.department ?? null };
+  }
+
+  /**
+   * Vendor emails are sent by the department that owns the section — and by Reservation (the
+   * department that owns the Stay section) for EVERY vendor-backed section, because Reservation
+   * books "the respective hotel or supplier". Super Admin / Admin may send any. Sales cannot:
+   * Sales sends the request, Reservation does the vendor communication.
+   */
+  private canEmailSection(ctx: { isAdmin: boolean; dept: Department | null }, section: VendorEmailSection): boolean {
+    if (ctx.isAdmin) return true;
+    if (!ctx.dept) return false;
+    if (sectionForDepartment(ctx.dept) === 'stay') return true;
+    return departmentOwnsSection(ctx.dept, section);
+  }
+
+  private async assertMayEmail(user: RequestUser | null | undefined, section: VendorEmailSection) {
+    const ctx = await this.senderContext(user);
+    if (!this.canEmailSection(ctx, section)) {
+      throw new ForbiddenException('Only the Reservation department (or the department that owns this section) can email vendors');
+    }
+    return ctx;
+  }
+
+  // ── Reads ───────────────────────────────────────────────────────────────
+
+  /** Every email sent for this booking, newest first. */
+  history(bookingId: string): Promise<BookingVendorEmail[]> {
+    return this.repo.find({ where: { bookingId }, order: { sentAt: 'DESC' }, take: 200 });
+  }
+
+  /** The vendors of one section of this booking, with their contact details and what has been sent to each. */
+  async listVendors(
+    booking: Booking,
+    section: VendorEmailSection,
+    user?: RequestUser | null,
+  ): Promise<{ canSend: boolean; vendors: VendorEmailVendorRow[] }> {
+    const ctx = await this.senderContext(user);
+    if (!this.canEmailSection(ctx, section)) return { canSend: false, vendors: [] };
+
+    const lines = collectVendorLines(booking, section);
+    if (lines.length === 0) return { canSend: true, vendors: [] };
+
+    const vendorIds = [...new Set(lines.map((l) => l.vendorId))];
+    const [vendorRows, sentRows] = await Promise.all([
+      this.vendorRepo.find({ where: { id: In(vendorIds) } }),
+      this.repo.find({ where: { bookingId: booking.id, section, status: 'sent' }, order: { sentAt: 'DESC' } }),
+    ]);
+    const vendorById = new Map(vendorRows.map((v) => [v.id, v]));
+    const lockedKeys = hasAdminTierRole(user?.roles) ? new Set<string>() : await this.invoices.lockedKeys(booking.id);
+
+    const vendors = vendorIds.map((id): VendorEmailVendorRow => {
+      const mine = lines.filter((l) => l.vendorId === id);
+      const v = vendorById.get(id);
+      const sent: VendorEmailVendorRow['sent'] = {};
+      for (const row of sentRows.filter((r) => r.vendorId === id)) {
+        const cur = sent[row.kind];
+        if (!cur) sent[row.kind] = { sentAt: new Date(row.sentAt).toISOString(), sentByName: row.sentByName, count: 1 };
+        else cur.count += 1;
+      }
+      const due = finalDueInfo(earliestDate(mine.map((l) => l.date)));
+      return {
+        vendorId: id,
+        vendorName: v?.name ?? mine[0].vendorName,
+        email: v?.email ?? null,
+        salesEmail: v?.salesEmail ?? null,
+        contactPerson: v?.contactPerson ?? null,
+        phone: v?.phone ?? null,
+        lineCount: mine.length,
+        dayNumbers: [...new Set(mine.map((l) => l.dayNumber))].sort((a, b) => a - b),
+        itineraryIds: itineraryIdsOf(mine),
+        itineraryTitles: [...new Set(mine.map((l) => l.itineraryTitle).filter((t): t is string => !!t))],
+        ...due,
+        serviceBlocked: lockedKeys.has(lockKey(section, id, v?.name ?? mine[0].vendorName)) || lockedKeys.has(lockKey(section, null, v?.name ?? mine[0].vendorName)),
+        sent,
+      };
+    });
+    return { canSend: true, vendors: vendors.sort((a, b) => a.vendorName.localeCompare(b.vendorName)) };
+  }
+
+  // ── Compose ─────────────────────────────────────────────────────────────
+
+  /** Lines of one vendor, optionally limited to one itinerary (costing package) of a multi-package booking. */
+  private linesFor(booking: Booking, section: VendorEmailSection, vendorId: string, itineraryId?: string): VendorEmailLine[] {
+    if (itineraryId && !(booking.packages ?? []).some((p) => p.itineraryId === itineraryId)) {
+      throw new BadRequestException('That itinerary is not part of this booking');
+    }
+    const lines = collectVendorLines(booking, section).filter(
+      (l) =>
+        l.vendorId === vendorId &&
+        (!itineraryId || !l.itineraryId || l.itineraryId === itineraryId || l.overlapItineraryId === itineraryId),
+    );
+    if (lines.length === 0) {
+      throw new BadRequestException('This vendor has no services of that kind on this booking');
+    }
+    return lines;
+  }
+
+  /** The booking's quotation (QT) reference number, or '' when it did not come from a quotation. */
+  private async qtRefFor(booking: Booking): Promise<string> {
+    if (!booking.quotationId) return '';
+    const q = await this.quotationRepo
+      .findOne({ where: { id: booking.quotationId }, select: ['id', 'quotationNumber'] })
+      .catch(() => null);
+    return q?.quotationNumber?.trim() ?? '';
+  }
+
+  /** The latest preliminary email already sent to this vendor for these services (the thread a final email replies to). */
+  private async latestPreliminary(
+    bookingId: string,
+    vendorId: string,
+    section: VendorEmailSection,
+    lines: VendorEmailLine[],
+  ): Promise<BookingVendorEmail | null> {
+    const mine = itineraryIdsOf(lines);
+    const rows = await this.repo.find({
+      where: { bookingId, vendorId, section, kind: VendorEmailKind.PRELIMINARY, status: 'sent' },
+      order: { sentAt: 'DESC' },
+      take: 20,
+    });
+    return (
+      rows.find(
+        (r) => mine.length === 0 || (r.itineraryIds ?? []).length === 0 || r.itineraryIds.some((id) => mine.includes(id)),
+      ) ?? null
+    );
+  }
+
+  private mergeFields(
+    booking: Booking,
+    vendor: { name: string; contactPerson: string | null },
+    lines: VendorEmailLine[],
+    section: VendorEmailSection,
+    user: RequestUser | null | undefined,
+    voucherNumbers: string,
+    qtRefNo = '',
+  ): VendorEmailMergeFields {
+    const tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
+    const tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
+
+    // Service Required Date: when THIS vendor is needed — first check-in / service date to last
+    // check-out / service date. Falls back to the trip dates if the lines carry none.
+    const starts = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
+    const ends = lines.map((l) => l.endDate ?? l.date).filter((d): d is string => !!d).sort();
+    const serviceStart = starts[0] ?? tripStart;
+    const serviceEnd = ends[ends.length - 1] ?? tripEnd;
+
+    const fileName = booking.bookingFileName?.trim() || booking.bookingNumber;
+    const paxNames = (booking.paxDetails ?? [])
+      .map((p) => p?.paxName?.trim())
+      .filter((n): n is string => !!n)
+      .join(', ');
+
+    return {
+      vendorName: vendor.name,
+      contactPerson: vendor.contactPerson?.trim() || `${vendor.name} Team`,
+      bookingNumber: booking.bookingNumber,
+      guestName: booking.customerName?.trim() || 'Guest',
+      destination: booking.destination ?? '',
+      pax: String(booking.paxSize ?? ''),
+      arrivalDate: formatEmailDate(tripStart),
+      departureDate: formatEmailDate(tripEnd),
+      voucherNumbers,
+      senderName: fullName(user) ?? process.env.MAIL_FROM_NAME ?? 'Reservations',
+      senderEmail: user?.email ?? '',
+      companyName: process.env.MAIL_FROM_NAME ?? 'Travel Desk',
+      bookingFileName: fileName,
+      qtRefNo,
+      fileRef: [fileName, qtRefNo].filter(Boolean).join(' / '),
+      paxNames: paxNames || booking.customerName?.trim() || 'Guest',
+      servicesListText: buildServicesListText(lines),
+      serviceArrivalDate: formatEmailDate(serviceStart),
+      serviceDepartureDate: formatEmailDate(serviceEnd),
+      servicesTableHtml: buildServicesTableHtml(lines, section),
+    };
+  }
+
+  /** Saved template of this kind's category — the one asked for, else the default, else null (= built-in text). */
+  private async pickTemplate(kind: VendorEmailKind, templateId?: string) {
+    const category = VENDOR_EMAIL_CATEGORY[kind];
+    // findAll(category) also returns "general" templates; vendor emails only use their own categories.
+    const saved = (await this.emailTemplateService.findAll(category)).filter((t) => t.category === category);
+    const chosen = (templateId ? saved.find((t) => t.id === templateId) : null) ?? saved.find((t) => t.isDefault) ?? null;
+    return { saved, chosen };
+  }
+
+  async compose(
+    booking: Booking,
+    q: VendorEmailComposeQueryDto,
+    user?: RequestUser | null,
+  ): Promise<VendorEmailCompose> {
+    await this.assertMayEmail(user, q.section);
+    const lines = this.linesFor(booking, q.section, q.vendorId, q.itineraryId);
+    // Preliminary and final emails still go out after approval (they change nothing); an amendment does.
+    if (q.kind === VendorEmailKind.AMENDMENT) {
+      await this.invoices.assertVendorUnlocked(booking.id, q.section, q.vendorId, lines[0].vendorName, user);
+    }
+    const vendor = await this.vendorRepo.findOne({ where: { id: q.vendorId } });
+    const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
+
+    const { saved, chosen } = await this.pickTemplate(q.kind, q.templateId);
+    const builtIn = DEFAULT_VENDOR_TEMPLATES[q.kind];
+    const subjectSrc = chosen?.subject ?? builtIn.subject;
+    const bodySrc = chosen?.bodyHtml ?? builtIn.bodyHtml;
+
+    // Voucher numbers don't exist until the final email is sent — leave the token in place.
+    const qtRefNo = await this.qtRefFor(booking);
+    const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo);
+
+    // Every email the supplier has on file goes in To (sales desk first, then the general inbox);
+    // the sender can still add more by hand in the dialog.
+    const to = [vendor?.salesEmail, vendor?.email]
+      .filter((e): e is string => !!e?.trim())
+      .map((e) => e.trim())
+      .filter((e, i, all) => all.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
+
+    const [existingVouchers, previous] = await Promise.all([
+      q.kind === VendorEmailKind.FINAL
+        ? this.voucherService.list(booking.id).then((all) =>
+            all
+              .filter((v) => v.vendorId === q.vendorId && v.status !== VoucherStatus.CANCELLED)
+              .map((v) => ({ id: v.id, voucherNumber: v.voucherNumber, dayNumber: v.dayNumber })),
+          )
+        : Promise.resolve([]),
+      this.repo.find({
+        where: { bookingId: booking.id, vendorId: q.vendorId, status: 'sent' },
+        order: { sentAt: 'DESC' },
+        take: 10,
+      }),
+    ]);
+
+    // Final booking = a reply in the preliminary email's thread: same subject with "Re: " in front
+    // (unless the sender picked a saved template, which brings its own subject).
+    const preliminary =
+      q.kind === VendorEmailKind.FINAL ? await this.latestPreliminary(booking.id, q.vendorId, q.section, lines) : null;
+    const subject =
+      preliminary && !chosen ? withRe(preliminary.subject) : mergeVendorSubject(subjectSrc, fields);
+
+    return {
+      kind: q.kind,
+      section: q.section,
+      bookingNumber: booking.bookingNumber,
+      vendor: { id: q.vendorId, name: vendorInfo.name, contactPerson: vendorInfo.contactPerson },
+      to,
+      cc: [],
+      bcc: [],
+      subject,
+      bodyHtml: mergeVendorBody(bodySrc, fields, q.kind),
+      templateId: chosen?.id ?? null,
+      templateName: chosen?.name ?? builtIn.name,
+      templates: [
+        { id: null, name: builtIn.name, isDefault: !saved.some((t) => t.isDefault) },
+        ...saved.map((t) => ({ id: t.id, name: t.name, isDefault: t.isDefault })),
+      ],
+      serviceCount: lines.length,
+      dayNumbers: [...new Set(lines.map((l) => l.dayNumber))].sort((a, b) => a - b),
+      itineraryTitles: [...new Set(lines.map((l) => l.itineraryTitle).filter((t): t is string => !!t))],
+      vouchers: {
+        supported: q.section === 'stay' || q.section === 'transport',
+        existing: existingVouchers,
+      },
+      replyTo: preliminary ? { sentAt: new Date(preliminary.sentAt).toISOString(), subject: preliminary.subject } : null,
+      previous: previous.map((p) => ({ kind: p.kind, sentAt: new Date(p.sentAt).toISOString(), sentByName: p.sentByName })),
+    };
+  }
+
+  // ── Send ────────────────────────────────────────────────────────────────
+
+  async send(
+    booking: Booking,
+    dto: SendBookingVendorEmailDto,
+    user?: RequestUser | null,
+  ): Promise<{
+    id: string;
+    sentTo: string[];
+    attachments: string[];
+    voucherNumbers: string[];
+    requestsMovedToOngoing: number;
+  }> {
+    await this.assertMayEmail(user, dto.section);
+    const lines = this.linesFor(booking, dto.section, dto.vendorId, dto.itineraryId);
+    if (dto.kind === VendorEmailKind.AMENDMENT) {
+      await this.invoices.assertVendorUnlocked(booking.id, dto.section, dto.vendorId, lines[0].vendorName, user);
+    }
+    const vendor = await this.vendorRepo.findOne({ where: { id: dto.vendorId } });
+    const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
+
+    // Sent AS the office user (so the vendor's reply reaches that person) — same rule as emailing the customer PDF.
+    const credential = user?.id ? await this.gmailCredentialService.getCredentialForSend(user.id) : null;
+    if (user?.id && !credential) {
+      throw new BadRequestException(
+        'Connect your Gmail account first (Profile → Send email as me) before emailing vendors, so their replies reach you.',
+      );
+    }
+
+    // 1) Vouchers (final booking of a hotel / transport vendor) — made BEFORE sending; if a PDF cannot
+    //    be produced nothing is sent, so a "final" email never goes out without its voucher.
+    const wantsVouchers = dto.kind === VendorEmailKind.FINAL && dto.attachVouchers !== false;
+    const vouchers = wantsVouchers
+      ? await this.voucherService.ensureForVendor(booking, dto.vendorId, dto.section, user?.id)
+      : [];
+    const attachments: MailAttachment[] = [];
+    for (const v of vouchers) {
+      let content: Buffer;
+      try {
+        content = await this.voucherService.getPdfBuffer(booking.id, v.id);
+      } catch (err: any) {
+        throw new BadRequestException(`Could not create the PDF for voucher ${v.voucherNumber}: ${err?.message ?? 'unknown error'}`);
+      }
+      attachments.push({ filename: `${v.voucherNumber}.pdf`, content, contentType: 'application/pdf' });
+    }
+    const voucherNumbers = vouchers.map((v) => v.voucherNumber);
+
+    // 2) Merge once more (resolves {{voucherNumbers}} and any placeholder the sender typed in by hand).
+    const qtRefNo = await this.qtRefFor(booking);
+    const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo);
+    const subject = mergeVendorSubject(dto.subject, fields);
+    const mergedBody = mergeVendorBody(dto.bodyHtml, fields, dto.kind);
+
+    const leftovers = [...leftoverPlaceholders(subject), ...leftoverPlaceholders(mergedBody)];
+    if (leftovers.length) {
+      throw new BadRequestException(`Replace or remove these merge fields before sending: ${[...new Set(leftovers)].join(', ')}`);
+    }
+    if (dto.kind === VendorEmailKind.AMENDMENT && mergedBody.includes(AMENDMENT_NOTE_MARKER)) {
+      throw new BadRequestException(`Describe what changed — replace "${AMENDMENT_NOTE_MARKER}" in the message before sending.`);
+    }
+
+    // 3) Send.
+    const template = dto.templateId ? await this.emailTemplateService.findOne(dto.templateId).catch(() => null) : null;
+    const design = template?.design ?? DEFAULT_EMAIL_DESIGN_KEY;
+    const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: styleBareTables(mergedBody) });
+    const cc = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
+    const bcc = (dto.bcc ?? []).map((e) => e.trim()).filter(Boolean);
+    const sentByName = fullName(user);
+
+    const rowId = randomUUID();
+    // A final email replies into the preliminary email's thread (same vendor, same services).
+    const replyTarget =
+      dto.kind === VendorEmailKind.FINAL ? await this.latestPreliminary(booking.id, dto.vendorId, dto.section, lines) : null;
+
+    const base = {
+      id: rowId,
+      bookingId: booking.id,
+      section: dto.section,
+      kind: dto.kind,
+      vendorId: dto.vendorId,
+      vendorName: vendorInfo.name,
+      itineraryIds: itineraryIdsOf(lines),
+      dayNumbers: [...new Set(lines.map((l) => l.dayNumber))].sort((a, b) => a - b),
+      toEmails: dto.to,
+      ccEmails: cc,
+      subject,
+      templateId: template?.id ?? null,
+      templateName: template?.name ?? null,
+      voucherIds: vouchers.map((v) => v.id),
+      sentById: user?.id ?? null,
+      sentByName,
+    };
+    const logBase = {
+      sourceType: 'booking_vendor',
+      sourceTitle: `${booking.bookingNumber} · ${vendorInfo.name} · ${VENDOR_EMAIL_KIND_LABEL[dto.kind]}`,
+      templateId: template?.id ?? null,
+      templateName: template?.name ?? null,
+      design,
+      to: dto.to,
+      cc,
+      subject,
+      bodyHtml: html,
+      attachmentFilename: attachments.map((a) => a.filename).join(', ') || null,
+      sentByUserId: user?.id ?? null,
+      sentByName,
+      recipientType: 'other' as const,
+      recipientName: vendorInfo.name,
+    };
+
+    try {
+      await this.mailService.send({
+        to: dto.to,
+        cc: cc.length ? cc : undefined,
+        bcc: bcc.length ? bcc : undefined,
+        messageId: vendorMessageId(rowId),
+        inReplyTo: replyTarget ? vendorMessageId(replyTarget.id) : undefined,
+        subject,
+        html,
+        attachments: attachments.length ? attachments : undefined,
+        senderOverride: credential ? { ...credential, displayName: sentByName ?? undefined } : undefined,
+      });
+    } catch (err: any) {
+      const failedLog = await this.emailLogService
+        .record({ ...logBase, status: EmailLogStatus.FAILED, errorMessage: err?.message ?? 'Failed to send email' })
+        .catch(() => null);
+      await this.repo.save(
+        this.repo.create({ ...base, status: 'failed', errorMessage: err?.message ?? 'Failed to send email', emailLogId: failedLog?.id ?? null }),
+      );
+      throw err;
+    }
+
+    const log = await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT }).catch(() => null);
+
+    // 4) Everything below is best-effort — the email is already out.
+    let movedTaskIds: string[] = [];
+    if (dto.kind === VendorEmailKind.PRELIMINARY) {
+      try {
+        movedTaskIds = await this.taskService.markSectionRequestsOngoing(
+          booking.id,
+          TASK_SECTIONS_FOR[dto.section],
+          { itineraryIds: itineraryIdsOf(lines) },
+          user,
+          `sent the preliminary booking email to ${vendorInfo.name}`,
+        );
+      } catch (err) {
+        this.logger.warn(`Could not move requests to On going for ${booking.bookingNumber}: ${(err as Error)?.message}`);
+      }
+    }
+    for (const v of vouchers) {
+      await this.voucherService.markSent(booking.id, v.id).catch(() => undefined);
+    }
+
+    const row = await this.repo.save(
+      this.repo.create({ ...base, status: 'sent', taskIds: movedTaskIds, emailLogId: log?.id ?? null }),
+    );
+
+    return {
+      id: row.id,
+      sentTo: dto.to,
+      attachments: attachments.map((a) => a.filename),
+      voucherNumbers,
+      requestsMovedToOngoing: movedTaskIds.length,
+    };
+  }
+}
