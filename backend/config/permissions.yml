@@ -263,6 +263,14 @@ permissions:
     displayName: Manage Booking Vendors
     module: bookings
     action: vendors.manage
+  - name: invoices.record
+    displayName: Record Vendor Invoices (Reservation Officer)
+    module: invoices
+    action: record
+  - name: invoices.approve
+    displayName: Approve Vendor Invoices (Reservation Manager)
+    module: invoices
+    action: approve
 
   # ── Finance (M4) ─────────────────────────────────────────────────────────────
   - name: finance.view

@@ -27,6 +27,10 @@ export interface SendMailOptions {
   subject: string;
   html: string;
   attachments?: MailAttachment[];
+  /** Explicit Message-ID (with angle brackets) so a later email can reply into this one's thread. */
+  messageId?: string;
+  /** Message-ID this email replies to — makes mail clients group it under that email's thread. */
+  inReplyTo?: string;
   /**
    * Send via this user's own Gmail account instead of the shared SMTP_* env
    * config below. Pass this whenever the caller knows which user is doing
@@ -96,6 +100,8 @@ export class MailService {
         to: options.to.join(','),
         cc: options.cc?.join(','),
         bcc: options.bcc?.join(','),
+        ...(options.messageId ? { messageId: options.messageId } : {}),
+        ...(options.inReplyTo ? { inReplyTo: options.inReplyTo, references: options.inReplyTo } : {}),
         subject: options.subject,
         html: options.html,
         attachments: options.attachments?.map((a) => ({

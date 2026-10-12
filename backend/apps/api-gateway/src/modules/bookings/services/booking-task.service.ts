@@ -1,7 +1,16 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
-import { BookingTask, BookingTaskAssignee, BookingTaskStatus, BookingTaskPriority } from '../entities/booking-task.entity';
+import {
+  BookingTask,
+  BookingTaskAssignee,
+  BookingTaskStatus,
+  BookingTaskPriority,
+  VENDOR_RESPONSE_LABEL,
+  VendorResponseStatus,
+  isOpenTaskStatus,
+  isVendorResponseStatus,
+} from '../entities/booking-task.entity';
 import { BookingTaskReply } from '../entities/booking-task-reply.entity';
 import { BookingTaskView } from '../entities/booking-task-view.entity';
 import { Booking } from '../entities/booking.entity';
@@ -14,7 +23,7 @@ import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 
-type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened';
+type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response';
 
 /** The signed-in user plus their department — what task visibility is decided on. */
 interface Viewer {
@@ -37,6 +46,9 @@ export interface MyTaskItem {
   priority: BookingTaskPriority;
   /** Itinerary-table band this task was assigned from ("Assign Task"), or null for an ordinary task. */
   section: string | null;
+  /** Multi-package bookings: the itinerary a section request was sent for (null = whole booking). */
+  itineraryId: string | null;
+  itineraryTitle: string | null;
   dueDate: Date | null;
   departmentNames: string[];
   assignees: BookingTaskAssignee[];
@@ -56,7 +68,7 @@ export interface MyTaskItem {
 export interface MyTasksSummary {
   /** Every task the user can see. */
   total: number;
-  /** To do + in progress. */
+  /** Everything not yet resolved or cancelled (to do, on going, confirmed, waitlisted, not able to confirm). */
   open: number;
   /** Tasks with activity the user hasn't looked at yet — the navbar item blinks while this is > 0. */
   unseen: number;
@@ -73,8 +85,8 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
 /**
  * The booking detail page's "Communication" tab. Each task is routed to one or
  * more DEPARTMENTS, assigned to one or more USERS, and works like a small
- * chat: assignees and the assigner reply on the task, and any of them can
- * mark it resolved — or reopen it. Everyone involved gets an in-app
+ * chat: assignees and the assigner reply on the task, but only the person who
+ * created the task can mark it resolved (any participant can reopen it). Everyone involved gets an in-app
  * notification (bell + dashboard) for assignment, replies, resolve and reopen;
  * assignment and resolve also send the same emails the task board always did.
  * Only the creator and the assigned users are ever notified — see participantIds().
@@ -89,7 +101,7 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
  * header band of the booking's Itinerary table carries a `section` and is
  * ALSO visible to every member of the department that owns that section, so
  * the whole team sees it in its dashboard and My Tasks. Department members
- * may reply, resolve and reopen it; only the assigner and the named
+ * may reply and reopen it (resolving stays with the creator); only the assigner and the named
  * assignees may edit or delete it.
  */
 @Injectable()
@@ -263,6 +275,8 @@ export class BookingTaskService {
         status: t.status,
         priority: t.priority,
         section: t.section ?? null,
+        itineraryId: t.itineraryId ?? null,
+        itineraryTitle: t.itineraryTitle ?? null,
         dueDate: t.dueDate ?? null,
         departmentNames: t.departmentNames ?? [],
         assignees: t.assignees ?? [],
@@ -296,7 +310,7 @@ export class BookingTaskService {
     const items = await this.listMine(user);
     return {
       total: items.length,
-      open: items.filter((i) => i.status === BookingTaskStatus.TODO || i.status === BookingTaskStatus.IN_PROGRESS).length,
+      open: items.filter((i) => isOpenTaskStatus(i.status)).length,
       unseen: items.filter((i) => i.unseen).length,
     };
   }
@@ -347,6 +361,16 @@ export class BookingTaskService {
   private assertCanManage(task: BookingTask, user?: RequestUser | null): void {
     if (user?.id && this.participantIds(task).has(user.id)) return;
     throw new ForbiddenException('Only the person who assigned this task or the people it is assigned to can change it');
+  }
+
+  /**
+   * Only the person who CREATED a task may mark it resolved. Assignees and the
+   * department it was routed to can still reply and work on it — closing it is
+   * the requester's call (e.g. Sales decides when a request to Reservation is done).
+   */
+  private assertCreatorCanResolve(task: BookingTask, user?: RequestUser | null): void {
+    if (user?.id && task.authorId && task.authorId === user.id) return;
+    throw new ForbiddenException('Only the person who created this task can mark it resolved');
   }
 
   /**
@@ -476,6 +500,17 @@ export class BookingTaskService {
     }
     const owningIds = owning.map((d) => d.id);
 
+    // Multi-package bookings: the request can be for ONE costing package. It must belong to this booking.
+    let itineraryId: string | null = null;
+    let itineraryTitle: string | null = null;
+    if (dto.itineraryId) {
+      const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
+      const pkg = (booking?.packages ?? []).find((p) => p.itineraryId === dto.itineraryId);
+      if (!pkg) throw new BadRequestException('That itinerary is not part of this booking');
+      itineraryId = pkg.itineraryId;
+      itineraryTitle = pkg.title;
+    }
+
     // Optional: only notify specific people — each must belong to an owning department.
     const named = await this.resolveAssignees(dto.assigneeIds ?? []);
     if (named.length) {
@@ -489,10 +524,14 @@ export class BookingTaskService {
       bookingId,
       title: owning.map((d) => d.name).join(', '),
       section: dto.section,
+      itineraryId,
+      itineraryTitle,
       departmentIds: owningIds,
       departmentNames: owning.map((d) => d.name),
       assignees: named,
-      description: dto.note?.trim() || `Please take a look at the ${label} section of this booking.`,
+      description:
+        dto.note?.trim() ||
+        `Please take a look at the ${label} section of this booking${itineraryTitle ? ` (${itineraryTitle})` : ''}.`,
       dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
       priority: dto.priority ?? BookingTaskPriority.MEDIUM,
       status: BookingTaskStatus.TODO,
@@ -518,7 +557,14 @@ export class BookingTaskService {
     const task = await this.getTask(bookingId, id, user);
     this.assertCanManage(task, user);
 
+    // The vendor's answer (Confirmed / Waitlisted / Not able to confirm) is recorded by the department
+    // the request was sent to, through setVendorResponse() — never by editing the task.
+    if (isVendorResponseStatus(dto.status) && dto.status !== task.status) {
+      throw new BadRequestException('Use the Confirmed / Waitlisted / Not able to confirm control on the request to record the vendor’s answer');
+    }
+
     const completing = dto.status === BookingTaskStatus.DONE && task.status !== BookingTaskStatus.DONE;
+    if (completing) this.assertCreatorCanResolve(task, user);
     const reopening = !!dto.status && dto.status !== BookingTaskStatus.DONE && task.status === BookingTaskStatus.DONE;
 
     if (dto.title !== undefined) task.title = dto.title.trim();
@@ -571,7 +617,7 @@ export class BookingTaskService {
 
   /** Convenience one-click "mark done" — same effect as update({ status: 'done' }). */
   async complete(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
-    // Same effect as update({ status: 'done' }), but department members of a section task may do it too.
+    // Same effect as update({ status: 'done' }) — and the same rule: only the task's creator may resolve it.
     return this.resolve(bookingId, id, user);
   }
 
@@ -608,11 +654,12 @@ export class BookingTaskService {
     return reply;
   }
 
-  /** Mark a task resolved (creator or an assignee). Idempotent. */
+  /** Mark a task resolved — the task's creator only. Idempotent. */
   async resolve(bookingId: string, id: string, user?: RequestUser | null): Promise<BookingTask> {
     const task = await this.getTask(bookingId, id, user);
     await this.assertCanParticipate(task, user);
     if (task.status === BookingTaskStatus.DONE) return task;
+    this.assertCreatorCanResolve(task, user);
 
     this.applyResolved(task, user);
     const saved = await this.repo.save(task);
@@ -671,6 +718,93 @@ export class BookingTaskService {
         new Date(r.dueDate) < now,
       ).length,
     };
+  }
+
+  /**
+   * The vendor answered the preliminary booking email: the department the request was sent to
+   * (Reservation for hotels) records Confirmed / Waitlisted / Not able to confirm on the request.
+   * Sales — who sent the request — is told and decides when to mark it resolved.
+   *
+   * Only members of the department the request was routed to (or people it was assigned to by
+   * name) may do this; the requester cannot answer on the vendor's behalf.
+   */
+  async setVendorResponse(
+    bookingId: string,
+    id: string,
+    status: VendorResponseStatus,
+    note: string | undefined,
+    user?: RequestUser | null,
+  ): Promise<BookingTask> {
+    const task = await this.getTask(bookingId, id, user);
+    if (!task.section) {
+      throw new BadRequestException('Only requests sent from the Itinerary table can be answered this way');
+    }
+    const viewer = await this.viewerOf(user);
+    const namedAssignee =
+      !!user?.id && ((task.assignees ?? []).some((a) => a.id === user.id) || task.assigneeId === user.id);
+    if (!this.isDepartmentMember(task, viewer) && !namedAssignee) {
+      throw new ForbiddenException('Only the department this request was sent to can record the vendor’s answer');
+    }
+    if (task.status === BookingTaskStatus.DONE || task.status === BookingTaskStatus.CANCELLED) {
+      throw new BadRequestException('This request is closed — reopen it first');
+    }
+
+    const text = note?.trim() || '';
+    if (task.status === status && !text) return task;
+
+    task.status = status;
+    const saved = await this.repo.save(task);
+
+    const line = `${fullName(user) ?? 'Reservation'} marked this request as ${VENDOR_RESPONSE_LABEL[status]}${text ? ` — ${text}` : ''}`;
+    await this.addSystemLine(saved, line, user);
+    // Tell whoever sent the request (never the actor — doNotify skips them).
+    void this.notify(saved, 'vendor_response', user ?? undefined, {
+      excerpt: excerpt(`${VENDOR_RESPONSE_LABEL[status]}${text ? ` — ${text}` : ''}`),
+      recipients: saved.authorId ? [saved.authorId] : [],
+    });
+    return saved;
+  }
+
+  /**
+   * Called by BookingVendorEmailService after a PRELIMINARY booking email went to a vendor:
+   * Sales' open request (To do) for that section moves to "On going" (in_progress), a line is
+   * added to the task chat and the person who sent the request is told. Requests that are
+   * already On going / done / cancelled are left alone.
+   *
+   * A request for one itinerary of a multi-package booking only moves when the email covered
+   * that itinerary; a request for the whole booking (no itinerary) always moves.
+   * Returns the ids of the tasks that were moved.
+   */
+  async markSectionRequestsOngoing(
+    bookingId: string,
+    sections: string[],
+    scope: { itineraryIds?: string[] },
+    user?: RequestUser | null,
+    what = 'started work on this request',
+  ): Promise<string[]> {
+    const covered = new Set(scope.itineraryIds ?? []);
+    const open = await this.repo.find({ where: { bookingId, status: BookingTaskStatus.TODO } });
+    const targets = open.filter(
+      (t) =>
+        !!t.section &&
+        sections.includes(t.section) &&
+        (!t.itineraryId || covered.size === 0 || covered.has(t.itineraryId)),
+    );
+
+    const moved: string[] = [];
+    for (const task of targets) {
+      task.status = BookingTaskStatus.IN_PROGRESS;
+      const saved = await this.repo.save(task);
+      moved.push(saved.id);
+      const line = `${fullName(user) ?? 'Reservation'} ${what} — status set to On going`;
+      await this.addSystemLine(saved, line, user);
+      // Tell whoever sent the request (never the actor — doNotify skips them).
+      void this.notify(saved, 'reply', user ?? undefined, {
+        excerpt: excerpt(line),
+        recipients: saved.authorId ? [saved.authorId] : [],
+      });
+    }
+    return moved;
   }
 
   // ── Notifications ───────────────────────────────────────────────────────
@@ -750,12 +884,17 @@ export class BookingTaskService {
         ? {
             type: 'booking_task_section_assigned',
             title: `You have a new task for booking file ${booking.bookingNumber}`,
-            message: `${actorName} · ${sectionLabel}${task.description ? ` — ${excerpt(task.description)}` : ''}`,
+            message: `${actorName} · ${sectionLabel}${task.itineraryTitle ? ` (${task.itineraryTitle})` : ''}${task.description ? ` — ${excerpt(task.description)}` : ''}`,
           }
         : { type: 'booking_task_assigned', title: `${actorName} assigned you a task on ${bookingLabel}`, message: `${dept} — ${excerpt(task.description ?? '')}`.replace(/ — $/, '') },
       reply: { type: 'booking_task_reply', title: `${actorName} replied on a task in ${bookingLabel}`, message: opts.excerpt ?? dept },
       resolved: { type: 'booking_task_resolved', title: `${actorName} resolved a task on ${bookingLabel}`, message: dept },
       reopened: { type: 'booking_task_reopened', title: `${actorName} reopened a task on ${bookingLabel}`, message: dept },
+      vendor_response: {
+        type: 'booking_task_vendor_response',
+        title: `${sectionLabel ?? 'Vendor'} request on ${bookingLabel}: ${opts.excerpt?.split(' — ')[0] ?? 'updated'}`,
+        message: `${actorName}${task.itineraryTitle ? ` · ${task.itineraryTitle}` : ''}${opts.excerpt?.includes(' — ') ? ` — ${opts.excerpt.split(' — ').slice(1).join(' — ')}` : ''}`,
+      },
     };
     const { type, title, message } = copy[kind];
 
@@ -780,7 +919,7 @@ export class BookingTaskService {
           recipientName: who.name || 'there',
           actorName,
           bookingLabel,
-          taskTitle: sectionLabel ? `${sectionLabel} — ${dept}` : dept,
+          taskTitle: sectionLabel ? `${sectionLabel}${task.itineraryTitle ? ` (${task.itineraryTitle})` : ''} — ${dept}` : dept,
           taskDescription: task.description ?? undefined,
           bookingUrl: buildFrontendUrl(link),
           kind: kind === 'assigned' ? 'assigned' : 'completed',

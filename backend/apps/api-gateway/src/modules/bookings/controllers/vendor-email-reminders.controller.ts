@@ -1,0 +1,24 @@
+import { Controller, Get } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentUser, RequirePermission } from '@app/auth';
+import { BookingVendorReminderService } from '../services/booking-vendor-reminder.service';
+import type { RequestUser } from '../../itinerary/services/itinerary.service';
+
+/**
+ * "Final bookings due" — the vendors that are due their final booking email + vouchers (15 days
+ * before their first service). Its own path (not under bookings/:bookingId) because it spans
+ * bookings. Each person only gets the sections their department handles (Reservation: all).
+ */
+@ApiTags('Vendor email reminders')
+@ApiBearerAuth()
+@Controller('vendor-email-reminders')
+export class VendorEmailRemindersController {
+  constructor(private readonly reminders: BookingVendorReminderService) {}
+
+  @Get('due')
+  @ApiOperation({ summary: 'Final booking emails coming due, for the signed-in user\'s department' })
+  @RequirePermission('bookings.view')
+  due(@CurrentUser() user: RequestUser | null) {
+    return this.reminders.listDue(user ?? undefined);
+  }
+}

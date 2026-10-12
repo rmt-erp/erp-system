@@ -3,7 +3,7 @@ import {
   IsArray, ArrayNotEmpty, ArrayUnique, IsUUID, IsIn,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { BookingTaskStatus, BookingTaskPriority } from '../entities/booking-task.entity';
+import { BookingTaskStatus, BookingTaskPriority, VENDOR_RESPONSE_STATUSES } from '../entities/booking-task.entity';
 import { TASK_SECTIONS, TaskSection } from '../utils/task-section.util';
 
 export class CreateTaskDto {
@@ -44,6 +44,14 @@ export class AssignSectionTaskDto {
   @IsString()
   @MaxLength(4000)
   note?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Multi-package bookings: the costing package (itinerary) this request is for. Omit to send the request for the whole booking.',
+  })
+  @IsOptional()
+  @IsUUID()
+  itineraryId?: string;
 
   @ApiPropertyOptional({ enum: BookingTaskPriority, default: BookingTaskPriority.MEDIUM })
   @IsOptional()
@@ -121,4 +129,20 @@ export class CreateTaskReplyDto {
   @IsNotEmpty()
   @MaxLength(4000)
   message: string;
+}
+
+/** The vendor's answer to the preliminary booking email — recorded by the department the request was sent to. */
+export class SetVendorResponseDto {
+  @ApiProperty({
+    enum: VENDOR_RESPONSE_STATUSES,
+    description: 'confirmed · waitlisted · not_confirmed (shown as "Not able to confirm")',
+  })
+  @IsIn(VENDOR_RESPONSE_STATUSES as unknown as string[])
+  status: (typeof VENDOR_RESPONSE_STATUSES)[number];
+
+  @ApiPropertyOptional({ description: 'Optional note for the requester, e.g. the vendor\'s confirmation number', example: 'Confirmation no. 48213' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
 }

@@ -1522,8 +1522,9 @@ export default function AllItinerariesPage() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search trips…"
-                  className="w-52 h-9 pl-9 pr-8 rounded-xl border border-slate-200 bg-slate-50 text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
+                  placeholder="Search trip, consultant or agent…"
+                  title="Search by trip title, destination, travel consultant or agent"
+                  className="w-64 h-9 pl-9 pr-8 rounded-xl border border-slate-200 bg-slate-50 text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-400 focus:bg-white transition-colors"
                 />
                 {search && (
                   <button

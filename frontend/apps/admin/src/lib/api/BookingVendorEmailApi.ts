@@ -1,0 +1,193 @@
+import { apiClient } from './client';
+
+/**
+ * Per-booking vendor emails (Reservation workflow) — one email goes to ONE vendor about ONE
+ * booking (QT number). Mirrors backend/.../bookings/services/booking-vendor-email.service.ts.
+ */
+
+export type VendorEmailKind = 'preliminary' | 'amendment' | 'final';
+export type VendorEmailSection = 'stay' | 'transport' | 'flight' | 'suppliers';
+
+export const VENDOR_EMAIL_KIND_LABEL: Record<VendorEmailKind, string> = {
+  preliminary: 'Preliminary booking',
+  amendment: 'Amendment',
+  final: 'Final booking',
+};
+
+export const VENDOR_EMAIL_KIND_HINT: Record<VendorEmailKind, string> = {
+  preliminary: 'Ask the vendor to hold / confirm the services. Sets Sales’ request to On going.',
+  amendment: 'Tell the vendor something changed after the preliminary email.',
+  final: 'Confirm the booking (about 15 days before arrival). Hotel and transport vouchers are attached automatically.',
+};
+
+export const VENDOR_EMAIL_SECTION_LABEL: Record<VendorEmailSection, string> = {
+  stay: 'Stay',
+  transport: 'Transport',
+  flight: 'Flight',
+  suppliers: 'Activity suppliers',
+};
+
+/** Email Templates categories used by the three vendor emails (Itinerary → Email Templates). */
+export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
+  preliminary: 'vendor_preliminary',
+  amendment: 'vendor_amendment',
+  final: 'vendor_final',
+};
+
+export interface VendorEmailSentInfo {
+  sentAt: string;
+  sentByName: string | null;
+  /** How many times this kind has been sent to the vendor for this booking. */
+  count: number;
+}
+
+export interface VendorEmailVendorRow {
+  vendorId: string;
+  vendorName: string;
+  email: string | null;
+  salesEmail: string | null;
+  contactPerson: string | null;
+  phone: string | null;
+  lineCount: number;
+  dayNumbers: number[];
+  itineraryIds: string[];
+  itineraryTitles: string[];
+  /** Earliest service date of this vendor on the booking (yyyy-MM-dd). */
+  firstServiceDate: string | null;
+  /** yyyy-MM-dd — the final booking email is due 15 days before the first service. */
+  finalDueDate: string | null;
+  /** Days from today until the first service (negative = already started). */
+  daysToService: number | null;
+  sent: Partial<Record<VendorEmailKind, VendorEmailSentInfo>>;
+  /**
+   * The vendor's invoice is approved, so its services are blocked and no Amendment email can be
+   * sent (Admin and Super Admin are never blocked). Preliminary and final emails still go out.
+   */
+  serviceBlocked?: boolean;
+}
+
+/** A vendor that is due its final booking email + vouchers (15 days before the first service). */
+export interface FinalEmailDueItem {
+  bookingId: string;
+  bookingNumber: string;
+  customerName: string | null;
+  section: VendorEmailSection;
+  vendorId: string;
+  vendorName: string;
+  itineraryIds: string[];
+  itineraryTitles: string[];
+  firstServiceDate: string;
+  finalDueDate: string;
+  daysToService: number;
+  /** True from 7 days before the first service. */
+  urgent: boolean;
+  preliminarySentAt: string;
+  /** What the vendor answered on the Sales request, if recorded. */
+  vendorAnswer: 'confirmed' | 'waitlisted' | null;
+}
+
+export interface VendorEmailVendorsResponse {
+  /** False when the signed-in user's department may not email vendors of this section. */
+  canSend: boolean;
+  vendors: VendorEmailVendorRow[];
+}
+
+export interface VendorEmailComposeParams {
+  kind: VendorEmailKind;
+  section: VendorEmailSection;
+  vendorId: string;
+  itineraryId?: string;
+  templateId?: string;
+}
+
+export interface VendorEmailCompose {
+  kind: VendorEmailKind;
+  section: VendorEmailSection;
+  bookingNumber: string;
+  vendor: { id: string; name: string; contactPerson: string | null };
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  bodyHtml: string;
+  templateId: string | null;
+  templateName: string;
+  /** First entry (id null) is the built-in standard text; the rest are saved templates of this kind. */
+  templates: { id: string | null; name: string; isDefault: boolean }[];
+  serviceCount: number;
+  dayNumbers: number[];
+  itineraryTitles: string[];
+  vouchers: {
+    /** True for hotels (stay) and transport — flights and activity suppliers have no voucher. */
+    supported: boolean;
+    existing: { id: string; voucherNumber: string; dayNumber: number | null }[];
+  };
+  /** Final booking only: the preliminary email this one replies to (null = none sent yet). */
+  replyTo: { sentAt: string; subject: string } | null;
+  previous: { kind: VendorEmailKind; sentAt: string; sentByName: string | null }[];
+}
+
+export interface SendVendorEmailPayload {
+  kind: VendorEmailKind;
+  section: VendorEmailSection;
+  vendorId: string;
+  itineraryId?: string;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  bodyHtml: string;
+  templateId?: string;
+  attachVouchers?: boolean;
+}
+
+export interface SendVendorEmailResult {
+  id: string;
+  sentTo: string[];
+  attachments: string[];
+  voucherNumbers: string[];
+  requestsMovedToOngoing: number;
+}
+
+export interface BookingVendorEmailRecord {
+  id: string;
+  bookingId: string;
+  section: VendorEmailSection;
+  kind: VendorEmailKind;
+  vendorId: string | null;
+  vendorName: string;
+  itineraryIds: string[];
+  dayNumbers: number[];
+  toEmails: string[];
+  ccEmails: string[];
+  subject: string;
+  voucherIds: string[];
+  status: 'sent' | 'failed';
+  errorMessage: string | null;
+  sentByName: string | null;
+  sentAt: string;
+}
+
+const base = (bookingId: string) => `/bookings/${bookingId}/vendor-emails`;
+
+/** The final booking email goes out this many days before a vendor's first service. */
+export const FINAL_EMAIL_LEAD_DAYS = 15;
+
+export const bookingVendorEmailApi = {
+  /** Vendors across all bookings that are due their final booking email (for the signed-in user's department). */
+  finalDue: () => apiClient.get<FinalEmailDueItem[]>('/vendor-email-reminders/due').then((r) => r.data),
+
+  history: (bookingId: string) =>
+    apiClient.get<BookingVendorEmailRecord[]>(base(bookingId)).then((r) => r.data),
+
+  vendors: (bookingId: string, section: VendorEmailSection) =>
+    apiClient
+      .get<VendorEmailVendorsResponse>(`${base(bookingId)}/vendors`, { params: { section } })
+      .then((r) => r.data),
+
+  compose: (bookingId: string, params: VendorEmailComposeParams) =>
+    apiClient.get<VendorEmailCompose>(`${base(bookingId)}/compose`, { params }).then((r) => r.data),
+
+  send: (bookingId: string, payload: SendVendorEmailPayload) =>
+    apiClient.post<SendVendorEmailResult>(`${base(bookingId)}/send`, payload).then((r) => r.data),
+};
