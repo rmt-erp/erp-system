@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
-  Ban, BadgeCheck, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
+  ArrowRightLeft, Ban, BadgeCheck, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
@@ -112,6 +112,27 @@ function TaskRow({ task }: { task: MyTask }) {
 
         {task.description && (
           <p className="mt-1 line-clamp-2 text-[13px] text-muted-foreground">{task.description}</p>
+        )}
+
+        {/* Latest thing that happened on the task — e.g. a status change made by the other side. */}
+        {task.lastActivity && (
+          <p
+            className={cn(
+              "mt-1.5 flex items-start gap-1.5 rounded-md px-2 py-1 text-[12px]",
+              task.unseen && !task.lastActivity.byMe
+                ? "bg-orange-100/70 font-medium text-orange-800"
+                : "bg-muted/50 text-muted-foreground",
+            )}
+          >
+            <ArrowRightLeft className="mt-0.5 h-3 w-3 shrink-0" />
+            <span className="min-w-0">
+              {task.lastActivity.kind === "message" && task.lastActivity.authorName
+                ? `${task.lastActivity.byMe ? "You" : task.lastActivity.authorName}: `
+                : ""}
+              {task.lastActivity.message}
+              <span className="ml-1.5 opacity-70">· {timeAgo(task.lastActivity.at)}</span>
+            </span>
+          </p>
         )}
 
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">

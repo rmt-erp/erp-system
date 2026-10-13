@@ -15,10 +15,13 @@ import { Download, Plus } from "lucide-react";
 
 import { UserTable } from "./components/UserTable";
 import { UserForm } from "./components/UserForm";
+import { SetPasswordDialog } from "./components/SetUserPasswordDialog";
 import { type UserRowData } from "./components/UserTableRow";
 import { apiClient } from "@/lib/api/client";
+import { useToast } from "@/hooks/use-toast";
 
 export default function UsersPage() {
+  const { toast } = useToast();
   const [users, setUsers] = useState<UserRowData[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -28,6 +31,13 @@ export default function UsersPage() {
 
   const [resetTarget, setResetTarget] = useState<UserRowData | null>(null);
   const [isResetting, setIsResetting] = useState(false);
+
+  // Super admin: set a password directly (SetPasswordDialog owns the form + API call).
+  const [passwordTarget, setPasswordTarget] = useState<UserRowData | null>(null);
+
+  // Enable / disable. Disabling asks for confirmation first; enabling is instant.
+  const [disableTarget, setDisableTarget] = useState<UserRowData | null>(null);
+  const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<UserRowData | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -75,11 +85,52 @@ export default function UsersPage() {
     setIsResetting(true);
     try {
       await apiClient.post(`/users/${resetTarget.id}/reset-password`);
+      toast({
+        title: "Reset link sent",
+        description: `A password reset link was emailed to ${resetTarget.email}.`,
+      });
     } catch (e) {
       console.error("Reset failed:", e);
+      toast({
+        title: "Couldn't send reset link",
+        description: e instanceof Error ? e.message : "Please try again.",
+        variant: "destructive",
+      });
     } finally {
       setIsResetting(false);
       setResetTarget(null);
+    }
+  };
+
+  const updateStatus = async (user: UserRowData, isActive: boolean) => {
+    setStatusUpdatingId(user.id);
+    try {
+      await apiClient.patch(`/users/${user.id}/status`, { isActive });
+      toast({
+        title: isActive ? "User enabled" : "User disabled",
+        description: isActive
+          ? `${user.firstName} ${user.lastName} can sign in again.`
+          : `${user.firstName} ${user.lastName} can no longer sign in.`,
+      });
+      await fetchUsers();
+    } catch (e) {
+      console.error("Status change failed:", e);
+      toast({
+        title: isActive ? "Couldn't enable user" : "Couldn't disable user",
+        description: e instanceof Error ? e.message : "Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setStatusUpdatingId(null);
+      setDisableTarget(null);
+    }
+  };
+
+  const handleToggleStatus = (user: UserRowData, nextActive: boolean) => {
+    if (nextActive) {
+      void updateStatus(user, true);
+    } else {
+      setDisableTarget(user); // confirm before locking someone out
     }
   };
 
@@ -128,7 +179,7 @@ export default function UsersPage() {
         </div>
       }
     >
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-5">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -172,6 +223,9 @@ export default function UsersPage() {
           onSearchChange={setSearch}
           onEdit={openEdit}
           onResetPassword={setResetTarget}
+          onSetPassword={setPasswordTarget}
+          onToggleStatus={handleToggleStatus}
+          statusUpdatingId={statusUpdatingId}
           onDelete={(u) => {
             setDeleteError("");
             setDeleteTarget(u);
@@ -203,6 +257,26 @@ export default function UsersPage() {
             confirmLabel={isResetting ? "Sending…" : "Send Reset Link"}
             onConfirm={handleResetConfirmed}
             onCancel={() => setResetTarget(null)}
+          />
+        )}
+
+        {/* Set password directly (super admin) */}
+        <SetPasswordDialog
+          user={passwordTarget}
+          onClose={() => setPasswordTarget(null)}
+        />
+
+        {/* Disable user confirm */}
+        {disableTarget && (
+          <ConfirmDialog
+            open={!!disableTarget}
+            title="Disable User"
+            description={`Disable ${disableTarget.firstName} ${disableTarget.lastName} (${disableTarget.email})? They will be signed out and won't be able to log in until you enable them again. Their data is kept.`}
+            variant="warning"
+            confirmLabel={statusUpdatingId ? "Disabling…" : "Disable User"}
+            isLoading={!!statusUpdatingId}
+            onConfirm={() => updateStatus(disableTarget, false)}
+            onCancel={() => setDisableTarget(null)}
           />
         )}
 

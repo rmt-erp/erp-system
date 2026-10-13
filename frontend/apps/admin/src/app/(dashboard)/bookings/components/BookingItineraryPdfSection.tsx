@@ -69,11 +69,12 @@ async function renderPdfPreviewUrl(itineraryId: string, level: DetailLevel | 'sa
  *             (unsaved until Save is clicked there); "Back" returns to this booking
  * Once the booking is confirmed (locked), View still works but every Edit action is locked.
  */
-export function BookingItineraryPdfSection({ booking }: { booking: Booking }) {
+export function BookingItineraryPdfSection({ booking, viewOnly = false }: { booking: Booking; viewOnly?: boolean }) {
   const { toast } = useToast();
   const frozen = isBookingLocked(booking);
   // Building Full / Short versions and opening the editor both need itinerary.edit.
-  const canEditPdf = usePermission('itinerary.edit');
+  // `viewOnly` (Sales) keeps View PDF but removes every way of building / editing the PDF.
+  const canEditPdf = usePermission('itinerary.edit') && !viewOnly;
   const sources = sourcesFor(booking);
 
   const [preview, setPreview] = useState<{ title: string; label: string } | null>(null);

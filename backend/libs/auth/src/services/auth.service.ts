@@ -85,10 +85,19 @@ export class AuthService {
       relations: ['userRoles', 'userRoles.role'],
     });
 
-    if (!user || !user.isActive) return null;
+    if (!user) return null;
 
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) return null;
+
+    // Checked AFTER the password so the "disabled" message is only ever shown
+    // to someone who knows the correct credentials (no account enumeration),
+    // instead of the confusing generic "Invalid credentials".
+    if (!user.isActive) {
+      throw new UnauthorizedException(
+        'Your account has been disabled. Please contact your administrator.',
+      );
+    }
 
     return user;
   }

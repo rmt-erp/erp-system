@@ -24,6 +24,7 @@ import type { Response, Request as ExpressRequest } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
+import { BookingTaskService, prettyStatus } from '../services/booking-task.service';
 import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
@@ -60,6 +61,7 @@ export class BookingsController {
   constructor(
     private readonly bookingsService: BookingsService,
     private readonly supplierStatusService: BookingSupplierStatusService,
+    private readonly taskService: BookingTaskService,
   ) {}
 
   private baseUrl(req: ExpressRequest): string {
@@ -147,9 +149,15 @@ export class BookingsController {
   @RequirePermission('bookings.view')
   async confirmBooking(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
     // Existence / ownership first, then the vehicle-number rule, then the status change.
-    await this.bookingsService.findOne(id, user ?? undefined);
+    const before = await this.bookingsService.findOne(id, user ?? undefined);
     await this.supplierStatusService.assertVehicleNumbersForConfirm(id);
-    return this.bookingsService.confirmBooking(id, user ?? undefined);
+    const confirmed = await this.bookingsService.confirmBooking(id, user ?? undefined);
+    // Tell everyone on the booking's tasks (creator + assignees, except the person who confirmed it).
+    void this.taskService.notifyBookingStatusChange(
+      { bookingId: id, from: prettyStatus(before.status), to: prettyStatus(confirmed.status) ?? confirmed.status },
+      user,
+    );
+    return confirmed;
   }
 
   @Delete(':id')

@@ -21,6 +21,9 @@ interface UserTableProps {
   onSearchChange: (v: string) => void;
   onEdit: (user: UserRowData) => void;
   onResetPassword: (user: UserRowData) => void;
+  onSetPassword: (user: UserRowData) => void;
+  onToggleStatus: (user: UserRowData, nextActive: boolean) => void;
+  statusUpdatingId?: string | null;
   onDelete: (user: UserRowData) => void;
 }
 
@@ -31,6 +34,9 @@ export function UserTable({
   onSearchChange,
   onEdit,
   onResetPassword,
+  onSetPassword,
+  onToggleStatus,
+  statusUpdatingId,
   onDelete,
 }: UserTableProps) {
   const filtered = users.filter(
@@ -108,6 +114,9 @@ export function UserTable({
                   user={user}
                   onEdit={onEdit}
                   onResetPassword={onResetPassword}
+                  onSetPassword={onSetPassword}
+                  onToggleStatus={onToggleStatus}
+                  statusUpdatingId={statusUpdatingId}
                   onDelete={onDelete}
                 />
               ))

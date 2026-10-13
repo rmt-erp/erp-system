@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { Plane, Info, AlertTriangle, Clock } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useIsSales } from '@/hooks/use-is-sales';
 import type { AirlineV2 } from './Servicesharedairlinev2';
 import { calcAirlineSectorPrices, isFlatUsdAirline, DEFAULT_FLAT_MARKUP_PCT, CHARTER_AIRCRAFT_OPTIONS } from './Servicesharedairlinev2';
 
@@ -55,11 +56,13 @@ function PricePill({ value, fmt, variant }: {
 }
 
 export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
+  const isSales = useIsSales();   // Sales dept: no Base / Charter price, Fuel, Airport, VAT% or Markup% columns
   const { sectors, serviceType, vatRate, markupPct, airlineType } = airlineV2;
   const isCommission    = serviceType === 'commission';
   const isForeigner     = airlineType === 'foreigner';
   const isCharter       = airlineType === 'charter';
   const isInternational = isFlatUsdAirline(airlineType); // international OR charter — flat USD + markup%
+  const hideCostColumns = isSales;   // Sales dept: no Base/Charter price, Fuel, Airport, VAT% or Markup% columns
   const vat             = vatRate ?? 13;
   const fmt             = isForeigner || isInternational ? fmtUSD : fmtNPR;
   const resolvedUsdRate = usdRate ?? null;
@@ -286,11 +289,13 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                 <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
                   Sector
                 </th>
-                <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">
-                  {isCharter ? 'Charter price' : 'Base'} ({isInternational ? 'USD' : currencyLabel})
-                </th>
-                {/* Fuel & airport columns — hidden for international */}
-                {!isInternational && (
+                {!hideCostColumns && (
+                  <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-500 uppercase">
+                    {isCharter ? 'Charter price' : 'Base'} ({isInternational ? 'USD' : currencyLabel})
+                  </th>
+                )}
+                {/* Fuel & airport columns — hidden for international (and for Sales) */}
+                {!isInternational && !hideCostColumns && (
                   <>
                     <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-500 uppercase">
                       Fuel ({currencyLabel})
@@ -300,14 +305,14 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     </th>
                   </>
                 )}
-                {/* VAT% — hidden for international */}
-                {!isInternational && (
+                {/* VAT% — hidden for international (and for Sales) */}
+                {!isInternational && !hideCostColumns && (
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">
                     VAT%
                   </th>
                 )}
                 {/* Markup% — shown for international (per sector) */}
-                {isInternational && (
+                {isInternational && !hideCostColumns && (
                   <th className="text-right px-3 py-2.5 text-[10px] font-semibold tracking-widest text-sky-500 uppercase">
                     Markup%
                   </th>
@@ -391,17 +396,19 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     </td>
 
                     {/* Base fare */}
-                    <td className="px-3 py-3 text-right">
-                      <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-400' : 'text-stone-600')}>
-                        {isInternational
-                          ? fmtUSD(s.baseFareRate)
-                          : fmt(s.baseFareRate)
-                        }
-                      </span>
-                    </td>
+                    {!hideCostColumns && (
+                      <td className="px-3 py-3 text-right">
+                        <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-400' : 'text-stone-600')}>
+                          {isInternational
+                            ? fmtUSD(s.baseFareRate)
+                            : fmt(s.baseFareRate)
+                          }
+                        </span>
+                      </td>
+                    )}
 
-                    {/* Fuel surcharge — hidden for international */}
-                    {!isInternational && (
+                    {/* Fuel surcharge — hidden for international (and for Sales) */}
+                    {!isInternational && !hideCostColumns && (
                       <td className="px-3 py-3 text-right">
                         <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-amber-600')}>
                           {fmt(s.fuelSurchargeRate)}
@@ -409,8 +416,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       </td>
                     )}
 
-                    {/* Airport charge — hidden for international */}
-                    {!isInternational && (
+                    {/* Airport charge — hidden for international (and for Sales) */}
+                    {!isInternational && !hideCostColumns && (
                       <td className="px-3 py-3 text-right">
                         <span className={cn('text-xs font-mono tabular-nums', isExpired ? 'text-red-300' : 'text-sky-600')}>
                           {fmt(s.airportTaxRate)}
@@ -418,8 +425,8 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                       </td>
                     )}
 
-                    {/* VAT % — hidden for international */}
-                    {!isInternational && (
+                    {/* VAT % — hidden for international (and for Sales) */}
+                    {!isInternational && !hideCostColumns && (
                       <td className="px-3 py-3 text-right">
                         <span className="text-xs text-stone-400 font-mono">
                           {s.vatRateSnapshot ?? vat}%
@@ -428,7 +435,7 @@ export function AirlineV2RatesTab({ airlineV2, usdRate }: Props) {
                     )}
 
                     {/* Markup % — per sector for international */}
-                    {isInternational && (
+                    {isInternational && !hideCostColumns && (
                       <td className="px-3 py-3 text-right">
                         <span className="text-xs text-sky-600 font-mono font-semibold">
                           {s.effectiveMarkup}%

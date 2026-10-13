@@ -23,11 +23,14 @@ interface Props {
   currency: string;
   recentLogs: VendorChangeLog[];
   onViewAllLogs: () => void;
+  /** Recent Activity is a change-log view — Super Admin only. */
+  showRecentActivity?: boolean;
   linkedServiceVendor?: any | null;
 }
 
 export function DashboardTab({
   vendor, fitMargin, gitMargin, toUsd, currency, recentLogs, onViewAllLogs, linkedServiceVendor,
+  showRecentActivity = true,
 }: Props) {
   const catName     = vendor.category?.name ?? '';
   const isHotel     = catName === 'Hotel / Lodge';
@@ -304,7 +307,8 @@ export function DashboardTab({
         </SectionCard>
       )}
 
-      {/* ── Recent activity ── */}
+      {/* ── Recent activity (Super Admin only) ── */}
+      {showRecentActivity && (
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-3 bg-slate-50 border-b border-slate-100">
           <History className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -389,6 +393,7 @@ export function DashboardTab({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

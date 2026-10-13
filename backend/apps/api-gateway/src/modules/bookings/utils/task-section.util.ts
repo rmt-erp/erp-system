@@ -73,3 +73,31 @@ export function departmentOwnsSection(
 /** Where a section task's notification / My Tasks card should open: the Itinerary tab, scrolled to that section. */
 export const sectionTaskLink = (bookingId: string, section: TaskSection, taskId: string) =>
   `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
+
+/**
+ * Which Itinerary-table section a Department-Dashboard row (`lineKey` prefix, e.g. "HOTEL:2:0")
+ * belongs to. Used to find the "Assign Task" request(s) a status change should be reported on.
+ */
+export const SECTION_BY_DASHBOARD_CODE: Record<string, TaskSection> = {
+  HOTEL: 'stay',
+  TRANSPORT: 'transport',
+  TICKETING: 'flight',
+  GUIDE: 'guide',
+  PERMIT: 'permit',
+  ACTIVITY_SUPPLIER: 'activities',
+};
+
+/** Same idea for a supplier-status line (BookingSupplierStatus.supplierType values). */
+export const SECTION_BY_SUPPLIER_TYPE_VALUE: Record<string, TaskSection> = {
+  hotel: 'stay',
+  transport: 'transport',
+  flight: 'flight',
+  guide: 'guide',
+};
+
+/**
+ * Activities and Activity Suppliers are one department, so a status change on either band is
+ * relevant to a request sent from either band.
+ */
+export const sectionsMatching = (section: TaskSection): TaskSection[] =>
+  section === 'activities' || section === 'suppliers' ? ['activities', 'suppliers'] : [section];

@@ -22,8 +22,11 @@ function formatMoney(amount: number, currency: string) {
  * Shared between crm/page.tsx and dashboard/page.tsx (dashboard/page.tsx
  * already embeds MyFollowUpsWidget the same way — this follows that
  * precedent rather than being duplicated per page).
+ *
+ * `hideWhenEmpty`: the main dashboard only shows this card when there is at least one reminder;
+ * the CRM page keeps showing it (with zeros) so the section is always there.
  */
-export function RemindersSummaryCard() {
+export function RemindersSummaryCard({ hideWhenEmpty = false }: { hideWhenEmpty?: boolean }) {
   const { data, isLoading } = useQuery({
     queryKey: ['crm-upcoming-reminders'],
     queryFn: () => crmAnalyticsApi.getReminders(),
@@ -31,6 +34,18 @@ export function RemindersSummaryCard() {
   });
 
   const quotationValueEntries = data ? Object.entries(data.quotationsExpiring.totalValueByCurrency) : [];
+
+  // `hideWhenEmpty` (used on the main dashboard): render nothing while loading, on error, and when
+  // there is not a single reminder (no overdue / upcoming follow-ups, expiring quotations or documents).
+  if (hideWhenEmpty) {
+    if (isLoading || !data) return null;
+    const total =
+      data.followUps.overdue +
+      data.followUps.dueThisWeek +
+      data.quotationsExpiring.count +
+      data.documentsExpiring.count;
+    if (total === 0) return null;
+  }
 
   return (
     <Can permission="crm.leads.view">

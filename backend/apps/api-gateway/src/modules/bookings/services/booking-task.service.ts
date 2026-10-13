@@ -16,14 +16,46 @@ import { BookingTaskView } from '../entities/booking-task-view.entity';
 import { Booking } from '../entities/booking.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto } from '../dto/task.dto';
-import { departmentOwnsSection, isTaskSection, sectionTaskLink, TASK_SECTION_LABEL } from '../utils/task-section.util';
+import {
+  departmentOwnsSection,
+  isTaskSection,
+  sectionsMatching,
+  sectionTaskLink,
+  TaskSection,
+  TASK_SECTION_LABEL,
+} from '../utils/task-section.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { User } from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 
-type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response';
+type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed';
+
+/** "partially_paid" → "Partially paid", "wait_listed" → "Wait listed". Empty / null → null. */
+export const prettyStatus = (s?: string | null): string | null =>
+  s ? s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null;
+
+/** What each task status is called on screen. */
+const TASK_STATUS_TEXT: Record<BookingTaskStatus, string> = {
+  [BookingTaskStatus.TODO]: 'To do',
+  [BookingTaskStatus.IN_PROGRESS]: 'On going',
+  [BookingTaskStatus.CONFIRMED]: 'Confirmed',
+  [BookingTaskStatus.WAITLISTED]: 'Waitlisted',
+  [BookingTaskStatus.NOT_CONFIRMED]: 'Not able to confirm',
+  [BookingTaskStatus.DONE]: 'Resolved',
+  [BookingTaskStatus.CANCELLED]: 'Cancelled',
+};
+
+interface NotifyOpts {
+  recipients?: string[];
+  excerpt?: string;
+  allowDepartment?: boolean;
+  /** Status-change wording: "…changed <what> on <booking>". */
+  what?: string;
+  /** People already told about this same change through another task — skipped so nobody gets it twice. */
+  exclude?: Set<string>;
+}
 
 /** The signed-in user plus their department — what task visibility is decided on. */
 interface Viewer {
@@ -58,6 +90,12 @@ export interface MyTaskItem {
   relation: 'assigned_to_me' | 'assigned_by_me' | 'both';
   replyCount: number;
   lastReplyAt: Date | null;
+  /**
+   * The newest line in the task's thread — a chat message OR a system line such as
+   * "Priya changed Hotel Yak & Yeti status: Pending → Confirmed". Lets My Tasks and the
+   * dashboards show WHAT changed, not just that something did.
+   */
+  lastActivity: { message: string; authorName: string | null; at: Date; byMe: boolean; kind: 'message' | 'system' } | null;
   /** Someone else did something on this task since the user last opened it. */
   unseen: boolean;
   createdAt: Date;
@@ -231,7 +269,7 @@ export class BookingTaskService {
     const taskIds = tasks.map((t) => t.id);
     const bookingIds = [...new Set(tasks.map((t) => t.bookingId))];
 
-    const [replyRows, views, bookings] = await Promise.all([
+    const [replyRows, views, bookings, latestRows] = await Promise.all([
       this.replyRepo
         .createQueryBuilder('r')
         .select('r.taskId', 'taskId')
@@ -244,7 +282,29 @@ export class BookingTaskService {
         .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null; lastOtherAt: Date | null }>(),
       this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
       this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'customerName'] }),
+      // Newest thread line per task (chat message or system line) — DISTINCT ON keeps it to one query.
+      this.replyRepo
+        .createQueryBuilder('r')
+        .distinctOn(['r.taskId'])
+        .select('r.taskId', 'taskId')
+        .addSelect('r.message', 'message')
+        .addSelect('r.kind', 'kind')
+        .addSelect('r.authorId', 'authorId')
+        .addSelect('r.authorName', 'authorName')
+        .addSelect('r.createdAt', 'createdAt')
+        .where('r.taskId IN (:...taskIds)', { taskIds })
+        .orderBy('r.taskId')
+        .addOrderBy('r.createdAt', 'DESC')
+        .getRawMany<{
+          taskId: string;
+          message: string;
+          kind: 'message' | 'system';
+          authorId: string | null;
+          authorName: string | null;
+          createdAt: Date;
+        }>(),
     ]);
+    const latestByTask = new Map(latestRows.map((r) => [r.taskId, r]));
 
     const replyByTask = new Map(replyRows.map((r) => [r.taskId, r]));
     const seenByTask = new Map(views.map((v) => [v.taskId, new Date(v.lastSeenAt).getTime()]));
@@ -265,6 +325,7 @@ export class BookingTaskService {
       const unseen = lastOther !== null && (seenAt == null || seenAt < lastOther);
 
       const booking = bookingById.get(t.bookingId);
+      const latest = latestByTask.get(t.id);
       return {
         id: t.id,
         bookingId: t.bookingId,
@@ -285,6 +346,15 @@ export class BookingTaskService {
         relation: iAuthored && iAssigned ? 'both' : iAssigned ? 'assigned_to_me' : 'assigned_by_me',
         replyCount: Number(rep?.count ?? 0),
         lastReplyAt: rep?.lastReplyAt ?? null,
+        lastActivity: latest
+          ? {
+              message: excerpt(latest.message, 160),
+              authorName: latest.authorName ?? null,
+              at: latest.createdAt,
+              byMe: latest.authorId === uid,
+              kind: latest.kind,
+            }
+          : null,
         unseen,
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
@@ -571,6 +641,7 @@ export class BookingTaskService {
     if (dto.description !== undefined) task.description = dto.description?.trim() || null;
     if (dto.dueDate !== undefined) task.dueDate = dto.dueDate ? new Date(dto.dueDate) : null;
     if (dto.priority !== undefined) task.priority = dto.priority;
+    const previousStatus = task.status;
     if (dto.status !== undefined) task.status = dto.status;
 
     if (dto.departmentIds !== undefined) {
@@ -611,6 +682,12 @@ export class BookingTaskService {
     if (reopening) {
       await this.addSystemLine(saved, `${fullName(user) ?? 'Someone'} reopened this task`, user);
       void this.notify(saved, 'reopened', user ?? undefined);
+    }
+    // Any other status move (To do ⇄ On going, Cancelled …) — resolve / reopen have their own wording above.
+    if (dto.status !== undefined && dto.status !== previousStatus && !completing && !reopening) {
+      const change = `${TASK_STATUS_TEXT[previousStatus]} → ${TASK_STATUS_TEXT[dto.status]}`;
+      await this.addSystemLine(saved, `${fullName(user) ?? 'Someone'} changed the task status: ${change}`, user);
+      void this.notify(saved, 'status_changed', user ?? undefined, { what: 'a task status', excerpt: change });
     }
     return saved;
   }
@@ -757,10 +834,10 @@ export class BookingTaskService {
 
     const line = `${fullName(user) ?? 'Reservation'} marked this request as ${VENDOR_RESPONSE_LABEL[status]}${text ? ` — ${text}` : ''}`;
     await this.addSystemLine(saved, line, user);
-    // Tell whoever sent the request (never the actor — doNotify skips them).
+    // Tell everyone else on the request — the person who sent it AND everyone it is assigned to
+    // (never the actor — doNotify skips them).
     void this.notify(saved, 'vendor_response', user ?? undefined, {
       excerpt: excerpt(`${VENDOR_RESPONSE_LABEL[status]}${text ? ` — ${text}` : ''}`),
-      recipients: saved.authorId ? [saved.authorId] : [],
     });
     return saved;
   }
@@ -798,13 +875,103 @@ export class BookingTaskService {
       moved.push(saved.id);
       const line = `${fullName(user) ?? 'Reservation'} ${what} — status set to On going`;
       await this.addSystemLine(saved, line, user);
-      // Tell whoever sent the request (never the actor — doNotify skips them).
-      void this.notify(saved, 'reply', user ?? undefined, {
-        excerpt: excerpt(line),
-        recipients: saved.authorId ? [saved.authorId] : [],
+      // Tell everyone else on the request, not just the sender (never the actor — doNotify skips them).
+      void this.notify(saved, 'status_changed', user ?? undefined, {
+        what: `${task.section && isTaskSection(task.section) ? TASK_SECTION_LABEL[task.section] : 'a'} request status`,
+        excerpt: 'To do → On going',
       });
     }
     return moved;
+  }
+
+  // ── Status-change fan-out ───────────────────────────────────────────────
+  //
+  // A status shown in a table (the Itinerary table on the booking page, the Department
+  // Dashboard, the Bookings list) changed. The people to tell are the ones on the "Assign Task"
+  // request(s) for that section: whoever sent it (the creator) and everyone it is assigned to —
+  // minus the person who made the change. So an assignee changing a status tells the creator
+  // and the other assignees; the creator changing it tells the assignees; an admin / super admin
+  // changing it tells all of them. Each person is notified once, even if several requests match.
+  // A line is also written into each task's thread, which is what makes the task show up as
+  // "New activity" on My Tasks and the Department Dashboard.
+  // Best-effort: never throws, never blocks the status change itself.
+
+  /** A single line (hotel, vehicle, guide, flight, permit, activity …) of one Itinerary-table section changed status. */
+  async notifyLineStatusChange(
+    p: { bookingId: string; section: TaskSection; lineLabel: string; from?: string | null; to: string },
+    user?: RequestUser | null,
+  ): Promise<void> {
+    try {
+      const sections = sectionsMatching(p.section);
+      const tasks = (await this.repo.find({ where: { bookingId: p.bookingId } })).filter(
+        (t) => !!t.section && (sections as string[]).includes(t.section) && t.status !== BookingTaskStatus.CANCELLED,
+      );
+      const change = p.from ? `${p.from} → ${p.to}` : p.to;
+      await this.fanOutStatusChange(tasks, user, {
+        line: `${fullName(user) ?? 'Someone'} changed ${p.lineLabel} status: ${change}`,
+        what: `${TASK_SECTION_LABEL[p.section]} status`,
+        excerpt: `${p.lineLabel}: ${change}`,
+      });
+    } catch (err) {
+      this.logger.warn(`notifyLineStatusChange failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+  }
+
+  /** The booking as a whole changed status (Confirmed, Cancelled …) — everyone on any open task of the booking is told. */
+  async notifyBookingStatusChange(
+    p: { bookingId: string; from?: string | null; to: string },
+    user?: RequestUser | null,
+  ): Promise<void> {
+    try {
+      const tasks = (await this.repo.find({ where: { bookingId: p.bookingId } })).filter(
+        (t) => t.status !== BookingTaskStatus.CANCELLED,
+      );
+      const change = p.from ? `${p.from} → ${p.to}` : p.to;
+      await this.fanOutStatusChange(tasks, user, {
+        line: `${fullName(user) ?? 'Someone'} changed the booking status: ${change}`,
+        what: 'the booking status',
+        excerpt: change,
+      });
+    } catch (err) {
+      this.logger.warn(`notifyBookingStatusChange failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+  }
+
+  /** The invoice status of the booking (Sent / Payment received) changed. */
+  async notifyInvoiceStatusChange(
+    p: { bookingId: string; from?: string | null; to: string },
+    user?: RequestUser | null,
+  ): Promise<void> {
+    try {
+      const tasks = (await this.repo.find({ where: { bookingId: p.bookingId } })).filter(
+        (t) => t.status !== BookingTaskStatus.CANCELLED,
+      );
+      const change = p.from ? `${p.from} → ${p.to}` : p.to;
+      await this.fanOutStatusChange(tasks, user, {
+        line: `${fullName(user) ?? 'Someone'} changed the invoice status: ${change}`,
+        what: 'the invoice status',
+        excerpt: `Invoice: ${change}`,
+      });
+    } catch (err) {
+      this.logger.warn(`notifyInvoiceStatusChange failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+  }
+
+  private async fanOutStatusChange(
+    tasks: BookingTask[],
+    user: RequestUser | null | undefined,
+    copy: { line: string; what: string; excerpt: string },
+  ): Promise<void> {
+    const alreadyTold = new Set<string>();
+    for (const task of tasks) {
+      await this.addSystemLine(task, copy.line, user);
+      const told = await this.notify(task, 'status_changed', user ?? undefined, {
+        what: copy.what,
+        excerpt: copy.excerpt,
+        exclude: alreadyTold,
+      });
+      told.forEach((id) => alreadyTold.add(id));
+    }
   }
 
   // ── Notifications ───────────────────────────────────────────────────────
@@ -813,12 +980,13 @@ export class BookingTaskService {
     task: BookingTask,
     kind: TaskNotifyKind,
     currentUser?: RequestUser,
-    opts: { recipients?: string[]; excerpt?: string; allowDepartment?: boolean } = {},
-  ): Promise<void> {
+    opts: NotifyOpts = {},
+  ): Promise<string[]> {
     try {
-      await this.doNotify(task, kind, currentUser, opts);
+      return await this.doNotify(task, kind, currentUser, opts);
     } catch (err) {
       this.logger.warn(`notify(${kind}) failed for task ${task.id}: ${(err as Error)?.message}`);
+      return [];
     }
   }
 
@@ -826,10 +994,10 @@ export class BookingTaskService {
     task: BookingTask,
     kind: TaskNotifyKind,
     currentUser: RequestUser | undefined,
-    opts: { recipients?: string[]; excerpt?: string; allowDepartment?: boolean },
-  ): Promise<void> {
+    opts: NotifyOpts,
+  ): Promise<string[]> {
     const booking = await this.bookingRepo.findOne({ where: { id: task.bookingId } });
-    if (!booking) return;
+    if (!booking) return [];
 
     const actorId = currentUser?.id ?? null;
     const actorName = fullName(currentUser) || 'Someone';
@@ -860,8 +1028,10 @@ export class BookingTaskService {
         .getRawMany<{ authorId: string }>();
       for (const t of talkers) if (t.authorId) onTask.add(t.authorId);
     }
-    const recipientIds = (opts.recipients ?? [...onTask]).filter((id) => !!id && onTask.has(id) && id !== actorId);
-    if (recipientIds.length === 0) return;
+    const recipientIds = (opts.recipients ?? [...onTask]).filter(
+      (id) => !!id && onTask.has(id) && id !== actorId && !opts.exclude?.has(id),
+    );
+    if (recipientIds.length === 0) return [];
 
     // Contact details for people who are on the task only through their department.
     const missing = recipientIds.filter((id) => !participants.has(id));
@@ -887,6 +1057,11 @@ export class BookingTaskService {
             message: `${actorName} · ${sectionLabel}${task.itineraryTitle ? ` (${task.itineraryTitle})` : ''}${task.description ? ` — ${excerpt(task.description)}` : ''}`,
           }
         : { type: 'booking_task_assigned', title: `${actorName} assigned you a task on ${bookingLabel}`, message: `${dept} — ${excerpt(task.description ?? '')}`.replace(/ — $/, '') },
+      status_changed: {
+        type: 'booking_task_status_changed',
+        title: `${actorName} changed ${opts.what ?? 'a status'} on ${bookingLabel}`,
+        message: `${sectionLabel ? `${sectionLabel} · ` : ''}${opts.excerpt ?? dept}`,
+      },
       reply: { type: 'booking_task_reply', title: `${actorName} replied on a task in ${bookingLabel}`, message: opts.excerpt ?? dept },
       resolved: { type: 'booking_task_resolved', title: `${actorName} resolved a task on ${bookingLabel}`, message: dept },
       reopened: { type: 'booking_task_reopened', title: `${actorName} reopened a task on ${bookingLabel}`, message: dept },
@@ -927,5 +1102,6 @@ export class BookingTaskService {
         await this.notificationService.sendEmail(who.email, title, bookingTaskHtml(params), bookingTaskText(params));
       } catch { /* best-effort */ }
     }
+    return recipientIds;
   }
 }

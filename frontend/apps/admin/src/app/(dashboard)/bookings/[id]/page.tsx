@@ -37,6 +37,8 @@ import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
+import { useIsSales } from '@/hooks/use-is-sales';
+import { useItineraryAccess } from '@/hooks/use-itinerary-access';
 import { BookingTicketingPanel } from '../components/BookingTicketingPanel';
 import { useAuthStore } from '@/store/auth.store';
 
@@ -88,9 +90,15 @@ export default function BookingDetailPage() {
   useEffect(() => {
     if (linkedTabName) setActiveTab(linkedTabName);
   }, [linkedTabName]);
-  // Reservation must not see the booking's Itinerary tab. Until the auth store has hydrated we
-  // can't tell who the user is, so the Itinerary content is held back rather than flashed.
+  // Until the auth store has hydrated we can't tell who the user is, so the Itinerary content is held
+  // back rather than flashed.
   const authHydrated = useAuthStore((s) => s._hasHydrated);
+  // How much of the Itinerary this user gets (see useItineraryAccess): everything (admin tier), everything
+  // view-only (Sales), only the assigned columns while a task is open (work departments), or nothing.
+  const itineraryAccess = useItineraryAccess(bookingId);
+  const itineraryMode = itineraryAccess.mode;
+  // Sales: view the booking and amend it — nothing more (no Edit, no itinerary changes, no Ticketing / Vendor Invoices).
+  const isSales = useIsSales();
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
@@ -102,19 +110,25 @@ export default function BookingDetailPage() {
   const canEditBooking = useCanEditBooking(booking);
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
-  // Ticketing staff (and Admins) get a Ticketing tab on every booking.
-  const canWorkTicketing = useCanWorkTicketing();
+  // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
+  const canWorkTicketing = useCanWorkTicketing() && !isSales;
   const locked = isBookingLocked(booking);
-  // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards still work for
-  // Reservation: with a task id they land on Communication (where the task chat lives), else on Pax Detail.
+  // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards: a work-department user
+  // with that task open lands on the Itinerary (just their assigned columns). If they have no open task
+  // (it was resolved, or never theirs) the Itinerary isn't available to them — with a task id they land on
+  // Communication (where the task chat lives), else on Pax Detail.
   const hasTaskLink = !!searchParams?.get('task');
+  const itineraryUnavailable = itineraryMode === 'none';
   const currentTab: Tab =
-    isReservation && activeTab === 'Itinerary'
+    activeTab === 'Itinerary' && itineraryUnavailable
       ? (hasTaskLink ? 'Communication' : 'Pax Detail')
-      // A ?tab=ticketing link opened by someone outside Ticketing / Admin falls back to the first tab.
+      // A ?tab=ticketing link opened by someone outside Ticketing / Admin (or by Sales) falls back to the first tab.
       : activeTab === TICKETING_TAB && authHydrated && !canWorkTicketing
         ? 'Pax Detail'
-        : activeTab;
+        // Same for ?tab=vendor-invoices for Sales.
+        : activeTab === VENDOR_INVOICES_TAB && isSales
+          ? 'Pax Detail'
+          : activeTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
   // The booking itself always holds the LATEST version, so every tab below keeps
@@ -124,10 +138,11 @@ export default function BookingDetailPage() {
   const { data: vendorInvoices } = useQuery({
     queryKey: ['booking-vendor-invoices', bookingId],
     queryFn: () => vendorInvoiceApi.list(bookingId),
-    enabled: !!booking,
+    // Sales never sees Vendor Invoices, so there is no point asking.
+    enabled: !!booking && !isSales,
     retry: false,
   });
-  const showVendorInvoices = !!vendorInvoices?.access.canView;
+  const showVendorInvoices = !isSales && !!vendorInvoices?.access.canView;
 
   const { data: revisions = [] } = useQuery({
     queryKey: ['booking-revisions', bookingId],
@@ -185,8 +200,9 @@ export default function BookingDetailPage() {
 
   const lastAmendment = latestAmendment(revisions);
   const visibleTabs: Tab[] = [
-    // Reservation does not get the booking's Itinerary tab.
-    ...TABS.filter((t) => !(isReservation && t === 'Itinerary')),
+    // The Itinerary tab is hidden for a work-department user with no open task (and, while their tasks
+    // load, for anyone we already know is task-gated — so it never flashes in and out).
+    ...TABS.filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
     ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
@@ -231,8 +247,9 @@ export default function BookingDetailPage() {
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
-            {/* A locked booking is changed through an amendment, so the Edit button is hidden for it. */}
-            {canEditBooking && !locked && (
+            {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
+                Sales can only view and amend, so they never get the Edit button. */}
+            {canEditBooking && !locked && !isSales && (
               <Link href={`/bookings/${booking.id}/edit`}>
                 <button
                   className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
@@ -394,7 +411,14 @@ export default function BookingDetailPage() {
           </div>
         )}
 
-        {currentTab === 'Itinerary' && authHydrated && !isReservation && (
+        {currentTab === 'Itinerary' && authHydrated && itineraryMode === 'loading' && (
+          <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
+            <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
+            <p className="text-sm text-slate-400">Loading itinerary…</p>
+          </div>
+        )}
+
+        {currentTab === 'Itinerary' && authHydrated && itineraryMode !== 'loading' && itineraryMode !== 'none' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Itinerary</h1>
             <p className="text-slate-500 text-sm mb-6">
