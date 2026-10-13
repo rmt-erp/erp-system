@@ -18,6 +18,8 @@ import { apiClient } from '@/lib/api/client';
 import type { Vendor, VendorChangeLog } from '../../../types/vendor';
 import { ActivityRatesTab, ActivityPackagesTab } from '../components/ActivityTab';
 import { usePermission } from '@/hooks/use-permission';
+import { useIsSales } from '@/hooks/use-is-sales';
+import { useAuthStore } from '@/store/auth.store';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 
 
@@ -88,6 +90,21 @@ const DEFAULT_TABS: readonly Tab[] = [
   { id: 'change-logs', label: 'Change Logs',icon: History         },
 ];
 
+// Tabs hidden from Sales-department users, per vendor category.
+// Any tab not listed here stays visible.
+const SALES_HIDDEN_TABS: Record<string, readonly AnyTabId[]> = {
+  'Hotel / Lodge':     ['dashboard', 'financial', 'docs', 'change-logs'],
+  'Transport':         ['dashboard', 'financial', 'policies', 'docs'],
+  'Airline':           ['dashboard', 'financial', 'docs'],
+  'Activity Supplier': ['dashboard', 'financial', 'docs'],   // Financial = tax reg + bank details; Documents = KYC
+};
+
+// Change Logs are visible to Super Admin only (every vendor category).
+const isSuperAdminRole = (role: string) => {
+  const k = (role ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return k === 'superadmin' || k === 'superadministrator';
+};
+
 function getTabsForCategory(name: string): readonly Tab[] {
   if (name === 'Hotel / Lodge') return HOTEL_TABS;
   if (name === 'Transport')     return TRANSPORT_TABS;
@@ -137,8 +154,13 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
   const params = useParams<{ id: string }>();
   const id     = propId ?? params?.id;
 
+  // Reports false until the auth store has hydrated, so Change Logs never flash for other users.
+  const authHydrated  = useAuthStore((s) => s._hasHydrated);
+  const authRoles     = useAuthStore((s) => s.user?.roles);
+  const isSuperAdmin  = authHydrated && (authRoles ?? []).some(isSuperAdminRole);
+  const isSales   = useIsSales();   // Sales department → read-only, restricted tabs, no nett / margins
   const canView   = usePermission('vendors.view');
-  const canDelete = usePermission('vendors.delete');
+  const canDelete = usePermission('vendors.delete') && !isSales;
 
   const [vendor,                  setVendor]                  = useState<Vendor | null>(null);
   const [group,                   setGroup]                   = useState<PartnerGroupDetail | null>(null);
@@ -294,8 +316,21 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
     );
   }
 
-  const catName = vendor.category?.name ?? '';
-  const tabs    = getTabsForCategory(catName);
+  const catName  = vendor.category?.name ?? '';
+  const allTabs  = getTabsForCategory(catName);
+  const hiddenTabs: readonly AnyTabId[] = [
+    ...(isSales ? (SALES_HIDDEN_TABS[catName] ?? []) : []),
+    ...(isSuperAdmin ? [] : (['change-logs'] as const)),
+  ];
+  const tabs: readonly Tab[] = hiddenTabs.length
+    ? allTabs.filter(t => !hiddenTabs.includes(t.id))
+    : allTabs;
+
+  // Always render a tab the user is allowed to see (Sales lands on the first allowed tab,
+  // never on the hidden Dashboard).
+  const currentTab: AnyTabId = tabs.some(t => t.id === activeTab)
+    ? activeTab
+    : (tabs[0]?.id ?? 'dashboard');
 
   // ── Tab counts ──────────────────────────────────────────────────────────────
   const meals    = (vendor.mealExtraServices ?? []) as any[];
@@ -349,7 +384,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
         vendor={vendor}
         vendorId={id as string}
         tabs={tabs}
-        activeTab={activeTab}
+        activeTab={currentTab}
         tabCounts={tabCounts}
         onTabChange={setActiveTab}
         deleteConfirm={deleteConfirm}
@@ -360,24 +395,25 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
       <div className="flex-1 overflow-y-auto">
         <div className="p-4 sm:p-5 w-full max-w-5xl mx-auto">
 
-          {activeTab === 'dashboard' && (
+          {currentTab === 'dashboard' && (
             <DashboardTab
               vendor={vendor}
               fitMargin={fitMargin}
               gitMargin={gitMargin}
               toUsd={toUsd}
               currency={currency}
-              recentLogs={recentLogs}
+              recentLogs={isSuperAdmin ? recentLogs : []}
+              showRecentActivity={isSuperAdmin}
               onViewAllLogs={() => setActiveTab('change-logs')}
               linkedServiceVendor={linkedServiceVendor}
             />
           )}
 
-          {activeTab === 'inventory' && (
+          {currentTab === 'inventory' && (
             <HotelInventoryTab vendor={vendor} />
           )}
 
-          {activeTab === 'rates' && (
+          {currentTab === 'rates' && (
             <RoomRatesTab
               vendor={vendor}
               fitMargin={fitMargin}
@@ -389,7 +425,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'meals' && (
+          {currentTab === 'meals' && (
             <MealsTab
               vendor={vendor}
               fitMargin={fitMargin}
@@ -399,7 +435,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'packages' && (
+          {currentTab === 'packages' && (
             catName === 'Activity Supplier' ? (
               <ActivityPackagesTab
                 vendor={vendor}
@@ -418,14 +454,14 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             )
           )}
 
-          {activeTab === 'transport_pricing' && (
+          {currentTab === 'transport_pricing' && (
             <TransportPricingTab
               rates={transportRates}
               linkedServiceVendor={linkedServiceVendor}
             />
           )}
 
-          {activeTab === 'vehicle-details' && (
+          {currentTab === 'vehicle-details' && (
             <VehicleDetailsTab
               vendor={vendor}
               roadCaptainDetails={roadCaptainDetails}
@@ -433,7 +469,7 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'airline_rates' && (
+          {currentTab === 'airline_rates' && (
             <AirlinePricingTab
               vendor={vendor}
               fitMargin={fitMargin}
@@ -444,11 +480,11 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'financial' && (
+          {currentTab === 'financial' && (
             <FinancialTab vendor={vendor} group={group} />
           )}
 
-          {activeTab === 'policies' && (
+          {currentTab === 'policies' && (
             <PoliciesTab
               vendor={vendor}
               fitMargin={fitMargin}
@@ -458,11 +494,11 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'docs' && (
+          {currentTab === 'docs' && (
             <DocsTab vendor={vendor} />
           )}
 
-          {activeTab === 'agent' && (
+          {currentTab === 'agent' && (
             <AgentTab
               vendor={vendor}
               toUsd={toUsd}
@@ -471,11 +507,11 @@ export default function VendorDetailPage({ vendorId: propId }: VendorDetailPageP
             />
           )}
 
-          {activeTab === 'activity_rates' && (
+          {currentTab === 'activity_rates' && (
             <ActivityRatesTab vendor={vendor} />
           )}
 
-          {activeTab === 'change-logs' && (
+          {currentTab === 'change-logs' && isSuperAdmin && (
             <ChangeLogsTab
               vendorId={id as string}
               onRevertSuccess={handleRevertSuccess}

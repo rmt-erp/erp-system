@@ -49,6 +49,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'booking_task_completed',
       // Reservation recorded the vendor's answer (Confirmed / Waitlisted / Not able to confirm).
       'booking_task_vendor_response',
+      // A status in the Itinerary table / Department Dashboard / Bookings list changed on a task's booking.
+      'booking_task_status_changed',
     ],
   },
   {
@@ -66,6 +68,13 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
     ],
   },
 ];
+
+/**
+ * Booking-task notifications (assigned, reply, resolved, status changed …). They are private to the
+ * task's creator and assignees and get their own "Task Updates" widget on the dashboard, so the
+ * Recent Comments widget leaves them out.
+ */
+export const isTaskNotificationType = (type: string): boolean => type.startsWith('booking_task_');
 
 /** Falls back to 'system' for any type not explicitly categorized above (new scheduler/event types etc). */
 export function categoryForType(type: string): NotificationCategoryKey {
@@ -102,6 +111,7 @@ export const NOTIFICATION_TYPE_DOT: Record<string, string> = {
   booking_task_reopened: 'bg-amber-500',
   booking_task_completed: 'bg-emerald-500',
   booking_task_vendor_response: 'bg-orange-500',
+  booking_task_status_changed: 'bg-orange-500',
   booking_vendor_final_due: 'bg-amber-500',
   booking_invoice_pending: 'bg-amber-500',
   booking_invoice_approved: 'bg-emerald-500',

@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException, Logger } from '@nestjs/common';
+import {
+    Injectable,
+    NotFoundException,
+    ConflictException,
+    BadRequestException,
+    ForbiddenException,
+    Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Repository } from 'typeorm';
@@ -10,6 +17,7 @@ import { Role } from '../entities/role.entity';
 import { Department } from '../../../../apps/api-gateway/src/modules/departments/entities/department.entity';
 import { NotificationService } from '@app/notification';
 import { getAllowedFrontendOrigins, resolveFrontendOrigin } from '@app/common';
+import { hasSuperAdminRole, isSuperAdminRole } from '../utils/role-access';
 
 export interface CreateUserDto {
     email: string;
@@ -19,6 +27,15 @@ export interface CreateUserDto {
     phone?: string;
     departmentId?: string | null;
     roleIds?: string[];
+}
+
+/**
+ * The authenticated caller, as attached to the request by JwtStrategy
+ * (`roles` are the caller's CURRENT roles, read from the DB per request).
+ */
+export interface ActingUser {
+    id: string;
+    roles?: string[];
 }
 
 export interface UpdateUserDto {
@@ -115,9 +132,16 @@ export class UsersService {
         return this.findOne(user.id);
     }
 
-    async update(id: string, dto: UpdateUserDto): Promise<User> {
+    async update(id: string, dto: UpdateUserDto, actor?: ActingUser): Promise<User> {
         // Make sure the user exists (throws NotFoundException otherwise).
         await this.findOne(id);
+
+        // `isActive` can also arrive through this generic endpoint, so it must
+        // obey the same safety rules as the dedicated status endpoint (no
+        // self-disable, only a super admin may touch a super admin account).
+        if (dto.isActive !== undefined && actor) {
+            await this.assertCanChangeStatus(id, dto.isActive, actor);
+        }
 
         if (dto.departmentId) {
             await this.assertDepartmentExists(dto.departmentId);
@@ -171,6 +195,69 @@ export class UsersService {
         }
 
         await this.userRepository.softDelete(id);
+    }
+
+    /**
+     * Enable / disable a user account.
+     *
+     * A disabled user cannot sign in (AuthService.validateUser), cannot
+     * refresh a session (AuthService.refreshTokens) and — because
+     * JwtStrategy re-checks `isActive` on every request — is locked out
+     * of the API immediately, even if they still hold an unexpired access
+     * token. Nothing is deleted: re-enabling restores the account exactly
+     * as it was (roles, department, history).
+     */
+    async setStatus(id: string, isActive: boolean, actor: ActingUser): Promise<User> {
+        const user = await this.findOne(id);
+
+        await this.assertCanChangeStatus(id, isActive, actor);
+
+        // Idempotent: nothing to do if it is already in the requested state.
+        if (user.isActive !== isActive) {
+            await this.userRepository.update(id, { isActive });
+            this.logger.log(
+                `User ${user.email} (${id}) ${isActive ? 'ENABLED' : 'DISABLED'} by ${actor.id}`,
+            );
+        }
+
+        return this.findOne(id);
+    }
+
+    /**
+     * Super-admin-only: set another user's password directly, without the
+     * email/token round-trip. (The email-link flow in resetPassword() is
+     * unchanged and still available.)
+     *
+     * Also invalidates any outstanding reset link for that user, so an
+     * older emailed link can't be used to overwrite the password the admin
+     * just chose.
+     */
+    async setPassword(
+        id: string,
+        newPassword: string,
+        actor: ActingUser,
+    ): Promise<{ message: string }> {
+        if (!hasSuperAdminRole(actor.roles)) {
+            throw new ForbiddenException(
+                "Only a super admin can set another user's password directly",
+            );
+        }
+
+        const user = await this.userRepository.findOne({ where: { id } });
+        if (!user) {
+            throw new NotFoundException('User not found');
+        }
+
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+        await this.userRepository.update(id, {
+            passwordHash,
+            passwordResetToken: null,
+            passwordResetExpiry: null,
+        });
+
+        this.logger.log(`Password for ${user.email} (${id}) set directly by super admin ${actor.id}`);
+
+        return { message: `Password updated for ${user.email}` };
     }
 
     /**
@@ -370,6 +457,34 @@ export class UsersService {
 
         user.passwordHash = await bcrypt.hash(newPassword, 10);
         await this.userRepository.save(user);
+    }
+
+    /**
+     * Guard rails for enabling/disabling an account:
+     *  • you can't disable your own account (instant self-lockout);
+     *  • only a super admin may enable/disable a super admin account, so a
+     *    regular user-manager can never lock the owners out.
+     */
+    private async assertCanChangeStatus(
+        targetId: string,
+        isActive: boolean,
+        actor: ActingUser,
+    ): Promise<void> {
+        if (!isActive && actor.id === targetId) {
+            throw new BadRequestException('You cannot disable your own account');
+        }
+
+        const targetRoles = await this.userRoleRepository.find({
+            where: { userId: targetId },
+            relations: ['role'],
+        });
+        const targetIsSuperAdmin = targetRoles.some((ur) => isSuperAdminRole(ur.role?.name));
+
+        if (targetIsSuperAdmin && !hasSuperAdminRole(actor.roles)) {
+            throw new ForbiddenException(
+                'Only a super admin can enable or disable a super admin account',
+            );
+        }
     }
 
     private async assertDepartmentExists(departmentId: string): Promise<void> {

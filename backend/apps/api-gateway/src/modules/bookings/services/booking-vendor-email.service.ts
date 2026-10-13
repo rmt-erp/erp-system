@@ -29,7 +29,7 @@ import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
   AMENDMENT_NOTE_MARKER,
-  DEFAULT_VENDOR_TEMPLATES,
+  defaultVendorTemplate,
   VENDOR_EMAIL_CATEGORY,
   VENDOR_EMAIL_KIND_LABEL,
   buildServicesListText,
@@ -287,6 +287,12 @@ export class BookingVendorEmailService {
     const serviceStart = starts[0] ?? tripStart;
     const serviceEnd = ends[ends.length - 1] ?? tripEnd;
 
+    // Every distinct date this vendor is needed on (one date for a single-day service).
+    const distinctDates = [...new Set(lines.map((l) => l.date).filter((d): d is string => !!d))].sort();
+    const serviceDates = distinctDates.length
+      ? distinctDates.map((d) => formatEmailDate(d)).join(', ')
+      : formatEmailDate(serviceStart);
+
     const fileName = booking.bookingFileName?.trim() || booking.bookingNumber;
     const paxNames = (booking.paxDetails ?? [])
       .map((p) => p?.paxName?.trim())
@@ -313,6 +319,7 @@ export class BookingVendorEmailService {
       servicesListText: buildServicesListText(lines),
       serviceArrivalDate: formatEmailDate(serviceStart),
       serviceDepartureDate: formatEmailDate(serviceEnd),
+      serviceDates,
       servicesTableHtml: buildServicesTableHtml(lines, section),
     };
   }
@@ -341,7 +348,7 @@ export class BookingVendorEmailService {
     const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
 
     const { saved, chosen } = await this.pickTemplate(q.kind, q.templateId);
-    const builtIn = DEFAULT_VENDOR_TEMPLATES[q.kind];
+    const builtIn = defaultVendorTemplate(q.kind, q.section);
     const subjectSrc = chosen?.subject ?? builtIn.subject;
     const bodySrc = chosen?.bodyHtml ?? builtIn.bodyHtml;
 

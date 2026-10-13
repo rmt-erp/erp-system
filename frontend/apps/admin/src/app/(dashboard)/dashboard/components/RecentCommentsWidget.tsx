@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageCircle, CheckCircle2, RotateCcw, AtSign } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { notificationsApi, type AppNotification, type AdminAppNotification } from '@/lib/api/notificationsApi';
-import { categoryForType } from '@/lib/notifications/categories';
+import { categoryForType, isTaskNotificationType } from '@/lib/notifications/categories';
 
 function timeAgo(iso: string): string {
   const diffMs = Date.now() - new Date(iso).getTime();
@@ -87,7 +87,8 @@ export function RecentCommentsWidget() {
 
   const comments = ready
     ? notifications
-        .filter((n) => categoryForType(n.type) === 'comments')
+        // Task notifications have their own widget (TaskUpdatesWidget) — don't show them twice.
+        .filter((n) => categoryForType(n.type) === 'comments' && !isTaskNotificationType(n.type))
         .slice(0, 6)
     : [];
 

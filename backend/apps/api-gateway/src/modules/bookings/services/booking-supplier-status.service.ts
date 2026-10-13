@@ -85,6 +85,11 @@ export class BookingSupplierStatusService {
     await this.invoices.assertVendorUnlocked(bookingId, section, null, supplierName, user);
   }
 
+  /** One supplier line (used to learn its status before a change, so the change can be reported). */
+  async findLine(bookingId: string, id: string): Promise<BookingSupplierStatus | null> {
+    return this.repo.findOne({ where: { id, bookingId } });
+  }
+
   async list(bookingId: string): Promise<BookingSupplierStatus[]> {
     return this.repo.find({
       where: { bookingId },

@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import type { Vendor } from '../../../../types/vendor';
 import { Chip, STATUS_CFG } from './Shared';
 import { Can } from '@/components/can';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 const CATEGORY_ICON: Record<string, React.ElementType> = {
   'Hotel / Lodge':   Hotel,
@@ -47,6 +48,7 @@ export function VendorDetailHeader({
   deleteConfirm, deleting, onDelete,
 }: Props) {
   const router    = useRouter();
+  const isSales   = useIsSales();
   const catName   = vendor.category?.name ?? '';
   const statusCfg = STATUS_CFG[vendor.status] ?? STATUS_CFG.pending;
   const CatIcon   = CATEGORY_ICON[catName] ?? Building2;
@@ -120,6 +122,8 @@ export function VendorDetailHeader({
           </div>
         </div>
 
+        {/* Sales department: view-only — no Edit / Delete */}
+        {!isSales && (
         <div className="flex items-center gap-2 shrink-0">
           <Can permission="vendors.edit">
             <button
@@ -149,6 +153,7 @@ export function VendorDetailHeader({
             </button>
           </Can>
         </div>
+        )}
       </div>
 
       {vendor.description && (

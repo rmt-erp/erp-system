@@ -1,0 +1,130 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { Agent } from '../../inventory/entities/inventory.entity';
+import { BookingsService } from './bookings.service';
+import { MailService } from '../../mail/services/mail.service';
+import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { RequestUser } from '../../itinerary/services/itinerary.service';
+import { SendBookingAgentEmailDto } from '../dto/send-booking-agent-email.dto';
+
+const esc = (v: unknown): string =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+/** "YYYY-MM-DD" whether TypeORM handed back a string or a Date. */
+const ymd = (d: unknown): string => {
+  if (!d) return '—';
+  if (typeof d === 'string') return d.slice(0, 10);
+  return d instanceof Date && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : '—';
+};
+
+/**
+ * "Send Email" column on the Bookings list / Department Dashboard: emails the
+ * booking's AGENT the itinerary (the booking's own PDF, same one "Download PDF"
+ * produces) together with the price.
+ *
+ * Unlike BookingsService#sendEmail (itinerary → customer) this does NOT touch the
+ * booking: no draft→tentative flip, no pdfSentAt / pdfSentTo update.
+ */
+@Injectable()
+export class BookingAgentEmailService {
+  constructor(
+    @InjectRepository(Agent) private readonly agentRepository: Repository<Agent>,
+    private readonly bookingsService: BookingsService,
+    private readonly mailService: MailService,
+    private readonly gmailCredentialService: UserGmailCredentialService,
+  ) {}
+
+  /** Who the agent is and which address the email will go to by default. */
+  async getContact(bookingId: string, currentUser?: RequestUser) {
+    const booking = await this.bookingsService.findOne(bookingId, currentUser);
+    const agent = booking.agentId
+      ? await this.agentRepository.findOne({ where: { id: booking.agentId } })
+      : null;
+    return {
+      agentId: booking.agentId ?? null,
+      agentName: agent?.name ?? booking.agentName ?? null,
+      contactPerson: agent?.contactPerson ?? null,
+      email: agent?.emailId || agent?.invoicingEmailId || null,
+    };
+  }
+
+  async send(bookingId: string, dto: SendBookingAgentEmailDto, currentUser?: RequestUser) {
+    const booking = await this.bookingsService.findOne(bookingId, currentUser);
+    if (!booking.agentId && !dto.toEmails?.length) {
+      throw new BadRequestException('This booking has no agent.');
+    }
+
+    const contact = await this.getContact(bookingId, currentUser);
+    const to = dto.toEmails?.length ? dto.toEmails : contact.email ? [contact.email] : [];
+    if (!to.length) {
+      throw new BadRequestException(
+        `${contact.agentName ?? 'The agent'} has no email on file — add one under the agent's profile, or enter a recipient.`,
+      );
+    }
+
+    // Sent AS the office user who clicked "Send" (their connected Gmail) — same rule as the customer email.
+    const senderCredential = currentUser?.id
+      ? await this.gmailCredentialService.getCredentialForSend(currentUser.id)
+      : null;
+    if (currentUser?.id && !senderCredential) {
+      throw new BadRequestException(
+        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
+      );
+    }
+
+    const pdfBuffer = await this.bookingsService.getPdfBuffer(bookingId, currentUser);
+
+    const subject =
+      dto.subject?.trim() || `Itinerary & price: ${booking.itineraryTitle ?? booking.destination ?? 'Trip'} (${booking.bookingNumber})`;
+
+    const greeting = `Dear ${contact.contactPerson || contact.agentName || 'Partner'},`;
+    const message =
+      dto.message?.trim() ||
+      `${greeting}\n\nPlease find attached the itinerary and price for ${booking.customerName ?? 'your client'}'s trip.`;
+
+    const pax = (booking.adultsCount ?? 0) + (booking.childrenCount ?? 0);
+    const rows: [string, string][] = [
+      ['Booking', booking.bookingNumber],
+      ['Itinerary', booking.itineraryTitle ?? '—'],
+      ['Destination', booking.destination ?? '—'],
+      ['Travel dates', `${ymd(booking.departureDate)} – ${ymd(booking.returnDate)}`],
+      ['Travellers', pax ? `${pax} pax` : '—'],
+    ];
+    if (dto.priceLabel?.trim()) rows.push(['Total price', dto.priceLabel.trim()]);
+
+    const html = `
+      <p>${esc(message).replace(/\n/g, '<br/>')}</p>
+      <table style="border-collapse:collapse;font-size:14px;margin:12px 0">
+        ${rows
+          .map(
+            ([k, v]) =>
+              `<tr><td style="padding:6px 14px 6px 0;color:#64748b">${esc(k)}</td><td style="padding:6px 0;font-weight:${k === 'Total price' ? 700 : 500};color:#0f172a">${esc(v)}</td></tr>`,
+          )
+          .join('')}
+      </table>
+      <p style="color:#64748b;font-size:13px">The full itinerary is attached as a PDF.</p>
+    `;
+
+    await this.mailService.send({
+      to,
+      cc: dto.ccEmails,
+      subject,
+      html,
+      attachments: [
+        {
+          filename: `${booking.bookingNumber}-itinerary.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+      senderOverride: senderCredential ?? undefined,
+    });
+
+    return { sentTo: to };
+  }
+}

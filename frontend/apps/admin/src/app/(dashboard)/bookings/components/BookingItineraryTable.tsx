@@ -31,9 +31,11 @@ import { bookingTicketingApi, type TicketingLine } from "@/lib/api/bookingTicket
 import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
+import { useItineraryAccess } from "@/hooks/use-itinerary-access";
 import { isTaskSection, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
+import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
 import type { VendorEmailSection } from "@/lib/api/BookingVendorEmailApi";
 import { SectionTaskCallout } from "./SectionTaskCallout";
 
@@ -64,6 +66,9 @@ interface RowItem {
 interface DayRow {
   dayNumber: number;
   title: string;
+  /** Activities / activity suppliers of the day, shown under the title in "Program / Activity of the Day". */
+  programActivities: string[];
+  programSuppliers: string[];
   date: Date | null;
   accommodation: RowItem[];
   transport: RowItem[];
@@ -158,14 +163,9 @@ const uniqStrings = (vals: Array<string | null | undefined>): string[] =>
 const normName = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 // ── Department-based visibility ─────────────────────────────────────────────
-// Roles that always see every section of the table (the admin tier plus the
-// sales-side roles). Names are normalised, so "Sales Admin", "sales_admin" and
-// "SalesAdmin" all match.
-const FULL_ACCESS_ROLE_KEYS = new Set([
-  ...Array.from(ADMIN_ROLE_KEYS),
-  "salesadmin",
-  "travelconsultant",
-]);
+// Who sees which sections is decided by useItineraryAccess (hooks/use-itinerary-access.ts) so the
+// booking page, the Itinerary panel and this table always agree. Names are normalised, so
+// "Sales Admin", "sales_admin" and "SalesAdmin" all match.
 
 /** The table's column groups (Day is always shown). Activities covers both the Activities and Activity Suppliers columns. */
 type SectionKey = "stay" | "transport" | "flight" | "guide" | "permit" | "activities";
@@ -254,6 +254,12 @@ function buildRows(days: any[]): DayRow[] {
     return {
       dayNumber: day.dayNumber,
       title: [day.title || `Day ${day.dayNumber}`, ...custom].filter(Boolean).join(" — "),
+      programActivities: (day?.activitySelections ?? [])
+        .map((ac: any) => [ac?.activityName, ac?.productName ? `(${ac.productName})` : ""].filter(Boolean).join(" "))
+        .filter(Boolean),
+      programSuppliers: (day?.activitySupplierSelections ?? [])
+        .map((s: any) => [s?.vendorName, s?.activityName].filter(Boolean).join(" – "))
+        .filter(Boolean),
       date: null, // resolved later once departure date is known
       accommodation: (day?.hotelSelections ?? []).map((h: any, i: number) => ({
         name: h.vendorName,
@@ -1221,6 +1227,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { toast } = useToast();
   const qc = useQueryClient();
   const { user, hasHydrated, isSuperAdmin } = useAuth();
+  // What this user may see (admin tier: everything · Sales: everything, view-only · work departments:
+  // only the columns of an open task assigned to them · otherwise: nothing).
+  const access = useItineraryAccess(bookingId);
+  const salesView = access.mode === "sales";
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
   const canAssignTasks = usePermission("bookings.edit");
 
@@ -1236,34 +1246,25 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const flashedForRef = useRef<string | null>(null);
 
   // Which table sections this user may see.
-  //   • Admin-tier / Sales Admin / Travel Consultant → everything, in the
-  //     original column order.
-  //   • A user whose department is Hotel / Transport / Ticketing (Airline) /
-  //     Guide / Activities (Activity Supplier) / Permit → Day, their own
-  //     department's section, and Accommodation — with Accommodation shown
-  //     LAST. Hotel / Accommodation staff therefore see just Day + Accommodation;
-  //     Transport sees Day + Transport + Accommodation; Ticketing sees
-  //     Day + Flight + Accommodation; Guide sees Day + Guide + Accommodation;
-  //     Activities sees Day + Activities + Activity Suppliers + Accommodation.
+  //   • Admin-tier / Sales Admin / Travel Consultant / Sales → everything, in the original column order
+  //     (Sales is view-only — see `salesView`).
+  //   • A user whose department is Hotel / Transport / Ticketing (Airline) / Guide / Activities /
+  //     Permit → NOTHING until a task is assigned to them from the Itinerary; then Day (Date +
+  //     Program) and ONLY the column group(s) the task was assigned from. A Stay task shows the
+  //     Accommodation columns, a Suppliers or Activities task the Activities + Suppliers columns, etc.
   //   • Anyone else (no department, unrecognised department) keeps the full table.
-  // `ready` is false until the auth store has hydrated, so a restricted user
-  // never gets a flash of the full table.
+  // `ready` is false until the auth store has hydrated (and, for a work-department user, until their
+  // tasks have loaded), so a restricted user never gets a flash of the full table.
   const { sections, ready, stayLast } = useMemo<{ sections: SectionAccess; ready: boolean; stayLast: boolean }>(() => {
-    if (!hasHydrated) return { sections: NO_SECTIONS, ready: false, stayLast: false };
-    if (!user) return { sections: ALL_SECTIONS, ready: true, stayLast: false };
-    const roles = user.roles ?? [];
-    if (isSuperAdmin || roles.some((r) => FULL_ACCESS_ROLE_KEYS.has(normalizeRoleName(r)))) {
-      return { sections: ALL_SECTIONS, ready: true, stayLast: false };
+    if (!hasHydrated || access.mode === "loading") return { sections: NO_SECTIONS, ready: false, stayLast: false };
+    if (access.mode === "none") return { sections: NO_SECTIONS, ready: true, stayLast: false };
+    if (access.mode === "task") {
+      const next: SectionAccess = { ...NO_SECTIONS };
+      for (const t of access.sections) next[accessKeyForTaskSection(t)] = true;
+      return { sections: next, ready: true, stayLast: true };
     }
-    const only = sectionForDepartment(user.department);
-    if (!only) return { sections: ALL_SECTIONS, ready: true, stayLast: false };
-    // Reservation books hotels AND suppliers, so besides Stay it also gets the Activity Suppliers columns
-    // (that is where its "Email vendor" button for suppliers lives).
-    if (only === "stay") {
-      return { sections: { ...NO_SECTIONS, stay: true, activities: true }, ready: true, stayLast: true };
-    }
-    return { sections: { ...NO_SECTIONS, [only]: true, stay: true }, ready: true, stayLast: true };
-  }, [hasHydrated, user, isSuperAdmin]);
+    return { sections: ALL_SECTIONS, ready: true, stayLast: false };
+  }, [hasHydrated, access]);
 
   // A department user (restricted view) never gets "Assign Task" on their OWN department's band —
   // that band is theirs to work, not to hand out. Everyone else sees it on every band.
@@ -1310,6 +1311,18 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       />
     );
   };
+  // "Email guide" on the Guide band — same people as the vendor emails: admin tier, Reservation, or the Guide
+  // department. Mirrors BookingGuideEmailService#canEmail (the API enforces it too).
+  const canEmailGuides = (): boolean => {
+    if (readOnly || !ready || !hasHydrated || !user) return false;
+    if (isSuperAdmin) return true;
+    if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    const owned = sectionForDepartment(user.department);
+    return owned === "stay" || owned === "guide";
+  };
+  // A function (not a value) because `booking` is declared further down — it is only called while rendering.
+  const emailGuideFor = (): ReactNode =>
+    canEmailGuides() ? <SectionGuideEmailButton bookingId={bookingId} bookingNumber={booking?.bookingNumber ?? null} /> : null;
   const bandActions = (task: TaskSection, email?: VendorEmailSection): ReactNode => {
     const assign = assignFor(task);
     const mail = email ? emailFor(email) : null;
@@ -1950,6 +1963,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     return <div className="py-10 text-center text-sm text-slate-400">Loading…</div>;
   }
 
+  if (access.mode === "none") {
+    return (
+      <div className="py-10 text-center text-sm text-slate-400">
+        You don’t have access to this itinerary. It appears here once a task for your department is assigned to you.
+      </div>
+    );
+  }
+
   if (rows.length === 0) {
     return (
       <div className="py-10 text-center text-sm text-slate-400">No days found on this itinerary.</div>
@@ -2025,7 +2046,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
             </div>
           )}
 
-          {hasAnyTrackableItems && !readOnly && (
+          {hasAnyTrackableItems && !readOnly && !salesView && (
             <Button
               size="sm"
               variant="outline"
@@ -2064,7 +2085,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               )}
               {sections.guide && (
                 <th colSpan={3} data-task-section="guide" className={`sec-guide px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.guide.banner}`}>
-                  <BannerContent label="Guide" />
+                  <BannerContent label="Guide" action={emailGuideFor()} />
                 </th>
               )}
               {sections.permit && (
@@ -2145,7 +2166,19 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                   <td className={tdc("day", odd, "font-medium text-slate-700 whitespace-nowrap")}>
                     {date ? format(date, "d MMMM yyyy") : `Day ${row.dayNumber}`}
                   </td>
-                  <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>{row.title}</td>
+                  <td className={tdc("day", odd, "min-w-[220px] text-slate-600")}>
+                    <div>{row.title}</div>
+                    {row.programActivities.length > 0 && (
+                      <div className="mt-1 text-[11px] leading-snug text-slate-500">
+                        <span className="font-semibold text-slate-600">Activities:</span> {row.programActivities.join("; ")}
+                      </div>
+                    )}
+                    {row.programSuppliers.length > 0 && (
+                      <div className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                        <span className="font-semibold text-slate-600">Activity suppliers:</span> {row.programSuppliers.join("; ")}
+                      </div>
+                    )}
+                  </td>
 
                   {sections.stay && !stayLast && stayCells}
 
@@ -2208,7 +2241,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                       onSelect={(id) => handlePickVehicle(row.dayNumber, i, k, item, id)}
                                       onClear={() => saveVehicleSlot(row.dayNumber, i, k, { vehicleNumber: "" })}
                                       loading={vehiclesLoading}
-                                      disabled={isLocked}
+                                      disabled={isLocked || salesView}
                                       allowCustom
                                       loadingText="Loading vehicles…"
                                     />
@@ -2245,7 +2278,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                         saveVehicleSlot(row.dayNumber, i, k, { roadCaptainId: null, roadCaptainName: null })
                                       }
                                       loading={roadCaptainsLoading}
-                                      disabled={isLocked}
+                                      disabled={isLocked || salesView}
                                       loadingText="Loading captains…"
                                     />
                                   </div>
@@ -2435,7 +2468,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                                     : "No guides found in the inventory"
                                 }
                                 onSelect={(g) => handleSelectGuide(row.dayNumber, i, g)}
-                                disabled={isLocked}
+                                disabled={isLocked || salesView}
                                 loading={guidesLoading}
                               />
                             </div>

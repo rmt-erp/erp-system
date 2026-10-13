@@ -10,6 +10,7 @@ import type { Vendor } from '../../../../types/vendor';
 import type { PartnerGroupDetail } from '@/lib/api/vendorApi';
 import { SectionCard, KV, Chip, ProgressBar, EmptyState, fmtDate } from './Shared';
 import { PriceCell } from '@/app/(dashboard)/vendors/components/vendorShared';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 // ── Financial Tab ─────────────────────────────────────────────────────────────
 export function FinancialTab({ vendor, group }: { vendor: Vendor; group: PartnerGroupDetail | null }) {
@@ -127,6 +128,7 @@ export function PoliciesTab({
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
+  const isSales      = useIsSales();   // Sales dept: no markup % shown
   const children     = (vendor.childPricing      ?? []) as any[];
   const paymentConds = ((vendor as any).paymentConditions ?? []) as any[];
   const cancelPols   = (vendor.cancellationPolicy ?? []) as any[];
@@ -292,9 +294,11 @@ export function PoliciesTab({
                 </div>
                 <span className="font-medium text-slate-800 flex-1 text-sm">{ap.agent || '—'}</span>
                 <Chip className="bg-slate-100 text-slate-600 border-slate-200">{ap.currency}</Chip>
-                <span className="text-xs font-semibold text-violet-700 bg-violet-50 px-2 py-1 rounded border border-violet-200">
-                  +{ap.markup}%
-                </span>
+                {!isSales && (
+                  <span className="text-xs font-semibold text-violet-700 bg-violet-50 px-2 py-1 rounded border border-violet-200">
+                    +{ap.markup}%
+                  </span>
+                )}
               </div>
             ))}
           </div>

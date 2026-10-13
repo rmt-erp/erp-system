@@ -6,8 +6,10 @@ import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingVoucherService } from '../services/booking-voucher.service';
 import { BookingAmendmentService } from '../services/booking-amendment.service';
-import { BookingTaskService } from '../services/booking-task.service';
+import { BookingTaskService, prettyStatus } from '../services/booking-task.service';
+import { SECTION_BY_SUPPLIER_TYPE_VALUE } from '../utils/task-section.util';
 import { BookingVendorEmailService } from '../services/booking-vendor-email.service';
+import { BookingGuideEmailService } from '../services/booking-guide-email.service';
 import { BookingVendorInvoiceService } from '../services/booking-vendor-invoice.service';
 import { CreateSupplierStatusDto, UpdateSupplierStatusDto } from '../dto/supplier-status.dto';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
@@ -17,6 +19,7 @@ import {
   VendorEmailComposeQueryDto,
   VendorEmailVendorsQueryDto,
 } from '../dto/booking-vendor-email.dto';
+import { GuideEmailComposeQueryDto, SendBookingGuideEmailDto } from '../dto/booking-guide-email.dto';
 import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto, CreateTaskReplyDto, SetVendorResponseDto } from '../dto/task.dto';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 
@@ -38,6 +41,7 @@ export class BookingFulfillmentController {
     private readonly amendmentService: BookingAmendmentService,
     private readonly taskService: BookingTaskService,
     private readonly vendorEmailService: BookingVendorEmailService,
+    private readonly guideEmailService: BookingGuideEmailService,
     private readonly invoices: BookingVendorInvoiceService,
   ) {}
 
@@ -99,7 +103,24 @@ export class BookingFulfillmentController {
     if (dto.status !== undefined) {
       await this.supplierStatusService.assertMayChangeStatus(bookingId, id, user);
     }
-    return this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
+    // Remember the status BEFORE the change so the change can be reported to the people on the request.
+    const before = dto.status !== undefined ? await this.supplierStatusService.findLine(bookingId, id) : null;
+    const saved = await this.supplierStatusService.update(bookingId, id, dto, user?.id, { enforceVehicleNumbers: true });
+    const section = SECTION_BY_SUPPLIER_TYPE_VALUE[saved.supplierType];
+    if (before && section && before.status !== saved.status) {
+      // Fire-and-forget (best-effort) — the status is already saved.
+      void this.taskService.notifyLineStatusChange(
+        {
+          bookingId,
+          section,
+          lineLabel: `${saved.supplierName}${saved.dayNumber ? ` (Day ${saved.dayNumber})` : ''}`,
+          from: prettyStatus(before.status),
+          to: prettyStatus(saved.status) ?? saved.status,
+        },
+        user,
+      );
+    }
+    return saved;
   }
 
   @Delete('suppliers/:id')
@@ -167,6 +188,40 @@ export class BookingFulfillmentController {
   ) {
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.vendorEmailService.send(booking, dto, user ?? undefined);
+  }
+
+  // ── Guide emails (one guide per email — only that guide's own days, plus pax details) ───
+
+  @Get('guide-emails/guides')
+  @ApiOperation({ summary: 'The guides picked on this booking\'s itinerary, each with only the days they are on' })
+  @RequirePermission('bookings.view')
+  async guideEmailGuides(@Param('bookingId', ParseUUIDPipe) bookingId: string, @CurrentUser() user: RequestUser | null) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.guideEmailService.listGuides(booking, user ?? undefined);
+  }
+
+  @Get('guide-emails/compose')
+  @ApiOperation({ summary: 'Pre-filled draft of the email to one guide (their days, program, pax details)' })
+  @RequirePermission('bookings.view')
+  async composeGuideEmail(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Query() q: GuideEmailComposeQueryDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.guideEmailService.compose(booking, q.guideId, user ?? undefined);
+  }
+
+  @Post('guide-emails/send')
+  @ApiOperation({ summary: 'Send the email to one guide' })
+  @RequirePermission('bookings.view')
+  async sendGuideEmail(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Body() dto: SendBookingGuideEmailDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.guideEmailService.send(booking, dto, user ?? undefined);
   }
 
   // ── Voucher generation ───────────────────────────────────────────────────

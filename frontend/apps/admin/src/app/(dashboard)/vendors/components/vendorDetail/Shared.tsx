@@ -234,15 +234,17 @@ export function StatCard({
 }
 
 // ── Rate table head / cells ───────────────────────────────────────────────────
-export function RateTableHead({ currency }: { currency: string }) {
+export function RateTableHead({ currency, hideNett = false }: { currency: string; hideNett?: boolean }) {
   return (
     <tr className="bg-slate-50 border-b border-slate-200">
       <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">
         Tier / Type
       </th>
-      <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">
-        Net <span className="font-normal opacity-60">({currency})</span>
-      </th>
+      {!hideNett && (
+        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">
+          Net <span className="font-normal opacity-60">({currency})</span>
+        </th>
+      )}
       <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">
         FIT
       </th>

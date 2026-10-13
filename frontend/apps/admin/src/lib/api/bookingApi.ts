@@ -90,6 +90,14 @@ export interface BookingPackageInfo {
   overlapsWithPrevious?: boolean;
 }
 
+export type InvoiceTrackingStatus = 'sent' | 'payment_received';
+
+export interface UpdateInvoiceTrackingPayload {
+  invoiceStatus?: InvoiceTrackingStatus | null;
+  invoiceDate?: string | null;
+  invoiceSentDate?: string | null;
+}
+
 export interface Booking {
   id: string;
   bookingNumber: string;
@@ -103,6 +111,12 @@ export interface Booking {
    * Admin unfreezes it. Enforced by the API on every mutating endpoint.
    */
   isFrozen?: boolean;
+  /** Invoice tracking shown on the Bookings list / Department Dashboard table. */
+  invoiceStatus?: InvoiceTrackingStatus | null;
+  /** Date the invoice was issued (YYYY-MM-DD). */
+  invoiceDate?: string | null;
+  /** Date the invoice was sent (YYYY-MM-DD). */
+  invoiceSentDate?: string | null;
   frozenAt?: string | null;
   frozenBy?: string | null;
   frozenByName?: string | null;
@@ -678,6 +692,29 @@ export const bookingApi = {
     },
   ) =>
     apiClient.patch<Booking>(`/bookings/${id}`, payload).then((r) => r.data),
+
+  /** The booking's agent + the email address the "Send Email" column's message goes to by default. */
+  getAgentContact: (id: string) =>
+    apiClient
+      .get<{ agentId: string | null; agentName: string | null; contactPerson: string | null; email: string | null }>(
+        `/bookings/${id}/agent-contact`,
+      )
+      .then((r) => r.data),
+
+  /** Emails the itinerary (PDF) and price to the booking's agent — sent from the signed-in user's Gmail. */
+  sendAgentEmail: (
+    id: string,
+    payload: { toEmails?: string[]; ccEmails?: string[]; subject?: string; message?: string; priceLabel?: string },
+  ) => apiClient.post<{ sentTo: string[] }>(`/bookings/${id}/send-agent-email`, payload).then((r) => r.data),
+
+  /** Invoice dropdown (Sent / Payment received) + invoice date + sent date. Works on confirmed / locked bookings too. */
+  updateInvoiceTracking: (id: string, payload: UpdateInvoiceTrackingPayload) =>
+    apiClient
+      .patch<{ id: string; invoiceStatus: InvoiceTrackingStatus | null; invoiceDate: string | null; invoiceSentDate: string | null }>(
+        `/bookings/${id}/invoice-tracking`,
+        payload,
+      )
+      .then((r) => r.data),
 
   remove: (id: string) =>
     apiClient.delete<{ success: true }>(`/bookings/${id}`).then((r) => r.data),

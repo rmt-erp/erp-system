@@ -12,6 +12,8 @@ import {
   SupplierBookingStatusValue,
 } from '../bookings/entities/booking-supplier-status.entity';
 import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
+import { BookingTaskService, prettyStatus } from '../bookings/services/booking-task.service';
+import { SECTION_BY_DASHBOARD_CODE } from '../bookings/utils/task-section.util';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
 import { MailService } from '../mail/services/mail.service';
@@ -275,6 +277,7 @@ export class DepartmentDashboardService {
     @InjectRepository(BookingTask)
     private readonly taskRepo: Repository<BookingTask>,
     private readonly supplierStatusService: BookingSupplierStatusService,
+    private readonly bookingTaskService: BookingTaskService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
@@ -507,8 +510,16 @@ export class DepartmentDashboardService {
       }
     }
 
+    const previousStatus = booking.status;
     booking.status = status;
     await this.bookingRepo.save(booking);
+    if (previousStatus !== booking.status) {
+      // Tell the creator + assignees of the booking's tasks (never the person who made the change).
+      void this.bookingTaskService.notifyBookingStatusChange(
+        { bookingId: booking.id, from: prettyStatus(previousStatus), to: prettyStatus(booking.status) ?? booking.status },
+        currentUser,
+      );
+    }
     return { bookingId: booking.id, status: booking.status };
   }
 
@@ -589,6 +600,8 @@ export class DepartmentDashboardService {
     //   not available / wait listed → itinerary row goes back to Pending (it has no
     //                                 such states) and the dashboard keeps the override.
     let clearOverride = false;
+    // What the row showed before this change (itinerary status wins, then the stored override, then the booking's own status).
+    let itineraryStatusBefore: SupplierBookingStatusValue | undefined;
     const supplierType = DepartmentDashboardService.SUPPLIER_TYPE_BY_CODE[code];
     if (supplierType) {
       const [, dayStr, idxStr] = lineKey.split(':');
@@ -597,6 +610,7 @@ export class DepartmentDashboardService {
       const rows = await this.supplierStatusService.autoSeedFromItinerary(booking);
       const row = rows.filter((r) => r.supplierType === supplierType && r.dayNumber === dayNumber)[index];
       if (row) {
+        itineraryStatusBefore = row.status;
         // Approved vendor invoice → the vendor's lines are frozen here too (Admin can still change them).
         await this.supplierStatusService.assertRowUnlocked(bookingId, row.id, currentUser);
         const target =
@@ -626,6 +640,24 @@ export class DepartmentDashboardService {
         })
         .setParameters({ lineKey, lineStatus: status })
         .execute();
+    }
+
+    // Report the change to the people on the Sales request(s) for this section (creator + assignees, minus the actor).
+    const previousStatus = DepartmentDashboardService.effectiveLineStatus(booking, lineKey, itineraryStatusBefore);
+    const section = SECTION_BY_DASHBOARD_CODE[code];
+    if (section && previousStatus !== status) {
+      const line = items.find((it) => it.lineKey === lineKey) as any;
+      const name = line?.vendorName ?? line?.serviceName ?? line?.activityName ?? line?.permitName ?? 'a line';
+      void this.bookingTaskService.notifyLineStatusChange(
+        {
+          bookingId,
+          section,
+          lineLabel: `${name}${line?.dayNumber ? ` (Day ${line.dayNumber})` : ''}`,
+          from: prettyStatus(previousStatus) ?? 'Not set',
+          to: prettyStatus(status) ?? status,
+        },
+        currentUser,
+      );
     }
 
     return { bookingId, lineKey, status };

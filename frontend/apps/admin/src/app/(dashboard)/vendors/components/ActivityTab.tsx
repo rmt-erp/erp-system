@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import type { ActivityVendorRate } from './ActivityStep4';
 import { EmptyState, NetCell } from './vendorDetail/Shared';
 import { PriceCell, calcFIT } from './vendorShared';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 function fmtDate(d?: string) {
   if (!d) return '—';
@@ -26,7 +27,9 @@ function fmtValidity(from?: string, to?: string) {
 }
 
 export function ActivityRatesTab({ vendor }: { vendor: any }) {
+  const isSales = useIsSales();   // Sales dept: no Base Price column, no markup %
   const rates: ActivityVendorRate[] = (vendor as any).activityVendorRates ?? [];
+  const gridCols = isSales ? '1fr 170px 110px 110px' : '1fr 170px 110px 110px 110px';
 
   if (rates.length === 0) {
     return (
@@ -55,7 +58,9 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
           <p className="text-sm font-semibold text-violet-900">
             {rates.length} activit{rates.length !== 1 ? 'ies' : 'y'} contracted
           </p>
-          <p className="text-xs text-violet-600 mt-0.5">Selling prices include partner group markup</p>
+          {!isSales && (
+            <p className="text-xs text-violet-600 mt-0.5">Selling prices include partner group markup</p>
+          )}
         </div>
         <div className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg">
           <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
@@ -69,11 +74,13 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
         {/* Column headers */}
         <div
           className="grid gap-0 px-4 py-2.5 bg-stone-50 border-b border-stone-100"
-          style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+          style={{ gridTemplateColumns: gridCols }}
         >
           <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Activity</span>
           <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-center">Valid From – To</span>
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
+          {!isSales && (
+            <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
+          )}
           <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Selling Price</span>
           <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">USD</span>
         </div>
@@ -87,7 +94,7 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
               idx < rates.length - 1 && 'border-b border-stone-100',
               idx % 2 === 1 && 'bg-stone-50/40',
             )}
-            style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+            style={{ gridTemplateColumns: gridCols }}
           >
             {/* Name + markup */}
             <div className="min-w-0 pr-4">
@@ -95,7 +102,7 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
               {row.description && (
                 <p className="text-[11px] text-stone-400 mt-0.5 truncate" title={row.description}>{row.description}</p>
               )}
-              {row.markup > 0 && (
+              {!isSales && row.markup > 0 && (
                 <p className="text-[10px] text-stone-400 mt-0.5">+{row.markup}% markup applied</p>
               )}
             </div>
@@ -108,18 +115,20 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
               </span>
             </div>
 
-            {/* Base rate */}
-            <div className="flex items-center justify-end">
-              {row.baseRate > 0 ? (
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded-lg">
-                  <span className="text-xs font-semibold text-stone-600 tabular-nums">
-                    {row.baseRate.toLocaleString()}
-                  </span>
-                </div>
-              ) : (
-                <span className="text-xs text-stone-300">—</span>
-              )}
-            </div>
+            {/* Base rate — hidden for Sales */}
+            {!isSales && (
+              <div className="flex items-center justify-end">
+                {row.baseRate > 0 ? (
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-stone-50 border border-stone-200 rounded-lg">
+                    <span className="text-xs font-semibold text-stone-600 tabular-nums">
+                      {row.baseRate.toLocaleString()}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-xs text-stone-300">—</span>
+                )}
+              </div>
+            )}
 
             {/* Selling rate */}
             <div className="flex items-center justify-end">
@@ -153,14 +162,14 @@ export function ActivityRatesTab({ vendor }: { vendor: any }) {
         {/* Footer */}
         <div
           className="grid gap-0 px-4 py-2.5 bg-stone-50 border-t border-stone-100"
-          style={{ gridTemplateColumns: '1fr 170px 110px 110px 110px' }}
+          style={{ gridTemplateColumns: gridCols }}
         >
           <span className="text-[10px] font-semibold text-stone-500 uppercase tracking-widest">
             {rates.length} activit{rates.length !== 1 ? 'ies' : 'y'}
           </span>
           <span />
           <span />
-          <span />
+          {!isSales && <span />}
           <div className="flex items-center justify-end">
             <span className="text-xs font-bold text-emerald-700 tabular-nums">
               ${totalUsd.toLocaleString()} total
@@ -181,6 +190,7 @@ export function ActivityPackagesTab({
   vendor: any; markupPct: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
+  const isSales = useIsSales();   // Sales dept: no Net column, no markup %
   const pkgs = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit === '__package__');
 
   if (pkgs.length === 0) {
@@ -313,9 +323,11 @@ export function ActivityPackagesTab({
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200">
                         <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
-                        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                        {!isSales && (
+                          <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                        )}
                         <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-violet-600 uppercase text-center">
-                          Selling{markupPct > 0 ? ` (+${markupPct}%)` : ''}
+                          Selling{!isSales && markupPct > 0 ? ` (+${markupPct}%)` : ''}
                         </th>
                       </tr>
                     </thead>
@@ -326,7 +338,9 @@ export function ActivityPackagesTab({
                         return (
                           <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
                             <td className={cn('px-4 py-2.5 font-medium', isExpired ? 'text-red-400 line-through' : 'text-slate-700')}>{row.label || '—'}</td>
-                            <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                            {!isSales && (
+                              <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                            )}
                             <td className="px-2 py-1.5 min-w-[110px]">
                               <PriceCell amount={selling} currency={currency} toUsd={toUsd} colorCls="text-violet-700" borderCls="border-violet-200" bgCls="bg-violet-50" />
                             </td>

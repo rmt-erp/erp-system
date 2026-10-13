@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { Package, ExternalLink, Lock } from 'lucide-react';
+import { Package, ExternalLink, Lock, Eye, Filter } from 'lucide-react';
 import { Booking } from '@/lib/api/bookingApi';
 import { BookingItineraryTable } from './BookingItineraryTable';
 import { BookingItineraryPdfSection } from './BookingItineraryPdfSection';
 import { isBookingLocked } from '@/lib/booking-lock';
+import { useItineraryAccess } from '@/hooks/use-itinerary-access';
 
 /**
  * Itinerary tab on the booking detail page. Shown as a day-by-day trip-sheet
@@ -23,13 +24,36 @@ import { isBookingLocked } from '@/lib/booking-lock';
  * PDF — see BookingItineraryPdfSection). Once the booking is confirmed
  * (isBookingLocked) everything here is read-only: the table's status / PNR /
  * TTL / guide / vehicle controls and the PDF Edit actions are all locked.
+ *
+ * Who sees what (see useItineraryAccess):
+ *   • Super Admin / Admin (and Sales Admin) — everything, editable as before.
+ *   • Sales — everything, but VIEW-ONLY: nothing in the table or the PDF block can be changed.
+ *   • Work departments (Hotel, Transport, Ticketing, Guide, Permit, Activities) — only while a task
+ *     from the Itinerary is open for them, and then ONLY the table with Date, Program and the
+ *     assigned column group(s); the costing-package cards and the PDF block are not shown.
  */
 export function BookingItineraryPanel({ booking, readOnly = false }: { booking: Booking; readOnly?: boolean }) {
   const days = booking.itinerarySnapshot ?? [];
   const packages = booking.packages ?? [];
+  const access = useItineraryAccess(booking.id);
+  const salesView = access.mode === 'sales';
+  const taskView = access.mode === 'task';
 
   return (
     <div className="space-y-5">
+      {salesView && (
+        <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
+          <Eye className="w-4 h-4 shrink-0" />
+          <span>You have view-only access to the itinerary. To change this booking, use Amend.</span>
+        </div>
+      )}
+      {taskView && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800">
+          <Filter className="w-4 h-4 shrink-0" />
+          <span>Showing only the part of the itinerary a task was assigned to you for.</span>
+        </div>
+      )}
+
       {(readOnly || isBookingLocked(booking)) && (
         <div className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800">
           <Lock className="w-4 h-4 shrink-0" />
@@ -41,7 +65,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
         </div>
       )}
 
-      {packages.length > 0 && (
+      {!taskView && packages.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
             <Package className="w-4 h-4" />
@@ -74,7 +98,7 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       )}
 
       {/* The PDF is built from the live itinerary, so it is not shown on a saved version. */}
-      {!readOnly && <BookingItineraryPdfSection booking={booking} />}
+      {!readOnly && !taskView && <BookingItineraryPdfSection booking={booking} viewOnly={salesView} />}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
         <BookingItineraryTable

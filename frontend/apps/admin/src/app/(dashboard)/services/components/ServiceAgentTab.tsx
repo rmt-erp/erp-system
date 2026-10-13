@@ -29,6 +29,7 @@ import React, { useState } from 'react';
 import { Users, ChevronDown, ChevronUp, Truck, Plane, FileText } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Service, ServiceAgentPricingRecord } from '@/lib/api/serviceApi';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -194,6 +195,7 @@ function AgentTransportSection({ service, markupPct, usdRate }: { service: Servi
 // ── Airline V2 grid ───────────────────────────────────────────────────────────
 
 function AgentAirlineSection({ service, markupPct }: { service: Service; markupPct: number }) {
+  const isSales = useIsSales();   // Sales dept: no Eco Nett / Biz Nett columns
   const av2 = (service as any).airlineV2 as any;
   if (!av2?.sectors?.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No airline sectors configured.</p>;
@@ -206,9 +208,9 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Sector</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Eco Nett</th>
+              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Eco Nett</th>}
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Eco Selling</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Biz Nett</th>
+              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Biz Nett</th>}
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Biz Selling</th>
             </tr>
           </thead>
@@ -220,9 +222,9 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{s.sectorName ?? '—'}</td>
-                  <td className="px-3 py-2 text-right"><NettCell value={ecoNett} currency={curr} /></td>
+                  {!isSales && <td className="px-3 py-2 text-right"><NettCell value={ecoNett} currency={curr} /></td>}
                   <td className="px-3 py-2 text-right"><SellingCell nett={ecoNett} markupPct={markupPct} currency={curr} /></td>
-                  <td className="px-3 py-2 text-right"><NettCell value={bizNett} currency={curr} /></td>
+                  {!isSales && <td className="px-3 py-2 text-right"><NettCell value={bizNett} currency={curr} /></td>}
                   <td className="px-3 py-2 text-right"><SellingCell nett={bizNett} markupPct={markupPct} currency={curr} /></td>
                 </tr>
               );
@@ -237,6 +239,7 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
 // ── Guide/Staff grid ──────────────────────────────────────────────────────────
 
 function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
+  const isSales = useIsSales();   // Sales dept: no Base Rate / day (USD) column
   const rates = (service.guideStaffRates ?? []) as any[];
   if (!rates.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No guide/staff rates configured.</p>;
@@ -250,7 +253,7 @@ function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; 
           <thead>
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Role</th>
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base Rate / day (USD)</th>
+              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base Rate / day (USD)</th>}
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling</th>
             </tr>
           </thead>
@@ -261,7 +264,7 @@ function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; 
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.roleName ?? `Role ${i + 1}`}</td>
-                  <td className="px-3 py-2 text-right"><NettCell value={nett} currency="USD" /></td>
+                  {!isSales && <td className="px-3 py-2 text-right"><NettCell value={nett} currency="USD" /></td>}
                   <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency="USD" /></td>
                 </tr>
               );
@@ -283,6 +286,7 @@ function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; 
 // totalUsd), so an agent with 0% markup sees exactly the base rate and nothing else.
 
 function AgentPermitSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
+  const isSales = useIsSales();   // Sales dept: no Base (USD) column
   const rates = (service.permitRates ?? []) as any[];
   if (!rates.length) {
     return <p className="text-xs text-stone-400 py-4 text-center">No permit rates configured.</p>;
@@ -300,7 +304,7 @@ function AgentPermitSection({ service, markupPct, usdRate }: { service: Service;
             <tr className="bg-stone-50 border-b border-stone-200">
               <th className="text-left  px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Permit</th>
               {/* "Base (USD)" = the permit's pure base price, in USD — used as nett for agent calc */}
-              <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base (USD)</th>
+              {!isSales && <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-stone-400 uppercase tracking-wide">Base (USD)</th>}
               <th className="text-right px-3 py-2.5 text-[10px] font-semibold text-violet-500 uppercase tracking-wide">Agent Selling (USD)</th>
             </tr>
           </thead>
@@ -314,9 +318,11 @@ function AgentPermitSection({ service, markupPct, usdRate }: { service: Service;
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.name ?? `Permit ${i + 1}`}</td>
-                  <td className="px-3 py-2 text-right">
-                    <NettCell value={nett} currency="USD" />
-                  </td>
+                  {!isSales && (
+                    <td className="px-3 py-2 text-right">
+                      <NettCell value={nett} currency="USD" />
+                    </td>
+                  )}
                   <td className="px-3 py-2 text-right">
                     <SellingCell nett={nett} markupPct={markupPct} currency="USD" />
                   </td>

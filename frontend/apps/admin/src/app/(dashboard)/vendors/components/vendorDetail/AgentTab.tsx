@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import type { Vendor } from '../../../../types/vendor';
 import { getCurrSymbol } from '@/app/(dashboard)/vendors/components/vendorShared';
 import { VEHICLE_TYPES, ROUTE_TYPES } from './Shared';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function calcAgentPrice(nett: number, markupPct: number): number {
@@ -66,6 +67,7 @@ function AgentTransportRatesTable({
   markupPct: number;
   linkedServiceVendor?: any | null;
 }) {
+  const isSales       = useIsSales();   // Sales dept: selling price only (no nett, no markup %)
   const localRates    = rates.filter(r => r.partnerType === 'LOCAL_VEHICLE');
   const standardRates = rates.filter(r => r.partnerType !== 'LOCAL_VEHICLE');
   const applyMarkup   = (usd: number) => usd > 0 ? Math.ceil(usd * (1 + markupPct / 100)) : 0;
@@ -113,10 +115,14 @@ function AgentTransportRatesTable({
                     <th className="sticky left-0 bg-slate-50/60 border-r border-slate-200" />
                     {vehicleCols.map(([id]) => (
                       <th key={id} className="px-3 py-1.5 text-center border-r border-slate-100 last:border-r-0">
-                        <span className="text-[9px] font-medium text-slate-400 uppercase">Nett</span>
-                        <span className="mx-1 text-slate-300 text-[9px]">→</span>
+                        {!isSales && (
+                          <>
+                            <span className="text-[9px] font-medium text-slate-400 uppercase">Nett</span>
+                            <span className="mx-1 text-slate-300 text-[9px]">→</span>
+                          </>
+                        )}
                         <span className="text-[9px] font-medium text-violet-600 uppercase">
-                          {markupPct > 0 ? `+${markupPct}% sell` : 'Sell'}
+                          {!isSales && markupPct > 0 ? `+${markupPct}% sell` : 'Sell'}
                         </span>
                       </th>
                     ))}
@@ -144,11 +150,13 @@ function AgentTransportRatesTable({
                           <td key={vehicleId} className="px-3 py-2.5 border-r border-slate-100 last:border-r-0">
                             {nettUsd > 0 ? (
                               <div className="flex flex-col gap-1 min-w-[120px]">
-                                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
-                                  <span className="text-[9px] font-medium text-slate-400">Nett</span>
-                                  <span className="text-xs font-medium text-slate-600 tabular-nums">${nettUsd.toLocaleString()}</span>
-                                </div>
-                                {markupPct > 0 && (
+                                {!isSales && (
+                                  <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
+                                    <span className="text-[9px] font-medium text-slate-400">Nett</span>
+                                    <span className="text-xs font-medium text-slate-600 tabular-nums">${nettUsd.toLocaleString()}</span>
+                                  </div>
+                                )}
+                                {(isSales || markupPct > 0) && (
                                   <div className="flex items-center justify-between bg-violet-50 border border-violet-200 rounded px-2 py-1.5">
                                     <span className="text-[9px] font-medium text-violet-400">Sell</span>
                                     <span className="text-xs font-semibold text-violet-700 tabular-nums">${sellingUsd.toLocaleString()}</span>
@@ -203,11 +211,13 @@ function AgentTransportRatesTable({
                         <td className="px-3 py-2.5 border-l border-slate-100">
                           {ppNett > 0 ? (
                             <div className="flex flex-col gap-1 min-w-[120px]">
-                              <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
-                                <span className="text-[9px] font-medium text-slate-400">Nett</span>
-                                <span className="text-xs font-medium text-slate-600 tabular-nums">${ppNett.toLocaleString()}</span>
-                              </div>
-                              {markupPct > 0 && (
+                              {!isSales && (
+                                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
+                                  <span className="text-[9px] font-medium text-slate-400">Nett</span>
+                                  <span className="text-xs font-medium text-slate-600 tabular-nums">${ppNett.toLocaleString()}</span>
+                                </div>
+                              )}
+                              {(isSales || markupPct > 0) && (
                                 <div className="flex items-center justify-between bg-sky-50 border border-sky-200 rounded px-2 py-1.5">
                                   <span className="text-[9px] font-medium text-sky-400">Sell</span>
                                   <span className="text-xs font-semibold text-sky-700 tabular-nums">${ppSelling.toLocaleString()}</span>
@@ -219,11 +229,13 @@ function AgentTransportRatesTable({
                         <td className="px-3 py-2.5 border-l border-slate-100">
                           {resNett > 0 ? (
                             <div className="flex flex-col gap-1 min-w-[120px]">
-                              <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
-                                <span className="text-[9px] font-medium text-slate-400">Nett</span>
-                                <span className="text-xs font-medium text-slate-600 tabular-nums">${resNett.toLocaleString()}</span>
-                              </div>
-                              {markupPct > 0 && (
+                              {!isSales && (
+                                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
+                                  <span className="text-[9px] font-medium text-slate-400">Nett</span>
+                                  <span className="text-xs font-medium text-slate-600 tabular-nums">${resNett.toLocaleString()}</span>
+                                </div>
+                              )}
+                              {(isSales || markupPct > 0) && (
                                 <div className="flex items-center justify-between bg-violet-50 border border-violet-200 rounded px-2 py-1.5">
                                   <span className="text-[9px] font-medium text-violet-400">Sell</span>
                                   <span className="text-xs font-semibold text-violet-700 tabular-nums">${resSelling.toLocaleString()}</span>
@@ -285,6 +297,7 @@ function AgentPriceTable({
   isHotel: boolean; isTransport: boolean; isAirline: boolean;
   linkedServiceVendor?: any | null;
 }) {
+  const isSales = useIsSales();   // Sales dept: no Nett columns, no markup %
   const [agentOpen, setAgentOpen] = useState(true);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     meals: true, transport: true, airline: true, products: true, packages: true,
@@ -311,11 +324,13 @@ function AgentPriceTable({
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-slate-800">{agentName}</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            {markupPct > 0
-              ? `+${markupPct}% markup applied to all nett prices`
-              : 'No markup — selling price equals nett'}
-          </p>
+          {!isSales && (
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {markupPct > 0
+                ? `+${markupPct}% markup applied to all nett prices`
+                : 'No markup — selling price equals nett'}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {agentCurrency && (
@@ -323,9 +338,11 @@ function AgentPriceTable({
               {agentCurrency}
             </span>
           )}
-          <span className="text-[10px] font-semibold px-2 py-1 rounded bg-violet-50 border border-violet-200 text-violet-700">
-            {markupPct > 0 ? `+${markupPct}%` : 'Base Rate'}
-          </span>
+          {!isSales && (
+            <span className="text-[10px] font-semibold px-2 py-1 rounded bg-violet-50 border border-violet-200 text-violet-700">
+              {markupPct > 0 ? `+${markupPct}%` : 'Base Rate'}
+            </span>
+          )}
           {agentOpen ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
         </div>
       </button>
@@ -386,7 +403,7 @@ function AgentPriceTable({
                               <thead>
                                 <tr className="bg-slate-50 border-y border-slate-100">
                                   <th className="text-left px-5 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Tier</th>
-                                  {colHead(`Nett (${currency})`)}
+                                  {!isSales && colHead(`Nett (${currency})`)}
                                   {colHead('Selling', 'text-violet-600')}
                                 </tr>
                               </thead>
@@ -397,9 +414,11 @@ function AgentPriceTable({
                                   return (
                                     <tr key={tier} className={cn('border-b border-slate-50 last:border-0', tIdx % 2 ? 'bg-slate-50/30' : 'bg-white')}>
                                       <td className="px-5 py-2 font-medium text-slate-700">{tier}</td>
-                                      <td className="px-2 py-1.5 min-w-[110px]">
-                                        <NetDisplayCell value={nett} currency={currency} />
-                                      </td>
+                                      {!isSales && (
+                                        <td className="px-2 py-1.5 min-w-[110px]">
+                                          <NetDisplayCell value={nett} currency={currency} />
+                                        </td>
+                                      )}
                                       <td className="px-2 py-1.5 min-w-[110px]">
                                         <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
                                       </td>
@@ -436,7 +455,7 @@ function AgentPriceTable({
                       <tr className="bg-slate-50 border-y border-slate-100">
                         <th className="text-left px-5 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Service</th>
                         <th className="px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Unit</th>
-                        {colHead(`Nett (${currency})`)}
+                        {!isSales && colHead(`Nett (${currency})`)}
                         {colHead('Selling', 'text-violet-600')}
                       </tr>
                     </thead>
@@ -455,7 +474,7 @@ function AgentPriceTable({
                               )}
                             </td>
                             <td className="px-3 py-2 text-center text-slate-500">{m.unit || '—'}</td>
-                            <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>
+                            {!isSales && <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>}
                             <td className="px-2 py-1.5 min-w-[110px]">
                               <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
                             </td>
@@ -559,9 +578,9 @@ function AgentPriceTable({
                       <tr className="bg-slate-50 border-y border-slate-100">
                         <th className="text-left px-5 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">From</th>
                         <th className="text-left px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase w-16">To</th>
-                        {colHead(`Economy Nett (${currency})`)}
+                        {!isSales && colHead(`Economy Nett (${currency})`)}
                         {colHead('Economy Selling', 'text-violet-600')}
-                        {colHead(`Business Nett (${currency})`)}
+                        {!isSales && colHead(`Business Nett (${currency})`)}
                         {colHead('Business Selling', 'text-violet-600')}
                       </tr>
                     </thead>
@@ -575,11 +594,11 @@ function AgentPriceTable({
                           <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/30' : 'bg-white')}>
                             <td className="px-5 py-2 font-semibold font-mono text-slate-800">{s.from}</td>
                             <td className="px-3 py-2 font-semibold font-mono text-slate-800">{s.to}</td>
-                            <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={eNett} currency={currency} /></td>
+                            {!isSales && <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={eNett} currency={currency} /></td>}
                             <td className="px-2 py-1.5 min-w-[110px]">
                               <AgentPriceCell nett={eNett} selling={eSelling} currency={currency} toUsd={toUsd} />
                             </td>
-                            <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={bNett} currency={currency} /></td>
+                            {!isSales && <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={bNett} currency={currency} /></td>}
                             <td className="px-2 py-1.5 min-w-[110px]">
                               <AgentPriceCell nett={bNett} selling={bSelling} currency={currency} toUsd={toUsd} />
                             </td>
@@ -611,7 +630,7 @@ function AgentPriceTable({
                       <tr className="bg-slate-50 border-y border-slate-100">
                         <th className="text-left px-5 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Product</th>
                         <th className="px-3 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Unit</th>
-                        {colHead(`Nett (${currency})`)}
+                        {!isSales && colHead(`Nett (${currency})`)}
                         {colHead('Selling', 'text-violet-600')}
                       </tr>
                     </thead>
@@ -623,7 +642,7 @@ function AgentPriceTable({
                           <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 ? 'bg-slate-50/30' : 'bg-white')}>
                             <td className="px-5 py-2.5 font-medium text-slate-800">{p.name}</td>
                             <td className="px-3 py-2 text-center text-slate-500">{p.unit || '—'}</td>
-                            <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>
+                            {!isSales && <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>}
                             <td className="px-2 py-1.5 min-w-[110px]">
                               <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
                             </td>
@@ -667,7 +686,7 @@ function AgentPriceTable({
                         <thead>
                           <tr className="bg-slate-50 border-y border-slate-100">
                             <th className="text-left px-5 py-2 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
-                            {colHead(`Nett (${currency})`)}
+                            {!isSales && colHead(`Nett (${currency})`)}
                             {colHead('Selling', 'text-violet-600')}
                           </tr>
                         </thead>
@@ -678,7 +697,7 @@ function AgentPriceTable({
                             return (
                               <tr key={rIdx} className={cn('border-b border-slate-50 last:border-0', rIdx % 2 ? 'bg-slate-50/30' : 'bg-white')}>
                                 <td className="px-5 py-2.5 font-medium text-slate-700">{row.label || '—'}</td>
-                                <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>
+                                {!isSales && <td className="px-2 py-1.5 min-w-[110px]"><NetDisplayCell value={nett} currency={currency} /></td>}
                                 <td className="px-2 py-1.5 min-w-[110px]">
                                   <AgentPriceCell nett={nett} selling={selling} currency={currency} toUsd={toUsd} />
                                 </td>
@@ -714,6 +733,7 @@ export function AgentTab({
   vendor: Vendor; toUsd: (v: number) => number | null; currency: string;
   linkedServiceVendor?: any | null;
 }) {
+  const isSales      = useIsSales();   // Sales dept: no nett / base price, no markup %
   const agentPricing = (vendor.agentPricing ?? []) as any[];
   const catName      = vendor.category?.name ?? '';
 
@@ -765,18 +785,20 @@ export function AgentTab({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] text-stone-400">{agent.currency || currency}</span>
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-200">
-                    +{markupPct}% markup
-                  </span>
+                  {!isSales && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-violet-50 text-violet-700 border-violet-200">
+                      +{markupPct}% markup
+                    </span>
+                  )}
                 </div>
               </div>
               {rates.length > 0 && (
               <div
                 className="grid gap-0 px-4 py-2.5 bg-stone-50 border-b border-stone-100"
-                style={{ gridTemplateColumns: '1fr 130px 130px' }}
+                style={{ gridTemplateColumns: isSales ? '1fr 130px' : '1fr 130px 130px' }}
               >
                 <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400">Activity</span>
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>
+                {!isSales && <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Base Price</span>}
                 <span className="text-[10px] font-semibold uppercase tracking-widest text-stone-400 text-right">Agent Price</span>
               </div>
               )}
@@ -799,14 +821,16 @@ export function AgentTab({
                       rIdx < rates.length - 1 && 'border-b border-stone-100',
                       rIdx % 2 === 1 && 'bg-stone-50/40',
                     )}
-                    style={{ gridTemplateColumns: '1fr 130px 130px' }}
+                    style={{ gridTemplateColumns: isSales ? '1fr 130px' : '1fr 130px 130px' }}
                   >
                     <span className="text-sm font-medium text-stone-800 truncate pr-4">{row.name}</span>
-                    <div className="flex items-center justify-end">
-                      <span className="text-xs font-semibold text-stone-500 tabular-nums">
-                        NPR {baseNpr.toLocaleString()}
-                      </span>
-                    </div>
+                    {!isSales && (
+                      <div className="flex items-center justify-end">
+                        <span className="text-xs font-semibold text-stone-500 tabular-nums">
+                          NPR {baseNpr.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-end">
                       <div className="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-lg">
                         <span className="text-sm font-bold text-violet-700 tabular-nums">
@@ -845,14 +869,16 @@ export function AgentTab({
                             'grid gap-0 px-4 py-2.5 items-center',
                             rIdx < pkg.pricing.length - 1 && 'border-b border-stone-100',
                           )}
-                          style={{ gridTemplateColumns: '1fr 130px 130px' }}
+                          style={{ gridTemplateColumns: isSales ? '1fr 130px' : '1fr 130px 130px' }}
                         >
                           <span className="text-sm text-stone-700 truncate pr-4">{row.label || '—'}</span>
-                          <div className="flex items-center justify-end">
-                            <span className="text-xs font-semibold text-stone-500 tabular-nums">
-                              NPR {baseNpr.toLocaleString()}
-                            </span>
-                          </div>
+                          {!isSales && (
+                            <div className="flex items-center justify-end">
+                              <span className="text-xs font-semibold text-stone-500 tabular-nums">
+                                NPR {baseNpr.toLocaleString()}
+                              </span>
+                            </div>
+                          )}
                           <div className="flex items-center justify-end">
                             <div className="flex items-center gap-1 px-2.5 py-1.5 bg-violet-50 border border-violet-200 rounded-lg">
                               <span className="text-sm font-bold text-violet-700 tabular-nums">
@@ -948,12 +974,14 @@ export function AgentTab({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-white border border-slate-200 rounded-xl">
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded bg-violet-200 border border-violet-300" />
-          <span className="text-[11px] font-medium text-violet-600">Selling = Nett × (1 + Markup%)</span>
+      {!isSales && (
+        <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-white border border-slate-200 rounded-xl">
+          <div className="flex items-center gap-2">
+            <div className="w-3 h-3 rounded bg-violet-200 border border-violet-300" />
+            <span className="text-[11px] font-medium text-violet-600">Selling = Nett × (1 + Markup%)</span>
+          </div>
         </div>
-      </div>
+      )}
 
       {agentPricing.map((agent: any, idx: number) => (
         <AgentPriceTable
