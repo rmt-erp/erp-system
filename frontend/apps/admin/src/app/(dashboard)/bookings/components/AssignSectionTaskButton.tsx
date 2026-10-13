@@ -62,7 +62,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
   const [onlySelected, setOnlySelected] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
-  const [dueDate, setDueDate] = useState("");
   // Multi-package bookings: whole booking (default) or a hand-picked set of itineraries.
   const [wholeBooking, setWholeBooking] = useState(true);
   const [pickedItineraries, setPickedItineraries] = useState<string[]>([]);
@@ -75,7 +74,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
   });
   const packages = booking?.packages ?? [];
   const isMultiPackage = packages.length > 1;
-  const today = new Date().toISOString().slice(0, 10);
 
   // Departments + users — same endpoint the Communication tab's "New task" form uses.
   const { data: options, isLoading: optionsLoading, isError: optionsError } = useQuery({
@@ -100,7 +98,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
     setPriority("medium");
     setOnlySelected(false);
     setPicked([]);
-    setDueDate("");
     setWholeBooking(true);
     setPickedItineraries([]);
   }
@@ -111,7 +108,6 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
         section,
         note: note.trim() || undefined,
         priority,
-        dueDate: dueDate || undefined,
         assigneeIds: onlySelected && picked.length ? picked : undefined,
       };
       // One request per itinerary picked (each is tracked and resolved on its own); otherwise a single whole-booking request.
@@ -276,36 +272,21 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-slate-600" htmlFor={`assign-due-${section}`}>
-                  Due date <span className="font-normal text-slate-400">(optional)</span>
-                </label>
-                <input
-                  id={`assign-due-${section}`}
-                  type="date"
-                  value={dueDate}
-                  min={today}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-orange-400 focus:outline-none focus:ring-1 focus:ring-orange-300"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-slate-600">Priority</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {PRIORITIES.map((p) => (
-                    <button
-                      key={p.value}
-                      type="button"
-                      onClick={() => setPriority(p.value)}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        priority === p.value ? p.active : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-slate-600">Priority</span>
+              <div className="flex flex-wrap gap-1.5">
+                {PRIORITIES.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => setPriority(p.value)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      priority === p.value ? p.active : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
               </div>
             </div>
 

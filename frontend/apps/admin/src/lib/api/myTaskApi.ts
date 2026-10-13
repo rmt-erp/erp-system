@@ -10,6 +10,15 @@ import { communicationTaskHref, isTaskSection, sectionTaskHref, type TaskSection
 
 export type MyTaskRelation = 'assigned_to_me' | 'assigned_by_me' | 'both';
 
+export interface MyTaskActivity {
+  message: string;
+  authorName: string | null;
+  at: string;
+  /** The signed-in user wrote it themselves. */
+  byMe: boolean;
+  kind: 'message' | 'system';
+}
+
 export interface MyTask {
   id: string;
   bookingId: string;
@@ -32,6 +41,11 @@ export interface MyTask {
   relation: MyTaskRelation;
   replyCount: number;
   lastReplyAt: string | null;
+  /**
+   * Newest line of the task's thread — a chat message or a system line such as
+   * "Priya changed Hotel Yak & Yeti status: Pending → Confirmed". Null for a task with no thread lines yet.
+   */
+  lastActivity: MyTaskActivity | null;
   /** Someone else did something on this task since the user last opened it. */
   unseen: boolean;
   createdAt: string;

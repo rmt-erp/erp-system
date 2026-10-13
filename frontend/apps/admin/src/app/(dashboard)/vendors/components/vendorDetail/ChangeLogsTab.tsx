@@ -11,6 +11,7 @@ import { vendorApi } from '@/lib/api/vendorApi';
 import type { VendorChangeLog, VendorChangeLogQuery, PaginatedChangeLogs } from '../../../../types/vendor';
 import { EmptyState, fmtRelative, fieldLabel } from './Shared';
 import { usePermission } from '@/hooks/use-permission';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 // ── Local type cfg (avoids importing from Shared to prevent circular dep) ─────
 const CHANGE_TYPE_CFG = {
@@ -170,7 +171,8 @@ interface Props {
 }
 
 export function ChangeLogsTab({ vendorId, onRevertSuccess }: Props) {
-  const canRevertLogs = usePermission('vendors.edit');
+  const isSales       = useIsSales();
+  const canRevertLogs = usePermission('vendors.edit') && !isSales;
   const [result,       setResult]       = useState<PaginatedChangeLogs | null>(null);
   const [loading,      setLoading]      = useState(true);
   const [filters,      setFilters]      = useState<VendorChangeLogQuery>({ page: 1, limit: 20 });

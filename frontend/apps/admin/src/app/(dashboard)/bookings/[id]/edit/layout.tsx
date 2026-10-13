@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
+import { useIsSales } from '@/hooks/use-is-sales';
 import { useAuthStore } from '@/store/auth.store';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { isBookingLocked } from '@/lib/booking-lock';
@@ -17,6 +18,9 @@ import { Lock, ArrowLeft } from 'lucide-react';
  * may open the booking edit page — hiding the Edit button alone isn't
  * enough, since the URL can still be typed directly. (The API enforces the
  * same rule in BookingsService#assertCanEdit.)
+ *
+ * Sales can only VIEW and AMEND a booking: the plain edit page is closed to them (typing the URL
+ * included); only the amendment editor (?amend=…&days=… on a confirmed booking) opens.
  *
  * Once the booking is confirmed it is LOCKED: the page still opens so the
  * booking can be looked through, but a banner says so and the whole page is
@@ -34,13 +38,16 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
     queryFn: () => bookingApi.getOne(bookingId as string),
     enabled: !!bookingId,
   });
-  const canEdit = useCanEditBooking(booking);
+  const canEditBase = useCanEditBooking(booking);
+  const isSales = useIsSales();
   const locked = isBookingLocked(booking);
   // Opened from the Amend button (?amend=…&days=…): the amendment editor does its own
   // locking — only the chosen days can be edited — so the whole-page lock is skipped.
   const searchParams = useSearchParams();
   const amending = locked && !!parseAmendQuery(searchParams);
   const viewOnly = locked && !amending;
+  // Sales may only get in through the amendment editor.
+  const canEdit = canEditBase && (!isSales || amending);
 
   // `inert` stops every click, keystroke and focus inside the page. Set via a
   // ref (not a JSX prop) so it behaves the same on every React version.

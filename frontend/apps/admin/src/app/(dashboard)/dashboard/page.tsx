@@ -31,11 +31,12 @@ import { itineraryApi, type Itinerary } from "@/lib/api/itineraryApi";
 import { bookingApi, type Booking, type BookingStatus } from "@/lib/api/bookingApi";
 import { itineraryCommentApi } from "@/lib/api/itineraryCommentApi";
 import { notificationsApi } from "@/lib/api/notificationsApi";
-import { categoryForType } from "@/lib/notifications/categories";
+import { categoryForType, isTaskNotificationType } from "@/lib/notifications/categories";
 import { MyFollowUpsWidget } from "@/app/(dashboard)/crm/components/MyFollowUpsWidget";
 import { RemindersSummaryCard } from "@/app/(dashboard)/crm/components/RemindersSummaryCard";
 import { ItineraryRequestsWidget } from "./components/ItineraryRequestsWidget";
 import { RecentCommentsWidget } from "./components/RecentCommentsWidget";
+import { TaskUpdatesWidget } from "./components/TaskUpdatesWidget";
 
 // ── Status style maps (kept in sync with the itinerary & bookings pages) ──────
 
@@ -323,7 +324,8 @@ export default function DashboardPage() {
   });
   const hasComments =
     hasHydrated &&
-    (loadingBellNotifications || bellNotifications.some((n) => categoryForType(n.type) === "comments"));
+    (loadingBellNotifications ||
+      bellNotifications.some((n) => categoryForType(n.type) === "comments" && !isTaskNotificationType(n.type)));
 
   const itineraryTotal = itineraryStats.reduce((sum, s) => sum + s.count, 0);
   const bookingsTotal = bookingsPage?.meta.total ?? 0;
@@ -406,6 +408,10 @@ export default function DashboardPage() {
       {/* Recent comment activity — same "only when there's something to see"
           rule as the widget above. */}
       {hasComments && <RecentCommentsWidget />}
+
+      {/* Task updates — assigned to you, replies, resolved and every status change on a task you
+          created or are assigned to. Renders nothing until there is something to show. */}
+      <TaskUpdatesWidget />
 
       {/* Page Header */}
       <div className="flex flex-col gap-5 border-b border-border/70 pb-6 sm:flex-row sm:items-center sm:justify-between">
@@ -609,8 +615,9 @@ export default function DashboardPage() {
       {/* My Follow-ups — due/overdue CRM tasks for the current user */}
       <MyFollowUpsWidget />
 
-      {/* Phase 5, item 4 — upcoming CRM reminders (follow-ups, expiring quotations, expiring documents) */}
-      <RemindersSummaryCard />
+      {/* Phase 5, item 4 — upcoming CRM reminders (follow-ups, expiring quotations, expiring documents).
+          Hidden entirely while there are no reminders. */}
+      <RemindersSummaryCard hideWhenEmpty />
 
       {/* ── Super admin: office-wide leaderboards ───────────────────────────── */}
       {/* hasHydrated guard: never render this on the server or the client's

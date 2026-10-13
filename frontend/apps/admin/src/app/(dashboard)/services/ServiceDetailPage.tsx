@@ -25,6 +25,8 @@ import { fmtDateDisplay, getValidityStatus } from './components/ServiceShared';
 import { ServiceAgentTab } from './components/ServiceAgentTab';
 import { Can } from '@/components/can';
 import { usePermission } from '@/hooks/use-permission';
+import { useIsSales } from '@/hooks/use-is-sales';
+import { useAuthStore } from '@/store/auth.store';
 
 interface PartnerGroup {
   id:               string;
@@ -106,6 +108,8 @@ function StatCard({ label, value, sub }: { label: string; value: string | number
 }
 
 function GuideStaffTab({ rates, usdRate, vatRate }: { rates: GuideStaffRateRecord[]; usdRate: number | null; vatRate: number | null }) {
+  // Sales dept: no Base / day, Markup, Rate w/ markup or VAT columns
+  const isSales = useIsSales();
   if (!rates || rates.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 border border-dashed border-stone-200 rounded-xl">
@@ -211,10 +215,14 @@ function GuideStaffTab({ rates, usdRate, vatRate }: { rates: GuideStaffRateRecor
               <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Role</th>
               <th className="text-center px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Pax</th>
               <th className="text-left  px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Rate w/ markup</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-sky-600 uppercase">VAT</th>
+              {!isSales && (
+                <>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base / day</th>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Markup</th>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Rate w/ markup</th>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-sky-600 uppercase">VAT</th>
+                </>
+              )}
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Total USD</th>
             </tr>
           </thead>
@@ -276,24 +284,28 @@ function GuideStaffTab({ rates, usdRate, vatRate }: { rates: GuideStaffRateRecor
                       <span className="text-stone-300 text-[11px]">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right text-xs text-stone-500 tabular-nums font-mono">
-                    NPR {Number(row.paymentPerDay).toLocaleString()}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
-                      {row.markupPercentage ?? 0}%
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right text-xs font-medium text-stone-700 tabular-nums font-mono">
-                    <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
-                      NPR {Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right text-xs text-sky-600 tabular-nums font-mono">
-                    <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
-                      + NPR {Math.round(row.vatAmount).toLocaleString()} ({row.effectiveVatPct}%)
-                    </span>
-                  </td>
+                  {!isSales && (
+                    <>
+                      <td className="px-4 py-3 text-right text-xs text-stone-500 tabular-nums font-mono">
+                        NPR {Number(row.paymentPerDay).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
+                          {row.markupPercentage ?? 0}%
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs font-medium text-stone-700 tabular-nums font-mono">
+                        <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
+                          NPR {Math.round(row.baseRateWithMarkup ?? 0).toLocaleString()}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-sky-600 tabular-nums font-mono">
+                        <span className={cn(isExpired ? 'text-red-400 line-through' : '')}>
+                          + NPR {Math.round(row.vatAmount).toLocaleString()} ({row.effectiveVatPct}%)
+                        </span>
+                      </td>
+                    </>
+                  )}
                   <td className="px-4 py-3 text-right">
                     <span className={cn(
                       'text-xs font-semibold tabular-nums',
@@ -317,6 +329,8 @@ function GuideStaffTab({ rates, usdRate, vatRate }: { rates: GuideStaffRateRecor
 // No NPR column is shown; the "isUsd" group flag is now irrelevant for display.
 
 function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate: number | null }) {
+  // Sales dept: no Base and Markup columns
+  const isSales = useIsSales();
   if (!rates || rates.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 border border-dashed border-stone-200 rounded-xl">
@@ -405,8 +419,12 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Name</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Description</th>
               <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Validity</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base</th>
-              <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
+              {!isSales && (
+                <>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-stone-400 uppercase">Base</th>
+                  <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase">Markup</th>
+                </>
+              )}
               <th className="text-right px-4 py-2.5 text-[10px] font-semibold tracking-widest text-emerald-600 uppercase">Selling (USD)</th>
             </tr>
           </thead>
@@ -469,19 +487,23 @@ function PermitRatesTab({ rates, usdRate }: { rates: PermitRateRecord[]; usdRate
                     )}
                   </td>
 
-                  {/* Base price — shown in whichever currency it was actually entered in (group-dependent) */}
-                  <td className="px-4 py-3 text-right text-xs font-medium tabular-nums font-mono">
-                    <span className={cn(isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
-                      {(row as any).isUsd === false ? 'रू ' : '$'}{Number(row.basePrice).toLocaleString()}
-                    </span>
-                  </td>
+                  {!isSales && (
+                    <>
+                      {/* Base price — shown in whichever currency it was actually entered in (group-dependent) */}
+                      <td className="px-4 py-3 text-right text-xs font-medium tabular-nums font-mono">
+                        <span className={cn(isExpired ? 'text-red-400 line-through' : 'text-stone-600')}>
+                          {(row as any).isUsd === false ? 'रू ' : '$'}{Number(row.basePrice).toLocaleString()}
+                        </span>
+                      </td>
 
-                  {/* Markup */}
-                  <td className="px-4 py-3 text-right">
-                    <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
-                      {row.markupPercentage}%
-                    </span>
-                  </td>
+                      {/* Markup */}
+                      <td className="px-4 py-3 text-right">
+                        <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">
+                          {row.markupPercentage}%
+                        </span>
+                      </td>
+                    </>
+                  )}
 
                   {/* Selling USD — directly from stored totalUsd */}
                   <td className="px-4 py-3 text-right">
@@ -570,6 +592,12 @@ function MarginTab({ group, catName }: { group: PartnerGroup | null; catName: st
 
 type AnyTabId = 'transport_pricing' | 'airline_v2_rates' | 'guide_staff' | 'permit_rates' | 'activities' | 'margin' | 'history' | 'agents';
 
+// Super Admin only (History tab). Same normalisation as the auth store / other hooks.
+const isSuperAdminRole = (role: string) => {
+  const k = (role ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return k === 'superadmin' || k === 'superadministrator';
+};
+
 function getTabsForCategory(name: string): { id: AnyTabId; label: string; icon: React.ElementType }[] {
   const historyTab = { id: 'history' as const, label: 'History', icon: History };
   const agentsTab  = { id: 'agents'  as const, label: 'Agents',  icon: Users   };
@@ -614,7 +642,13 @@ export default function ServiceDetailPage({
 }) {
   const router = useRouter();
   const canEdit = usePermission('services.edit');
-  const canDelete = usePermission('services.delete');
+  // Sales department: view-only, no Partner & margins tab, no History tab.
+  const isSales = useIsSales();
+  // History is visible to Super Admin only. False until the auth store hydrates (no flash for others).
+  const authHydrated = useAuthStore((s) => s._hasHydrated);
+  const authRoles    = useAuthStore((s) => s.user?.roles);
+  const isSuperAdmin = authHydrated && (authRoles ?? []).some(isSuperAdminRole);
+  const canDelete = usePermission('services.delete') && !isSales;
 
   const [service,       setService]       = useState<Service | null>(null);
   const [group,         setGroup]         = useState<PartnerGroup | null>(null);
@@ -699,7 +733,15 @@ export default function ServiceDetailPage({
 
   const catName   = service.category?.name ?? '';
   const CatIcon   = CAT_ICON[catName] ?? Truck;
-  const tabs      = getTabsForCategory(catName);
+  const allTabs   = getTabsForCategory(catName);
+  const tabs      = allTabs.filter(t =>
+    !(t.id === 'history' && !isSuperAdmin) &&   // History: Super Admin only
+    !(t.id === 'margin'  && isSales),           // Partner & margins: hidden for Sales
+  );
+  // Always render a tab the user is allowed to see.
+  const currentTab: AnyTabId = tabs.some(t => t.id === activeTab)
+    ? activeTab
+    : (tabs[0]?.id ?? activeTab);
   const airlineV2 = (service as any).airlineV2 as AirlineV2 | null | undefined;
 
   return (
@@ -744,6 +786,8 @@ export default function ServiceDetailPage({
             </div>
           </div>
 
+          {/* Sales department: view-only — no Edit / Delete */}
+          {!isSales && (
           <div className="flex items-center gap-2 shrink-0">
             <Can permission="services.edit">
               <button
@@ -773,13 +817,14 @@ export default function ServiceDetailPage({
               </button>
             </Can>
           </div>
+          )}
         </div>
 
         {/* Tab bar */}
         <div className="flex border-t border-stone-100 px-1">
           {tabs.map(tab => {
             const Icon   = tab.icon;
-            const active = activeTab === tab.id;
+            const active = currentTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -802,11 +847,11 @@ export default function ServiceDetailPage({
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-5 max-w-5xl">
 
-        {activeTab === 'transport_pricing' && (
+        {currentTab === 'transport_pricing' && (
           <TransportPricingTab rates={(service.transportVendorRates ?? []) as any[]} />
         )}
 
-        {activeTab === 'airline_v2_rates' && (
+        {currentTab === 'airline_v2_rates' && (
           airlineV2
             ? <AirlineV2RatesTab airlineV2={airlineV2} usdRate={usdRate} />
             : (
@@ -820,7 +865,7 @@ export default function ServiceDetailPage({
             )
         )}
 
-        {activeTab === 'guide_staff' && (
+        {currentTab === 'guide_staff' && (
           <GuideStaffTab
             rates={(service.guideStaffRates ?? []) as GuideStaffRateRecord[]}
             usdRate={usdRate}
@@ -828,7 +873,7 @@ export default function ServiceDetailPage({
           />
         )}
 
-        {activeTab === 'permit_rates' && (
+        {currentTab === 'permit_rates' && (
           // isUsd prop removed — permits always display in USD regardless of group flag
           <PermitRatesTab
             rates={(service.permitRates ?? []) as PermitRateRecord[]}
@@ -836,21 +881,21 @@ export default function ServiceDetailPage({
           />
         )}
 
-        {activeTab === 'activities' && (
+        {currentTab === 'activities' && (
           <ActivitiesTab
             activities={(service as any).serviceActivities ?? []}
           />
         )}
 
-        {activeTab === 'margin' && (
+        {currentTab === 'margin' && (
           <MarginTab group={group} catName={catName} />
         )}
 
-        {activeTab === 'agents' && (
+        {currentTab === 'agents' && (
           <ServiceAgentTab service={service} usdRate={usdRate} />
         )}
 
-        {activeTab === 'history' && (
+        {currentTab === 'history' && isSuperAdmin && (
           <ServiceHistoryTab
             serviceId={serviceId}
             catName={catName}

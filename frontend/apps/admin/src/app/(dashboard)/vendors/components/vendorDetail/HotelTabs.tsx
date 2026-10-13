@@ -19,6 +19,7 @@ import {
 } from '@/app/(dashboard)/vendors/components/vendorShared';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { InventoryRoomTypeItem } from '@/lib/api/vendorApi';
+import { useIsSales } from '@/hooks/use-is-sales';
 
 // ── Hotel Inventory Tab ───────────────────────────────────────────────────────
 export function HotelInventoryTab({ vendor }: { vendor: Vendor }) {
@@ -132,6 +133,7 @@ export function RoomRatesTab({
   toUsd: (v: number) => number | null; currency: string;
   mealPlanCodes: { code: string; name: string; items?: string[] }[];
 }) {
+  const isSales = useIsSales();   // Sales dept: no Nett column, no FIT/GIT margin %
   const rooms = vendor.roomTypeRates ?? [];
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -144,7 +146,7 @@ export function RoomRatesTab({
 
   return (
     <div className="space-y-4">
-      {(fitMargin > 0 || gitMargin > 0) && (
+      {!isSales && (fitMargin > 0 || gitMargin > 0) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-400 font-medium">Margins from partner group:</span>
           <span className="font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
@@ -255,7 +257,7 @@ export function RoomRatesTab({
                       ) : (
                         <div className="overflow-x-auto">
                           <table className="w-full text-xs min-w-[400px]">
-                            <thead><RateTableHead currency={currency} /></thead>
+                            <thead><RateTableHead currency={currency} hideNett={isSales} /></thead>
                             <tbody>
                               {sortedTiers.map((tier, tIdx) => {
                                 const nv = Number(nett[tier] ?? 0);
@@ -264,7 +266,9 @@ export function RoomRatesTab({
                                 return (
                                   <tr key={tier} className={cn('border-b border-slate-50 last:border-0', tIdx % 2 ? 'bg-slate-50/40' : 'bg-white')}>
                                     <td className="px-4 py-2 font-medium text-slate-700">{tier}</td>
-                                    <td className="px-2 py-1.5 min-w-[90px]"><NetCell value={nv || null} currency={currency} /></td>
+                                    {!isSales && (
+                                      <td className="px-2 py-1.5 min-w-[90px]"><NetCell value={nv || null} currency={currency} /></td>
+                                    )}
                                     <td className="px-2 py-1.5 min-w-[100px]">
                                       <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
                                     </td>
@@ -319,6 +323,7 @@ export function MealsTab({
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
+  const isSales  = useIsSales();   // Sales dept: no Nett column
   const meals    = (vendor.mealExtraServices ?? []) as any[];
   const extra    = ((vendor.additionalProducts ?? []) as any[]).filter((p: any) => p.unit !== '__package__');
   const mealRows = meals.filter(m => !m.routeType && !m.vehicleType);
@@ -344,7 +349,9 @@ export function MealsTab({
                 <tr className="bg-slate-50 border-b border-slate-200">
                   <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Service</th>
                   <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Unit</th>
-                  <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                  {!isSales && (
+                    <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                  )}
                   <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
                   <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
                   <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-400 uppercase text-center">Mand.</th>
@@ -361,7 +368,9 @@ export function MealsTab({
                         <span className="font-medium text-slate-800">{m.name}</span>
                       </td>
                       <td className="px-3 py-2 text-center text-slate-500">{m.unit || '—'}</td>
-                      <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nv || null} currency={currency} /></td>
+                      {!isSales && (
+                        <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nv || null} currency={currency} /></td>
+                      )}
                       <td className="px-2 py-1.5 min-w-[100px]">
                         <PriceCell amount={fv} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
                       </td>
@@ -429,6 +438,7 @@ export function PackagesTab({
   vendor: Vendor; fitMargin: number; gitMargin: number;
   toUsd: (v: number) => number | null; currency: string;
 }) {
+  const isSales = useIsSales();   // Sales dept: no Nett column
   const pkgs = ((vendor as any).additionalProducts ?? []).filter((p: any) => p.unit === '__package__');
 
   if (pkgs.length === 0) {
@@ -574,7 +584,9 @@ export function PackagesTab({
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200">
                         <th className="text-left px-4 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase">Basis</th>
-                        <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                        {!isSales && (
+                          <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-slate-500 uppercase text-center">Net ({currency})</th>
+                        )}
                         <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-amber-600 uppercase text-center">FIT</th>
                         <th className="px-3 py-2.5 text-[10px] font-semibold tracking-widest text-blue-600 uppercase text-center">GIT</th>
                       </tr>
@@ -587,7 +599,9 @@ export function PackagesTab({
                         return (
                           <tr key={idx} className={cn('border-b border-slate-50 last:border-0', idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40')}>
                             <td className={cn('px-4 py-2.5 font-medium', isExpired ? 'text-red-400 line-through' : 'text-slate-700')}>{row.label || '—'}</td>
-                            <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                            {!isSales && (
+                              <td className="px-2 py-1.5 min-w-[80px]"><NetCell value={nett || null} currency={currency} /></td>
+                            )}
                             <td className="px-2 py-1.5 min-w-[100px]">
                               <PriceCell amount={fit} currency={currency} toUsd={toUsd} colorCls="text-amber-700" borderCls="border-amber-200" bgCls="bg-amber-50" />
                             </td>

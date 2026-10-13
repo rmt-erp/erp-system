@@ -21,6 +21,7 @@ import { UsersService, CreateUserDto, UpdateUserDto } from '../services/users.se
 import { CurrentUser } from '../decorators/current-user.decorator';
 import { RequirePermission } from '../decorators/permissions.decorator';
 import { AssignRolesDto } from '../dto/roles.dto';
+import { SetUserPasswordDto, SetUserStatusDto } from '../dto/user-admin.dto';
 
 
 @ApiTags('Users')
@@ -77,8 +78,26 @@ export class UsersController {
     update(
         @Param('id', ParseUUIDPipe) id: string,
         @Body() dto: UpdateUserDto,
+        @CurrentUser() actor: { id: string; roles?: string[] },
     ) {
-        return this.usersService.update(id, dto);
+        return this.usersService.update(id, dto, actor);
+    }
+
+    @Patch(':id/status')
+    @ApiOperation({
+        summary: 'Enable or disable a user account',
+        description:
+            'Disabled users cannot sign in and lose API access immediately. ' +
+            'You cannot disable yourself, and only a super admin can change the status ' +
+            'of another super admin.',
+    })
+    @RequirePermission('users.manage')
+    setStatus(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() dto: SetUserStatusDto,
+        @CurrentUser() actor: { id: string; roles?: string[] },
+    ) {
+        return this.usersService.setStatus(id, dto.isActive, actor);
     }
 
     @Delete(':id')
@@ -105,6 +124,23 @@ export class UsersController {
         // admin-dev, admin-uat) the request actually came from.
         const origin = extractOriginFromHeaders(req.headers);
         return this.usersService.resetPassword(id, origin);
+    }
+
+    @Post(':id/set-password')
+    @HttpCode(HttpStatus.OK)
+    @ApiOperation({
+        summary: "Super admin: set a user's password directly",
+        description:
+            'Sets the password immediately, without sending an email. Restricted to super ' +
+            'admins. The email-based reset (POST :id/reset-password) remains available.',
+    })
+    @RequirePermission('users.manage')
+    setPassword(
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body() dto: SetUserPasswordDto,
+        @CurrentUser() actor: { id: string; roles?: string[] },
+    ) {
+        return this.usersService.setPassword(id, dto.newPassword, actor);
     }
 
     @Get(':id/roles')

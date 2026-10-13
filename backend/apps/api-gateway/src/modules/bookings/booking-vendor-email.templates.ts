@@ -13,7 +13,7 @@ import type { VendorEmailLine } from './utils/vendor-email-lines.util';
  *   {{arrivalDate}} {{departureDate}} {{servicesTable}} {{voucherNumbers}} {{amendmentNote}}
  *   {{senderName}} {{senderEmail}} {{companyName}}
  *   Preliminary-booking fields: {{bookingFileName}} {{qtRefNo}} {{fileRef}} {{paxNames}} {{servicesList}}
- *   {{serviceArrivalDate}} {{serviceDepartureDate}}
+ *   {{serviceArrivalDate}} {{serviceDepartureDate}} {{serviceDates}}
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -51,6 +51,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{servicesList}}',
   '{{serviceArrivalDate}}',
   '{{serviceDepartureDate}}',
+  '{{serviceDates}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -125,6 +126,38 @@ export const DEFAULT_VENDOR_TEMPLATES: Record<VendorEmailKind, BuiltInVendorTemp
   },
 };
 
+/**
+ * Activity-supplier variants of the preliminary / final emails. Suppliers are not hotels, so the
+ * opening sentence says "services" only, and "Service Required Date" shows the date(s) the supplier
+ * is needed on one line — no Arrival / Departure pair. Hotel, transport and flight emails keep the
+ * standard text above.
+ */
+const SUPPLIER_DATE_BLOCK = `<p>Service Required Date: {{serviceDates}}</p>`;
+
+export const DEFAULT_SUPPLIER_VENDOR_TEMPLATES: Partial<Record<VendorEmailKind, BuiltInVendorTemplate>> = {
+  [VendorEmailKind.PRELIMINARY]: {
+    ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY],
+    name: 'Preliminary booking – activity supplier (standard)',
+    bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY].bodyHtml
+      .replace('reserve and confirm accommodation and services', 'reserve and confirm services')
+      .replace(/<p>\s*Service Required Date:<br\/>[\s\S]*?<\/p>/, SUPPLIER_DATE_BLOCK),
+  },
+  [VendorEmailKind.FINAL]: {
+    ...DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL],
+    name: 'Final booking – activity supplier (standard)',
+    bodyHtml: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].bodyHtml.replace(
+      /<p>\s*Service Required Date:<br\/>[\s\S]*?<\/p>/,
+      SUPPLIER_DATE_BLOCK,
+    ),
+  },
+};
+
+/** The built-in email text for this kind — the activity-supplier variant for the suppliers section. */
+export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
+  if (section === 'suppliers') return DEFAULT_SUPPLIER_VENDOR_TEMPLATES[kind] ?? DEFAULT_VENDOR_TEMPLATES[kind];
+  return DEFAULT_VENDOR_TEMPLATES[kind];
+}
+
 // ── Merge ───────────────────────────────────────────────────────────────────
 
 export const escapeHtml = (s: string): string =>
@@ -163,6 +196,8 @@ export interface VendorEmailMergeFields {
   /** First / last date this vendor is required (check-in / check-out for hotels). */
   serviceArrivalDate: string;
   serviceDepartureDate: string;
+  /** Every distinct date this vendor is needed on, comma-separated (one date for a single-day service). */
+  serviceDates: string;
   /** Raw HTML (already safe) — built by buildServicesTableHtml. */
   servicesTableHtml: string;
 }
@@ -189,6 +224,7 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     servicesList: f.servicesListText.replace(/\n/g, '; '),
     serviceArrivalDate: f.serviceArrivalDate,
     serviceDepartureDate: f.serviceDepartureDate,
+    serviceDates: f.serviceDates,
     servicesTable: '',
     amendmentNote: '',
   };
@@ -221,6 +257,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
       .join('<br/>'),
     serviceArrivalDate: escapeHtml(f.serviceArrivalDate),
     serviceDepartureDate: escapeHtml(f.serviceDepartureDate),
+    serviceDates: escapeHtml(f.serviceDates),
     servicesTable: f.servicesTableHtml,
     amendmentNote:
       kind === VendorEmailKind.AMENDMENT

@@ -364,6 +364,21 @@ export class Booking {
     @Column({ name: 'frozen_by_name', type: 'varchar', nullable: true })
     frozenByName: string | null;
 
+    // ── Invoice tracking (Bookings list / Department Dashboard table) ────────
+    // Set through PATCH /bookings/:id/invoice-tracking — NOT through the normal
+    // booking update, so it keeps working after the booking is confirmed/locked.
+    /** null = nothing yet · 'sent' · 'payment_received' */
+    @Column({ name: 'invoice_status', type: 'varchar', length: 30, nullable: true })
+    invoiceStatus: 'sent' | 'payment_received' | null;
+
+    /** Date the invoice was issued (YYYY-MM-DD). */
+    @Column({ name: 'invoice_date', type: 'date', nullable: true })
+    invoiceDate: string | null;
+
+    /** Date the invoice was sent to the customer (YYYY-MM-DD). */
+    @Column({ name: 'invoice_sent_date', type: 'date', nullable: true })
+    invoiceSentDate: string | null;
+
     @Column({ type: 'text', nullable: true })
     notes: string | null;
 
