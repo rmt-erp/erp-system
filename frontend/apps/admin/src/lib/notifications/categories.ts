@@ -23,6 +23,8 @@ export const NOTIFICATION_CATEGORIES: NotificationCategory[] = [
       'itinerary_lock_declined',
       // Reservation: send the final booking email + vouchers to a vendor (15 days before arrival).
       'booking_vendor_final_due',
+      // Automatic Reservation task: send the hotel's final booking email + voucher (15 days before check-in).
+      'booking_task_hotel_final_due',
       // Vendor invoice verification: awaiting the Manager's approval, change requests for the Admin and their outcome.
       'booking_invoice_pending',
       'booking_invoice_approved',

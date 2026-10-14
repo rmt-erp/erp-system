@@ -86,3 +86,14 @@ export const sectionTaskHref = (bookingId: string, section: TaskSection, taskId:
 /** Opens the task's chat on the booking's Communication tab. */
 export const communicationTaskHref = (bookingId: string, taskId: string) =>
   `/bookings/${bookingId}?tab=communication&task=${taskId}`;
+
+/**
+ * "Final booking due — <hotel>": created automatically for Reservation 15 days before a hotel check-in
+ * (no human author). Mirrors backend utils/final-booking-task.util.ts.
+ */
+export const FINAL_BOOKING_TASK_PREFIX = "Final booking due";
+export const isFinalBookingTask = (t: {
+  section?: string | null;
+  authorId?: string | null;
+  title?: string | null;
+}): boolean => t.section === "stay" && !t.authorId && !!t.title?.startsWith(FINAL_BOOKING_TASK_PREFIX);

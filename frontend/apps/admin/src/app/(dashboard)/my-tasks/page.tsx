@@ -9,7 +9,7 @@ import {
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
-import { isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
+import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -63,7 +63,9 @@ function TaskRow({ task }: { task: MyTask }) {
   // "Assign Task" from the booking's Itinerary table: the department's headline, with the band it came from.
   const section = isTaskSection(task.section) ? task.section : null;
   const sentByMe = task.relation === "assigned_by_me";
-  const headline = section
+  const headline = isFinalBookingTask(task)
+    ? task.title
+    : section
     ? sentByMe
       ? `You assigned a ${TASK_SECTION_LABEL[section]} task for booking file ${task.bookingNumber ?? "—"}`
       : sectionTaskHeadline(task.bookingNumber)

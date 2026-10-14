@@ -13,6 +13,7 @@ import {
 } from '../bookings/entities/booking-supplier-status.entity';
 import { BookingSupplierStatusService } from '../bookings/services/booking-supplier-status.service';
 import { BookingTaskService, prettyStatus } from '../bookings/services/booking-task.service';
+import { BookingHotelFinalTaskService } from '../bookings/services/booking-hotel-final-task.service';
 import { SECTION_BY_DASHBOARD_CODE } from '../bookings/utils/task-section.util';
 import type { ItineraryDay } from '../itinerary/entities/itinerary.entity';
 import type { RequestUser } from '../itinerary/services/itinerary.service';
@@ -278,6 +279,7 @@ export class DepartmentDashboardService {
     private readonly taskRepo: Repository<BookingTask>,
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly bookingTaskService: BookingTaskService,
+    private readonly hotelFinalTasks: BookingHotelFinalTaskService,
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
@@ -519,6 +521,8 @@ export class DepartmentDashboardService {
         { bookingId: booking.id, from: prettyStatus(previousStatus), to: prettyStatus(booking.status) ?? booking.status },
         currentUser,
       );
+      // Moving a booking to Confirmed makes it a made booking — flag hotels already inside the 15-day window.
+      void this.hotelFinalTasks.syncBooking(booking.id).catch(() => undefined);
     }
     return { bookingId: booking.id, status: booking.status };
   }

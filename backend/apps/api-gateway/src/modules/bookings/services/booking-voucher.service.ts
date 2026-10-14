@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Company } from '@app/settings';
+import { User } from '@app/auth';
 import {
   BookingVoucher,
   VoucherType,
@@ -9,13 +11,34 @@ import {
   TransferVoucherDetails,
 } from '../entities/booking-voucher.entity';
 import { Booking } from '../entities/booking.entity';
+import { Vendor } from '../../vendors/entities/vendor.entity';
+import { Quotation } from '../../crm/entities/quotation.entity';
 import { GenerateVoucherDto } from '../dto/generate-voucher.dto';
 import { BookingPdfService } from './booking-pdf.service';
+import { pdfTemplateAssetDataUri, resolveImageSrcForRender } from '../../shared/pdf-render.util';
 
+/** Marker written into every voucher built with the "Service Order Voucher" layout. */
+const VOUCHER_LAYOUT = 'service-order-v1';
+
+/** 12 Oct 2026 */
 function fmtDate(d: string | Date | null | undefined): string {
-  if (!d) return '—';
-  return new Date(d).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (!d) return '';
+  const date = new Date(d);
+  if (Number.isNaN(+date)) return '';
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
+
+function esc(s: string | number | null | undefined): string {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
+  (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || null;
 
 /**
  * JSON.stringify with sorted keys — Postgres jsonb does not keep key order, so comparing a voucher
@@ -33,11 +56,52 @@ function stableStringify(value: unknown): string {
     .join(',')}}`;
 }
 
+/**
+ * Compares stored voucher details with freshly built ones, looking ONLY at the keys the stored
+ * voucher has. Vouchers issued before the "Service Order Voucher" layout have fewer keys than new
+ * ones; comparing just their own keys means an unchanged old voucher is still recognised as
+ * unchanged (and reused) instead of being cancelled and re-issued under a new number.
+ */
+function sameDetails(stored: unknown, fresh: unknown): boolean {
+  const a = (stored ?? {}) as Record<string, unknown>;
+  const b = (fresh ?? {}) as Record<string, unknown>;
+  const pick = (o: Record<string, unknown>) => Object.fromEntries(Object.keys(a).map((k) => [k, o[k] ?? null]));
+  return stableStringify(pick(a)) === stableStringify(pick(b));
+}
+
+/** Everything about the issuing company / signer that goes on the voucher but is not part of the booking. */
+interface VoucherContext {
+  company: {
+    name: string;
+    address: string | null;
+    phone: string | null;
+    fax: string | null;
+    email: string | null;
+    tpin: string | null;
+    logo: string | null;
+  };
+  /** "<booking file name or number> / <QT number>" */
+  bookingRef: string;
+  guestName: string;
+  guests: string;
+  nationality: string;
+  signedBy: string | null;
+  vendorAddress: string | null;
+}
+
 @Injectable()
 export class BookingVoucherService {
   constructor(
     @InjectRepository(BookingVoucher)
     private readonly repo: Repository<BookingVoucher>,
+    @InjectRepository(Company)
+    private readonly companyRepo: Repository<Company>,
+    @InjectRepository(Quotation)
+    private readonly quotationRepo: Repository<Quotation>,
+    @InjectRepository(Vendor)
+    private readonly vendorRepo: Repository<Vendor>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly pdfService: BookingPdfService,
   ) {}
 
@@ -99,6 +163,16 @@ export class BookingVoucherService {
       .map((p) => p.paxName || `Pax ${p.label}`);
   }
 
+  /** "AP Package", "MAP Package (3N/4D)" — the meal plan picked for the stay, or null. */
+  private mealPlanOf(h: any): string | null {
+    const packages: string[] = (h.packageLines ?? [])
+      .map((p: any) => (p?.duration ? `${p.name} (${p.duration})` : p?.name))
+      .filter(Boolean);
+    if (packages.length) return packages.join(', ');
+    const meals: string[] = (h.mealLines ?? []).map((m: any) => m?.name).filter(Boolean);
+    return meals.length ? meals.join(', ') : null;
+  }
+
   private hotelDetails(booking: Booking, h: any): HotelVoucherDetails {
     const checkIn = h.checkIn ?? null;
     const checkOut = h.checkOut ?? null;
@@ -117,6 +191,57 @@ export class BookingVoucherService {
         occupants: this.occupantsForRoom(booking, r.roomTypeName),
       })),
       notes: h.notes ?? null,
+      mealPlan: this.mealPlanOf(h),
+    };
+  }
+
+  // ── Context shared by every voucher of a booking ──────────────────────────
+
+  private async companyHeader(): Promise<VoucherContext['company']> {
+    const company = await this.companyRepo.find({ order: { createdAt: 'ASC' }, take: 1 }).then((r) => r[0] ?? null);
+    const logo =
+      resolveImageSrcForRender(company?.logoUrl) ||
+      pdfTemplateAssetDataUri(__dirname, 'header-logo-left.png', 'image/png') ||
+      null;
+    return {
+      name: company?.legalName?.trim() || process.env.MAIL_FROM_NAME || 'Travel Desk',
+      address: company?.address?.trim() || null,
+      phone: company?.phone?.trim() || null,
+      // The company settings have no fax field — set VOUCHER_COMPANY_FAX in the environment to print one.
+      fax: process.env.VOUCHER_COMPANY_FAX?.trim() || null,
+      email: company?.email?.trim() || null,
+      tpin: company?.vatPan?.trim() || null,
+      logo,
+    };
+  }
+
+  private async voucherContext(booking: Booking, vendorId: string | null, userId?: string): Promise<VoucherContext> {
+    const [company, quotation, vendor, user] = await Promise.all([
+      this.companyHeader(),
+      booking.quotationId
+        ? this.quotationRepo
+            .findOne({ where: { id: booking.quotationId }, select: ['id', 'quotationNumber'] })
+            .catch(() => null)
+        : Promise.resolve(null),
+      vendorId ? this.vendorRepo.findOne({ where: { id: vendorId } }).catch(() => null) : Promise.resolve(null),
+      userId ? this.userRepo.findOne({ where: { id: userId } }).catch(() => null) : Promise.resolve(null),
+    ]);
+
+    const fileRef = booking.bookingFileName?.trim() || booking.bookingNumber;
+    const qtRef = quotation?.quotationNumber?.trim() ?? '';
+    const pax = booking.paxDetails ?? [];
+    const nationalities = [...new Set(pax.map((p) => p?.nationality?.trim()).filter((n): n is string => !!n))];
+    const headcount =
+      booking.paxSize || (booking.adultsCount ?? 0) + (booking.childrenCount ?? 0) + (booking.infantsCount ?? 0);
+
+    return {
+      company,
+      bookingRef: [fileRef, qtRef].filter(Boolean).join(' / '),
+      guestName: booking.customerName?.trim() || pax.find((p) => p?.paxName?.trim())?.paxName?.trim() || '',
+      guests: headcount ? String(headcount) : '',
+      nationality: nationalities.join(', '),
+      signedBy: fullName(user),
+      vendorAddress: [vendor?.address?.trim(), vendor?.city?.trim()].filter(Boolean).join(', ') || null,
     };
   }
 
@@ -134,7 +259,7 @@ export class BookingVoucherService {
       status: VoucherStatus.GENERATED,
       generatedBy: userId ?? null,
     });
-    voucher.pdfHtml = this.buildHotelVoucherHtml(booking, voucherNumber, details);
+    voucher.pdfHtml = await this.renderHtml(booking, voucher);
     return this.repo.save(voucher);
   }
 
@@ -164,7 +289,7 @@ export class BookingVoucherService {
       status: VoucherStatus.GENERATED,
       generatedBy: userId ?? null,
     });
-    voucher.pdfHtml = this.buildTransferVoucherHtml(booking, voucherNumber, details);
+    voucher.pdfHtml = await this.renderHtml(booking, voucher);
     return this.repo.save(voucher);
   }
 
@@ -177,6 +302,9 @@ export class BookingVoucherService {
    * with identical details is REUSED (so sending the final email twice never creates duplicates);
    * otherwise a new voucher is created. Live vouchers of this vendor that no longer match any
    * selection (the itinerary changed) are marked CANCELLED — their numbers are never reused.
+   *
+   * A reused voucher that was never sent and still carries the old plain layout is re-rendered in
+   * place (same number) so the vendor always receives the Service Order Voucher layout.
    */
   async ensureForVendor(
     booking: Booking,
@@ -214,12 +342,16 @@ export class BookingVoucherService {
     const result: BookingVoucher[] = [];
 
     for (const w of wanted) {
-      const key = stableStringify(w.details);
       const match = live.find(
-        (v) => unused.has(v.id) && (v.dayNumber ?? null) === (w.day.dayNumber ?? null) && stableStringify(v.details) === key,
+        (v) => unused.has(v.id) && (v.dayNumber ?? null) === (w.day.dayNumber ?? null) && sameDetails(v.details, w.details),
       );
       if (match) {
         unused.delete(match.id);
+        if (match.status !== VoucherStatus.SENT && !match.pdfHtml?.includes(VOUCHER_LAYOUT)) {
+          match.details = w.details;
+          match.pdfHtml = await this.renderHtml(booking, match, userId);
+          await this.repo.save(match);
+        }
         result.push(match);
         continue;
       }
@@ -272,65 +404,156 @@ export class BookingVoucherService {
     return this.pdfService.renderPdfBuffer(html);
   }
 
-  // ── Simple, self-contained voucher HTML templates ──────────────────────────
+  // ── "Service Order Voucher" HTML ───────────────────────────────────────────
 
-  private shell(booking: Booking, voucherNumber: string, kicker: string, bodyHtml: string): string {
+  private async renderHtml(booking: Booking, voucher: BookingVoucher, userId?: string): Promise<string> {
+    const ctx = await this.voucherContext(booking, voucher.vendorId ?? null, userId ?? voucher.generatedBy ?? undefined);
+    return voucher.voucherType === VoucherType.HOTEL
+      ? this.buildHotelVoucherHtml(voucher.voucherNumber, voucher.details as HotelVoucherDetails, ctx)
+      : this.buildTransferVoucherHtml(voucher.voucherNumber, voucher.details as TransferVoucherDetails, ctx);
+  }
+
+  /** "Deluxe Double (2 rooms, AP Package)" — one line per room type. */
+  private roomLines(d: HotelVoucherDetails): string[] {
+    const counts = new Map<string, number>();
+    for (const r of d.rooms ?? []) {
+      const name = r.roomTypeName?.trim();
+      if (!name) continue;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([name, qty]) => {
+      const inner = [`${qty} room${qty === 1 ? '' : 's'}`, d.mealPlan].filter(Boolean).join(', ');
+      return `${name} (${inner})`;
+    });
+  }
+
+  private shell(
+    ctx: VoucherContext,
+    voucherNumber: string,
+    toLine: string,
+    recipientName: string,
+    recipientAddress: string | null,
+    rows: { left: [string, string]; right: [string, string] | null }[],
+    remarks: string | null,
+  ): string {
+    const c = ctx.company;
+    const contact = [
+      c.address ? `<div>${esc(c.address)}</div>` : '',
+      c.phone ? `<div>Phone: ${esc(c.phone)}</div>` : '',
+      c.fax ? `<div>Fax: ${esc(c.fax)}</div>` : '',
+      c.email ? `<div>Email: <span class="mail">${esc(c.email)}</span></div>` : '',
+    ].join('');
+
+    const bodyRows = rows
+      .map(
+        (r) => `<tr>
+          <td class="l">${esc(r.left[0])}</td><td class="v">${r.left[1]}</td>
+          <td class="l">${r.right ? esc(r.right[0]) : ''}</td><td class="v">${r.right ? r.right[1] : ''}</td>
+        </tr>`,
+      )
+      .join('');
+
     return `<!DOCTYPE html>
 <html><head><meta charset="utf-8" />
+<meta name="voucher-layout" content="${VOUCHER_LAYOUT}" />
+<title>${esc(voucherNumber)}</title>
 <style>
-  @page { margin: 32px; }
-  body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; }
-  .kicker { font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: #0284c7; font-weight: 700; }
-  h1 { font-size: 22px; margin: 4px 0 2px; }
-  .sub { color: #64748b; font-size: 12px; margin-bottom: 20px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; }
-  td { padding: 8px 0; border-bottom: 1px solid #e2e8f0; font-size: 13px; vertical-align: top; }
-  td.label { color: #64748b; width: 160px; }
-  td.value { font-weight: 600; }
-  .box { border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px 20px; margin-top: 16px; }
-  .footer { margin-top: 28px; font-size: 11px; color: #94a3b8; }
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Times New Roman', Times, 'Liberation Serif', serif; font-size: 12.5px; line-height: 1.35; color: #000; margin: 0; padding: 48px 58px; }
+  .logo { height: 58px; margin-bottom: 20px; }
+  .logo img { height: 58px; max-width: 220px; object-fit: contain; }
+  .company { font-weight: bold; margin-bottom: 8px; }
+  .contact div { line-height: 1.3; }
+  .mail { color: #0563c1; text-decoration: underline; }
+  hr.rule { border: 0; border-top: 1px solid #000; margin: 6px 0 0; }
+  .tpin { text-align: right; font-size: 11px; margin-top: 2px; }
+  h1.title { text-align: center; font-size: 15.5px; font-weight: bold; text-decoration: underline; margin: 4px 0 24px; letter-spacing: .2px; }
+  .to div { line-height: 1.35; }
+  p { margin: 0; }
+  .gap { height: 16px; }
+  table.det { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  table.det td { vertical-align: top; padding: 3px 4px 3px 0; }
+  td.l { width: 23%; white-space: nowrap; }
+  td.v { width: 27%; padding-right: 16px; }
+  .note { text-decoration: underline; margin-top: 18px; }
+  .sig { width: 105px; border-top: 1px solid #000; margin: 14px 0 6px; }
+  .ref { font-size: 9.5px; color: #555; margin-top: 30px; }
 </style></head>
-<body>
-  <div class="kicker">${kicker}</div>
-  <h1>${voucherNumber}</h1>
-  <div class="sub">Booking ${booking.bookingNumber} &middot; ${booking.customerName ?? 'Guest'} &middot; ${booking.destination ?? ''}</div>
-  ${bodyHtml}
-  <div class="footer">Generated automatically from the itinerary on ${fmtDate(new Date())}. Please verify details with the supplier before travel.</div>
+<body data-voucher-layout="${VOUCHER_LAYOUT}">
+  <div class="logo">${c.logo ? `<img src="${c.logo}" alt="" />` : ''}</div>
+  <div class="company">${esc(c.name)}</div>
+  <div class="contact">${contact}</div>
+  <hr class="rule" />
+  <div class="tpin">TPIN no: ${esc(c.tpin ?? '')}</div>
+
+  <h1 class="title">SERVICE ORDER VOUCHER</h1>
+
+  <div class="to">
+    <div>To: ${esc(toLine)}</div>
+    <div>${esc(recipientName)}</div>
+    <div>${esc(recipientAddress ?? '')}</div>
+  </div>
+
+  <div class="gap"></div>
+  <p>Dear Sir/Madam,</p>
+  <div class="gap"></div>
+  <p>We would like to request you to provide the following services to our valuable guest.</p>
+
+  <table class="det">
+    ${bodyRows}
+    <tr><td class="l">Remarks:</td><td class="v" colspan="3">${esc(remarks ?? '')}</td></tr>
+  </table>
+
+  <p class="note">Note: Kindly issue the bills as per service order voucher provided with name of the company.</p>
+
+  <div class="gap"></div>
+  <p>Thanking you for your kind cooperation.</p>
+  <div class="sig"></div>
+  <p>Best Regards,</p>
+  ${ctx.signedBy ? `<p>${esc(ctx.signedBy)}</p>` : ''}
+  <p>${esc(c.name)}</p>
+
+  <div class="ref">Voucher No. ${esc(voucherNumber)}</div>
 </body></html>`;
   }
 
-  private buildHotelVoucherHtml(booking: Booking, voucherNumber: string, d: HotelVoucherDetails): string {
-    const roomsRows = d.rooms
-      .map(
-        (r) => `<tr><td class="label">${r.roomTypeName}</td><td class="value">${r.occupants.length ? r.occupants.join(', ') : '—'}</td></tr>`,
-      )
-      .join('');
-    const body = `
-      <div class="box">
-        <table>
-          <tr><td class="label">Hotel</td><td class="value">${d.vendorName}</td></tr>
-          <tr><td class="label">Check-in</td><td class="value">${fmtDate(d.checkIn)}</td></tr>
-          <tr><td class="label">Check-out</td><td class="value">${fmtDate(d.checkOut)}</td></tr>
-          <tr><td class="label">Nights</td><td class="value">${d.nights ?? '—'}</td></tr>
-          ${roomsRows}
-          ${d.notes ? `<tr><td class="label">Notes</td><td class="value">${d.notes}</td></tr>` : ''}
-        </table>
-      </div>`;
-    return this.shell(booking, voucherNumber, 'Hotel Voucher', body);
+  private buildHotelVoucherHtml(voucherNumber: string, d: HotelVoucherDetails, ctx: VoucherContext): string {
+    const rooms = this.roomLines(d);
+    const departure = d.checkOut
+      ? `${esc(fmtDate(d.checkOut))}${d.nights ? `, ${d.nights} night${d.nights === 1 ? '' : 's'}` : ''}`
+      : '';
+    return this.shell(
+      ctx,
+      voucherNumber,
+      'Reservation Manager',
+      d.vendorName,
+      ctx.vendorAddress,
+      [
+        { left: ['Booking Ref No:', esc(ctx.bookingRef)], right: ['Type of Service:', rooms.map(esc).join('<br/>')] },
+        { left: ['Name of the Guest/Group:', esc(ctx.guestName)], right: ['Date of Arrival:', esc(fmtDate(d.checkIn))] },
+        { left: ['No of Guests:', esc(ctx.guests)], right: ['Date of Departure:', departure] },
+        { left: ['Nationality:', esc(ctx.nationality)], right: null },
+      ],
+      d.notes ?? null,
+    );
   }
 
-  private buildTransferVoucherHtml(booking: Booking, voucherNumber: string, d: TransferVoucherDetails): string {
-    const body = `
-      <div class="box">
-        <table>
-          <tr><td class="label">Transport supplier</td><td class="value">${d.vendorName}</td></tr>
-          ${d.serviceName ? `<tr><td class="label">Service</td><td class="value">${d.serviceName}</td></tr>` : ''}
-          ${d.vehicleTypeName ? `<tr><td class="label">Vehicle</td><td class="value">${d.vehicleTypeName}</td></tr>` : ''}
-          <tr><td class="label">Date</td><td class="value">${fmtDate(d.date)}</td></tr>
-          <tr><td class="label">Pax</td><td class="value">${d.pax ?? '—'}</td></tr>
-          ${d.notes ? `<tr><td class="label">Notes</td><td class="value">${d.notes}</td></tr>` : ''}
-        </table>
-      </div>`;
-    return this.shell(booking, voucherNumber, 'Transfer Voucher', body);
+  private buildTransferVoucherHtml(voucherNumber: string, d: TransferVoucherDetails, ctx: VoucherContext): string {
+    const service = [d.serviceName, d.vehicleTypeName ? `(${d.vehicleTypeName})` : null].filter(Boolean).join(' ');
+    return this.shell(
+      ctx,
+      voucherNumber,
+      'Transport Manager',
+      d.vendorName,
+      ctx.vendorAddress,
+      [
+        { left: ['Booking Ref No:', esc(ctx.bookingRef)], right: ['Type of Service:', esc(service)] },
+        { left: ['Name of the Guest/Group:', esc(ctx.guestName)], right: ['Date of Service:', esc(fmtDate(d.date))] },
+        { left: ['No of Guests:', esc(ctx.guests || (d.pax ?? ''))], right: null },
+        { left: ['Nationality:', esc(ctx.nationality)], right: null },
+      ],
+      d.notes ?? null,
+    );
   }
 }
