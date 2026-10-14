@@ -1,7 +1,11 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, Index } from 'typeorm';
 
-/** `due` = first reminder (about 15 days before the service starts), `urgent` = second one (7 days). */
-export type VendorReminderStage = 'due' | 'urgent';
+/**
+ * `due` = first reminder (about 15 days before the service starts), `urgent` = second one (7 days).
+ * `task` = the Reservation "Final booking due" task for this hotel has been created (see
+ * BookingHotelFinalTaskService) — recorded so it is only ever created once.
+ */
+export type VendorReminderStage = 'due' | 'urgent' | 'task';
 
 /**
  * One reminder already sent — "send the final booking email + vouchers to <vendor>" for ONE

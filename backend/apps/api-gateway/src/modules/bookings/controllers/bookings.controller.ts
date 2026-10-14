@@ -25,6 +25,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiConsumes, ApiBody } from '@nes
 import { BookingsService } from '../services/bookings.service';
 import { BookingSupplierStatusService } from '../services/booking-supplier-status.service';
 import { BookingTaskService, prettyStatus } from '../services/booking-task.service';
+import { BookingHotelFinalTaskService } from '../services/booking-hotel-final-task.service';
 import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
@@ -62,6 +63,7 @@ export class BookingsController {
     private readonly bookingsService: BookingsService,
     private readonly supplierStatusService: BookingSupplierStatusService,
     private readonly taskService: BookingTaskService,
+    private readonly hotelFinalTasks: BookingHotelFinalTaskService,
   ) {}
 
   private baseUrl(req: ExpressRequest): string {
@@ -157,6 +159,8 @@ export class BookingsController {
       { bookingId: id, from: prettyStatus(before.status), to: prettyStatus(confirmed.status) ?? confirmed.status },
       user,
     );
+    // The booking is now made — flag any hotel whose check-in is already within 15 days for Reservation.
+    void this.hotelFinalTasks.syncBooking(confirmed.id).catch(() => undefined);
     return confirmed;
   }
 

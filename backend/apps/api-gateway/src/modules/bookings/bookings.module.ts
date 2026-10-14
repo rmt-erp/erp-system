@@ -25,6 +25,7 @@ import { BookingRevisionService } from './services/booking-revision.service';
 import { BookingVendorEmailService } from './services/booking-vendor-email.service';
 import { BookingGuideEmailService } from './services/booking-guide-email.service';
 import { BookingVendorReminderService } from './services/booking-vendor-reminder.service';
+import { BookingHotelFinalTaskService } from './services/booking-hotel-final-task.service';
 import { BookingVendorInvoiceService } from './services/booking-vendor-invoice.service';
 import { BookingTicketingService } from './services/booking-ticketing.service';
 import { BookingTicketingReminderService } from './services/booking-ticketing-reminder.service';
@@ -52,6 +53,7 @@ import { Department } from '../departments/entities/department.entity';
 import { Vendor } from '../vendors/entities/vendor.entity';
 import { GuideStaffMember, Agent } from '../inventory/entities/inventory.entity';
 import { Quotation } from '../crm/entities/quotation.entity';
+import { Company } from '@app/settings';
 
 // Cross-module dependencies
 import { ItineraryModule } from '../itinerary/itinerary.module';
@@ -84,6 +86,7 @@ import { NotificationsModule } from '@app/notification';
             GuideStaffMember,
             Agent,
             Quotation,
+            Company,
             User,
             Role,
             UserRole,
@@ -124,12 +127,13 @@ import { NotificationsModule } from '@app/notification';
         BookingVendorEmailService,
         BookingGuideEmailService,
         BookingVendorReminderService,
+        BookingHotelFinalTaskService,
         BookingVendorInvoiceService,
         BookingTicketingService,
         BookingTicketingReminderService,
         BookingInvoiceTrackingService,
         BookingAgentEmailService,
     ],
-    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService],
+    exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService],
 })
 export class BookingsModule { }
