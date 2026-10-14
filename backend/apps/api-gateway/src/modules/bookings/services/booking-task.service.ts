@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import {
   BookingTask,
   BookingTaskAssignee,
@@ -29,8 +29,9 @@ import { User } from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
+import { FINAL_BOOKING_NOTIFICATION_TYPE, isFinalBookingTaskTitle } from '../utils/final-booking-task.util';
 
-type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed';
+type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due';
 
 /** "partially_paid" → "Partially paid", "wait_listed" → "Wait listed". Empty / null → null. */
 export const prettyStatus = (s?: string | null): string | null =>
@@ -55,6 +56,8 @@ interface NotifyOpts {
   what?: string;
   /** People already told about this same change through another task — skipped so nobody gets it twice. */
   exclude?: Set<string>;
+  /** Automatic ('system_due') notifications: the notification headline. */
+  title?: string;
 }
 
 /** The signed-in user plus their department — what task visibility is decided on. */
@@ -439,6 +442,8 @@ export class BookingTaskService {
    * the requester's call (e.g. Sales decides when a request to Reservation is done).
    */
   private assertCreatorCanResolve(task: BookingTask, user?: RequestUser | null): void {
+    // Automatic tasks (e.g. "Final booking due") have no human creator — the department it was routed to may close it.
+    if (!task.authorId && isFinalBookingTaskTitle(task.title)) return;
     if (user?.id && task.authorId && task.authorId === user.id) return;
     throw new ForbiddenException('Only the person who created this task can mark it resolved');
   }
@@ -884,6 +889,111 @@ export class BookingTaskService {
     return moved;
   }
 
+  // ── Automatic department tasks ("Final booking due") ───────────────────
+  //
+  // Created by BookingHotelFinalTaskService, never by a person: no author, routed to the
+  // department that owns the section (Reservation owns Stay) and visible to every member of it
+  // through the normal section-task rule — so it shows on the dashboard's Task Updates, on the
+  // Department Dashboard and on My Tasks without those pages knowing anything special.
+
+  /**
+   * Creates the task and tells every active member of the owning department(s) (in-app + email).
+   * Returns null — and creates nothing — when no active department owns the section or it has no
+   * active members, so the caller can simply try again later.
+   */
+  async createSystemSectionTask(p: {
+    bookingId: string;
+    section: TaskSection;
+    title: string;
+    description: string;
+    priority: BookingTaskPriority;
+    dueDate: string | null;
+    notificationTitle: string;
+  }): Promise<BookingTask | null> {
+    const owning = (await this.departmentRepo.find({ where: { isActive: true } })).filter((d) =>
+      departmentOwnsSection(d, p.section),
+    );
+    if (owning.length === 0) {
+      this.logger.warn(`No active department handles ${p.section} — "${p.title}" was not created.`);
+      return null;
+    }
+    const owningIds = owning.map((d) => d.id);
+    const members = await this.userRepo.find({ where: { departmentId: In(owningIds), isActive: true } });
+    if (members.length === 0) {
+      this.logger.warn(`No active user in ${owning.map((d) => d.name).join(' / ')} — "${p.title}" was not created.`);
+      return null;
+    }
+
+    const task = this.repo.create({
+      bookingId: p.bookingId,
+      title: p.title,
+      section: p.section,
+      itineraryId: null,
+      itineraryTitle: null,
+      departmentIds: owningIds,
+      departmentNames: owning.map((d) => d.name),
+      assignees: [],
+      description: p.description,
+      dueDate: p.dueDate ? new Date(p.dueDate) : null,
+      priority: p.priority,
+      status: BookingTaskStatus.TODO,
+      authorId: null,
+      authorName: 'Travel ERP (automatic)',
+      authorEmail: null,
+    });
+    this.mirrorLegacyAssignee(task);
+    const saved = await this.repo.save(task);
+
+    void this.notify(saved, 'system_due', undefined, {
+      recipients: members.map((m) => m.id),
+      allowDepartment: true,
+      title: p.notificationTitle,
+      excerpt: excerpt(p.description),
+    });
+    return saved;
+  }
+
+  /** Open automatic tasks of one section on a booking (optionally only those whose title is `title`). */
+  async findOpenSystemTasks(bookingId: string, section: TaskSection, title?: string): Promise<BookingTask[]> {
+    const rows = await this.repo.find({ where: { bookingId, section, authorId: IsNull() } });
+    return rows.filter((t) => isFinalBookingTaskTitle(t.title) && isOpenTaskStatus(t.status) && (!title || t.title === title));
+  }
+
+  /** Closes an automatic task (done = the work was done, cancelled = it no longer applies) and leaves a line in its thread. */
+  async finishSystemTask(
+    task: BookingTask,
+    outcome: 'done' | 'cancelled',
+    line: string,
+    user?: RequestUser | null,
+  ): Promise<void> {
+    if (!isOpenTaskStatus(task.status)) return;
+    if (outcome === 'done') {
+      task.status = BookingTaskStatus.DONE;
+      task.completedAt = new Date();
+      task.resolvedById = user?.id ?? null;
+      task.resolvedByName = fullName(user) ?? 'Travel ERP';
+    } else {
+      task.status = BookingTaskStatus.CANCELLED;
+    }
+    const saved = await this.repo.save(task);
+    await this.addSystemLine(saved, line, user);
+  }
+
+  /** Marks an automatic task urgent (e.g. the hotel's check-in is now within 7 days) and tells the department again. */
+  async escalateSystemTask(task: BookingTask, line: string, notificationTitle: string): Promise<void> {
+    if (task.priority === BookingTaskPriority.URGENT || !isOpenTaskStatus(task.status)) return;
+    task.priority = BookingTaskPriority.URGENT;
+    const saved = await this.repo.save(task);
+    await this.addSystemLine(saved, line, null);
+    const members = await this.userRepo.find({ where: { departmentId: In(saved.departmentIds ?? []), isActive: true } });
+    void this.notify(saved, 'system_due', undefined, {
+      recipients: members.map((m) => m.id),
+      allowDepartment: true,
+      title: notificationTitle,
+      excerpt: excerpt(line),
+    });
+  }
+
   // ── Status-change fan-out ───────────────────────────────────────────────
   //
   // A status shown in a table (the Itinerary table on the booking page, the Department
@@ -1000,7 +1110,7 @@ export class BookingTaskService {
     if (!booking) return [];
 
     const actorId = currentUser?.id ?? null;
-    const actorName = fullName(currentUser) || 'Someone';
+    const actorName = kind === 'system_due' ? 'Travel ERP' : fullName(currentUser) || 'Someone';
 
     // Everyone involved in the task: the assigner plus every assignee.
     const participants = new Map<string, { name: string | null; email: string | null }>();
@@ -1065,6 +1175,11 @@ export class BookingTaskService {
       reply: { type: 'booking_task_reply', title: `${actorName} replied on a task in ${bookingLabel}`, message: opts.excerpt ?? dept },
       resolved: { type: 'booking_task_resolved', title: `${actorName} resolved a task on ${bookingLabel}`, message: dept },
       reopened: { type: 'booking_task_reopened', title: `${actorName} reopened a task on ${bookingLabel}`, message: dept },
+      system_due: {
+        type: FINAL_BOOKING_NOTIFICATION_TYPE,
+        title: opts.title ?? `Final booking due: ${booking.bookingNumber}`,
+        message: opts.excerpt ?? dept,
+      },
       vendor_response: {
         type: 'booking_task_vendor_response',
         title: `${sectionLabel ?? 'Vendor'} request on ${bookingLabel}: ${opts.excerpt?.split(' — ')[0] ?? 'updated'}`,
@@ -1083,7 +1198,7 @@ export class BookingTaskService {
     // Email only for the two events that always emailed before: a new
     // assignment (to each newly assigned user) and a resolve (to the assigner).
     const emailIds =
-      kind === 'assigned' ? recipientIds
+      kind === 'assigned' || kind === 'system_due' ? recipientIds
       : kind === 'resolved' && task.authorId && recipientIds.includes(task.authorId) ? [task.authorId]
       : [];
     for (const uid of emailIds) {
@@ -1097,7 +1212,7 @@ export class BookingTaskService {
           taskTitle: sectionLabel ? `${sectionLabel}${task.itineraryTitle ? ` (${task.itineraryTitle})` : ''} — ${dept}` : dept,
           taskDescription: task.description ?? undefined,
           bookingUrl: buildFrontendUrl(link),
-          kind: kind === 'assigned' ? 'assigned' : 'completed',
+          kind: kind === 'resolved' ? 'completed' : 'assigned',
         };
         await this.notificationService.sendEmail(who.email, title, bookingTaskHtml(params), bookingTaskText(params));
       } catch { /* best-effort */ }

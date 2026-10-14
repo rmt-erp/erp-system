@@ -16,6 +16,7 @@ import { Quotation } from '../../crm/entities/quotation.entity';
 import { BookingVoucherService } from './booking-voucher.service';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingTaskService } from './booking-task.service';
+import { BookingHotelFinalTaskService } from './booking-hotel-final-task.service';
 import { MailService, MailAttachment } from '../../mail/services/mail.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
@@ -134,6 +135,7 @@ export class BookingVendorEmailService {
     private readonly emailTemplateService: EmailTemplateService,
     private readonly gmailCredentialService: UserGmailCredentialService,
     private readonly invoices: BookingVendorInvoiceService,
+    private readonly hotelFinalTasks: BookingHotelFinalTaskService,
   ) {}
 
   // ── Who may send ────────────────────────────────────────────────────────
@@ -563,6 +565,10 @@ export class BookingVendorEmailService {
     }
     for (const v of vouchers) {
       await this.voucherService.markSent(booking.id, v.id).catch(() => undefined);
+    }
+    // The Reservation "Final booking due" task for this hotel is done once its final email is out.
+    if (dto.kind === VendorEmailKind.FINAL && dto.section === 'stay') {
+      await this.hotelFinalTasks.closeAfterFinalEmail(booking, dto.vendorId, user);
     }
 
     const row = await this.repo.save(

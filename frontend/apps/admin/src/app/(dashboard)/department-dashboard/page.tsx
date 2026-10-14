@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, ClipboardList, MessageSquare, LayoutGrid, ArrowRightLeft } from "lucide-react";
 import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
-import { isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
+import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
 import { Can } from "@/components/can";
 import { BookingsListSection } from "@/app/(dashboard)/bookings/components/BookingsListSection";
 
@@ -131,7 +131,9 @@ function TasksPanel() {
             // (clicking it opens that booking's Itinerary tab at the exact section).
             const section = isTaskSection(t.section) ? t.section : null;
             const sentByMe = t.relation === "assigned_by_me";
-            const headline = section
+            const headline = isFinalBookingTask(t)
+              ? t.title
+              : section
               ? sentByMe
                 ? `You assigned a ${TASK_SECTION_LABEL[section]} task for booking file ${t.bookingNumber ?? "—"}`
                 : sectionTaskHeadline(t.bookingNumber)

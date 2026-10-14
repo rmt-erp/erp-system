@@ -19,6 +19,8 @@ export interface HotelVoucherDetails {
     nights: number | null;
     rooms: { roomTypeName: string; occupants: string[] }[];
     notes?: string | null;
+    /** Meal plan / package picked for the stay (e.g. "AP Package"). Absent on vouchers issued before the Service Order layout. */
+    mealPlan?: string | null;
 }
 
 export interface TransferVoucherDetails {

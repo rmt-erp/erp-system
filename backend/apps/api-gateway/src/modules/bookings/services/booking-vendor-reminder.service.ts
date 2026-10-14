@@ -116,7 +116,9 @@ export class BookingVendorReminderService {
 
   /** Public so it can be triggered by hand without waiting for 08:00. Returns how many reminders were sent. */
   async run(): Promise<number> {
-    const items = await this.computeDue();
+    // Hotels (Stay) are covered by the "Final booking due" task that BookingHotelFinalTaskService creates
+    // for Reservation — notifying them here as well would tell the same people twice.
+    const items = (await this.computeDue()).filter((i) => i.section !== 'stay');
     if (items.length === 0) {
       this.logger.log('No final booking emails are due today.');
       return 0;

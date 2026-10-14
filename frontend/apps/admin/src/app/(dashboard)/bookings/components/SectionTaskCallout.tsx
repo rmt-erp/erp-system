@@ -12,6 +12,7 @@ import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { VendorResponseControl } from "./VendorResponseControl";
 import {
   communicationTaskHref,
+  isFinalBookingTask,
   sectionTaskHeadline,
   TASK_SECTION_CHIP,
   TASK_SECTION_LABEL,
@@ -119,7 +120,9 @@ export function SectionTaskCallout({
   const inRoutedDepartment =
     !!user && !!section && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
   const namedOnTask = !!user && (task.assignees ?? []).some((a) => a.id === user.id);
-  const canRespond = !closed && !!section && (inRoutedDepartment || namedOnTask);
+  // Automatic "Final booking due" task: no vendor answer to record, and the department itself may close it.
+  const isAuto = isFinalBookingTask(task);
+  const canRespond = !closed && !!section && !isAuto && (inRoutedDepartment || namedOnTask);
   const status = STATUS[task.status];
   const priority = PRIORITY[task.priority];
   const deptNames = (task.departmentNames ?? []).join(" / ");
@@ -138,7 +141,9 @@ export function SectionTaskCallout({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold text-slate-900">
-              {iAmAssigner
+              {isAuto
+                ? task.title
+                : iAmAssigner
                 ? `You assigned this task to ${deptNames || "the department"}`
                 : sectionTaskHeadline(bookingNumber)}
             </h3>
@@ -186,7 +191,7 @@ export function SectionTaskCallout({
             </Button>
             {!closed ? (
               // Only the person who created the request can mark it resolved (the API enforces the same rule).
-              iAmAssigner ? (
+              iAmAssigner || (isAuto && inRoutedDepartment) ? (
                 <Button
                   size="sm"
                   className="h-8 gap-1.5 text-xs"
