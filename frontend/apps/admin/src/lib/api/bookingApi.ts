@@ -332,7 +332,7 @@ export interface SendBookingEmailPayload {
 // ── Supplier status tracking ────────────────────────────────────────────────
 
 export type SupplierType = 'hotel' | 'transport' | 'guide' | 'flight';
-export type SupplierBookingStatusValue = 'pending' | 'confirmed' | 'cancelled';
+export type SupplierBookingStatusValue = 'pending' | 'booked' | 'planned' | 'confirmed' | 'cancelled';
 
 /** One booked vehicle's assignment on a transport row (array index = vehicle slot). */
 export interface VehicleAssignment {
@@ -658,7 +658,7 @@ export interface CreateBookingPaymentPayload {
 // ── API calls ────────────────────────────────────────────────────────────────
 
 export const bookingApi = {
-  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; page?: number; limit?: number; sortBy?: 'arrival' }) =>
+  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; search?: string; page?: number; limit?: number; sortBy?: 'arrival' }) =>
     apiClient.get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings', { params }).then((r) => r.data),
 
   getOne: (id: string) =>

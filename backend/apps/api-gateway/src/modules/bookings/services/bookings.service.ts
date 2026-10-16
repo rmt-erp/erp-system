@@ -107,7 +107,9 @@ export class BookingsService {
    * Administrator / Sales Admin (hasBookingEditorRole) and internal calls with
    * no user. Everyone else — sales users AND department users (Reservation,
    * Transport, Ticketing, ...) — sees only:
-   *   • bookings they created, and
+   *   • bookings they created,
+   *   • bookings of an agent they have also booked for (several sales users sharing one
+   *     agent all see that agent's bookings), and
    *   • bookings they are assigned to: a booking task assigned to them
    *     (single or multi assignee), or an "Assign Task" section task routed to
    *     their department (same visibility rule as BookingTaskService#canSeeTask).
@@ -133,8 +135,16 @@ export class BookingsService {
     const deptClause = departmentId
       ? ' OR (bt.section IS NOT NULL AND bt.department_ids @> CAST(:myDeptJson AS jsonb))'
       : '';
+    // Shared agents: if I have created a booking for an agent (e.g. agent Ram), I also see every other
+    // sales user's bookings for that same agent. Only agents I have myself booked for count, so users
+    // who never created a booking (department users) gain nothing from this clause.
     qb.andWhere(
-      `(booking.createdBy = :ownerId OR EXISTS (
+      `(booking.createdBy = :ownerId
+        OR (booking.agentId IS NOT NULL AND booking.agentId IN (
+          SELECT mine.agent_id FROM booking_schema.bookings mine
+          WHERE mine.created_by = :ownerId AND mine.agent_id IS NOT NULL
+        ))
+        OR EXISTS (
           SELECT 1 FROM booking_schema.booking_tasks bt
           WHERE bt.booking_id = booking.id
             AND (CAST(bt.assignee_id AS text) = :meText
@@ -149,8 +159,75 @@ export class BookingsService {
     );
   }
 
+  /**
+   * Turns a typed travel date into "yyyy-MM-dd", or null when the text is not a complete date.
+   * Understands 2026-10-20, 20/10/2026 (day first), 20 Oct 2026 and Oct 20, 2026.
+   */
+  private parseSearchDate(text: string): string | null {
+    const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    let y: number, m: number, d: number;
+    let g: RegExpMatchArray | null;
+    if ((g = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/))) {
+      y = +g[1]; m = +g[2]; d = +g[3];
+    } else if ((g = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/))) {
+      d = +g[1]; m = +g[2]; y = +g[3];
+    } else if ((g = text.match(/^(\d{1,2})\s+([a-zA-Z]{3,9})\.?,?\s+(\d{4})$/))) {
+      d = +g[1]; m = months.indexOf(g[2].slice(0, 3).toLowerCase()) + 1; y = +g[3];
+    } else if ((g = text.match(/^([a-zA-Z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/))) {
+      m = months.indexOf(g[1].slice(0, 3).toLowerCase()) + 1; d = +g[2]; y = +g[3];
+    } else {
+      return null;
+    }
+    if (!m || m > 12 || d < 1 || d > 31) return null;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+    return dt.toISOString().slice(0, 10);
+  }
+
+  /**
+   * Free-text search for the bookings list. One box matches ANY of:
+   *   • booking number, customer, booking file name
+   *   • agent name                         (Agent wise)
+   *   • the sales user who created it      (Sales team member wise — name or email)
+   *   • travel dates                       (Travel date wise — departure / return date as text, e.g.
+   *       "oct 2026", "20 oct", "2026-10"; and a complete date such as "2026-10-20" or "20/10/2026"
+   *       also finds every booking that is travelling ON that day)
+   * Only narrows the list — scopeListToMine still decides which bookings a user may see.
+   */
+  private applySearch(qb: SelectQueryBuilder<Booking>, search: string): void {
+    const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+    const dateTextFormats = [
+      'YYYY-MM-DD',
+      'FMDD Mon YYYY',
+      'FMDD FMMonth YYYY',
+      'FMMon FMDD, YYYY',
+      'FMMonth FMDD, YYYY',
+    ];
+    const dateClauses = ['booking.departureDate', 'booking.returnDate'].flatMap((col) =>
+      dateTextFormats.map((f) => `to_char(${col}, '${f}') ILIKE :searchQ`),
+    );
+    const clauses = [
+      'booking.bookingNumber ILIKE :searchQ',
+      'booking.customerName ILIKE :searchQ',
+      'booking.bookingFileName ILIKE :searchQ',
+      'booking.agentName ILIKE :searchQ',
+      `booking.createdBy IN (
+        SELECT u.id FROM auth_schema.users u
+        WHERE (u.first_name || ' ' || u.last_name) ILIKE :searchQ OR u.email ILIKE :searchQ
+      )`,
+      ...dateClauses,
+    ];
+    const params: Record<string, string> = { searchQ: like };
+    const day = this.parseSearchDate(search);
+    if (day) {
+      clauses.push('(booking.departureDate <= :searchDay AND booking.returnDate >= :searchDay)');
+      params.searchDay = day;
+    }
+    qb.andWhere(`(${clauses.join(' OR ')})`, params);
+  }
+
   async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
-    const { status, customerId, leadId, agentId, fromDate, toDate, sortBy, page = 1, limit = 10 } = filterDto;
+    const { status, customerId, leadId, agentId, search, fromDate, toDate, sortBy, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
     // Scope the LIST to "my bookings" (created by me OR assigned to me) for
@@ -164,6 +241,7 @@ export class BookingsService {
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
     if (leadId) qb.andWhere('booking.leadId = :leadId', { leadId });
     if (agentId) qb.andWhere('booking.agentId = :agentId', { agentId });
+    if (search?.trim()) this.applySearch(qb, search.trim());
     if (fromDate) qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
     if (toDate) qb.andWhere('booking.departureDate <= :toDate', { toDate });
 

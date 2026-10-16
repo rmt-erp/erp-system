@@ -332,6 +332,18 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<BookingStatus | ''>('');
   const [search, setSearch] = useState('');
+  // The search runs on the server (all pages, not just the 15 rows on screen), so wait for a pause in typing.
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch((prev) => {
+        const next = search.trim();
+        if (next !== prev) setPage(1);
+        return next;
+      });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search]);
   const [quickViewBooking, setQuickViewBooking] = useState<Booking | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const isAdmin = useIsAdmin(); // Delete is restricted to Super Admin / Admin
@@ -342,11 +354,12 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
-    queryKey: ['bookings', page, statusFilter],
+    queryKey: ['bookings', page, statusFilter, debouncedSearch],
     queryFn: () => bookingApi.list({
       page,
       limit: 15,
       status: statusFilter || undefined,
+      search: debouncedSearch || undefined,
       // Server sorts the whole list by arrival date so ordering holds across pages.
       sortBy: 'arrival',
     }),
@@ -441,13 +454,8 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
     }
   };
 
-  const searched = search
-    ? data?.data.filter((b) =>
-        (b.customerName ?? '').toLowerCase().includes(search.toLowerCase()) ||
-        b.bookingNumber.toLowerCase().includes(search.toLowerCase()) ||
-        b.bookingFileName?.toLowerCase().includes(search.toLowerCase())
-      )
-    : data?.data;
+  // Search (booking / customer / file / agent / sales member / travel date) is done by the API.
+  const searched = data?.data;
 
   // Table rows are ordered by booking arrival date (earliest first). The
   // server already does this across pages; sorting here as well keeps the
@@ -486,19 +494,20 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
 
   // Lets the page header show "N total bookings" without owning the query.
   const total = data?.meta.total;
-  useEffect(() => { if (total !== undefined) onTotalChange?.(total); }, [total, onTotalChange]);
+  // While searching, `total` is the number of matches — the header should keep showing all bookings.
+  useEffect(() => { if (total !== undefined && !debouncedSearch) onTotalChange?.(total); }, [total, onTotalChange, debouncedSearch]);
 
   return (
     <>
       <div className="space-y-5">
       {/* Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1 max-w-xs">
+        <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search bookings…"
+            placeholder="Search booking, agent, sales member, travel date…"
             className="pl-9 h-9 border-slate-200 bg-white text-sm"
           />
         </div>

@@ -241,7 +241,7 @@ export type BookingStatusValue =
   | 'cancelled';
 
 /** The only statuses a single dashboard row can be set to. Keep in sync with DASHBOARD_LINE_STATUSES in the backend's update-line-status.dto.ts */
-export type DashboardLineStatus = 'confirmed' | 'cancelled' | 'not_available' | 'wait_listed';
+export type DashboardLineStatus = 'confirmed' | 'cancelled' | 'not_available' | 'wait_listed' | 'issued';
 
 export interface UpdateLineStatusResponse {
   bookingId: string;

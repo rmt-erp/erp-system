@@ -130,12 +130,16 @@ interface GuideStaff {
 
 const STATUS_LABEL: Record<SupplierBookingStatusValue, string> = {
   pending: "Pending",
+  booked: "Booked",
+  planned: "Planned",
   confirmed: "Confirmed",
   cancelled: "Cancelled",
 };
 
 const STATUS_CLASS: Record<SupplierBookingStatusValue, string> = {
   pending: "bg-amber-50 text-amber-600 border-amber-200",
+  booked: "bg-sky-50 text-sky-600 border-sky-200",
+  planned: "bg-violet-50 text-violet-600 border-violet-200",
   confirmed: "bg-emerald-50 text-emerald-600 border-emerald-200",
   cancelled: "bg-rose-50 text-rose-500 border-rose-200",
 };
@@ -673,18 +677,20 @@ function TtlDateCell({
 /** The four booking statuses a flight can have (shared with the Ticketing dashboard's row status). */
 const FLIGHT_STATUS_LABEL: Record<DashboardLineStatus, string> = {
   confirmed: "Confirmed",
+  issued: "Issued",
   wait_listed: "Waitlisted",
   cancelled: "Cancelled",
   not_available: "Not Available",
 };
 const FLIGHT_STATUS_CLASS: Record<DashboardLineStatus | "unset", string> = {
   confirmed: "bg-emerald-50 text-emerald-600 border-emerald-200",
+  issued: "bg-sky-50 text-sky-600 border-sky-200",
   wait_listed: "bg-amber-50 text-amber-600 border-amber-200",
   cancelled: "bg-rose-50 text-rose-500 border-rose-200",
   not_available: "bg-slate-100 text-slate-600 border-slate-300",
   unset: "bg-white text-slate-400 border-slate-200",
 };
-const FLIGHT_STATUS_ORDER: DashboardLineStatus[] = ["confirmed", "wait_listed", "cancelled", "not_available"];
+const FLIGHT_STATUS_ORDER: DashboardLineStatus[] = ["confirmed", "issued", "wait_listed", "cancelled", "not_available"];
 
 /**
  * Booking status of ONE flight: Confirmed / Waitlisted / Cancelled / Not Available. Only Ticketing (or an
@@ -932,7 +938,15 @@ function StatusCell({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {(Object.keys(STATUS_LABEL) as SupplierBookingStatusValue[]).map((s) => {
+        {(Object.keys(STATUS_LABEL) as SupplierBookingStatusValue[])
+          // "Booked" is Transport-only (vehicle details are added closer to the operation date) and
+          // "Planned" is Guide-only. A line already holding one of them keeps it in its list.
+          .filter((s) => {
+            if (s === "booked") return supplier.supplierType === "transport" || supplier.status === "booked";
+            if (s === "planned") return supplier.supplierType === "guide" || supplier.status === "planned";
+            return true;
+          })
+          .map((s) => {
           const blocked = s === "confirmed" && !!confirmBlockedReason && supplier.status !== "confirmed";
           return (
             <SelectItem key={s} value={s} className="text-xs" disabled={blocked} title={blocked ? confirmBlockedReason ?? undefined : undefined}>
