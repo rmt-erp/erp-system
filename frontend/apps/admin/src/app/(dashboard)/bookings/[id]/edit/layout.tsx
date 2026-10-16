@@ -5,7 +5,6 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { bookingApi } from '@/lib/api/bookingApi';
 import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
-import { useIsSales } from '@/hooks/use-is-sales';
 import { useAuthStore } from '@/store/auth.store';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { isBookingLocked } from '@/lib/booking-lock';
@@ -19,8 +18,8 @@ import { Lock, ArrowLeft } from 'lucide-react';
  * enough, since the URL can still be typed directly. (The API enforces the
  * same rule in BookingsService#assertCanEdit.)
  *
- * Sales can only VIEW and AMEND a booking: the plain edit page is closed to them (typing the URL
- * included); only the amendment editor (?amend=…&days=… on a confirmed booking) opens.
+ * Sales users can edit the bookings they created until those are confirmed; after that they can only
+ * view and amend them (?amend=…&days=… on a confirmed booking).
  *
  * Once the booking is confirmed it is LOCKED: the page still opens so the
  * booking can be looked through, but a banner says so and the whole page is
@@ -39,15 +38,16 @@ export default function BookingEditLayout({ children }: { children: React.ReactN
     enabled: !!bookingId,
   });
   const canEditBase = useCanEditBooking(booking);
-  const isSales = useIsSales();
   const locked = isBookingLocked(booking);
   // Opened from the Amend button (?amend=…&days=…): the amendment editor does its own
   // locking — only the chosen days can be edited — so the whole-page lock is skipped.
   const searchParams = useSearchParams();
   const amending = locked && !!parseAmendQuery(searchParams);
   const viewOnly = locked && !amending;
-  // Sales may only get in through the amendment editor.
-  const canEdit = canEditBase && (!isSales || amending);
+  // Whoever may edit this booking (its creator — Sales included — or Super Admin / Admin / Sales Admin)
+  // can open the page. Once the booking is confirmed it is locked: the page is view-only, except the
+  // amendment editor (?amend=…) which edits just the chosen days.
+  const canEdit = canEditBase;
 
   // `inert` stops every click, keystroke and focus inside the page. Set via a
   // ref (not a JSX prop) so it behaves the same on every React version.

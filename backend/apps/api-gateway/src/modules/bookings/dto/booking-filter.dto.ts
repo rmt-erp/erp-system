@@ -1,4 +1,4 @@
-import { IsEnum, IsIn, IsOptional, IsUUID, IsDateString, IsNumber, Min } from 'class-validator';
+import { IsEnum, IsIn, IsOptional, IsUUID, IsDateString, IsNumber, IsString, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { BookingStatus } from '../entities/booking.entity';
@@ -30,6 +30,14 @@ export class BookingFilterDto {
   @IsUUID()
   @IsOptional()
   agentId?: string;
+
+  // Free-text search used by the All Bookings / Department Dashboard table: booking number, customer,
+  // booking file, agent, sales team member (booking creator) and travel dates.
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(100)
+  @IsOptional()
+  search?: string;
 
   @ApiPropertyOptional()
   @IsDateString()
