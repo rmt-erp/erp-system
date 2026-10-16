@@ -174,6 +174,8 @@ const SUPPLIER_ICON: Record<SupplierType, React.ReactNode> = {
 
 const STATUS_STYLE: Record<SupplierBookingStatusValue, { label: string; icon: React.ReactNode; className: string }> = {
   pending: { label: 'Pending', icon: <Clock className="w-3 h-3" />, className: 'bg-amber-50 text-amber-600 border border-amber-200' },
+  booked: { label: 'Booked', icon: <CheckCircle2 className="w-3 h-3" />, className: 'bg-sky-50 text-sky-600 border border-sky-200' },
+  planned: { label: 'Planned', icon: <Clock className="w-3 h-3" />, className: 'bg-violet-50 text-violet-600 border border-violet-200' },
   confirmed: { label: 'Confirmed', icon: <CheckCircle2 className="w-3 h-3" />, className: 'bg-emerald-50 text-emerald-600 border border-emerald-200' },
   cancelled: { label: 'Cancelled', icon: <Ban className="w-3 h-3" />, className: 'bg-rose-50 text-rose-500 border border-rose-200' },
 };

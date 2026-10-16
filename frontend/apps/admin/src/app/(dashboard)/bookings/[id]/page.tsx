@@ -97,7 +97,8 @@ export default function BookingDetailPage() {
   // view-only (Sales), only the assigned columns while a task is open (work departments), or nothing.
   const itineraryAccess = useItineraryAccess(bookingId);
   const itineraryMode = itineraryAccess.mode;
-  // Sales: view the booking and amend it — nothing more (no Edit, no itinerary changes, no Ticketing / Vendor Invoices).
+  // Sales: edit their own booking until it is confirmed, then amend it. The itinerary table stays view-only for
+  // them, and they get no Ticketing / Vendor Invoices sections.
   const isSales = useIsSales();
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
@@ -248,8 +249,8 @@ export default function BookingDetailPage() {
           <div className="flex items-center gap-2 shrink-0">
             {canEditBooking && locked && <AmendBookingButton booking={booking} />}
             {/* A locked booking is changed through an amendment, so the Edit button is hidden for it.
-                Sales can only view and amend, so they never get the Edit button. */}
-            {canEditBooking && !locked && !isSales && (
+                Until the booking is confirmed, whoever created it (Sales included) can edit it. */}
+            {canEditBooking && !locked && (
               <Link href={`/bookings/${booking.id}/edit`}>
                 <button
                   className="flex items-center gap-1.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg px-3 py-2 transition-colors"
