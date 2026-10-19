@@ -1,10 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger } from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 
 export interface MailAttachment {
   filename: string;
   content: Buffer;
   contentType?: string;
+  /**
+   * Content-ID. When set, the file is attached INLINE so the HTML can show it with <img src="cid:...">
+   * (used for the sender's email signature image) instead of appearing as a downloadable attachment.
+   */
+  cid?: string;
 }
 
 /**
@@ -38,6 +43,13 @@ export interface SendMailOptions {
    * and that user has connected a Gmail App Password on their Profile page.
    */
   senderOverride?: GmailSenderOverride;
+  /**
+   * Display name for the "From" line when the email goes out through the SHARED mailbox (no senderOverride),
+   * e.g. the office user's own name. Ignored when senderOverride is used (it carries its own displayName).
+   */
+  fromName?: string;
+  /** Reply-To address — replies go here instead of to the shared mailbox. */
+  replyTo?: string;
 }
 
 @Injectable()
@@ -51,16 +63,36 @@ export class MailService {
    * shared SMTP_* env vars, same as before this feature existed.
    */
   private readonly defaultTransporter: nodemailer.Transporter;
+  /** "host:port" of the shared mailbox — only used to make error messages specific. */
+  private readonly smtpLabel: string;
 
+  /**
+   * The shared mailbox uses the SAME SMTP_* settings and defaults as the app's existing notification
+   * mailer (libs/notification → NodemailerProvider), so if that one works, this one works too:
+   *  - SMTP_HOST defaults to smtp.gmail.com (it used to have no default, so an unset SMTP_HOST made
+   *    every shared-mailbox email try localhost and fail);
+   *  - STARTTLS is enforced on port 587;
+   *  - certificate checking is off by default, like the notification mailer — set
+   *    SMTP_TLS_REJECT_UNAUTHORIZED=true to switch it on.
+   */
   constructor() {
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT ?? 587);
+    const secure = process.env.SMTP_SECURE === 'true';
+    this.smtpLabel = `${host}:${port}`;
     this.defaultTransporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT ?? 587),
-      secure: process.env.SMTP_SECURE === 'true',
+      host,
+      port,
+      secure,
+      requireTLS: !secure && port === 587,
       auth: process.env.SMTP_USER
         ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
         : undefined,
+      tls: { rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED === 'true' },
     });
+    this.logger.log(
+      `Shared mailbox → ${this.smtpLabel}, secure: ${secure}, login: ${process.env.SMTP_USER ? 'yes' : 'NO (SMTP_USER not set)'}`,
+    );
   }
 
   /**
@@ -91,12 +123,17 @@ export class MailService {
     const sender = options.senderOverride;
     const transporter = sender ? this.buildGmailTransporter(sender) : this.defaultTransporter;
 
-    const fromName = sender?.displayName ?? process.env.MAIL_FROM_NAME ?? 'Travel Desk';
-    const fromEmail = sender?.gmailAddress ?? process.env.MAIL_FROM_EMAIL ?? process.env.SMTP_USER;
+    // Quotes / line breaks in a display name would break the From header.
+    const fromName = (
+      sender?.displayName ?? options.fromName ?? process.env.MAIL_FROM_NAME ?? process.env.SMTP_FROM_NAME ?? 'Travel Desk'
+    ).replace(/["\r\n]+/g, ' ').trim();
+    const fromEmail =
+      sender?.gmailAddress ?? process.env.MAIL_FROM_EMAIL ?? process.env.SMTP_FROM_EMAIL ?? process.env.SMTP_USER;
 
     try {
       const info = await transporter.sendMail({
         from: `"${fromName}" <${fromEmail}>`,
+        ...(options.replyTo ? { replyTo: options.replyTo } : {}),
         to: options.to.join(','),
         cc: options.cc?.join(','),
         bcc: options.bcc?.join(','),
@@ -108,6 +145,7 @@ export class MailService {
           filename: a.filename,
           content: a.content,
           contentType: a.contentType ?? 'application/pdf',
+          ...(a.cid ? { cid: a.cid, contentDisposition: 'inline' as const } : {}),
         })),
       });
       this.logger.log(
@@ -115,20 +153,43 @@ export class MailService {
       );
       return { messageId: info.messageId };
     } catch (err: any) {
-      this.logger.error(`Failed to send mail to ${options.to.join(', ')}${sender ? ` via ${sender.gmailAddress}` : ''}`);
+      this.logger.error(
+        `Failed to send mail to ${options.to.join(', ')}${sender ? ` via ${sender.gmailAddress}` : ` via shared mailbox ${this.smtpLabel}`}: ` +
+          `${err?.code ?? ''} ${err?.responseCode ?? ''} ${err?.message ?? err}`.replace(/\s+/g, ' '),
+      );
       // Gmail's auth failure (bad/revoked App Password, 2FA not enabled,
       // "less secure app" style rejection) surfaces as a generic-looking
       // SMTP error from nodemailer — rethrow a clearer message for this
       // specific, very common case so it doesn't just look like "email is
       // broken" to the user.
       if (sender && (err?.responseCode === 535 || /invalid login|username and password not accepted/i.test(err?.message ?? ''))) {
-        throw new Error(
+        throw new BadRequestException(
           `Gmail rejected the App Password for ${sender.gmailAddress}. Double-check it in Profile → ` +
             `Send email as me — it may have been revoked, or 2-Step Verification may not be enabled on that ` +
             `Google Account (required for App Passwords).`,
         );
       }
-      throw err;
+      // The app's global exception filter turns any plain Error into "Internal server error", which
+      // hides the real reason from the person who clicked Send. HttpExceptions keep their message.
+      if (!sender) {
+        const code = String(err?.code ?? '');
+        if (code === 'EAUTH' || err?.responseCode === 535) {
+          throw new BadGatewayException(
+            'The company mailbox rejected its login. Ask an admin to check SMTP_USER / SMTP_PASS (for Gmail this must be an App Password).',
+          );
+        }
+        if (['ECONNECTION', 'ECONNREFUSED', 'ESOCKET', 'ETIMEDOUT', 'ENOTFOUND', 'EDNS', 'ECONNRESET'].includes(code)) {
+          throw new BadGatewayException(
+            `Could not reach the mail server (${this.smtpLabel}). Ask an admin to check SMTP_HOST / SMTP_PORT / SMTP_SECURE.`,
+          );
+        }
+        throw new BadGatewayException(
+          `The mail server did not accept the email${err?.response ? `: ${String(err.response).slice(0, 200)}` : err?.message ? `: ${String(err.message).slice(0, 200)}` : '.'}`,
+        );
+      }
+      throw new BadGatewayException(
+        `Gmail did not accept the email${err?.message ? `: ${String(err.message).slice(0, 200)}` : '.'}`,
+      );
     }
   }
 }

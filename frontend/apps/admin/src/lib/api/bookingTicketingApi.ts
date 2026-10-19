@@ -69,7 +69,20 @@ export interface TicketingLine {
   status: TicketingStatus;
   updatedByName: string | null;
   updatedAt: string | null;
+  /** True once Ticketing has uploaded the issued ticket file for this line. */
+  hasTicket: boolean;
+  ticketFileName: string | null;
+  /** Bytes. */
+  ticketFileSize: number | null;
+  /** ISO date-time. */
+  ticketUploadedAt: string | null;
+  ticketUploadedByName: string | null;
 }
+
+/** The issued ticket file: PDF or image, up to 10 MB. Mirrors the server's rule. */
+export const TICKET_FILE_ACCEPT = '.pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp';
+export const TICKET_FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const TICKET_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
 export interface TicketingListResponse {
   canEdit: boolean;
@@ -110,6 +123,8 @@ export interface SendTicketingEmailPayload {
   bcc?: string[];
   subject: string;
   bodyHtml: string;
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }
 
 export interface TicketingBookingSummary {
@@ -171,6 +186,52 @@ export const bookingTicketingApi = {
     apiClient
       .get<TicketingEmailCompose>(`${base(bookingId)}/emails/compose`, { params: { lineKeys: lineKeys.join(',') } })
       .then((r) => r.data),
+
+  /** Ticketing / Admin — upload (or replace) the issued ticket of one flight line. */
+  uploadTicket: (bookingId: string, lineKey: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiClient
+      .post<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 120_000,
+      })
+      .then((r) => r.data);
+  },
+
+  /** Ticketing / Admin — remove the uploaded ticket of one flight line. */
+  removeTicket: (bookingId: string, lineKey: string) =>
+    apiClient.delete<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`).then((r) => r.data),
+
+  /**
+   * Anyone who can open the booking — download the issued ticket of one flight line.
+   * Fetched as a blob through apiClient (not a bare <a href>) so the Bearer token is attached; see
+   * bookingApi.downloadPdf for the same reasoning.
+   */
+  downloadTicket: async (bookingId: string, lineKey: string, filename?: string): Promise<void> => {
+    let blob: Blob;
+    try {
+      const response = await apiClient.get(`${base(bookingId)}/${encodeURIComponent(lineKey)}/ticket`, {
+        responseType: 'blob',
+        timeout: 120_000,
+      });
+      blob = response.data as Blob;
+    } catch (e: any) {
+      // The error body of a blob request is unreadable, so map the one case worth explaining.
+      if (/\b404\b/.test(String(e?.message ?? ''))) {
+        throw new Error('The ticket file is not available. Ask Ticketing to upload it again.');
+      }
+      throw e;
+    }
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename || 'ticket';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  },
 
   send: (bookingId: string, payload: SendTicketingEmailPayload) =>
     apiClient

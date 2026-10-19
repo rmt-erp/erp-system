@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { Can } from '@/components/can';
+import { EmailSignatureOption, useEmailSignatureChoice } from '@/components/email-signature-option';
 
 /**
  * Every traveller's email captured on the booking's pax details, de-duped
@@ -43,6 +44,7 @@ export function SendItineraryPdfDialog({ booking }: { booking: Booking }) {
   const [loadingPdf, setLoadingPdf] = useState(false);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const signature = useEmailSignatureChoice(open);
 
   const recipients = collectRecipientEmails(booking);
 
@@ -78,7 +80,7 @@ export function SendItineraryPdfDialog({ booking }: { booking: Booking }) {
   }, [open, booking.itineraryId]);
 
   const sendMutation = useMutation({
-    mutationFn: () => bookingApi.sendEmail(booking.id, { toEmails: recipients }),
+    mutationFn: () => bookingApi.sendEmail(booking.id, { toEmails: recipients, includeSignature: signature.include }),
     onSuccess: () => {
       toast({ title: 'Itinerary sent', description: `PDF emailed to ${recipients.join(', ')}` });
       queryClient.invalidateQueries({ queryKey: ['booking', booking.id] });
@@ -138,6 +140,8 @@ export function SendItineraryPdfDialog({ booking }: { booking: Booking }) {
               <iframe src={pdfUrl} title="Itinerary PDF preview" className="w-full h-full" />
             )}
           </div>
+
+          <EmailSignatureOption signature={signature} disabled={sendMutation.isPending} />
         </div>
 
         <DialogFooter>

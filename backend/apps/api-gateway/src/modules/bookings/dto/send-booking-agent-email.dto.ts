@@ -1,4 +1,4 @@
-import { IsArray, IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsOptional, IsString, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /** Body of POST /bookings/:id/send-agent-email. Everything is optional — by default it goes to the booking's agent. */
@@ -32,4 +32,9 @@ export class SendBookingAgentEmailDto {
   @IsOptional()
   @MaxLength(60)
   priceLabel?: string;
+
+  @ApiPropertyOptional({ description: "Add the sender's saved email signature image (Profile → Email Signature) to the end of this email. Defaults to off." })
+  @IsOptional()
+  @IsBoolean()
+  includeSignature?: boolean;
 }

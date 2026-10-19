@@ -121,4 +121,6 @@ export interface SendItineraryEmailInput {
   templateId?: string;
   /** Which detail level of the itinerary PDF to attach — defaults to "short" server-side if omitted. See SendEmailModal's PDF version toggle. */
   pdfDetailLevel?: "full" | "short";
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }

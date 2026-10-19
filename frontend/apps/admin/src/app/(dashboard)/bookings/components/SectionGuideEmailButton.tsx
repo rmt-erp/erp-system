@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { bookingGuideEmailApi, type GuideEmailGuideRow } from "@/lib/api/BookingGuideEmailApi";
+import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 
 // CKEditor touches `window` on mount — client-only, same editor as every other compose surface.
 const RichTextEditor = dynamic(
@@ -135,6 +136,7 @@ export function SectionGuideEmailButton({ bookingId, bookingNumber }: SectionGui
   const { toast } = useToast();
 
   const [open, setOpen] = useState(false);
+  const signature = useEmailSignatureChoice(open);
   const [guideId, setGuideId] = useState<string | null>(null);
   /** Bumped on open / after a send so a draft is always built fresh from the server. */
   const [nonce, setNonce] = useState(0);
@@ -183,6 +185,7 @@ export function SectionGuideEmailButton({ bookingId, bookingNumber }: SectionGui
         bcc: bcc.length ? bcc : undefined,
         subject: subject.trim(),
         bodyHtml,
+        includeSignature: signature.include,
       }),
     onSuccess: (res) => {
       toast({
@@ -384,6 +387,8 @@ export function SectionGuideEmailButton({ bookingId, bookingNumber }: SectionGui
                       days are included.
                     </p>
                   </div>
+
+                  <EmailSignatureOption signature={signature} disabled={sendMutation.isPending} />
                 </div>
               )}
             </div>

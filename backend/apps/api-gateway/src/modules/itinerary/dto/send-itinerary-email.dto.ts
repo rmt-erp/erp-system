@@ -1,4 +1,4 @@
-import { IsArray, IsEmail, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -55,4 +55,9 @@ export class SendItineraryEmailDto {
   @IsIn(['full', 'short'])
   @IsOptional()
   pdfDetailLevel?: 'full' | 'short';
+
+  @ApiPropertyOptional({ description: "Add the sender's saved email signature image (Profile → Email Signature) to the end of this email. Defaults to off." })
+  @IsOptional()
+  @IsBoolean()
+  includeSignature?: boolean;
 }

@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { Mail, Loader2 } from 'lucide-react';
+import { EmailSignatureOption, useEmailSignatureChoice } from '@/components/email-signature-option';
 
 const splitEmails = (v: string) => v.split(',').map((e) => e.trim()).filter(Boolean);
 
@@ -52,6 +53,7 @@ function SendAgentEmailDialog({
   onClose: () => void;
 }) {
   const { toast } = useToast();
+  const signature = useEmailSignatureChoice();
 
   const { data: contact, isLoading } = useQuery({
     queryKey: ['booking-agent-contact', booking.id],
@@ -85,6 +87,7 @@ function SendAgentEmailDialog({
         subject: subject.trim() || undefined,
         message,
         priceLabel,
+        includeSignature: signature.include,
       }),
     onSuccess: (res) => {
       toast({ title: 'Email sent', description: `Itinerary and price sent to ${res.sentTo.join(', ')}` });
@@ -135,6 +138,7 @@ function SendAgentEmailDialog({
               <Label>Message</Label>
               <Textarea rows={6} value={message} onChange={(e) => setMessage(e.target.value)} />
             </div>
+            <EmailSignatureOption signature={signature} disabled={mutation.isPending} />
           </div>
         )}
 

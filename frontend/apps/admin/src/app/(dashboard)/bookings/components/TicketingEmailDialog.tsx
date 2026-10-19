@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { bookingTicketingApi, SECTOR_CLASS_CHIP, SECTOR_CLASS_LABEL } from "@/lib/api/bookingTicketingApi";
+import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 
 // CKEditor touches `window` on mount — client-only, same editor as every other compose surface.
 const RichTextEditor = dynamic(
@@ -130,6 +131,7 @@ interface TicketingEmailDialogProps {
 export function TicketingEmailDialog({ bookingId, bookingNumber, airlineName, lineKeys, onClose }: TicketingEmailDialogProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const signature = useEmailSignatureChoice();
 
   const [to, setTo] = useState<string[]>([]);
   const [cc, setCc] = useState<string[]>([]);
@@ -165,6 +167,7 @@ export function TicketingEmailDialog({ bookingId, bookingNumber, airlineName, li
         bcc: bcc.length ? bcc : undefined,
         subject: subject.trim(),
         bodyHtml,
+        includeSignature: signature.include,
       }),
     onSuccess: (res) => {
       toast({ title: `Email sent to ${airlineName}`, description: res.sentTo.join(", ") });
@@ -296,6 +299,8 @@ export function TicketingEmailDialog({ bookingId, bookingNumber, airlineName, li
                   Covers {compose.sectors.length} sector{compose.sectors.length === 1 ? "" : "s"}. The fares are the actual ticketed fares you entered — not the costing.
                 </p>
               </div>
+
+              <EmailSignatureOption signature={signature} disabled={sendMutation.isPending} />
             </>
           )}
         </div>
