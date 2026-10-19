@@ -24,6 +24,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { itineraryApi, AI_TONE_OPTIONS, DEFAULT_AI_TONE, type AiTone } from "@/lib/api/itineraryApi";
 import type { EmailTemplate, ItineraryEmailPreview } from "@/app/types/email";
+import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 
 // CKEditor touches `window` on mount — must be client-only, no SSR.
 const RichTextEditor = dynamic(
@@ -322,6 +323,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const signature = useEmailSignatureChoice();
   const [sendError, setSendError] = useState<string | null>(null);
 
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
@@ -565,6 +567,7 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
         bodyHtml,
         templateId: templateId ?? undefined,
         pdfDetailLevel,
+        includeSignature: signature.include,
       });
       window.localStorage.removeItem(draftKey);
       onSent(res.sentTo);
@@ -808,6 +811,10 @@ export function SendEmailModal({ itineraryId, itineraryTitle, onClose, onSent }:
                (grammar check + "Check now") renders at the top of this. */}
             <div style={{ padding: "12px 24px 0" }}>
               <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={220} compact />
+            </div>
+
+            <div style={{ padding: "12px 24px 0" }}>
+              <EmailSignatureOption signature={signature} disabled={sending} />
             </div>
 
             {/* Attachment — the office picks which detail level of the

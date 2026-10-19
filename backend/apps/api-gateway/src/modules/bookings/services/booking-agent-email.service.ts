@@ -5,6 +5,8 @@ import { Agent } from '../../inventory/entities/inventory.entity';
 import { BookingsService } from './bookings.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { SendBookingAgentEmailDto } from '../dto/send-booking-agent-email.dto';
 
@@ -37,6 +39,7 @@ export class BookingAgentEmailService {
     private readonly bookingsService: BookingsService,
     private readonly mailService: MailService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
   ) {}
 
   /** Who the agent is and which address the email will go to by default. */
@@ -71,11 +74,8 @@ export class BookingAgentEmailService {
     const senderCredential = currentUser?.id
       ? await this.gmailCredentialService.getCredentialForSend(currentUser.id)
       : null;
-    if (currentUser?.id && !senderCredential) {
-      throw new BadRequestException(
-        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
-      );
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
 
     const pdfBuffer = await this.bookingsService.getPdfBuffer(bookingId, currentUser);
 
@@ -97,7 +97,10 @@ export class BookingAgentEmailService {
     ];
     if (dto.priceLabel?.trim()) rows.push(['Total price', dto.priceLabel.trim()]);
 
-    const html = `
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(currentUser?.id, dto.includeSignature);
+
+    const baseHtml = `
       <p>${esc(message).replace(/\n/g, '<br/>')}</p>
       <table style="border-collapse:collapse;font-size:14px;margin:12px 0">
         ${rows
@@ -109,6 +112,7 @@ export class BookingAgentEmailService {
       </table>
       <p style="color:#64748b;font-size:13px">The full itinerary is attached as a PDF.</p>
     `;
+    const html = signature ? signature.appendTo(baseHtml) : baseHtml;
 
     await this.mailService.send({
       to,
@@ -121,8 +125,10 @@ export class BookingAgentEmailService {
           content: pdfBuffer,
           contentType: 'application/pdf',
         },
+        ...(signature ? [signature.attachment] : []),
       ],
       senderOverride: senderCredential ?? undefined,
+      ...sharedSenderIdentity(currentUser, !!senderCredential),
     });
 
     return { sentTo: to };

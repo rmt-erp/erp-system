@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { Can } from '@/components/can';
+import { EmailSignatureOption, useEmailSignatureChoice } from '@/components/email-signature-option';
 
 export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   const [open, setOpen] = useState(false);
@@ -22,6 +23,7 @@ export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
   );
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const signature = useEmailSignatureChoice(open);
 
   const sendMutation = useMutation({
     mutationFn: () =>
@@ -29,6 +31,7 @@ export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
         toEmails: toEmails.split(',').map((e) => e.trim()).filter(Boolean),
         ccEmails: ccEmails ? ccEmails.split(',').map((e) => e.trim()).filter(Boolean) : undefined,
         message,
+        includeSignature: signature.include,
       }),
     onSuccess: () => {
       toast({ title: 'Itinerary sent', description: `PDF emailed to ${toEmails}` });
@@ -63,6 +66,7 @@ export function SendBookingEmailDialog({ booking }: { booking: Booking }) {
             <Label>Message</Label>
             <Textarea rows={5} value={message} onChange={(e) => setMessage(e.target.value)} />
           </div>
+          <EmailSignatureOption signature={signature} disabled={sendMutation.isPending} />
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>

@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { addDays, format } from "date-fns";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search } from "lucide-react";
+import { RefreshCw, CalendarClock, Filter, ChevronDown, Check, Search, Upload, Download, Trash2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
@@ -27,7 +27,13 @@ import {
   type VehicleAssignment,
 } from "@/lib/api/bookingApi";
 import { isBookingLocked } from "@/lib/booking-lock";
-import { bookingTicketingApi, type TicketingLine } from "@/lib/api/bookingTicketingApi";
+import {
+  bookingTicketingApi,
+  TICKET_FILE_ACCEPT,
+  TICKET_FILE_MAX_BYTES,
+  TICKET_FILE_TYPES,
+  type TicketingLine,
+} from "@/lib/api/bookingTicketingApi";
 import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
@@ -732,6 +738,136 @@ function FlightStatusCell({
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/**
+ * Issued-ticket cell of ONE flight. Ticketing (or an Admin) uploads the ticket the airline issued — PDF or
+ * image — and can replace or remove it; everyone else who can open the booking (Sales) just downloads it.
+ * The file lives on the flight's Ticketing record, so the Ticketing tab and this table always agree.
+ */
+function TicketCell({
+  line,
+  canUpload,
+  uploading,
+  removing,
+  downloading,
+  onUpload,
+  onRemove,
+  onDownload,
+}: {
+  line: TicketingLine | undefined;
+  canUpload: boolean;
+  uploading: boolean;
+  removing: boolean;
+  downloading: boolean;
+  onUpload: (file: File) => void;
+  onRemove: () => void;
+  onDownload: () => void;
+}) {
+  const { toast } = useToast();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const hasTicket = !!line?.hasTicket;
+  const busy = uploading || removing;
+
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ""; // so picking the same file again still fires onChange
+    if (!file) return;
+    if (!TICKET_FILE_TYPES.includes(file.type)) {
+      toast({ title: "Unsupported file", description: "Upload the ticket as a PDF, JPG, PNG or WEBP file.", variant: "destructive" });
+      return;
+    }
+    if (file.size > TICKET_FILE_MAX_BYTES) {
+      toast({ title: "File too large", description: "The ticket file must be 10 MB or smaller.", variant: "destructive" });
+      return;
+    }
+    onUpload(file);
+  };
+
+  const uploadedOn = line?.ticketUploadedAt
+    ? new Date(line.ticketUploadedAt).toLocaleString("en-GB", {
+        timeZone: "Asia/Kathmandu",
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      })
+    : null;
+  const ticketTitle = [
+    line?.ticketFileName,
+    uploadedOn ? `Uploaded ${uploadedOn}${line?.ticketUploadedByName ? ` by ${line.ticketUploadedByName}` : ""}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const iconBtn =
+    "inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 shadow-xs hover:bg-slate-50 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50";
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {canUpload && (
+        <input ref={inputRef} type="file" accept={TICKET_FILE_ACCEPT} onChange={pick} className="hidden" tabIndex={-1} />
+      )}
+
+      {hasTicket ? (
+        <>
+          <button
+            type="button"
+            onClick={onDownload}
+            disabled={downloading || busy}
+            title={ticketTitle ? `Download ticket — ${ticketTitle}` : "Download ticket"}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {downloading ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
+            Download
+          </button>
+          {canUpload && (
+            <>
+              <button
+                type="button"
+                onClick={() => inputRef.current?.click()}
+                disabled={busy}
+                title="Replace ticket"
+                aria-label="Replace ticket"
+                className={iconBtn}
+              >
+                {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm("Remove the uploaded ticket for this flight?")) onRemove();
+                }}
+                disabled={busy}
+                title="Remove ticket"
+                aria-label="Remove ticket"
+                className={`${iconBtn} hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600`}
+              >
+                {removing ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              </button>
+            </>
+          )}
+        </>
+      ) : canUpload ? (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          disabled={busy}
+          title="Upload the issued ticket (PDF, JPG, PNG or WEBP, up to 10 MB)"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-amber-300 bg-white px-2.5 text-[11px] font-semibold text-amber-800 shadow-xs hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5 shrink-0" />}
+          Upload ticket
+        </button>
+      ) : (
+        <span className="text-[11px] text-slate-400" title="Ticketing has not uploaded the issued ticket yet">
+          Not uploaded
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -1535,6 +1671,35 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const savePnr = (dayNumber: number, i: number, pnr: string) =>
     ticketingSave.mutate({ lineKey: `${dayNumber}:${i}`, payload: { pnr: pnr || null } });
 
+  // Issued ticket file: Ticketing / Admin upload, replace and remove it; anyone who can see the flight downloads it.
+  const ticketUpload = useMutation({
+    mutationFn: ({ lineKey, file }: { lineKey: string; file: File }) => bookingTicketingApi.uploadTicket(bookingId, lineKey, file),
+    onSuccess: () => toast({ title: "Ticket uploaded" }),
+    onError: (e: any) =>
+      toast({ title: "Could not upload ticket", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: invalidateTicketing,
+  });
+
+  const ticketRemove = useMutation({
+    mutationFn: ({ lineKey }: { lineKey: string }) => bookingTicketingApi.removeTicket(bookingId, lineKey),
+    onSuccess: () => toast({ title: "Ticket removed" }),
+    onError: (e: any) =>
+      toast({ title: "Could not remove ticket", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: invalidateTicketing,
+  });
+
+  const [downloadingTicket, setDownloadingTicket] = useState<string | null>(null);
+  const downloadTicket = async (lineKey: string, fileName?: string | null) => {
+    setDownloadingTicket(lineKey);
+    try {
+      await bookingTicketingApi.downloadTicket(bookingId, lineKey, fileName || undefined);
+    } catch (e: any) {
+      toast({ title: "Could not download ticket", description: e?.message, variant: "destructive" });
+    } finally {
+      setDownloadingTicket(null);
+    }
+  };
+
   // The date picker only has a day: keep the time already saved for this flight, else end of day (Nepal time).
   const saveTtlDate = (dayNumber: number, i: number, ttlDate: string | null) => {
     const existing = flightLine(dayNumber, i)?.ticketingTimeLimit;
@@ -2137,7 +2302,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               )}
               {sections.flight && (
                 <>
-              <th className={thc("flight", true)}>Airline</th>
+              <th className={thc("flight", true)}>Ticket</th>
               <th className={thc("flight")}>Sector</th>
               <th className={thc("flight")}>PNR</th>
               <th className={thc("flight")}>Flight Date</th>
@@ -2342,15 +2507,30 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.flight && (
                     <>
-                  {/* Flight: Airline · Sector · PNR · Flight Date · TTL Date · Booking Status */}
-                  <td className={tdc("flight", odd, "min-w-[140px]", true)}>
+                  {/* Flight: Ticket · Sector · PNR · Flight Date · TTL Date · Booking Status */}
+                  <td className={tdc("flight", odd, "min-w-[190px]", true)}>
                     {row.airline.length === 0 ? (
                       <span className="text-slate-300">—</span>
                     ) : (
                       <div className="flex flex-col gap-2">
-                        {row.airline.map((a, i) => (
-                          <div key={i} className={`${SLOT} font-medium text-slate-700`}>{a.name || "—"}</div>
-                        ))}
+                        {row.airline.map((_, i) => {
+                          const lineKey = `${row.dayNumber}:${i}`;
+                          const line = flightLine(row.dayNumber, i);
+                          return (
+                            <div key={i} className={SLOT}>
+                              <TicketCell
+                                line={line}
+                                canUpload={canWorkFlights}
+                                uploading={ticketUpload.isPending && ticketUpload.variables?.lineKey === lineKey}
+                                removing={ticketRemove.isPending && ticketRemove.variables?.lineKey === lineKey}
+                                downloading={downloadingTicket === lineKey}
+                                onUpload={(file) => ticketUpload.mutate({ lineKey, file })}
+                                onRemove={() => ticketRemove.mutate({ lineKey })}
+                                onDownload={() => downloadTicket(lineKey, line?.ticketFileName)}
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </td>

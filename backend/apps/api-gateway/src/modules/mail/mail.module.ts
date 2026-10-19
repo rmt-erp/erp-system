@@ -4,12 +4,15 @@ import { MailService } from './services/mail.service';
 import { EmailTemplateService } from './services/email-template.service';
 import { EmailLogService } from './services/email-log.service';
 import { UserGmailCredentialService } from './services/user-gmail-credential.service';
+import { UserEmailSignatureService } from './services/user-email-signature.service';
 import { EmailTemplateController } from './controller/email-template.controller';
 import { EmailLogController } from './controller/email-log.controller';
 import { GmailSettingsController } from './controller/gmail-settings.controller';
+import { EmailSignatureController } from './controller/email-signature.controller';
 import { EmailTemplate } from './entities/email-template.entity';
 import { EmailLog } from './entities/email-log.entity';
 import { UserGmailCredential } from './entities/user-gmail-credential.entity';
+import { UserEmailSignature } from './entities/user-email-signature.entity';
 
 /**
  * Global so MailService/EmailLogService can be injected anywhere
@@ -34,12 +37,17 @@ import { UserGmailCredential } from './entities/user-gmail-credential.entity';
  * vars. UserGmailCredentialService is exported so ItineraryService /
  * BookingsService can look a sender's credentials up before calling
  * mailService.send().
+ *
+ * Also owns user_email_signatures (the "Email Signature" card on the Profile
+ * page — EmailSignatureController) -- each user's own signature image.
+ * UserEmailSignatureService is exported so the email flows can look a
+ * sender's signature up.
  */
 @Global()
 @Module({
-  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, UserGmailCredential])],
-  controllers: [EmailTemplateController, EmailLogController, GmailSettingsController],
-  providers: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService],
-  exports: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService],
+  imports: [TypeOrmModule.forFeature([EmailTemplate, EmailLog, UserGmailCredential, UserEmailSignature])],
+  controllers: [EmailTemplateController, EmailLogController, GmailSettingsController, EmailSignatureController],
+  providers: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],
+  exports: [MailService, EmailTemplateService, EmailLogService, UserGmailCredentialService, UserEmailSignatureService],
 })
 export class MailModule {}

@@ -327,6 +327,8 @@ export interface SendBookingEmailPayload {
   ccEmails?: string[];
   subject?: string;
   message?: string;
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }
 
 // ── Supplier status tracking ────────────────────────────────────────────────
@@ -704,7 +706,7 @@ export const bookingApi = {
   /** Emails the itinerary (PDF) and price to the booking's agent — sent from the signed-in user's Gmail. */
   sendAgentEmail: (
     id: string,
-    payload: { toEmails?: string[]; ccEmails?: string[]; subject?: string; message?: string; priceLabel?: string },
+    payload: { toEmails?: string[]; ccEmails?: string[]; subject?: string; message?: string; priceLabel?: string; includeSignature?: boolean },
   ) => apiClient.post<{ sentTo: string[] }>(`/bookings/${id}/send-agent-email`, payload).then((r) => r.data),
 
   /** Invoice dropdown (Sent / Payment received) + invoice date + sent date. Works on confirmed / locked bookings too. */

@@ -105,4 +105,9 @@ export class SendBookingVendorEmailDto {
   @IsOptional()
   @IsBoolean()
   attachVouchers?: boolean;
+
+  @ApiPropertyOptional({ description: "Add the sender's saved email signature image (Profile → Email Signature) to the end of this email. Defaults to off." })
+  @IsOptional()
+  @IsBoolean()
+  includeSignature?: boolean;
 }

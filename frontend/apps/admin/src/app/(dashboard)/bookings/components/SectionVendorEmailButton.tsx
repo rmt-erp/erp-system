@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { EmailSignatureOption, useEmailSignatureChoice } from "@/components/email-signature-option";
 import type { BookingPackageInfo } from "@/lib/api/bookingApi";
 import {
   bookingVendorEmailApi,
@@ -187,6 +188,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const [subject, setSubject] = useState("");
   const [bodyHtml, setBodyHtml] = useState("");
   const [attachVouchers, setAttachVouchers] = useState(true);
+  const signature = useEmailSignatureChoice(open);
 
   const vendorsQuery = useQuery({
     queryKey: ["booking-vendor-email-vendors", bookingId, section, nonce],
@@ -245,6 +247,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
         bodyHtml,
         templateId: compose?.templateId ?? undefined,
         attachVouchers: kind === "final" && compose?.vouchers.supported ? attachVouchers : undefined,
+        includeSignature: signature.include,
       }),
     onSuccess: (res) => {
       const bits: string[] = [];
@@ -626,6 +629,8 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                       {compose.itineraryTitles.length > 0 ? ` · ${compose.itineraryTitles.join(", ")}` : ""}.
                     </p>
                   </div>
+
+                  <EmailSignatureOption signature={signature} disabled={sendMutation.isPending} />
 
                   {stillAmendmentPlaceholder && (
                     <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">

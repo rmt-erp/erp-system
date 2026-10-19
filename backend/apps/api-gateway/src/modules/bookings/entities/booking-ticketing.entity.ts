@@ -76,6 +76,29 @@ export class BookingTicketing {
     @Column({ name: 'ticketed_at', type: 'timestamptz', nullable: true })
     ticketedAt: Date | null;
 
+    /**
+     * The issued ticket (PDF / image) uploaded by Ticketing — Sales downloads it. See migration 1792500000000.
+     * `ticketFilePath` is the file's path relative to the `uploads` folder and is never sent to the browser;
+     * the file is only handed out by the authenticated download route.
+     */
+    @Column({ name: 'ticket_file_path', type: 'text', nullable: true })
+    ticketFilePath: string | null;
+
+    @Column({ name: 'ticket_file_name', type: 'varchar', nullable: true })
+    ticketFileName: string | null;
+
+    @Column({ name: 'ticket_file_mime', type: 'varchar', length: 100, nullable: true })
+    ticketFileMime: string | null;
+
+    @Column({ name: 'ticket_file_size', type: 'int', nullable: true })
+    ticketFileSize: number | null;
+
+    @Column({ name: 'ticket_uploaded_at', type: 'timestamptz', nullable: true })
+    ticketUploadedAt: Date | null;
+
+    @Column({ name: 'ticket_uploaded_by_name', type: 'varchar', nullable: true })
+    ticketUploadedByName: string | null;
+
     @Column({ type: 'text', nullable: true })
     notes: string | null;
 

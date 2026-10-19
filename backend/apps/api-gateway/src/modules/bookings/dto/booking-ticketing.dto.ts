@@ -102,6 +102,11 @@ export class SendTicketingEmailDto {
   @IsString()
   @MinLength(1)
   bodyHtml: string;
+
+  @ApiPropertyOptional({ description: "Add the sender's saved email signature image (Profile → Email Signature) to the end of this email. Defaults to off." })
+  @IsOptional()
+  @IsBoolean()
+  includeSignature?: boolean;
 }
 
 /** GET ticketing/summary?bookingIds=a,b,c — used by All Bookings and the dashboard. */
