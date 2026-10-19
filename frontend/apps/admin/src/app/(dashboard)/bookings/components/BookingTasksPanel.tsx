@@ -421,7 +421,7 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
 
   const queryKey = ['booking-tasks', bookingId];
 
-  const { data: tasks = [], isLoading } = useQuery({
+  const { data: tasks = [], isLoading, isError, error: listError, refetch } = useQuery({
     queryKey,
     queryFn: () => bookingTasksApi.list(bookingId),
     enabled: !!bookingId,
@@ -541,7 +541,9 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     });
 
   const renderTask = (task: BookingTaskItem) => {
-    const meta = STATUS_META[task.status];
+    // Fallbacks keep one row with an unexpected status / priority from breaking the whole tab.
+    const meta = STATUS_META[task.status] ?? STATUS_META.todo;
+    const priorityMeta = PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
     const StatusIcon = meta.icon;
     const isOpen = expanded.has(task.id);
     const author = task.authorName || task.authorEmail || 'Someone';
@@ -594,8 +596,8 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
                   {TASK_SECTION_LABEL[task.section]} section
                 </span>
               )}
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${PRIORITY_META[task.priority].className}`}>
-                {PRIORITY_META[task.priority].label}
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${priorityMeta.className}`}>
+                {priorityMeta.label}
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.badge}`}>{meta.label}</span>
             </div>
@@ -782,7 +784,23 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
         </div>
       )}
 
-      {!isLoading && tasks.length === 0 && (
+      {/* A failed load must not look like "no tasks" — show why, and let the user retry. */}
+      {!isLoading && isError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          <p className="font-semibold">Couldn’t load the tasks for this booking.</p>
+          <p className="mt-1 text-xs">
+            {(listError as any)?.response?.data?.message ?? (listError as any)?.message ?? 'Something went wrong.'}
+          </p>
+          <button
+            onClick={() => refetch()}
+            className="mt-2 rounded-lg border border-rose-300 bg-white px-3 py-1 text-xs font-semibold text-rose-700"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!isLoading && !isError && tasks.length === 0 && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-10 text-center">
           <CheckSquare className="h-7 w-7 text-slate-200" />
           <p className="mt-2 text-sm font-medium text-slate-600">No tasks yet</p>

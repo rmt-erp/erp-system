@@ -1,6 +1,9 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
+import { randomUUID } from 'crypto';
+import { promises as fsp } from 'fs';
+import { join, resolve, sep } from 'path';
 import { User, hasAdminTierRole } from '@app/auth';
 import { Booking } from '../entities/booking.entity';
 import { BookingTicketing, TicketingSectorClass } from '../entities/booking-ticketing.entity';
@@ -12,6 +15,8 @@ import { MailService } from '../../mail/services/mail.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { sectionForDepartment } from '../utils/task-section.util';
@@ -29,6 +34,30 @@ import { SaveTicketingLineDto, SendTicketingEmailDto } from '../dto/booking-tick
 
 /** The reminder goes out this many days before the ticketing time limit. */
 export const TTL_REMINDER_DAYS = 5;
+
+// ── Issued-ticket file (uploaded by Ticketing, downloaded by Sales) ─────────
+/** Root of every upload — the same folder main.ts serves under /static. */
+const UPLOAD_ROOT = join(process.cwd(), 'uploads');
+/** Sub-folder (inside UPLOAD_ROOT) the issued tickets are written to. */
+const TICKET_SUBDIR = 'booking-tickets';
+/** Largest ticket file accepted. */
+export const TICKET_MAX_BYTES = 10 * 1024 * 1024;
+/** Accepted ticket file types → the extension the file is stored with (never taken from the client's file name). */
+export const TICKET_MIME_EXT: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+
+/** First bytes of the file must really look like the type it claims to be. */
+function matchesSignature(mime: string, b: Buffer): boolean {
+  if (mime === 'application/pdf') return b.subarray(0, 4).toString('latin1') === '%PDF';
+  if (mime === 'image/jpeg') return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (mime === 'image/png') return b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mime === 'image/webp') return b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP';
+  return false;
+}
 
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
@@ -71,6 +100,12 @@ export interface TicketingLineView {
   status: TicketingStatus;
   updatedByName: string | null;
   updatedAt: string | null;
+  /** True once Ticketing has uploaded the issued ticket file for this line. */
+  hasTicket: boolean;
+  ticketFileName: string | null;
+  ticketFileSize: number | null;
+  ticketUploadedAt: string | null;
+  ticketUploadedByName: string | null;
 }
 
 export interface TicketingAirlineInfo {
@@ -122,6 +157,7 @@ export class BookingTicketingService {
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
   ) {}
 
   // ── Who may work the ticketing screen ──────────────────────────────────
@@ -173,6 +209,11 @@ export class BookingTicketingService {
       status: 'not_started',
       updatedByName: rec?.updatedByName ?? null,
       updatedAt: rec?.updatedAt ? new Date(rec.updatedAt).toISOString() : null,
+      hasTicket: !!rec?.ticketFilePath,
+      ticketFileName: rec?.ticketFilePath ? (rec.ticketFileName ?? 'ticket') : null,
+      ticketFileSize: rec?.ticketFilePath ? (rec.ticketFileSize ?? null) : null,
+      ticketUploadedAt: rec?.ticketFilePath && rec.ticketUploadedAt ? new Date(rec.ticketUploadedAt).toISOString() : null,
+      ticketUploadedByName: rec?.ticketFilePath ? (rec.ticketUploadedByName ?? null) : null,
     };
     view.status = view.ticketedAt ? 'ticketed' : view.emailSentAt ? 'emailed' : view.pnr ? 'pnr_added' : 'not_started';
     return view;
@@ -363,6 +404,115 @@ export class BookingTicketingService {
     }
   }
 
+  // ── Issued ticket file ──────────────────────────────────────────────────
+  // Ticketing (and Admins) upload / replace / remove it; anyone who can open the booking may download it.
+
+  /** Absolute path of a stored ticket — and only if it really is inside the tickets folder. */
+  private ticketAbsPath(relPath: string): string | null {
+    const root = resolve(UPLOAD_ROOT, TICKET_SUBDIR);
+    const abs = resolve(UPLOAD_ROOT, relPath);
+    return abs.startsWith(root + sep) ? abs : null;
+  }
+
+  private async deleteTicketFile(relPath: string | null | undefined): Promise<void> {
+    if (!relPath) return;
+    const abs = this.ticketAbsPath(relPath);
+    if (!abs) return;
+    await fsp.unlink(abs).catch(() => undefined); // best effort — a missing file is not an error
+  }
+
+  async uploadTicket(
+    booking: Booking,
+    lineKey: string,
+    file: { buffer?: Buffer; originalname?: string; mimetype?: string; size?: number } | undefined,
+    user?: RequestUser | null,
+  ): Promise<TicketingLineView> {
+    await this.assertMayWork(user);
+    const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
+    if (!line) throw new NotFoundException('That flight is not on this booking');
+
+    if (!file?.buffer?.length) throw new BadRequestException('No file received');
+    if (file.buffer.length > TICKET_MAX_BYTES) throw new BadRequestException('The ticket file is too large (max 10 MB)');
+    const mime = (file.mimetype ?? '').toLowerCase();
+    const ext = TICKET_MIME_EXT[mime];
+    if (!ext || !matchesSignature(mime, file.buffer)) {
+      throw new BadRequestException('Upload the ticket as a PDF, JPG, PNG or WEBP file');
+    }
+
+    let rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
+    if (!rec) {
+      rec = this.repo.create({
+        bookingId: booking.id,
+        lineKey,
+        dayNumber: line.dayNumber,
+        airlineId: line.airlineId,
+        airlineName: line.airlineName,
+        sectorName: line.sectorName,
+        flightNumber: line.flightNumber,
+        travelDate: line.travelDate,
+        sectorClass: line.sectorClass,
+        fareCurrency: 'USD',
+      });
+    }
+    const previousPath = rec.ticketFilePath;
+
+    await fsp.mkdir(join(UPLOAD_ROOT, TICKET_SUBDIR), { recursive: true });
+    // Random, unguessable name — the client's own file name is only kept for display / the downloaded copy.
+    const relPath = `${TICKET_SUBDIR}/${randomUUID()}${ext}`;
+    await fsp.writeFile(join(UPLOAD_ROOT, relPath), file.buffer);
+
+    const originalName = (file.originalname ?? '').replace(/[\r\n\\/]+/g, ' ').trim().slice(0, 200);
+    rec.ticketFilePath = relPath;
+    rec.ticketFileName = originalName || `ticket${ext}`;
+    rec.ticketFileMime = mime;
+    rec.ticketFileSize = file.buffer.length;
+    rec.ticketUploadedAt = new Date();
+    rec.ticketUploadedByName = fullName(user);
+    rec.updatedById = user?.id ?? null;
+    rec.updatedByName = fullName(user);
+
+    let saved: BookingTicketing;
+    try {
+      saved = await this.repo.save(rec);
+    } catch (err) {
+      await this.deleteTicketFile(relPath); // do not leave an orphan file behind
+      throw err;
+    }
+    await this.deleteTicketFile(previousPath); // replaced — the old copy is no longer needed
+    return this.toView(line, saved);
+  }
+
+  async removeTicket(booking: Booking, lineKey: string, user?: RequestUser | null): Promise<TicketingLineView> {
+    await this.assertMayWork(user);
+    const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
+    if (!line) throw new NotFoundException('That flight is not on this booking');
+    const rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
+    if (!rec?.ticketFilePath) throw new NotFoundException('No ticket has been uploaded for this flight');
+
+    const oldPath = rec.ticketFilePath;
+    rec.ticketFilePath = null;
+    rec.ticketFileName = null;
+    rec.ticketFileMime = null;
+    rec.ticketFileSize = null;
+    rec.ticketUploadedAt = null;
+    rec.ticketUploadedByName = null;
+    rec.updatedById = user?.id ?? null;
+    rec.updatedByName = fullName(user);
+    const saved = await this.repo.save(rec);
+    await this.deleteTicketFile(oldPath);
+    return this.toView(line, saved);
+  }
+
+  /** Where the uploaded ticket of a line is on disk, for the download route. The caller has already proven access to the booking. */
+  async getTicketFile(booking: Booking, lineKey: string): Promise<{ absPath: string; fileName: string; mime: string }> {
+    const rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
+    const abs = rec?.ticketFilePath ? this.ticketAbsPath(rec.ticketFilePath) : null;
+    if (!rec || !abs) throw new NotFoundException('No ticket has been uploaded for this flight');
+    const exists = await fsp.stat(abs).then((st) => st.isFile()).catch(() => false);
+    if (!exists) throw new NotFoundException('The ticket file is no longer available — ask Ticketing to upload it again');
+    return { absPath: abs, fileName: rec.ticketFileName || 'ticket', mime: rec.ticketFileMime || 'application/octet-stream' };
+  }
+
   // ── The airline email ───────────────────────────────────────────────────
 
   private async qtRefFor(booking: Booking): Promise<string> {
@@ -484,15 +634,17 @@ export class BookingTicketingService {
 
     // Sent AS the office user, so the airline's reply reaches that person (same rule as every other office email).
     const credential = user?.id ? await this.gmailCredentialService.getCredentialForSend(user.id) : null;
-    if (user?.id && !credential) {
-      throw new BadRequestException('Connect your Gmail account first (Profile → Send email as me) before emailing airlines, so their replies reach you.');
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
 
     const subject = dto.subject.trim();
     const cc = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
     const bcc = (dto.bcc ?? []).map((e) => e.trim()).filter(Boolean);
     const sentByName = fullName(user);
-    const html = renderDesignedEmailHtml({ design: DEFAULT_EMAIL_DESIGN_KEY, subjectLine: subject, bodyHtml: styleBareTables(dto.bodyHtml) });
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(user?.id, dto.includeSignature);
+    const styledBody = styleBareTables(dto.bodyHtml);
+    const html = renderDesignedEmailHtml({ design: DEFAULT_EMAIL_DESIGN_KEY, subjectLine: subject, bodyHtml: signature ? signature.appendTo(styledBody) : styledBody });
     const airlineName = chosen[0].view.airlineName;
 
     const logBase = {
@@ -504,7 +656,7 @@ export class BookingTicketingService {
       to: dto.to,
       cc,
       subject,
-      bodyHtml: html,
+      bodyHtml: signature ? signature.forLog(html) : html,
       attachmentFilename: null,
       sentByUserId: user?.id ?? null,
       sentByName,
@@ -519,7 +671,9 @@ export class BookingTicketingService {
         bcc: bcc.length ? bcc : undefined,
         subject,
         html,
+        attachments: signature ? [signature.attachment] : undefined,
         senderOverride: credential ? { ...credential, displayName: sentByName ?? undefined } : undefined,
+        ...sharedSenderIdentity(user, !!credential),
       });
     } catch (err: any) {
       await this.emailLogService.record({ ...logBase, status: EmailLogStatus.FAILED, errorMessage: err?.message ?? 'Failed to send email' }).catch(() => null);

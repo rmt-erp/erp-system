@@ -139,6 +139,8 @@ export interface SendVendorEmailPayload {
   bodyHtml: string;
   templateId?: string;
   attachVouchers?: boolean;
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }
 
 export interface SendVendorEmailResult {
@@ -173,6 +175,9 @@ const base = (bookingId: string) => `/bookings/${bookingId}/vendor-emails`;
 /** The final booking email goes out this many days before a vendor's first service. */
 export const FINAL_EMAIL_LEAD_DAYS = 15;
 
+/** Sending can take well over the apiClient's 30s default (voucher PDF rendering + SMTP) — see `send` below. */
+export const VENDOR_EMAIL_SEND_TIMEOUT_MS = 180_000;
+
 export const bookingVendorEmailApi = {
   /** Vendors across all bookings that are due their final booking email (for the signed-in user's department). */
   finalDue: () => apiClient.get<FinalEmailDueItem[]>('/vendor-email-reminders/due').then((r) => r.data),
@@ -188,6 +193,15 @@ export const bookingVendorEmailApi = {
   compose: (bookingId: string, params: VendorEmailComposeParams) =>
     apiClient.get<VendorEmailCompose>(`${base(bookingId)}/compose`, { params }).then((r) => r.data),
 
+  /**
+   * Sending is slow by nature, well past the apiClient default of 30s: on a final booking email the
+   * backend first renders every voucher PDF through Puppeteer (a fresh headless Chromium per voucher),
+   * then delivers through Gmail/SMTP with those PDFs attached, then updates tasks. Without this
+   * override axios aborts with ECONNABORTED ("timeout of 30000ms exceeded") while the backend is
+   * still working — the email DOES go out, but the UI reports a failure. Scoped to this one request.
+   */
   send: (bookingId: string, payload: SendVendorEmailPayload) =>
-    apiClient.post<SendVendorEmailResult>(`${base(bookingId)}/send`, payload).then((r) => r.data),
+    apiClient
+      .post<SendVendorEmailResult>(`${base(bookingId)}/send`, payload, { timeout: VENDOR_EMAIL_SEND_TIMEOUT_MS })
+      .then((r) => r.data),
 };

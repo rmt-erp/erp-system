@@ -1,4 +1,4 @@
-import { ArrayMinSize, IsArray, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
@@ -42,4 +42,9 @@ export class SendVendorEmailDto {
   @IsUUID('4')
   @IsOptional()
   templateId?: string;
+
+  @ApiPropertyOptional({ description: "Add the sender's saved email signature image (Profile → Email Signature) to the end of this email. Defaults to off." })
+  @IsOptional()
+  @IsBoolean()
+  includeSignature?: boolean;
 }

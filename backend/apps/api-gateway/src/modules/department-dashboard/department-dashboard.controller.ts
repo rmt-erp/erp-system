@@ -84,7 +84,7 @@ export class DepartmentDashboardController {
     @CurrentUser() user: (RequestUser & { firstName?: string; lastName?: string }) | null,
   ) {
     const sentBy = user
-      ? { id: user.id ?? null, name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null }
+      ? { id: user.id ?? null, name: [user.firstName, user.lastName].filter(Boolean).join(' ') || null, email: user.email ?? null }
       : undefined;
     return this.service.sendVendorEmail(dto, sentBy);
   }

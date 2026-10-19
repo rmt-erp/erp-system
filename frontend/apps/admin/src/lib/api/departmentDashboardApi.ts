@@ -222,6 +222,8 @@ export interface SendVendorEmailPayload {
   bodyHtml: string;
   /** Id of the saved "vendor"-category Email Template picked in the compose dialog, if any — logged for the Sent Emails page. */
   templateId?: string;
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }
 
 export interface SendVendorEmailResponse {

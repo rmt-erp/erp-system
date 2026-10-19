@@ -15,6 +15,8 @@ import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/bo
 import { BookingPdfService } from './booking-pdf.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { QuotationsService } from '../../crm/services/quotations.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
 
@@ -45,6 +47,7 @@ export class BookingsService {
     private readonly pdfService: BookingPdfService,
     private readonly mailService: MailService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
     private readonly quotationsService: QuotationsService,
     private readonly communicationsService: CommunicationsService,
   ) {}
@@ -1116,11 +1119,8 @@ export class BookingsService {
     const senderCredential = currentUser?.id
       ? await this.gmailCredentialService.getCredentialForSend(currentUser.id)
       : null;
-    if (currentUser?.id && !senderCredential) {
-      throw new BadRequestException(
-        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
-      );
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
 
     // Render the booking's own PDF (same pipeline as the "Download PDF"
     // button — see getPdfBuffer above), not the primary itinerary's live
@@ -1132,9 +1132,12 @@ export class BookingsService {
     // "Download PDF" produces, for both single- and multi-package bookings.
     const pdfBuffer = await this.getPdfBuffer(bookingId, currentUser);
     const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
-    const bodyHtml = `
+    const baseBodyHtml = `
       <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
     `;
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(currentUser?.id, dto.includeSignature);
+    const bodyHtml = signature ? signature.appendTo(baseBodyHtml) : baseBodyHtml;
 
     await this.mailService.send({
       to: dto.toEmails,
@@ -1147,8 +1150,10 @@ export class BookingsService {
           content: pdfBuffer,
           contentType: 'application/pdf',
         },
+        ...(signature ? [signature.attachment] : []),
       ],
       senderOverride: senderCredential ?? undefined,
+      ...sharedSenderIdentity(currentUser, !!senderCredential),
     });
 
     booking.pdfSentAt = new Date();

@@ -16,11 +16,13 @@ import {
     CheckCircle2,
     AlertCircle,
     Phone,
+    PenLine,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { GmailSenderCard } from './GmailSenderCard';
+import { SignatureCard } from './SignatureCard';
 
 interface UserProfile {
     id: string;
@@ -37,6 +39,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1
 const NAV_ITEMS = [
     { href: '#personal', label: 'Personal Information', icon: User },
     { href: '#email-sending', label: 'Email Sending', icon: Send },
+    { href: '#email-signature', label: 'Email Signature', icon: PenLine },
     { href: '#security', label: 'Security', icon: Shield },
 ];
 
@@ -337,6 +340,11 @@ export default function ProfilePage() {
                     {/* Gmail Sender Card — "Send email as me" */}
                     <div id="email-sending" className="scroll-mt-24">
                         <GmailSenderCard />
+                    </div>
+
+                    {/* Email Signature — image added to the emails this user sends */}
+                    <div id="email-signature" className="scroll-mt-24">
+                        <SignatureCard />
                     </div>
 
                     {/* Change Password */}

@@ -22,6 +22,8 @@ import { EmailLogService } from '../../mail/services/email-log.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { EmailTemplateService } from '../../mail/services/email-template.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
@@ -134,6 +136,7 @@ export class BookingVendorEmailService {
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
     private readonly invoices: BookingVendorInvoiceService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
   ) {}
@@ -440,11 +443,8 @@ export class BookingVendorEmailService {
 
     // Sent AS the office user (so the vendor's reply reaches that person) — same rule as emailing the customer PDF.
     const credential = user?.id ? await this.gmailCredentialService.getCredentialForSend(user.id) : null;
-    if (user?.id && !credential) {
-      throw new BadRequestException(
-        'Connect your Gmail account first (Profile → Send email as me) before emailing vendors, so their replies reach you.',
-      );
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
 
     // 1) Vouchers (final booking of a hotel / transport vendor) — made BEFORE sending; if a PDF cannot
     //    be produced nothing is sent, so a "final" email never goes out without its voucher.
@@ -481,7 +481,10 @@ export class BookingVendorEmailService {
     // 3) Send.
     const template = dto.templateId ? await this.emailTemplateService.findOne(dto.templateId).catch(() => null) : null;
     const design = template?.design ?? DEFAULT_EMAIL_DESIGN_KEY;
-    const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: styleBareTables(mergedBody) });
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(user?.id, dto.includeSignature);
+    const styledBody = styleBareTables(mergedBody);
+    const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: signature ? signature.appendTo(styledBody) : styledBody });
     const cc = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
     const bcc = (dto.bcc ?? []).map((e) => e.trim()).filter(Boolean);
     const sentByName = fullName(user);
@@ -518,7 +521,7 @@ export class BookingVendorEmailService {
       to: dto.to,
       cc,
       subject,
-      bodyHtml: html,
+      bodyHtml: signature ? signature.forLog(html) : html,
       attachmentFilename: attachments.map((a) => a.filename).join(', ') || null,
       sentByUserId: user?.id ?? null,
       sentByName,
@@ -535,8 +538,10 @@ export class BookingVendorEmailService {
         inReplyTo: replyTarget ? vendorMessageId(replyTarget.id) : undefined,
         subject,
         html,
-        attachments: attachments.length ? attachments : undefined,
+        // The signature image rides along inline; it is deliberately NOT in `attachments`, which also feeds the log's file list.
+        attachments: attachments.length || signature ? [...attachments, ...(signature ? [signature.attachment] : [])] : undefined,
         senderOverride: credential ? { ...credential, displayName: sentByName ?? undefined } : undefined,
+        ...sharedSenderIdentity(user, !!credential),
       });
     } catch (err: any) {
       const failedLog = await this.emailLogService

@@ -9,6 +9,8 @@ import { MailService } from '../../mail/services/mail.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment } from '../utils/task-section.util';
@@ -55,6 +57,7 @@ export class BookingGuideEmailService {
     private readonly mailService: MailService,
     private readonly emailLogService: EmailLogService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
   ) {}
 
   /** Same rule as vendor emails: Admin tier, Reservation (Stay owner), Operations or the Guide department. Sales cannot. */
@@ -141,15 +144,15 @@ export class BookingGuideEmailService {
 
     // Sent AS the office user so the guide's reply reaches that person — same rule as vendor emails.
     const credential = user?.id ? await this.gmailCredentialService.getCredentialForSend(user.id) : null;
-    if (user?.id && !credential) {
-      throw new BadRequestException(
-        'Connect your Gmail account first (Profile → Send email as me) before emailing guides, so their replies reach you.',
-      );
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
 
     const subject = dto.subject.trim();
     const design = DEFAULT_EMAIL_DESIGN_KEY;
-    const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: styleBareTables(dto.bodyHtml) });
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(user?.id, dto.includeSignature);
+    const styledBody = styleBareTables(dto.bodyHtml);
+    const html = renderDesignedEmailHtml({ design, subjectLine: subject, bodyHtml: signature ? signature.appendTo(styledBody) : styledBody });
     const cc = (dto.cc ?? []).map((e) => e.trim()).filter(Boolean);
     const bcc = (dto.bcc ?? []).map((e) => e.trim()).filter(Boolean);
     const sentByName = fullName(user);
@@ -163,7 +166,7 @@ export class BookingGuideEmailService {
       to: dto.to,
       cc,
       subject,
-      bodyHtml: html,
+      bodyHtml: signature ? signature.forLog(html) : html,
       attachmentFilename: null,
       sentByUserId: user?.id ?? null,
       sentByName,
@@ -178,7 +181,9 @@ export class BookingGuideEmailService {
         bcc: bcc.length ? bcc : undefined,
         subject,
         html,
+        attachments: signature ? [signature.attachment] : undefined,
         senderOverride: credential ? { ...credential, displayName: sentByName ?? undefined } : undefined,
+        ...sharedSenderIdentity(user, !!credential),
       });
     } catch (err: any) {
       await this.emailLogService

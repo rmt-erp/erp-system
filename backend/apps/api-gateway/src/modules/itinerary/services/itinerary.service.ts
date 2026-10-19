@@ -15,6 +15,8 @@ import { MailService } from '../../mail/services/mail.service';
 import { EmailTemplateService } from '../../mail/services/email-template.service';
 import { EmailLogService } from '../../mail/services/email-log.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import { QuotationsService } from '../../crm/services/quotations.service';
@@ -95,6 +97,7 @@ export class ItineraryService {
     private readonly emailTemplateService: EmailTemplateService,
     private readonly emailLogService: EmailLogService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
     private readonly quotationsService: QuotationsService,
     private readonly customersService: CustomersService,
     private readonly leadsService: LeadsService,
@@ -1919,10 +1922,13 @@ export class ItineraryService {
     // sent and what's stored on the log, since it's what the message
     // literally said. The compose modal only ever edits the inner content;
     // the office never sees or edits this wrapper HTML directly.
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(sentBy?.id, dto.includeSignature);
+
     const designedHtml = renderDesignedEmailHtml({
       design: designKey,
       subjectLine: subject,
-      bodyHtml,
+      bodyHtml: signature ? signature.appendTo(bodyHtml) : bodyHtml,
     });
 
     // ── Recipient classification (B2B agent vs B2C customer/lead) ──────────
@@ -1958,7 +1964,7 @@ export class ItineraryService {
       cc: ccEmails,
       replyTo: dto.replyTo ?? null,
       subject,
-      bodyHtml: designedHtml,
+      bodyHtml: signature ? signature.forLog(designedHtml) : designedHtml,
       attachmentFilename,
       sentByUserId: sentBy?.id ?? null,
       sentByName: sentBy?.name ?? null,
@@ -1975,11 +1981,9 @@ export class ItineraryService {
     // which case senderOverride stays undefined and MailService falls back
     // to the shared SMTP_* config exactly as before this feature existed.
     const senderCredential = sentBy?.id ? await this.gmailCredentialService.getCredentialForSend(sentBy.id) : null;
-    if (sentBy?.id && !senderCredential) {
-      throw new BadRequestException(
-        'Connect your Gmail account first (Profile → Send email as me) before sending this email.',
-      );
-    }
+    // No personal Gmail connected? The email goes out through the shared company mailbox instead, with this
+    // user's name and Reply-To (see sharedSenderIdentity) — it is no longer blocked.
+    const identity = sharedSenderIdentity({ name: sentBy?.name, email: currentUser?.email }, !!senderCredential);
 
     try {
       const pdfBuffer = await this.getEmailAttachmentPdfBuffer(itineraryId, pdfDetailLevel, currentUser);
@@ -1996,10 +2000,14 @@ export class ItineraryService {
             content: pdfBuffer,
             contentType: 'application/pdf',
           },
+          ...(signature ? [signature.attachment] : []),
         ],
         senderOverride: senderCredential
           ? { ...senderCredential, displayName: sentBy?.name ?? undefined }
           : undefined,
+        ...identity,
+        // The compose modal has a Reply-To field (it is stored on the log) — it was never actually applied to the email.
+        ...(dto.replyTo ? { replyTo: dto.replyTo } : {}),
       });
 
       await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });

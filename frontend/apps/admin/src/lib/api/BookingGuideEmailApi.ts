@@ -42,6 +42,8 @@ export interface SendGuideEmailPayload {
   bcc?: string[];
   subject: string;
   bodyHtml: string;
+  /** Add the sender's saved email signature image (Profile → Email Signature) at the end of the email. */
+  includeSignature?: boolean;
 }
 
 const base = (bookingId: string) => `/bookings/${bookingId}/guide-emails`;

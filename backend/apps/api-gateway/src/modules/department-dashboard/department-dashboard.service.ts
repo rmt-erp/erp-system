@@ -22,6 +22,8 @@ import { EmailLogService } from '../mail/services/email-log.service';
 import { EmailLogStatus } from '../mail/entities/email-log.entity';
 import { EmailTemplateService } from '../mail/services/email-template.service';
 import { UserGmailCredentialService } from '../mail/services/user-gmail-credential.service';
+import { UserEmailSignatureService } from '../mail/services/user-email-signature.service';
+import { sharedSenderIdentity } from '../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../mail/utils/email-design.utils';
 import { SendVendorEmailDto } from './dto/send-vendor-email.dto';
 import { DashboardLineStatus, DASHBOARD_LINE_STATUSES } from './dto/update-line-status.dto';
@@ -284,6 +286,7 @@ export class DepartmentDashboardService {
     private readonly emailLogService: EmailLogService,
     private readonly emailTemplateService: EmailTemplateService,
     private readonly gmailCredentialService: UserGmailCredentialService,
+    private readonly signatureService: UserEmailSignatureService,
   ) {}
 
   // ── Access helpers ───────────────────────────────────────────────────────────
@@ -1276,7 +1279,7 @@ export class DepartmentDashboardService {
   // dashboard or hunting down the vendor's contact details separately.
   async sendVendorEmail(
     dto: SendVendorEmailDto,
-    sentBy?: { id: string | null; name: string | null },
+    sentBy?: { id: string | null; name: string | null; email?: string | null },
   ): Promise<{ sentTo: string[]; skipped: { vendorId: string; reason: string }[] }> {
     const vendorIds = Array.from(new Set(dto.vendorIds ?? []));
     if (!vendorIds.length) {
@@ -1317,10 +1320,13 @@ export class DepartmentDashboardService {
     const template = dto.templateId ? await this.emailTemplateService.findOne(dto.templateId).catch(() => null) : null;
     const design = template?.design ?? DEFAULT_EMAIL_DESIGN_KEY;
 
+    // Optional: add the sender's saved signature image (Profile → Email Signature). null = send as before.
+    const signature = await this.signatureService.prepareForSend(sentBy?.id, dto.includeSignature);
+
     const designedHtml = renderDesignedEmailHtml({
       design,
       subjectLine: subject,
-      bodyHtml: dto.bodyHtml,
+      bodyHtml: signature ? signature.appendTo(dto.bodyHtml) : dto.bodyHtml,
     });
 
     // Send as the office user who's on the dashboard, same convention as
@@ -1338,7 +1344,7 @@ export class DepartmentDashboardService {
       to: toEmails,
       cc: ccEmails,
       subject,
-      bodyHtml: designedHtml,
+      bodyHtml: signature ? signature.forLog(designedHtml) : designedHtml,
       sentByUserId: sentBy?.id ?? null,
       sentByName: sentBy?.name ?? null,
       recipientType: 'other' as const,
@@ -1350,9 +1356,11 @@ export class DepartmentDashboardService {
         cc: ccEmails.length ? ccEmails : undefined,
         subject,
         html: designedHtml,
+        attachments: signature ? [signature.attachment] : undefined,
         senderOverride: senderCredential
           ? { ...senderCredential, displayName: sentBy?.name ?? undefined }
           : undefined,
+        ...sharedSenderIdentity(sentBy, !!senderCredential),
       });
 
       await this.emailLogService.record({ ...logBase, status: EmailLogStatus.SENT });
