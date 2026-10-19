@@ -11,7 +11,7 @@ import { EmailLogStatus } from '../../mail/entities/email-log.entity';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
-import { departmentOwnsSection, sectionForDepartment } from '../utils/task-section.util';
+import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment } from '../utils/task-section.util';
 import { collectGuideAssignments, type GuideAssignment } from '../utils/guide-email-lines.util';
 import { BookingSupplierStatusService } from './booking-supplier-status.service';
 import { styleBareTables } from '../booking-vendor-email.templates';
@@ -57,19 +57,20 @@ export class BookingGuideEmailService {
     private readonly gmailCredentialService: UserGmailCredentialService,
   ) {}
 
-  /** Same rule as vendor emails: Admin tier, Reservation (Stay owner) or the Guide department. Sales cannot. */
+  /** Same rule as vendor emails: Admin tier, Reservation (Stay owner), Operations or the Guide department. Sales cannot. */
   private async canEmail(user?: RequestUser | null): Promise<boolean> {
     if (hasAdminTierRole(user?.roles)) return true;
     const row = user?.id ? await this.userRepo.findOne({ where: { id: user.id }, relations: ['department'] }) : null;
     const dept: Department | null = row?.department ?? null;
     if (!dept) return false;
     if (sectionForDepartment(dept) === 'stay') return true;
+    if (departmentHandlesAllVendors(dept)) return true;
     return departmentOwnsSection(dept, 'guide');
   }
 
   private async assertMayEmail(user?: RequestUser | null) {
     if (!(await this.canEmail(user))) {
-      throw new ForbiddenException('Only the Reservation department, the Guide department or an admin can email guides');
+      throw new ForbiddenException('Only the Reservation, Operations or Guide department (or an admin) can email guides');
     }
   }
 

@@ -75,6 +75,28 @@ export function departmentOwnsSection(
   return !!owned && owned === (section === "suppliers" ? "activities" : section);
 }
 
+/**
+ * Is this the Operations back-office department? Matched loosely on code and name
+ * ("Operation", "Operations", "OPS", "Tour Operations"). It owns no table section of its own.
+ */
+export function isOperationsDepartment(
+  dept: { code?: string | null; name?: string | null } | null | undefined,
+): boolean {
+  const keys = [looseKey(dept?.code), looseKey(dept?.name)].filter(Boolean);
+  return keys.some((k) => k.includes("operation") || k === "ops");
+}
+
+/**
+ * Departments that may email vendors / guides for EVERY section, like Reservation does: Operations.
+ * A department that already owns a section (Stay, Transport, Flight ...) is unaffected.
+ * Mirrors backend utils/task-section.util.ts.
+ */
+export function departmentHandlesAllVendors(
+  dept: { code?: string | null; name?: string | null } | null | undefined,
+): boolean {
+  return sectionForDepartment(dept) === null && isOperationsDepartment(dept);
+}
+
 /** The message every department member sees for a new section task. */
 export const sectionTaskHeadline = (bookingNumber: string | null | undefined) =>
   `You have a new task for booking file ${bookingNumber || "—"}`;

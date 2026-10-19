@@ -111,8 +111,9 @@ export class BookingsService {
    *   • bookings of an agent they have also booked for (several sales users sharing one
    *     agent all see that agent's bookings), and
    *   • bookings they are assigned to: a booking task assigned to them
-   *     (single or multi assignee), or an "Assign Task" section task routed to
-   *     their department (same visibility rule as BookingTaskService#canSeeTask).
+   *     (single or multi assignee), an "Assign Task" section task routed to their
+   *     department, or a task routed to their department with nobody named
+   *     (same visibility rule as BookingTaskService#canSeeTask).
    */
   private async scopeListToMine(
     qb: SelectQueryBuilder<Booking>,
@@ -133,7 +134,7 @@ export class BookingsService {
     }
 
     const deptClause = departmentId
-      ? ' OR (bt.section IS NOT NULL AND bt.department_ids @> CAST(:myDeptJson AS jsonb))'
+      ? ' OR (bt.department_ids @> CAST(:myDeptJson AS jsonb) AND (bt.section IS NOT NULL OR (bt.assignee_id IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST(\'[]\' AS jsonb)))))'
       : '';
     // Shared agents: if I have created a booking for an agent (e.g. agent Ram), I also see every other
     // sales user's bookings for that same agent. Only agents I have myself booked for count, so users

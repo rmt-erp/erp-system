@@ -223,7 +223,7 @@ export class ItineraryService {
       let cond = `(CAST(t.assignee_id AS text) = $1 OR t.assignees @> CAST($2 AS jsonb)`;
       if (departmentId) {
         params.push(JSON.stringify([departmentId]));
-        cond += ` OR (t.section IS NOT NULL AND t.department_ids @> CAST($3 AS jsonb))`;
+        cond += ` OR (t.department_ids @> CAST($3 AS jsonb) AND (t.section IS NOT NULL OR (t.assignee_id IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb)))))`;
       }
       cond += `)`;
       const rows: { id: string | null }[] = await this.repo.manager.query(

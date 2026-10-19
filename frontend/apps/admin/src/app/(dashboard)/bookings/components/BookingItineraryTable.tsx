@@ -32,7 +32,7 @@ import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/depa
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
 import { useItineraryAccess } from "@/hooks/use-itinerary-access";
-import { isTaskSection, type TaskSection } from "@/lib/task-sections";
+import { departmentHandlesAllVendors, isTaskSection, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
 import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
@@ -1302,13 +1302,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   };
 
   // "Email vendor" on the vendor-backed bands (Stay, Transport, Flight, Suppliers) — one email to ONE vendor
-  // about THIS booking. Reservation (the Stay owner) may email every one of them; any other department only
+  // about THIS booking. Reservation (the Stay owner) and Operations may email every one of them; any other department only
   // its own band; the admin tier any. Sales cannot. Mirrors BookingVendorEmailService#canEmailSection — the
   // API enforces it too. Not blocked on confirmed bookings: vendor communication starts after confirmation.
   const canEmailVendors = (section: VendorEmailSection): boolean => {
     if (readOnly || !ready || !hasHydrated || !user) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    // Operations works with every vendor, like Reservation (mirrors the API).
+    if (departmentHandlesAllVendors(user.department)) return true;
     const owned = sectionForDepartment(user.department);
     if (!owned) return false;
     if (owned === "stay") return true;
@@ -1331,6 +1333,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if (readOnly || !ready || !hasHydrated || !user) return false;
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
+    if (departmentHandlesAllVendors(user.department)) return true;
     const owned = sectionForDepartment(user.department);
     return owned === "stay" || owned === "guide";
   };
