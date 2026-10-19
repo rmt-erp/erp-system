@@ -70,6 +70,28 @@ export function departmentOwnsSection(
   return owned === (section === 'suppliers' ? 'activities' : section);
 }
 
+/**
+ * Is this the Operations back-office department? Matched loosely on code and name
+ * ("Operation", "Operations", "OPS", "Tour Operations"). It owns no table section of its own.
+ */
+export function isOperationsDepartment(
+  dept: { code?: string | null; name?: string | null } | null | undefined,
+): boolean {
+  const keys = [looseKey(dept?.code), looseKey(dept?.name)].filter(Boolean);
+  return keys.some((k) => k.includes('operation') || k === 'ops');
+}
+
+/**
+ * Departments that may email vendors / guides for EVERY section, like Reservation does:
+ * Operations. A department that already owns a section (Stay, Transport, Flight ...) is
+ * unaffected — it keeps its existing rules.
+ */
+export function departmentHandlesAllVendors(
+  dept: { code?: string | null; name?: string | null } | null | undefined,
+): boolean {
+  return sectionForDepartment(dept) === null && isOperationsDepartment(dept);
+}
+
 /** Where a section task's notification / My Tasks card should open: the Itinerary tab, scrolled to that section. */
 export const sectionTaskLink = (bookingId: string, section: TaskSection, taskId: string) =>
   `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
