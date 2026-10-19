@@ -24,7 +24,7 @@ import { EmailTemplateService } from '../../mail/services/email-template.service
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
-import { departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
+import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
 import { collectVendorLines, itineraryIdsOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
@@ -156,13 +156,15 @@ export class BookingVendorEmailService {
     if (ctx.isAdmin) return true;
     if (!ctx.dept) return false;
     if (sectionForDepartment(ctx.dept) === 'stay') return true;
+    // Operations works with every vendor, like Reservation.
+    if (departmentHandlesAllVendors(ctx.dept)) return true;
     return departmentOwnsSection(ctx.dept, section);
   }
 
   private async assertMayEmail(user: RequestUser | null | undefined, section: VendorEmailSection) {
     const ctx = await this.senderContext(user);
     if (!this.canEmailSection(ctx, section)) {
-      throw new ForbiddenException('Only the Reservation department (or the department that owns this section) can email vendors');
+      throw new ForbiddenException('Only the Reservation or Operations department (or the department that owns this section) can email vendors');
     }
     return ctx;
   }

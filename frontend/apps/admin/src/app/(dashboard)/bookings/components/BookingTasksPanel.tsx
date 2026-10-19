@@ -552,8 +552,13 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     // its members may take part too. Only the assigner / named assignees may delete one (isOwner).
     const isOwner =
       !!user && (task.authorId === user.id || assignees.some((a) => a.id === user.id) || task.assigneeId === user.id);
+    // A task routed to a department with nobody named is the whole department's too (mirrors the API).
+    const hasNoNamedAssignees = assignees.length === 0 && !task.assigneeId;
     const isDepartmentMember =
-      !!user && !!task.section && !!user.department?.id && (task.departmentIds ?? []).includes(user.department.id);
+      !!user &&
+      (!!task.section || hasNoNamedAssignees) &&
+      !!user.department?.id &&
+      (task.departmentIds ?? []).includes(user.department.id);
     const canParticipate = isOwner || isDepartmentMember;
 
     return (
@@ -630,9 +635,9 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
                   {task.assigneeName}
                 </span>
               ) : (
-                // A section task with nobody named is the whole department's.
-                <span className={task.section ? 'text-slate-500' : 'italic text-slate-300'}>
-                  {task.section ? 'Whole department' : 'Unassigned'}
+                // A task with nobody named is the whole department's.
+                <span className={task.section || (task.departmentIds ?? []).length > 0 ? 'text-slate-500' : 'italic text-slate-300'}>
+                  {task.section || (task.departmentIds ?? []).length > 0 ? 'Whole department' : 'Unassigned'}
                 </span>
               )}
               <span>·</span>

@@ -138,6 +138,9 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
  * other people who can open the booking, can list it, read its chat, or act
  * on it. Every read and write in this service goes through that one rule.
  *
+ * SECOND EXCEPTION — a task routed to one or more departments with NOBODY named is shared with every
+ * member of those departments (isDepartmentShared). Naming even one person makes it private again.
+ *
  * ONE EXCEPTION — "Assign Task" (see assignSection): a task created from a
  * header band of the booking's Itinerary table carries a `section` and is
  * ALSO visible to every member of the department that owns that section, so
@@ -260,13 +263,15 @@ export class BookingTaskService {
       .where('t.authorId = :uid', { uid })
       .orWhere('t.assigneeId = :uid', { uid })
       .orWhere('t.assignees @> CAST(:me AS jsonb)', { me: JSON.stringify([{ id: uid }]) });
-    // "Assign Task" tasks are shared with the whole owning department.
+    // "Assign Task" tasks — and tasks routed to a department with nobody named — are shared with the whole department.
     if (viewer?.departmentId) {
-      query.orWhere('(t.section IS NOT NULL AND t.departmentIds @> CAST(:myDept AS jsonb))', {
-        myDept: JSON.stringify([viewer.departmentId]),
-      });
+      query.orWhere(
+        "(t.departmentIds @> CAST(:myDept AS jsonb) AND (t.section IS NOT NULL OR (t.assigneeId IS NULL AND (t.assignees IS NULL OR t.assignees = CAST('[]' AS jsonb)))))",
+        { myDept: JSON.stringify([viewer.departmentId]) },
+      );
     }
-    const tasks = await query.orderBy('t.createdAt', 'DESC').getMany();
+    // The SQL above only narrows the rows; canSeeTask() stays the single source of truth for visibility.
+    const tasks = (await query.orderBy('t.createdAt', 'DESC').getMany()).filter((t) => this.canSeeTask(t, viewer));
     if (tasks.length === 0) return [];
 
     const taskIds = tasks.map((t) => t.id);
@@ -414,16 +419,38 @@ export class BookingTaskService {
     return { id: user.id, departmentId: row?.departmentId ?? null };
   }
 
-  /** Is the viewer in a department an "Assign Task" task was routed to? Ordinary tasks never qualify. */
+  /** True when nobody was named on the task — not even through the legacy single-assignee column. */
+  private hasNoNamedAssignees(task: BookingTask): boolean {
+    return !task.assigneeId && (task.assignees ?? []).length === 0;
+  }
+
+  /**
+   * Is the task shared with the whole department(s) it was routed to? True for an "Assign Task" (section)
+   * task, and for an ordinary task that was routed to a department with NOBODY named. Naming even one
+   * person makes an ordinary task private to its participants again.
+   */
+  private isDepartmentShared(task: BookingTask): boolean {
+    return (task.departmentIds ?? []).length > 0 && (!!task.section || this.hasNoNamedAssignees(task));
+  }
+
+  /** Is the viewer in a department this task is shared with? */
   private isDepartmentMember(task: BookingTask, viewer?: Viewer | null): boolean {
-    return !!task.section && !!viewer?.departmentId && (task.departmentIds ?? []).includes(viewer.departmentId);
+    return !!viewer?.departmentId && this.isDepartmentShared(task) && (task.departmentIds ?? []).includes(viewer.departmentId);
+  }
+
+  /** Active users of the given departments — the people a department-shared task is announced to. */
+  private async departmentMemberIds(departmentIds: string[]): Promise<string[]> {
+    if (departmentIds.length === 0) return [];
+    const members = await this.userRepo.find({ where: { departmentId: In(departmentIds), isActive: true } });
+    return members.map((m) => m.id);
   }
 
   /**
    * THE visibility rule: a task is visible to the user who created it and to
    * every user it is assigned to — and, for an "Assign Task" (section) task
-   * only, to every member of the department it was routed to. Nobody else,
-   * not even an admin. No signed-in user → nothing is visible.
+   * or a task routed to a department with nobody named, to every member of the
+   * department it was routed to. Nobody else, not even an admin. No signed-in
+   * user → nothing is visible.
    */
   private canSeeTask(task: BookingTask, viewer?: Viewer | null): boolean {
     if (!viewer?.id) return false;
@@ -552,8 +579,27 @@ export class BookingTaskService {
     // Fire-and-forget — the task is already saved by the time this runs.
     if (assignees.length) {
       void this.notify(saved, 'assigned', user ?? undefined, { recipients: assignees.map((a) => a.id) });
+    } else if (this.isDepartmentShared(saved)) {
+      // Routed to a department with nobody named: every member of it sees the task, so tell them all.
+      void this.notifyDepartment(saved, 'assigned', user ?? undefined, saved.departmentIds ?? []);
     }
     return { ...saved, replyCount: 0, lastReplyAt: null } as BookingTaskWithActivity;
+  }
+
+  /** Announces a department-shared task to the active members of `departmentIds`. Best-effort. */
+  private async notifyDepartment(
+    task: BookingTask,
+    kind: TaskNotifyKind,
+    user: RequestUser | undefined,
+    departmentIds: string[],
+  ): Promise<void> {
+    try {
+      const recipients = await this.departmentMemberIds(departmentIds);
+      if (recipients.length === 0) return;
+      await this.notify(task, kind, user, { recipients, allowDepartment: true });
+    } catch (err) {
+      this.logger.warn(`notifyDepartment failed for task ${task.id}: ${(err as Error)?.message}`);
+    }
   }
 
   /**
@@ -649,6 +695,7 @@ export class BookingTaskService {
     const previousStatus = task.status;
     if (dto.status !== undefined) task.status = dto.status;
 
+    const departmentsBefore = new Set(task.departmentIds ?? []);
     if (dto.departmentIds !== undefined) {
       const departments = await this.resolveDepartments(dto.departmentIds);
       task.departmentIds = departments.ids;
@@ -680,6 +727,11 @@ export class BookingTaskService {
 
     const saved = await this.repo.save(task);
     if (newlyAdded.length) void this.notify(saved, 'assigned', user ?? undefined, { recipients: newlyAdded });
+    // Re-routed to another department with nobody named: tell the members of the newly added department(s).
+    if (dto.departmentIds !== undefined && this.isDepartmentShared(saved)) {
+      const addedDepartments = (saved.departmentIds ?? []).filter((id) => !departmentsBefore.has(id));
+      if (addedDepartments.length) void this.notifyDepartment(saved, 'assigned', user ?? undefined, addedDepartments);
+    }
     if (completing) {
       await this.addSystemLine(saved, `${fullName(user) ?? 'Someone'} marked this task as resolved`, user);
       void this.notify(saved, 'resolved', user ?? undefined);
@@ -1124,11 +1176,12 @@ export class BookingTaskService {
     // even if a caller passes an explicit list, anyone not on the task is dropped.
     // The actor is never notified of their own action.
     //
-    // "Assign Task" (section) tasks: the department members the task was just
-    // routed to are explicitly allowed (`allowDepartment`), and once a
+    // Department-shared tasks ("Assign Task" tasks, and tasks routed to a department with nobody
+    // named): the department members the task was just routed to are explicitly allowed
+    // (`allowDepartment`), and once a
     // department member has taken part in the chat they are "on the task" too.
     const onTask = this.participantIds(task);
-    if (task.section) {
+    if (this.isDepartmentShared(task)) {
       if (opts.allowDepartment) for (const id of opts.recipients ?? []) onTask.add(id);
       const talkers = await this.replyRepo
         .createQueryBuilder('r')
