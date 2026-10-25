@@ -18,6 +18,7 @@ import { Department } from '../../../../apps/api-gateway/src/modules/departments
 import { NotificationService } from '@app/notification';
 import { getAllowedFrontendOrigins, resolveFrontendOrigin } from '@app/common';
 import { hasSuperAdminRole, isSuperAdminRole } from '../utils/role-access';
+import { UpdateOwnProfileDto } from '../dto/update-own-profile.dto';
 
 export interface CreateUserDto {
     email: string;
@@ -178,6 +179,34 @@ export class UsersService {
         }
 
         return this.findOne(id);
+    }
+
+    /**
+     * A signed-in user edits their OWN personal details (name, phone).
+     *
+     * Needs no permission — it can only ever touch the caller's own row, and only
+     * these three columns are copied across. Everything else a DTO could carry
+     * (roles, department, isActive, email) is ignored here on purpose, so this can
+     * never be used to change access rights; that remains `users.manage` via update().
+     */
+    async updateOwnProfile(userId: string, dto: UpdateOwnProfileDto): Promise<User> {
+        // Throws NotFoundException if the account no longer exists.
+        await this.findOne(userId);
+
+        const updatePayload: Partial<User> = {};
+        if (dto.firstName != null) updatePayload.firstName = dto.firstName.trim();
+        if (dto.lastName != null) updatePayload.lastName = dto.lastName.trim();
+        if (dto.phone !== undefined) {
+            const phone = (dto.phone ?? '').trim();
+            // Empty clears the number (column is nullable).
+            updatePayload.phone = (phone === '' ? null : phone) as unknown as string;
+        }
+
+        if (Object.keys(updatePayload).length > 0) {
+            await this.userRepository.update(userId, updatePayload);
+        }
+
+        return this.findOne(userId);
     }
 
     async delete(id: string): Promise<void> {

@@ -22,6 +22,7 @@ import { CurrentUser } from '../decorators/current-user.decorator';
 import { RequirePermission } from '../decorators/permissions.decorator';
 import { AssignRolesDto } from '../dto/roles.dto';
 import { SetUserPasswordDto, SetUserStatusDto } from '../dto/user-admin.dto';
+import { UpdateOwnProfileDto } from '../dto/update-own-profile.dto';
 
 
 @ApiTags('Users')
@@ -41,6 +42,19 @@ export class UsersController {
     @ApiOperation({ summary: 'Get current user profile' })
     getMe(@CurrentUser('id') userId: string) {
         return this.usersService.findOne(userId);
+    }
+
+    /**
+     * Self-service: a user edits their OWN name / phone from the Profile page.
+     * No @RequirePermission on purpose — it only ever acts on the caller's own
+     * account and only on these fields (see UpdateOwnProfileDto), so it cannot be
+     * used to change roles, department or status. MUST stay declared before
+     * `@Patch(':id')` below, otherwise "me" is matched as an id.
+     */
+    @Patch('me')
+    @ApiOperation({ summary: 'Update my own profile (first name, last name, phone)' })
+    updateMe(@CurrentUser('id') userId: string, @Body() dto: UpdateOwnProfileDto) {
+        return this.usersService.updateOwnProfile(userId, dto);
     }
 
     /**

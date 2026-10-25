@@ -115,18 +115,26 @@ export default function ProfilePage() {
                 throw new Error('Profile not loaded yet. Please refresh the page and try again.');
             }
             const token = document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
-            const res = await fetch(`${API_URL}/users/${profile.id}`, {
+            // Self-service endpoint: acts on the signed-in user only and needs no
+            // `users.manage` permission (that one is for editing OTHER people).
+            const res = await fetch(`${API_URL}/users/me`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`
                 },
-                body: JSON.stringify({ ...formData, phone: formData.phone.trim() })
+                body: JSON.stringify({
+                    firstName: formData.firstName.trim(),
+                    lastName: formData.lastName.trim(),
+                    phone: formData.phone.trim()
+                })
             });
 
             if (!res.ok) {
-                const data = await res.json();
-                throw new Error(data.message || 'Failed to update profile');
+                const data = await res.json().catch(() => ({}));
+                throw new Error(
+                    (Array.isArray(data.message) ? data.message.join(', ') : data.message) || 'Failed to update profile'
+                );
             }
 
             setMessage({ type: 'success', text: 'Profile updated successfully!' });

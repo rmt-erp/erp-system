@@ -31,6 +31,10 @@ import {
   Receipt,
   BarChart3,
   LineChart,
+  BookOpen,
+  ListTree,
+  Scale,
+  BookText,
   type LucideIcon,
 } from "lucide-react";
 
@@ -62,6 +66,12 @@ const SUB_LINK_ICONS: Record<string, LucideIcon> = {
   "bookings-department-dashboard": LayoutDashboard,
   "all-bookings": CalendarCheck,
   "new-bookings": CalendarPlus,
+
+  // Finance
+  "finance-journal": BookOpen,
+  "finance-accounts": ListTree,
+  "finance-trial-balance": Scale,
+  "finance-ledger": BookText,
 
   // CRM (currently commented out in navLinks.ts)
   "crm-overview": LayoutDashboard,
