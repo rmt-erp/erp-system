@@ -19,6 +19,7 @@ import { BookingTasksPanel } from '../components/BookingTasksPanel';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
 import { BookingVendorInvoicesPanel } from '../components/BookingVendorInvoicePanel';
+import { BookingFinancePanel } from '../components/BookingFinancePanel';
 import { vendorInvoiceApi } from '@/lib/api/VendorInvoiceApi';
 import { BookingLockedBanner } from '../components/BookingLockedBanner';
 import { AmendBookingButton } from '../components/AmendBookingButton';
@@ -70,7 +71,9 @@ const AMENDMENTS_TAB = 'Amendments' as const;
 const VENDOR_INVOICES_TAB = 'Vendor Invoices' as const;
 // Ticketing (Airline / Flight) department — PNR, actual fare, time limit and the airline email.
 const TICKETING_TAB = 'Ticketing' as const;
-type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB;
+// What the accounting ledger holds for this booking — only for people with finance.journal.view.
+const FINANCE_TAB = 'Finance' as const;
+type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -85,6 +88,7 @@ export default function BookingDetailPage() {
       : linkedTab === 'itinerary' ? 'Itinerary'
       : linkedTab === 'vendor-invoices' ? VENDOR_INVOICES_TAB
       : linkedTab === 'ticketing' ? TICKETING_TAB
+      : linkedTab === 'finance' ? FINANCE_TAB
       : null;
   const [activeTab, setActiveTab] = useState<Tab>(linkedTabName ?? 'Pax Detail');
   useEffect(() => {
@@ -93,6 +97,10 @@ export default function BookingDetailPage() {
   // Until the auth store has hydrated we can't tell who the user is, so the Itinerary content is held
   // back rather than flashed.
   const authHydrated = useAuthStore((s) => s._hasHydrated);
+  // Subscribing to `user` re-renders once permissions load (hasPermission alone never changes identity).
+  const authUser = useAuthStore((s) => s.user);
+  const hasPermission = useAuthStore((s) => s.hasPermission);
+  const canViewFinance = !!authUser && hasPermission('finance.journal.view');
   // How much of the Itinerary this user gets (see useItineraryAccess): everything (admin tier), everything
   // view-only (Sales), only the assigned columns while a task is open (work departments), or nothing.
   const itineraryAccess = useItineraryAccess(bookingId);
@@ -129,7 +137,10 @@ export default function BookingDetailPage() {
         // Same for ?tab=vendor-invoices for Sales.
         : activeTab === VENDOR_INVOICES_TAB && isSales
           ? 'Pax Detail'
-          : activeTab;
+          // ?tab=finance without finance.journal.view.
+          : activeTab === FINANCE_TAB && authHydrated && !canViewFinance
+            ? 'Pax Detail'
+            : activeTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
   // The booking itself always holds the LATEST version, so every tab below keeps
@@ -206,6 +217,7 @@ export default function BookingDetailPage() {
     ...TABS.filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
+    ...(canViewFinance ? [FINANCE_TAB] : []),
     ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
   ];
 
@@ -497,6 +509,16 @@ export default function BookingDetailPage() {
               Record the PNR, the actual ticketing fare and the ticketing time limit for each flight, then email the airline for STOL and International sectors. A reminder goes out 5 days before each time limit.
             </p>
             <BookingTicketingPanel bookingId={booking.id} bookingNumber={booking.bookingNumber} />
+          </div>
+        )}
+
+        {currentTab === FINANCE_TAB && canViewFinance && (
+          <div>
+            <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Finance</h1>
+            <p className="text-slate-500 text-sm mb-6">
+              What the accounting ledger holds for this booking — payments received, vendor costs and what is still owed.
+            </p>
+            <BookingFinancePanel bookingId={booking.id} />
           </div>
         )}
 

@@ -19,6 +19,8 @@ import { UserEmailSignatureService } from '../../mail/services/user-email-signat
 import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { QuotationsService } from '../../crm/services/quotations.service';
 import { CommunicationsService } from '../../crm/services/communications.service';
+import { AutoPostingService } from '../../finance/services/auto-posting.service';
+import type { FinanceActor } from '../../finance/finance.types';
 
 /**
  * Once a booking is confirmed it is LOCKED — read-only for everyone, admins
@@ -50,6 +52,7 @@ export class BookingsService {
     private readonly signatureService: UserEmailSignatureService,
     private readonly quotationsService: QuotationsService,
     private readonly communicationsService: CommunicationsService,
+    private readonly autoPosting: AutoPostingService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -960,7 +963,16 @@ export class BookingsService {
       );
     }
     booking.status = BookingStatus.CONFIRMED;
-    return this.bookingRepository.save(booking);
+    const saved = await this.bookingRepository.save(booking);
+    // Revenue is booked once the trip is over (see REVENUE_RECOGNITION). For a booking that is
+    // confirmed after its return date this books it straight away; otherwise it does nothing and
+    // the daily finance job picks the booking up later. Never blocks or fails the confirmation.
+    try {
+      await this.autoPosting.syncBookingRevenue(saved.id, (currentUser ?? null) as FinanceActor | null);
+    } catch {
+      /* syncBookingRevenue reports its own failures; confirmation must still succeed */
+    }
+    return saved;
   }
 
   // ── Step 3: office edits the itinerary PDF (text + images) before sending ─

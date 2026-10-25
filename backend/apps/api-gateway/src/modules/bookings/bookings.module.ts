@@ -59,6 +59,7 @@ import { Company } from '@app/settings';
 import { ItineraryModule } from '../itinerary/itinerary.module';
 import { MailModule } from '../mail/mail.module';
 import { CrmModule } from '../crm/crm.module';
+import { FinanceModule } from '../finance/finance.module';
 import { User, Role, UserRole, RolePermission } from '@app/auth';
 import { NotificationsModule } from '@app/notification';
 
@@ -102,6 +103,10 @@ import { NotificationsModule } from '@app/notification';
         // having to flip a manual status flag. No circular dependency:
         // CrmModule doesn't import BookingsModule.
         CrmModule,
+        // FinanceModule exports AutoPostingService — PaymentsService posts each
+        // completed payment to the ledger. FinanceModule does not import
+        // BookingsModule (it reads booking_schema with raw SQL), so no cycle.
+        FinanceModule,
     ],
     // PaymentsController ('bookings/payments', a static one-segment path)
     // MUST be registered before BookingsController: Nest/Express matches

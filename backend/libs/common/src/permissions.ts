@@ -217,6 +217,8 @@ export const PERMISSIONS = {
     ACCOUNTS: {
       RECEIVABLE: "accounts.receivable",
       PAYABLE: "accounts.payable",
+      VIEW: "finance.accounts.view",
+      MANAGE: "finance.accounts.manage",
     },
 
     PAYMENTS: {
@@ -225,6 +227,16 @@ export const PERMISSIONS = {
 
     RECEIPTS: {
       ENTER: "receipts.enter",
+    },
+
+    JOURNAL: {
+      VIEW: "finance.journal.view",
+      CREATE: "finance.journal.create",
+      POST: "finance.journal.post",
+    },
+
+    LEDGER_REPORTS: {
+      VIEW: "finance.reports.view",
     },
 
     REPORTS: {
