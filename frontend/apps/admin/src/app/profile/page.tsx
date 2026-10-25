@@ -36,6 +36,10 @@ interface UserProfile {
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001/api/v1';
 
+/** Phone is optional, but when filled in it must be exactly 10 digits. */
+const PHONE_REGEX = /^\d{10}$/;
+const PHONE_ERROR = 'Phone number must be exactly 10 digits';
+
 const NAV_ITEMS = [
     { href: '#personal', label: 'Personal Information', icon: User },
     { href: '#email-sending', label: 'Email Sending', icon: Send },
@@ -73,11 +77,17 @@ export default function ProfilePage() {
                 headers: { Authorization: `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const json = await res.json();
+                // The API wraps every response as { success, statusCode, data, timestamp }
+                // (apiClient unwraps it, but this page uses raw fetch) - so read the
+                // real profile from `data`, otherwise profile.id is undefined and the
+                // save call goes to /users/undefined (-> "uuid is expected").
+                const data: UserProfile =
+                    json && typeof json === 'object' && 'success' in json && 'data' in json ? json.data : json;
                 setProfile(data);
                 setFormData({
-                    firstName: data.firstName,
-                    lastName: data.lastName,
+                    firstName: data.firstName ?? '',
+                    lastName: data.lastName ?? '',
                     phone: data.phone || ''
                 });
             }
@@ -90,18 +100,28 @@ export default function ProfilePage() {
 
     const handleUpdateProfile = async (e: React.FormEvent) => {
         e.preventDefault();
-        setSaving(true);
         setMessage(null);
 
+        const phone = formData.phone.trim();
+        if (phone && !PHONE_REGEX.test(phone)) {
+            setMessage({ type: 'error', text: PHONE_ERROR });
+            return;
+        }
+
+        setSaving(true);
+
         try {
+            if (!profile?.id) {
+                throw new Error('Profile not loaded yet. Please refresh the page and try again.');
+            }
             const token = document.cookie.match(/(?:^|; )token=([^;]*)/)?.[1];
-            const res = await fetch(`${API_URL}/users/${profile?.id}`, {
+            const res = await fetch(`${API_URL}/users/${profile.id}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
                     Authorization: `Bearer ${token}`
                 },
-                body: JSON.stringify(formData)
+                body: JSON.stringify({ ...formData, phone: formData.phone.trim() })
             });
 
             if (!res.ok) {
@@ -324,10 +344,19 @@ export default function ProfilePage() {
                             <div>
                                 <label className="mb-1.5 block text-sm font-medium">Phone</label>
                                 <Input
+                                    type="tel"
+                                    inputMode="numeric"
+                                    maxLength={10}
                                     value={formData.phone}
-                                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                                    placeholder="+977 9800000000"
+                                    onChange={(e) =>
+                                        setFormData({ ...formData, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })
+                                    }
+                                    placeholder="9800000000"
+                                    aria-invalid={!!formData.phone && !PHONE_REGEX.test(formData.phone)}
                                 />
+                                {formData.phone && !PHONE_REGEX.test(formData.phone) && (
+                                    <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">{PHONE_ERROR}</p>
+                                )}
                             </div>
 
                             <Button type="submit" disabled={saving} className="gap-2">
