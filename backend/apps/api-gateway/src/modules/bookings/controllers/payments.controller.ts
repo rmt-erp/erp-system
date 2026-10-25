@@ -1,7 +1,8 @@
 import { Controller, Get, Post, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { RequirePermission } from '@app/auth';
+import { CurrentUser, RequirePermission } from '@app/auth';
 import { PaymentsService } from '../services/payments.service';
+import type { FinanceActor } from '../../finance/finance.types';
 
 @ApiTags('Bookings - Payments')
 @ApiBearerAuth()
@@ -26,7 +27,7 @@ export class PaymentsController {
     @Post()
     @RequirePermission('payments.collect')
     @ApiOperation({ summary: 'Create a new payment' })
-    create(@Body() dto: any) {
-        return this.paymentsService.create(dto);
+    create(@Body() dto: any, @CurrentUser() user: FinanceActor | null) {
+        return this.paymentsService.create(dto, user);
     }
 }

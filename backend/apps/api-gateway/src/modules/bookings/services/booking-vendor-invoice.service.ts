@@ -18,6 +18,8 @@ import { collectVendorLines } from '../utils/vendor-email-lines.util';
 import { changedVendorKeys, lockKey, vendorKeyOf } from '../utils/vendor-invoice-lock.util';
 import { todayIso } from '../utils/vendor-final-due.util';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
+import { AutoPostingService, type PostingOutcome } from '../../finance/services/auto-posting.service';
+import type { FinanceActor } from '../../finance/finance.types';
 
 export const INVOICE_PERMISSION_RECORD = 'invoices.record';
 export const INVOICE_PERMISSION_APPROVE = 'invoices.approve';
@@ -80,6 +82,7 @@ export class BookingVendorInvoiceService {
     @InjectRepository(UserRole) private readonly userRoleRepo: Repository<UserRole>,
     @InjectRepository(RolePermission) private readonly rolePermissionRepo: Repository<RolePermission>,
     private readonly notificationService: NotificationService,
+    private readonly autoPosting: AutoPostingService,
   ) {}
 
   // ── Access ──────────────────────────────────────────────────────────────
@@ -296,11 +299,13 @@ export class BookingVendorInvoiceService {
     inv.approvedAt = now;
     inv.history = [...(inv.history ?? []), { at: now.toISOString(), action: 'approved', byId: user?.id ?? null, byName: name }];
     const saved = await this.repo.save(inv);
+    // Post to the ledger (Dr cost, Cr Accounts Payable). Never blocks approval — see AutoPostingService.
+    const ledgerPosting = await this.autoPosting.syncVendorInvoice(saved.id, user as FinanceActor | null);
 
     if (inv.recordedById && inv.recordedById !== user?.id) {
       await this.notify(inv.recordedById, 'booking_invoice_approved', `Invoice approved: ${inv.invoiceNumber}`, `${inv.vendorName} · approved by ${name ?? 'the Reservation Manager'}. The service is now locked.`, `/bookings/${bookingId}?tab=vendor-invoices`);
     }
-    return saved;
+    return Object.assign(saved, { ledgerPosting }) as BookingVendorInvoice & { ledgerPosting: PostingOutcome };
   }
 
   // ── Request a change to an approved invoice ─────────────────────────────
@@ -398,6 +403,9 @@ export class BookingVendorInvoiceService {
       }
     }
     const [savedChange, savedInvoice] = await Promise.all([this.changeRepo.save(change), this.repo.save(inv)]);
+    // A correction re-posts the corrected amount; reopening the invoice reverses its entry.
+    let ledgerPosting: PostingOutcome | null = null;
+    if (dto.decision === 'approve') ledgerPosting = await this.autoPosting.syncVendorInvoice(savedInvoice.id, user as FinanceActor | null);
 
     if (change.requestedById && change.requestedById !== user?.id) {
       await this.notify(
@@ -409,7 +417,7 @@ export class BookingVendorInvoiceService {
       );
     }
     if (dto.decision === 'approve' && change.kind === 'unblock_service') await this.notifyApprovers(null, savedInvoice, bookingId);
-    return { change: savedChange, invoice: savedInvoice };
+    return { change: savedChange, invoice: Object.assign(savedInvoice, { ledgerPosting }) };
   }
 
   // ── The lock ────────────────────────────────────────────────────────────

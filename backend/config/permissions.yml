@@ -325,6 +325,31 @@ permissions:
     displayName: Enter Receipts
     module: finance
     action: receipts.enter
+  # Accounting core (double-entry ledger)
+  - name: finance.accounts.view
+    displayName: View Chart of Accounts
+    module: finance
+    action: accounts.view
+  - name: finance.accounts.manage
+    displayName: Manage Chart of Accounts
+    module: finance
+    action: accounts.manage
+  - name: finance.journal.view
+    displayName: View Journal Entries
+    module: finance
+    action: journal.view
+  - name: finance.journal.create
+    displayName: Create Journal Entries (drafts)
+    module: finance
+    action: journal.create
+  - name: finance.journal.post
+    displayName: Post & Reverse Journal Entries
+    module: finance
+    action: journal.post
+  - name: finance.reports.view
+    displayName: View Ledger & Trial Balance
+    module: finance
+    action: reports.view
   # Legacy aliases kept for backward compatibility
   - name: bookings.payments
     displayName: Manage Booking Payments (legacy)
@@ -918,6 +943,12 @@ roles:
       - finance.reconciliation.view
       - finance.reconciliation.manage
       - finance.receipts.enter
+      - finance.accounts.view
+      - finance.accounts.manage
+      - finance.journal.view
+      - finance.journal.create
+      - finance.journal.post
+      - finance.reports.view
       # M5 - Operations (read)
       - operations.view
       - operations.vouchers.view
@@ -1073,6 +1104,10 @@ roles:
       - finance.reconciliation.view
       - finance.reconciliation.manage
       - finance.receipts.enter
+      - finance.accounts.view
+      - finance.journal.view
+      - finance.journal.create
+      - finance.reports.view
       # Legacy
       - bookings.view
       - bookings.payments

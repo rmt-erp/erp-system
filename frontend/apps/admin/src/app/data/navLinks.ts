@@ -1,5 +1,5 @@
 // app/data/navLinks.ts
-// UPDATED: Removed Finance, added Itinerary with sub-navigation
+// Finance group re-added (double-entry accounting); Itinerary has sub-navigation
 import { NavLink } from "../types/types";
 
 export const navLinks: NavLink[] = [
@@ -175,6 +175,43 @@ export const navLinks: NavLink[] = [
         name: "New Bookings",
         href: "/bookings/new",
         requiredPermission: "bookings.create",
+      },
+    ],
+  },
+
+  // ── FINANCE ──────────────────────────────────────────────────────────────
+  // Double-entry accounting (Phase 1): chart of accounts, journal, reports.
+  // The /finance route prefix itself is gated by "finance.view"
+  // (see lib/route-permissions.ts); each sub-link adds its own permission.
+  {
+    id: "finance",
+    name: "Finance",
+    href: "/finance/journal",
+    requiredPermission: "finance.view",
+    subLinks: [
+      {
+        id: "finance-journal",
+        name: "Journal Entries",
+        href: "/finance/journal",
+        requiredPermission: "finance.journal.view",
+      },
+      {
+        id: "finance-accounts",
+        name: "Chart of Accounts",
+        href: "/finance/accounts",
+        requiredPermission: "finance.accounts.view",
+      },
+      {
+        id: "finance-trial-balance",
+        name: "Trial Balance",
+        href: "/finance/trial-balance",
+        requiredPermission: "finance.reports.view",
+      },
+      {
+        id: "finance-ledger",
+        name: "Account Ledger",
+        href: "/finance/ledger",
+        requiredPermission: "finance.reports.view",
       },
     ],
   },
