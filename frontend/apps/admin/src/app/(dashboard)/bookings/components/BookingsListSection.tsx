@@ -653,7 +653,7 @@ export function BookingsListSection({
                             <div className="flex items-center gap-1.5 text-xs text-slate-600">
                               <BedDouble className="w-3 h-3 text-slate-300 shrink-0" />
                               <span>
-                                {b.blockSingleRooms ?? 0} single · {b.blockDoubleTwinRooms ?? 0} double/twin
+                                {b.blockSingleRooms ?? 0} single · {b.blockDoubleTwinRooms ?? 0} double/twin · {b.blockTourLeaderRooms ?? 0} TL
                               </span>
                             </div>
                           </td>

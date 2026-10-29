@@ -274,6 +274,12 @@ export class CreateBookingFromItineraryDto {
   @IsOptional()
   blockDoubleTwinRooms?: number;
 
+  @ApiPropertyOptional({ description: 'Block bookings only — number of rooms held for the tour leader(s)', minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  blockTourLeaderRooms?: number;
+
   @ApiPropertyOptional({ description: 'Existing customer UUID, if known' })
   @IsUUID()
   @IsOptional()

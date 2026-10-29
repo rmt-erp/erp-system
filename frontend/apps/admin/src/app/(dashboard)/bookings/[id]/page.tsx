@@ -363,7 +363,7 @@ export default function BookingDetailPage() {
             <StatCard
               icon={<BedDouble className="w-4 h-4 text-slate-400" />}
               label="Rooms Blocked"
-              value={`${booking.blockSingleRooms ?? 0} single · ${booking.blockDoubleTwinRooms ?? 0} double/twin`}
+              value={`${booking.blockSingleRooms ?? 0} single · ${booking.blockDoubleTwinRooms ?? 0} double/twin · ${booking.blockTourLeaderRooms ?? 0} tour leader`}
             />
           ) : (
           <StatCard
