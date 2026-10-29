@@ -79,6 +79,13 @@ export class BookingsController {
     return this.bookingsService.findAll(filterDto, user ?? undefined);
   }
 
+  @Get('block-itineraries')
+  @ApiOperation({ summary: 'Block bookings grouped by the itinerary they use (with counts)' })
+  @RequirePermission('bookings.view')
+  listBlockItineraries(@CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.listBlockItineraries(user ?? undefined);
+  }
+
   @Get('next-number')
   @ApiOperation({
     summary:

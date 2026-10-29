@@ -32,11 +32,20 @@ import {
 
 const CUSTOM = "custom";
 
+/**
+ * A balance sits in ONE column; the other shows a dash. An account with nothing
+ * posted (zero both sides) is still listed, with 0.00 in both columns.
+ */
+function balanceCell(r: { debit: number; credit: number }, side: "debit" | "credit"): string {
+  const zeroRow = r.debit === 0 && r.credit === 0;
+  return zeroRow || r[side] !== 0 ? fmtMoney(r[side]) : "—";
+}
+
 export default function TrialBalancePage() {
   const { data: meta } = useFinanceMeta();
   const [asOf, setAsOf] = useState(todayYmd());
   const [from, setFrom] = useState("");
-  const [hideZero, setHideZero] = useState(true);
+  const [hideZero, setHideZero] = useState(false); // list every account, even at zero
   const [fy, setFy] = useState(CUSTOM);
 
   const { data, isLoading, isFetching, isError, error } = useTrialBalance({
@@ -79,7 +88,7 @@ export default function TrialBalancePage() {
     if (!data) return;
     downloadCsv(`trial-balance-${data.asOf}.csv`, [
       ["Code", "Account", "Type", `Debit (${base})`, `Credit (${base})`],
-      ...data.rows.map((r) => [r.code, r.name, TYPE_LABEL[r.type], r.debit || "", r.credit || ""]),
+      ...data.rows.map((r) => [r.code, r.name, TYPE_LABEL[r.type], r.debit, r.credit]),
       ["", "Total", "", data.totalDebit, data.totalCredit],
     ]);
   };
@@ -205,7 +214,7 @@ export default function TrialBalancePage() {
                   {data.rows.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={4} className="py-10 text-center text-sm text-slate-500">
-                        No posted entries in this period.
+                        No accounts to show.
                       </TableCell>
                     </TableRow>
                   )}
@@ -224,18 +233,18 @@ export default function TrialBalancePage() {
                               {r.name}
                             </Link>
                           </TableCell>
-                          <TableCell className="text-right font-mono text-sm tabular-nums">{fmtMoney(r.debit, true)}</TableCell>
-                          <TableCell className="text-right font-mono text-sm tabular-nums">{fmtMoney(r.credit, true)}</TableCell>
+                          <TableCell className="text-right font-mono text-sm tabular-nums">{balanceCell(r, "debit")}</TableCell>
+                          <TableCell className="text-right font-mono text-sm tabular-nums">{balanceCell(r, "credit")}</TableCell>
                         </TableRow>
                       ))}
                       <TableRow className="hover:bg-transparent">
                         <TableCell />
                         <TableCell className="text-xs font-medium text-slate-500">Total {TYPE_LABEL[g.type].toLowerCase()}</TableCell>
                         <TableCell className="text-right font-mono text-xs font-medium tabular-nums text-slate-600">
-                          {fmtMoney(g.totals?.debit, true)}
+                          {fmtMoney(g.totals?.debit)}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs font-medium tabular-nums text-slate-600">
-                          {fmtMoney(g.totals?.credit, true)}
+                          {fmtMoney(g.totals?.credit)}
                         </TableCell>
                       </TableRow>
                     </Fragment>

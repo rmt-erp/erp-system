@@ -22,6 +22,7 @@ import { BookingsService } from '../services/bookings.service';
 import { BookingTicketingService, TICKET_MAX_BYTES } from '../services/booking-ticketing.service';
 import { BookingTicketingReminderService } from '../services/booking-ticketing-reminder.service';
 import {
+  SaveSalesFlightInfoDto,
   SaveTicketingLineDto,
   SendTicketingEmailDto,
   TicketingEmailComposeQueryDto,
@@ -87,6 +88,20 @@ export class BookingTicketingController {
     if (!LINE_KEY_RE.test(lineKey)) throw new BadRequestException('lineKey must look like "2:0"');
     const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
     return this.ticketing.save(booking, lineKey, dto, user);
+  }
+
+  @Put(':lineKey/sales-info')
+  @ApiOperation({ summary: 'Save the Arrival / Departure flight number and time of one airline line (Sales department only)' })
+  @RequirePermission('bookings.view')
+  async saveSalesInfo(
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+    @Param('lineKey') lineKey: string,
+    @Body() dto: SaveSalesFlightInfoDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    if (!LINE_KEY_RE.test(lineKey)) throw new BadRequestException('lineKey must look like "2:0"');
+    const booking = await this.bookingsService.findOne(bookingId, user ?? undefined);
+    return this.ticketing.saveSalesFlightInfo(booking, lineKey, dto, user);
   }
 
   // ── Issued ticket file ─────────────────────────────────────────────────────

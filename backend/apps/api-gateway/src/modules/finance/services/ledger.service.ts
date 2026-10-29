@@ -121,7 +121,8 @@ export class LedgerService {
    */
   async trialBalance(q: TrialBalanceQueryDto) {
     const asOf = q.asOf ?? todayYmd();
-    const hideZero = q.hideZero ?? true;
+    // Show every account by default — an account with a zero balance is still part of the books.
+    const hideZero = q.hideZero ?? false;
 
     const qb = this.lines
       .createQueryBuilder('l')

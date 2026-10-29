@@ -22,7 +22,7 @@ import type { PackageDayInfo } from "@/lib/package-days";
 import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[itineraryId]/components/PaxDetailsForm";
 import { PaxSizeField, PaxRemovalDialog } from "../../new/[itineraryId]/components/PaxRemoval";
-import { removePaxByIds } from "@/lib/booking-pax";
+import { removePaxByIds, paxHasDetails } from "@/lib/booking-pax";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
 import { DayAccordion } from "../../../itinerary/plan/[id]/components/DayAccordion";
 import {
@@ -95,7 +95,7 @@ const COALESCE_MS = 1200;
 type Plan = { days: ItineraryDay[]; departureDate: string | null; returnDate: string | null };
 type Base = { originalDays: ItineraryDay[]; originalIds: string[]; originalMeta: any; fallbackMeta: any };
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
-type SyncedRefs = { plan: Plan; paxSize: number; paxList: BookingPaxDetail[]; rooms: BookingRoomAssignment[]; agentId: string; bookingFileName: string };
+type SyncedRefs = { plan: Plan; paxSize: number; paxList: BookingPaxDetail[]; rooms: BookingRoomAssignment[]; agentId: string; bookingFileName: string; blockSingleInput: string; blockDoubleInput: string };
 
 function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
   return (
@@ -305,6 +305,15 @@ function EditBookingPage() {
   const [agents, setAgents] = useState<InventoryAgentItem[]>([]);
   const [agentId, setAgentId] = useState<string>("");
   const [bookingFileName, setBookingFileName] = useState("");
+
+  // Block bookings only: how many Single / Double-Twin rooms are held. Kept as
+  // text so the field can be cleared while typing; parsed on save.
+  const [blockSingleInput, setBlockSingleInput] = useState("0");
+  const [blockDoubleInput, setBlockDoubleInput] = useState("0");
+  // A block booking only has the fields it was created with (agent, file name, pax size,
+  // travel dates, room counts, itineraries / days) — pax details, room sharing, the booking
+  // ref number and costing are hidden for it. Standard bookings show everything, as before.
+  const isBlock = booking?.bookingType === "block";
 
   // Pax size + pax details. Room booking is handled separately in `rooms`
   // (see RoomAssignmentSection) since a room is normally shared across
@@ -547,6 +556,8 @@ function EditBookingPage() {
         const loadedRooms = bk.roomAssignments ?? [];
         setAgentId(bk.agentId ?? "");
         setBookingFileName(bk.bookingFileName ?? "");
+        setBlockSingleInput(String(bk.blockSingleRooms ?? 0));
+        setBlockDoubleInput(String(bk.blockDoubleTwinRooms ?? 0));
         setPaxSize(size);
         setPaxList(loadedPax);
         setRooms(loadedRooms);
@@ -563,6 +574,8 @@ function EditBookingPage() {
           rooms: loadedRooms,
           agentId: bk.agentId ?? "",
           bookingFileName: bk.bookingFileName ?? "",
+          blockSingleInput: String(bk.blockSingleRooms ?? 0),
+          blockDoubleInput: String(bk.blockDoubleTwinRooms ?? 0),
         };
         setHydrated(true);
         if (repaired) say("Your last saved changes were not stored correctly, so this booking was restored to its original days. Please redo your last edits.");
@@ -639,6 +652,16 @@ function EditBookingPage() {
     const next = Math.max(1, Math.round(raw) || 1);
     if (next === paxList.length) return;
     if (next < paxList.length) {
+      // A block booking usually has no traveller details yet, so there is nobody to
+      // choose between — just shrink. If details were already filled in (via an
+      // amendment), fall through to the normal "who goes" dialog.
+      if (isBlock && !paxList.some(paxHasDetails)) {
+        const trimmed = paxList.slice(0, next);
+        setPaxSize(next);
+        setPaxList(trimmed);
+        setRooms((prevRooms) => pruneRoomAssignments(prevRooms, trimmed));
+        return;
+      }
       setPendingPaxSize(next);
       return;
     }
@@ -755,6 +778,7 @@ function EditBookingPage() {
   const latestRef = useRef<any>(null);
   latestRef.current = {
     booking, base, plan, paxSize, paxList, rooms, agentId, bookingFileName, selectedAgent,
+    isBlock, blockSingleInput, blockDoubleInput,
     costingLines, costingCurrency, packageIds, packageInfos,
   };
 
@@ -792,6 +816,15 @@ function EditBookingPage() {
       overlapsWithPrevious: false,
     }));
 
+    // Block bookings: room counts are part of the booking, and at least one room must be held.
+    const toRoomCount = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
+    const blockRooms = L.isBlock
+      ? { blockSingleRooms: toRoomCount(L.blockSingleInput), blockDoubleTwinRooms: toRoomCount(L.blockDoubleInput) }
+      : {};
+    if (L.isBlock && (blockRooms as any).blockSingleRooms + (blockRooms as any).blockDoubleTwinRooms < 1) {
+      throw new Error("A block booking needs at least one single or double/twin room.");
+    }
+
     const res = await bookingApi.update(L.booking.id, {
       // The working day list IS the booking's itinerary now. itineraryIds may be
       // empty (every itinerary removed); the backend stores both as sent.
@@ -801,6 +834,7 @@ function EditBookingPage() {
       agentId: L.agentId || undefined,
       agentName: L.selectedAgent?.name,
       bookingFileName: L.bookingFileName.trim() || undefined,
+      ...blockRooms,
       ...dates,
       adultsCount: L.paxSize,
       paxSize: L.paxSize,
@@ -831,6 +865,8 @@ function EditBookingPage() {
       rooms: L.rooms,
       agentId: L.agentId,
       bookingFileName: L.bookingFileName,
+      blockSingleInput: L.blockSingleInput,
+      blockDoubleInput: L.blockDoubleInput,
     };
     // Pick up what the server stamped (originalCosting on the first edit, totals…).
     setBooking((prev) => (prev ? { ...prev, ...res } : prev));
@@ -882,7 +918,8 @@ function EditBookingPage() {
     if (
       sy &&
       sy.plan === plan && sy.paxSize === paxSize && sy.paxList === paxList &&
-      sy.rooms === rooms && sy.agentId === agentId && sy.bookingFileName === bookingFileName
+      sy.rooms === rooms && sy.agentId === agentId && sy.bookingFileName === bookingFileName &&
+      sy.blockSingleInput === blockSingleInput && sy.blockDoubleInput === blockDoubleInput
     ) {
       // Identical to what's already stored (e.g. everything undone back to the saved state).
       const s = saver.current;
@@ -893,7 +930,7 @@ function EditBookingPage() {
       return;
     }
     markDirty();
-  }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, markDirty]);
+  }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, blockSingleInput, blockDoubleInput, markDirty]);
 
   const invalidateBooking = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -1314,10 +1351,12 @@ function EditBookingPage() {
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-          <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
-            <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
-            {booking.bookingNumber}
-          </div>
+          {!isBlock && (
+            <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
+              <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
+              {booking.bookingNumber}
+            </div>
+          )}
           <button type="button" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo" disabled={!canUndo} onClick={undo} style={undoRedoBtn(!canUndo)}>
             <RotateCcw size={15} />
           </button>
@@ -1401,23 +1440,25 @@ function EditBookingPage() {
                   <div style={{ flex: 1 }}>
                     <label style={fieldLabelStyle}>Pax Size</label>
                     <PaxSizeField value={paxSize} onCommit={handlePaxSizeChange} inputStyle={inputStyle} />
-                    {pricingTierChanged && (
+                    {!isBlock && pricingTierChanged && (
                       <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
                         <Users size={11} />
                         {paxSize} pax now prices as {paxSize > 6 ? "GIT (was FIT)" : "FIT (was GIT)"} — Cost Breakdown below is updated
                       </div>
                     )}
                   </div>
-                  <div style={{ flex: 1 }}>
-                    <label style={fieldLabelStyle}>Booking Ref Number</label>
-                    <div style={{
-                      display: "flex", alignItems: "center", height: 40, borderRadius: 10,
-                      border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
-                      fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                    }}>
-                      {booking.bookingNumber}
+                  {!isBlock && (
+                    <div style={{ flex: 1 }}>
+                      <label style={fieldLabelStyle}>Booking Ref Number</label>
+                      <div style={{
+                        display: "flex", alignItems: "center", height: 40, borderRadius: 10,
+                        border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC",
+                        fontSize: 12.5, fontWeight: 700, color: "#0F172A", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                      }}>
+                        {booking.bookingNumber}
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1435,6 +1476,48 @@ function EditBookingPage() {
                 </div>
               )}
             </div>
+
+            {isBlock && (
+              <div style={cardStyle}>
+                <StepLabel icon={BedDouble} title="Number of Rooms" subtitle="How many rooms are blocked for this booking" />
+                <div style={{ display: "flex", gap: 12 }}>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Single Rooms</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      value={blockSingleInput}
+                      onChange={(e) => setBlockSingleInput(e.target.value)}
+                      placeholder="0"
+                      style={{ ...plainInputStyle, fontWeight: 700 }}
+                    />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Double / Twin Rooms</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      value={blockDoubleInput}
+                      onChange={(e) => setBlockDoubleInput(e.target.value)}
+                      placeholder="0"
+                      style={{ ...plainInputStyle, fontWeight: 700 }}
+                    />
+                  </div>
+                </div>
+                {(() => {
+                  const total = Math.max(0, Math.floor(Number(blockSingleInput) || 0)) + Math.max(0, Math.floor(Number(blockDoubleInput) || 0));
+                  return (
+                    <div style={{ marginTop: 12, fontSize: 11.5, fontWeight: 600, color: total >= 1 ? "#334155" : "#B45309" }}>
+                      {total >= 1 ? `Total rooms: ${total}` : "Enter at least one single or double/twin room."}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </div>
 
           {/* Right column: pax details, rooms, itineraries, days */}
@@ -1446,14 +1529,39 @@ function EditBookingPage() {
             }}
           >
 
-            <div style={cardStyle}>
-              <StepLabel
-                icon={Users}
-                title="Pax Details"
-                subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · adjust Pax Size above to add or remove travellers`}
-              />
-              <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
-              {pendingPaxSize !== null && pendingPaxSize < paxList.length && (
+            {!isBlock ? (
+              <>
+                <div style={cardStyle}>
+                  <StepLabel
+                    icon={Users}
+                    title="Pax Details"
+                    subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"} · adjust Pax Size above to add or remove travellers`}
+                  />
+                  <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+                  {pendingPaxSize !== null && pendingPaxSize < paxList.length && (
+                    <PaxRemovalDialog
+                      paxList={paxList}
+                      targetSize={pendingPaxSize}
+                      roomLabelForPax={roomLabelForPax}
+                      onConfirm={confirmPaxRemoval}
+                      onCancel={() => setPendingPaxSize(null)}
+                    />
+                  )}
+                </div>
+
+                <div style={cardStyle}>
+                  <StepLabel
+                    icon={BedDouble}
+                    title="Room Sharing"
+                    subtitle="Connect pax to share a room — most room types (Twin, Double, Triple…) are meant to hold more than one pax"
+                  />
+                  <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
+                </div>
+              </>
+            ) : (
+              // Block booking: no pax / room-sharing cards. The "who goes" dialog is still
+              // available in case travellers were already added through an amendment.
+              pendingPaxSize !== null && pendingPaxSize < paxList.length && (
                 <PaxRemovalDialog
                   paxList={paxList}
                   targetSize={pendingPaxSize}
@@ -1461,17 +1569,8 @@ function EditBookingPage() {
                   onConfirm={confirmPaxRemoval}
                   onCancel={() => setPendingPaxSize(null)}
                 />
-              )}
-            </div>
-
-            <div style={cardStyle}>
-              <StepLabel
-                icon={BedDouble}
-                title="Room Sharing"
-                subtitle="Connect pax to share a room — most room types (Twin, Double, Triple…) are meant to hold more than one pax"
-              />
-              <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
-            </div>
+              )
+            )}
 
             {hadItineraries && (
               <div style={cardStyle}>
@@ -1711,7 +1810,7 @@ function EditBookingPage() {
         {/* Original vs Updated — only shown once there's actually something
             to compare (items added or removed, or the costing has otherwise
             moved since creation). */}
-        {showComparison && (
+        {!isBlock && showComparison && (
           <div style={{ marginTop: 20 }}>
             <BookingComparisonPanel original={originalSide} updated={updatedSide} addedServices={addedServices} />
           </div>
@@ -1721,6 +1820,7 @@ function EditBookingPage() {
             side by side with the Updated sheet (the working day list). Both
             are always visible, so the original quote can always be pulled
             back up. */}
+        {!isBlock && (
         <div style={{ marginTop: 20 }}>
           <StepLabel
             icon={ReceiptText}
@@ -1773,6 +1873,7 @@ function EditBookingPage() {
             </div>
           </div>
         </div>
+        )}
       </div>
 
       <div style={{ height: 24 }} />

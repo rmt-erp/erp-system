@@ -32,12 +32,14 @@ import {
   TICKET_FILE_ACCEPT,
   TICKET_FILE_MAX_BYTES,
   TICKET_FILE_TYPES,
+  type SaveSalesFlightInfoPayload,
   type TicketingLine,
 } from "@/lib/api/bookingTicketingApi";
 import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/departmentDashboardApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
 import { useItineraryAccess } from "@/hooks/use-itinerary-access";
+import { isSalesDepartment } from "@/hooks/use-is-sales";
 import { departmentHandlesAllVendors, isTaskSection, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
@@ -223,7 +225,7 @@ const SECTION_MIN_WIDTH: Record<"day" | SectionKey, number> = {
   day: 340,
   stay: 320,
   transport: 700,
-  flight: 700,
+  flight: 1040,
   guide: 430,
   permit: 120,
   activities: 290,
@@ -676,6 +678,99 @@ function TtlDateCell({
         className="h-8 rounded-md border-amber-200 bg-white px-2 pr-8 text-xs shadow-xs"
       />
       {timeNote}
+    </div>
+  );
+}
+
+/**
+ * Arrival / Departure cell of ONE flight line — a flight number plus a time. Typed in by the SALES
+ * department only; everyone else sees read-only text. Each box saves on blur / Enter (Esc reverts) and
+ * sends ONLY the field that changed, so the flight number and the time can never overwrite each other.
+ * Times are 24-hour "HH:mm". Stored on the flight's Ticketing record, next to PNR / TTL.
+ */
+function SalesFlightInfoCell({
+  savedFlightNumber,
+  savedTime,
+  canEdit,
+  onSave,
+  flightPlaceholder,
+}: {
+  savedFlightNumber: string;
+  /** "HH:mm" or "". */
+  savedTime: string;
+  canEdit: boolean;
+  /** Rejects when the save fails, so the boxes can fall back to what is saved. */
+  onSave: (patch: { flightNumber?: string | null; time?: string | null }) => Promise<unknown>;
+  flightPlaceholder: string;
+}) {
+  const [flightNumber, setFlightNumber] = useState(savedFlightNumber);
+  const [time, setTime] = useState(savedTime);
+  // Separate effects: a refetch after saving one box must not reset the other box while it is being typed in.
+  useEffect(() => {
+    setFlightNumber(savedFlightNumber);
+  }, [savedFlightNumber]);
+  useEffect(() => {
+    setTime(savedTime);
+  }, [savedTime]);
+
+  if (!canEdit) {
+    if (!savedFlightNumber && !savedTime) return <span className="text-slate-300">—</span>;
+    return (
+      <div className="leading-tight">
+        <div className="font-medium text-slate-700">{savedFlightNumber || "—"}</div>
+        {savedTime && <div className="text-[11px] text-slate-400">{savedTime}</div>}
+      </div>
+    );
+  }
+
+  const commitFlightNumber = () => {
+    const next = flightNumber.trim().replace(/\s+/g, " ").toUpperCase();
+    setFlightNumber(next);
+    if (next === savedFlightNumber) return;
+    onSave({ flightNumber: next || null }).catch(() => setFlightNumber(savedFlightNumber));
+  };
+  const commitTime = () => {
+    if (time === savedTime) return;
+    onSave({ time: time || null }).catch(() => setTime(savedTime));
+  };
+
+  const inputCls =
+    "h-8 rounded-md border border-amber-200 bg-white px-2 text-xs text-slate-700 shadow-xs outline-none placeholder:text-[11px] placeholder:text-slate-400 focus:border-amber-400 focus:ring-2 focus:ring-amber-200";
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <input
+        value={flightNumber}
+        onChange={(e) => setFlightNumber(e.target.value.replace(/[^A-Za-z0-9 -]/g, ""))}
+        onBlur={commitFlightNumber}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") {
+            setFlightNumber(savedFlightNumber);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        maxLength={20}
+        placeholder={flightPlaceholder}
+        spellCheck={false}
+        aria-label={flightPlaceholder}
+        className={`${inputCls} w-[88px] font-mono font-semibold uppercase tracking-wide placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:tracking-normal`}
+      />
+      <input
+        type="time"
+        value={time}
+        onChange={(e) => setTime(e.target.value)}
+        onBlur={commitTime}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") {
+            setTime(savedTime);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        aria-label={`${flightPlaceholder} time`}
+        className={`${inputCls} w-[96px]`}
+      />
     </div>
   );
 }
@@ -1397,7 +1492,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   // Which table sections this user may see.
   //   • Admin-tier / Sales Admin / Travel Consultant / Sales → everything, in the original column order
-  //     (Sales is view-only — see `salesView`).
+  //     (Sales is view-only — see `salesView` — except the Flight band's Arrival / Departure columns).
   //   • A user whose department is Hotel / Transport / Ticketing (Airline) / Guide / Activities /
   //     Permit → NOTHING until a task is assigned to them from the Itinerary; then Day (Date +
   //     Program) and ONLY the column group(s) the task was assigned from. A Stay task shows the
@@ -1627,7 +1722,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     onSettled: invalidate,
   });
 
-  // ── Flights: PNR, TTL date and booking status ──────────────────────────────────────────────────────
+  // ── Flights: PNR, TTL date, booking status (+ Sales' Arrival / Departure) ──────────────────────────────────────────────────────
   // Ticketing (and Admins) work these even after the booking is confirmed, so — unlike the other
   // bands — they are not switched off by the confirmed-booking lock. Old (read-only) versions stay read-only.
   const canWorkFlights = useMemo(() => {
@@ -1670,6 +1765,23 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
   const savePnr = (dayNumber: number, i: number, pnr: string) =>
     ticketingSave.mutate({ lineKey: `${dayNumber}:${i}`, payload: { pnr: pnr || null } });
+
+  // Arrival / Departure columns: ONLY the Sales department fills these in (the API enforces the same rule).
+  // Like the other flight fields they are not switched off by the confirmed-booking lock — arrival details
+  // usually arrive late — but saved versions of a booking stay read-only. Nobody outside Sales can edit them,
+  // admins who are not in the Sales department included.
+  const canEditSalesFlightInfo = useMemo(() => {
+    if (!hasHydrated || !user || readOnly) return false;
+    return isSalesDepartment(user.department);
+  }, [hasHydrated, user, readOnly]);
+
+  const salesFlightInfoSave = useMutation({
+    mutationFn: ({ lineKey, payload }: { lineKey: string; payload: SaveSalesFlightInfoPayload }) =>
+      bookingTicketingApi.saveSalesInfo(bookingId, lineKey, payload),
+    onError: (e: any) =>
+      toast({ title: "Could not save flight details", description: e?.response?.data?.message ?? e?.message, variant: "destructive" }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["booking-ticketing", bookingId] }),
+  });
 
   // Issued ticket file: Ticketing / Admin upload, replace and remove it; anyone who can see the flight downloads it.
   const ticketUpload = useMutation({
@@ -2109,7 +2221,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     2 +
     (sections.stay ? 2 : 0) +
     (sections.transport ? 5 : 0) +
-    (sections.flight ? 6 : 0) +
+    (sections.flight ? 8 : 0) +
     (sections.guide ? 3 : 0) +
     (sections.permit ? 1 : 0) +
     (sections.activities ? 2 : 0);
@@ -2261,7 +2373,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                 </th>
               )}
               {sections.flight && (
-                <th colSpan={6} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
+                <th colSpan={8} data-task-section="flight" className={`sec-flight px-3 py-1.5 text-center text-[11px] font-bold uppercase tracking-widest border-l-2 border-l-white/40 ${THEME.flight.banner}`}>
                   <BannerContent label="Flight" action={bandActions("flight", "flight")} />
                 </th>
               )}
@@ -2308,6 +2420,14 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
               <th className={thc("flight")}>Flight Date</th>
               <th className={thc("flight")}>TTL Date</th>
               <th className={thc("flight")}>Booking Status</th>
+              <th className={thc("flight")}>
+                Arrival
+                <span className="block text-[9px] font-medium normal-case tracking-normal text-amber-700/70">Flight no. · Time</span>
+              </th>
+              <th className={thc("flight")}>
+                Departure
+                <span className="block text-[9px] font-medium normal-case tracking-normal text-amber-700/70">Flight no. · Time</span>
+              </th>
                 </>
               )}
               {sections.guide && (
@@ -2507,7 +2627,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
 
                   {sections.flight && (
                     <>
-                  {/* Flight: Ticket · Sector · PNR · Flight Date · TTL Date · Booking Status */}
+                  {/* Flight: Ticket · Sector · PNR · Flight Date · TTL Date · Booking Status · Arrival · Departure (Arrival / Departure are Sales-only) */}
                   <td className={tdc("flight", odd, "min-w-[190px]", true)}>
                     {row.airline.length === 0 ? (
                       <span className="text-slate-300">—</span>
@@ -2616,6 +2736,60 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
                               disabled={flightStatusMutation.isPending}
                               onChange={(status) =>
                                 flightStatusMutation.mutate({ lineKey: `TICKETING:${row.dayNumber}:${i}`, status })
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className={tdc("flight", odd, "min-w-[200px]")}>
+                    {row.airline.length === 0 ? (
+                      <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {row.airline.map((_, i) => (
+                          <div key={i} className={SLOT}>
+                            <SalesFlightInfoCell
+                              savedFlightNumber={flightLine(row.dayNumber, i)?.arrivalFlightNumber ?? ""}
+                              savedTime={flightLine(row.dayNumber, i)?.arrivalTime ?? ""}
+                              canEdit={canEditSalesFlightInfo}
+                              flightPlaceholder="Arrival flight"
+                              onSave={({ flightNumber, time }) =>
+                                salesFlightInfoSave.mutateAsync({
+                                  lineKey: `${row.dayNumber}:${i}`,
+                                  payload: {
+                                    ...(flightNumber !== undefined ? { arrivalFlightNumber: flightNumber } : {}),
+                                    ...(time !== undefined ? { arrivalTime: time } : {}),
+                                  },
+                                })
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td className={tdc("flight", odd, "min-w-[200px]")}>
+                    {row.airline.length === 0 ? (
+                      <span className="text-slate-300">—</span>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {row.airline.map((_, i) => (
+                          <div key={i} className={SLOT}>
+                            <SalesFlightInfoCell
+                              savedFlightNumber={flightLine(row.dayNumber, i)?.departureFlightNumber ?? ""}
+                              savedTime={flightLine(row.dayNumber, i)?.departureTime ?? ""}
+                              canEdit={canEditSalesFlightInfo}
+                              flightPlaceholder="Departure flight"
+                              onSave={({ flightNumber, time }) =>
+                                salesFlightInfoSave.mutateAsync({
+                                  lineKey: `${row.dayNumber}:${i}`,
+                                  payload: {
+                                    ...(flightNumber !== undefined ? { departureFlightNumber: flightNumber } : {}),
+                                    ...(time !== undefined ? { departureTime: time } : {}),
+                                  },
+                                })
                               }
                             />
                           </div>

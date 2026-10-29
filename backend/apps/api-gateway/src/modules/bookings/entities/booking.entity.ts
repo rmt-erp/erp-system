@@ -90,7 +90,27 @@ export class Booking {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    @Column({ name: 'booking_number', unique: true })
+    /**
+     * Booking ref number, e.g. `026QT0001`.
+     *
+     * A BLOCK booking has none when it is created — the number is generated the
+     * first time the confirmed block booking is amended (see
+     * BookingsService#assignBookingNumberIfMissing). Until then the column is
+     * NULL in the database. The transformer exposes NULL as '' so the property
+     * stays a plain `string` everywhere else in the code base (nothing that
+     * already reads `booking.bookingNumber` needs to change); '' is written
+     * back as NULL, so the UNIQUE constraint never sees two empty strings.
+     */
+    @Column({
+        name: 'booking_number',
+        type: 'varchar',
+        unique: true,
+        nullable: true,
+        transformer: {
+            to: (value?: string | null) => (value ? value : null),
+            from: (value?: string | null) => value ?? '',
+        },
+    })
     bookingNumber: string;
 
     // ── Source itinerary / costing package(s) ────────────────────────────────
@@ -142,6 +162,24 @@ export class Booking {
      */
     @Column({ name: 'source_type', type: 'varchar', length: 20, default: 'itinerary' })
     sourceType: 'itinerary' | 'service';
+
+    /**
+     * 'standard' (the original booking: pax details, costing, invoices,
+     * finance…) or 'block' (a room block held for an agent — only the agent,
+     * file name, pax size, travel dates and the Single / Double-Twin room
+     * counts below are captured; no pax details, costing or finance). Chosen
+     * on the first screen of /bookings/new. Orthogonal to sourceType above.
+     */
+    @Column({ name: 'booking_type', type: 'varchar', length: 20, default: 'standard' })
+    bookingType: 'standard' | 'block';
+
+    /** Block bookings only — number of single rooms held. 0 for standard bookings. */
+    @Column({ name: 'block_single_rooms', type: 'int', default: 0 })
+    blockSingleRooms: number;
+
+    /** Block bookings only — number of double/twin rooms held. 0 for standard bookings. */
+    @Column({ name: 'block_double_twin_rooms', type: 'int', default: 0 })
+    blockDoubleTwinRooms: number;
 
     /** Combined title, e.g. "International Arrival Package + Cooking Course + Annapurna Poonhill Trek" for multi-package bookings. */
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })

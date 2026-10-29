@@ -59,6 +59,45 @@ export class SaveTicketingLineDto {
   notes?: string | null;
 }
 
+/** Flight numbers: letters, digits, spaces and hyphens only ("TG 319", "6E-1234"). */
+const FLIGHT_NUMBER_RE = /^[A-Za-z0-9 -]+$/;
+/** 24-hour "HH:mm". */
+const TIME_HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/**
+ * PUT bookings/:bookingId/ticketing/:lineKey/sales-info
+ *
+ * Arrival / Departure details of one flight line, typed in by the SALES department. Every field is optional:
+ * leave a field out to keep it, send null (or an empty flight number) to clear it.
+ */
+export class SaveSalesFlightInfoDto {
+  @ApiPropertyOptional({ example: 'TG 319', description: 'Arrival flight number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  @Matches(FLIGHT_NUMBER_RE, { message: 'arrivalFlightNumber may only contain letters, digits, spaces and hyphens' })
+  arrivalFlightNumber?: string | null;
+
+  @ApiPropertyOptional({ example: '13:45', description: 'Arrival time, 24-hour HH:mm' })
+  @IsOptional()
+  @IsString()
+  @Matches(TIME_HHMM_RE, { message: 'arrivalTime must be a 24-hour time like "13:45"' })
+  arrivalTime?: string | null;
+
+  @ApiPropertyOptional({ example: 'EK 353', description: 'Departure flight number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  @Matches(FLIGHT_NUMBER_RE, { message: 'departureFlightNumber may only contain letters, digits, spaces and hyphens' })
+  departureFlightNumber?: string | null;
+
+  @ApiPropertyOptional({ example: '21:30', description: 'Departure time, 24-hour HH:mm' })
+  @IsOptional()
+  @IsString()
+  @Matches(TIME_HHMM_RE, { message: 'departureTime must be a 24-hour time like "21:30"' })
+  departureTime?: string | null;
+}
+
 /** GET bookings/:bookingId/ticketing/emails/compose */
 export class TicketingEmailComposeQueryDto {
   @ApiProperty({ description: 'Line keys ("day:index") to put in ONE email. All must belong to the same airline.', type: [String] })

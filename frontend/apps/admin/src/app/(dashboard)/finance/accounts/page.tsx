@@ -387,6 +387,8 @@ export default function ChartOfAccountsPage() {
   const seed = useSeedDefaultAccounts();
 
   const searching = search.trim().length > 0;
+  // No search, type filter or inactive toggle — an empty list then really means an empty chart.
+  const unfiltered = !searching && typeFilter === "all" && !showInactive;
   const rows = useMemo(
     () => buildRows(accounts ?? [], collapsed, searching || typeFilter !== "all"),
     [accounts, collapsed, searching, typeFilter],
@@ -511,7 +513,28 @@ export default function ChartOfAccountsPage() {
               {!isLoading && !isError && rows.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="py-10 text-center text-sm text-slate-500">
-                    No accounts match. {!searching && "Use “Add missing defaults” to load the standard chart."}
+                    {unfiltered ? (
+                      <div className="flex flex-col items-center gap-3">
+                        <p>The chart of accounts is empty.</p>
+                        <Can permission="finance.accounts.manage">
+                          <Button
+                            size="sm"
+                            className={BRAND_BTN}
+                            onClick={() => seed.mutate()}
+                            disabled={seed.isPending}
+                          >
+                            {seed.isPending ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="size-3.5" />
+                            )}
+                            Load the default chart of accounts
+                          </Button>
+                        </Can>
+                      </div>
+                    ) : (
+                      "No accounts match these filters."
+                    )}
                   </TableCell>
                 </TableRow>
               )}
@@ -568,7 +591,7 @@ export default function ChartOfAccountsPage() {
                         a.isGroup && "font-semibold",
                       )}
                     >
-                      {fmtMoney(shown, true)}
+                      {fmtMoney(shown)}
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-0.5">

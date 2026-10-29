@@ -1695,75 +1695,93 @@ function hotelCostPerPax(
     sel, assignedRooms, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
   );
 
-  // ── Package pricing path ────────────────────────────────────────────────
-  // Use package pricing when:
-  //   a) _usePackagePricing flag is explicitly set, OR
-  //   b) packages are assigned with pricing rows AND there are no room prices
-  //      (covers hotels added before the flag existed, and package-only hotels)
+  // ── Package pricing ─────────────────────────────────────────────────────
+  // A package counts once it is assigned with pricing rows selected. It is charged ON TOP of the
+  // selected room(s) when the hotel also has room rates (the room and package are separate
+  // lines on the Pricing Sheet); a hotel with no room rates is priced by its package(s) alone.
+  // (`_usePackagePricing` is still written by the plan page but no longer decides which of the
+  // two is charged — whatever is selected is charged.)
   const assignedPackages: any[] = sel._assignedPackages ?? [];
   const hasAssignedPackages = assignedPackages.some(
     (pkg: any) => pkg.selectedPricingRowIds?.length > 0 && pkg.pricingRows?.length > 0,
   );
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
-  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+  // ── Room cost on its own (no meals/extras) ───────────────────────────────
+  // The room-priced part of this hotel: 0 when no room is selected / no room rates exist. Used by
+  // the plain room path below and, when a room AND a package are both selected, alongside the package.
+  const roomCostExcludingMeals = (): number => {
+    const allLines = Object.values(pricing.roomPrices);
+    // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
+    const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
+    const effectiveLines = lines.length ? lines : allLines;
+    // No room-price rows at all (hotel added with only meals/extras selected,
+    // no room pricing configured) — still charge the selected meal/extra cost
+    // instead of silently returning 0 and dropping it from the costing sheet.
+    if (!effectiveLines.length) return 0;
+
+    function findLineForCap(targetCap: number): RoomPriceLine {
+      // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
+      const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
+      if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
+      // 2. Fall back to capacity search (extra bed excluded)
+      return (
+        effectiveLines.find(r => r.capacity === targetCap) ??
+        effectiveLines.find(r => r.capacity >= targetCap) ??
+        effectiveLines[0]
+      );
+    }
+
+    // ── Meals/extras-only mode ────────────────────────────────────────────
+    // If the user has deliberately deselected all rooms (assignedRooms is an
+    // empty array — not "never assigned") AND no packages are assigned either,
+    // skip room/package cost entirely and charge only the selected meals/extras.
+    // (Without this check, the code below would silently fall back to a
+    // default room line via findLineForCap and re-add a room price the user
+    // explicitly removed.)
+    if (assignedRooms.length === 0 && !hasAssignedPackages) {
+      return 0;
+    }
+
+    if (pax === 1) {
+      // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
+      const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
+      return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+    }
+
+    const doubleLine = findLineForCap(2);
+    const doubleRoomPrice = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
+
+    // Partner Group A hotels: rooms needed scale with group size
+    // (roomsNeeded = ceil(pax / roomCapacity)), and the total room cost
+    // is split across all pax — e.g. 3 pax in capacity-2 rooms needs 2
+    // rooms, so perPerson = (roomPrice * 2) / 3.
+    const partnerGroupName: string | null | undefined = sel.partnerGroupName;
+    if ((partnerGroupName ?? '').trim().toLowerCase() === 'group a') {
+      const cap = Math.max(doubleLine?.capacity ?? 2, 1);
+      const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
+      return (doubleRoomPrice * roomsNeeded) / pax;
+    }
+
+    // pax > 1 (other hotels): always show per-person cost as double room price / 2
+    return doubleRoomPrice / 2;
+  };
+
+  if (hasAssignedPackages && !hasRoomPrices) {
+    // Package-only hotel (no room rates at all).
     return packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases) + extraMealCostPerPerson;
   }
 
-  const allLines = Object.values(pricing.roomPrices);
-  // Exclude Extra Bed room types from auto-selection — they are supplements, not primary rooms
-  const lines = allLines.filter(r => !isExtraBed(r.roomTypeName));
-  const effectiveLines = lines.length ? lines : allLines;
-  // No room-price rows at all (hotel added with only meals/extras selected,
-  // no room pricing configured) — still charge the selected meal/extra cost
-  // instead of silently returning 0 and dropping it from the costing sheet.
-  if (!effectiveLines.length) return extraMealCostPerPerson;
-
-  function findLineForCap(targetCap: number): RoomPriceLine {
-    // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
-    const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
-    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
-    // 2. Fall back to capacity search (extra bed excluded)
-    return (
-      effectiveLines.find(r => r.capacity === targetCap) ??
-      effectiveLines.find(r => r.capacity >= targetCap) ??
-      effectiveLines[0]
-    );
+  if (hasAssignedPackages) {
+    // The hotel has room rates AND a package is selected. Each thing the office ticked is charged:
+    // the package, plus the room(s) when any are selected (untick the room to charge the package
+    // alone). Previously a selected package silently replaced a selected room.
+    const packageCost = packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases);
+    const roomCost = assignedRooms.length > 0 ? roomCostExcludingMeals() : 0;
+    return roomCost + packageCost + extraMealCostPerPerson;
   }
 
-  // ── Meals/extras-only mode ────────────────────────────────────────────
-  // If the user has deliberately deselected all rooms (assignedRooms is an
-  // empty array — not "never assigned") AND no packages are assigned either,
-  // skip room/package cost entirely and charge only the selected meals/extras.
-  // (Without this check, the code below would silently fall back to a
-  // default room line via findLineForCap and re-add a room price the user
-  // explicitly removed.)
-  if (assignedRooms.length === 0 && !hasAssignedPackages) {
-    return extraMealCostPerPerson;
-  }
-
-  if (pax === 1) {
-    // Single occupancy: prefer capacity-1 (single) room, fall back to capacity-2
-    const singleLine = findLineForCap(1) ?? findLineForCap(2) ?? lines[0];
-    return resolveRoomUsdPrice(singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct) + extraMealCostPerPerson;
-  }
-
-  const doubleLine = findLineForCap(2);
-  const doubleRoomPrice = resolveRoomUsdPrice(doubleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct);
-
-  // Partner Group A hotels: rooms needed scale with group size
-  // (roomsNeeded = ceil(pax / roomCapacity)), and the total room cost
-  // is split across all pax — e.g. 3 pax in capacity-2 rooms needs 2
-  // rooms, so perPerson = (roomPrice * 2) / 3.
-  const partnerGroupName: string | null | undefined = sel.partnerGroupName;
-  if ((partnerGroupName ?? '').trim().toLowerCase() === 'group a') {
-    const cap = Math.max(doubleLine?.capacity ?? 2, 1);
-    const roomsNeeded = Math.max(1, Math.ceil(pax / cap));
-    return (doubleRoomPrice * roomsNeeded) / pax + extraMealCostPerPerson;
-  }
-
-  // pax > 1 (other hotels): always show per-person cost as double room price / 2
-  return doubleRoomPrice / 2 + extraMealCostPerPerson;
+  return roomCostExcludingMeals() + extraMealCostPerPerson;
 }
 
 /**
@@ -1844,7 +1862,7 @@ export function hotelCostParts(
   const hasAssignedPackages = assignedPackages.some(isPricedPackage);
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
-  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+  if (hasAssignedPackages) {
     const pkgParts: HotelCostPart[] = [];
     assignedPackages.forEach((pkg: any, idx: number) => {
       if (!isPricedPackage(pkg)) return;
@@ -1855,6 +1873,13 @@ export function hotelCostParts(
       pkgParts.push({ key: `package:${idx}`, kind: "package", label: String(pkg.packageName ?? "Package"), cost });
     });
     if (pkgParts.length) {
+      // The hotel has room rates and a room is selected as well as the package(s): the room is
+      // charged too (see hotelCostPerPax), so it gets its own row ahead of the package row(s).
+      if (hasRoomPrices && assignedRooms.length > 0) {
+        let roomCost = base - pkgParts.reduce((sum, p) => sum + p.cost, 0);
+        if (Math.abs(roomCost) < 1e-9) roomCost = 0;
+        return [{ key: "room", kind: "room", label: "", cost: roomCost }, ...pkgParts, ...meals];
+      }
       // packageCostPerPax is a plain sum over packages, so this residual is
       // ~0; folding any float dust into the first package keeps the parts
       // adding up to the hotel total exactly.
