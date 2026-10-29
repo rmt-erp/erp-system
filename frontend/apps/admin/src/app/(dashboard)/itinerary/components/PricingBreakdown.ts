@@ -34,6 +34,7 @@ import {
   permitCostPerPax,
   activitySupplierCostPerPax,
   isPorterSelection,
+  hotelCostParts,
   type HotelCostPart,
 } from "./ResolvePricing";
 import { fmtUSD } from "./PricingSheet";
@@ -249,7 +250,8 @@ function breakdownHotel(
   );
   const hasRoomPrices = Object.keys(pricing.roomPrices).length > 0;
 
-  if (hasAssignedPackages && (sel._usePackagePricing || !hasRoomPrices)) {
+  // Package only: the hotel has no room rates, or no room is selected alongside the package.
+  if (hasAssignedPackages && (!hasRoomPrices || assignedRooms.length === 0)) {
     const pkgTotal = packageCostPerPax(sel, pax, isGit, isFit, nprRate, agentMarkupPct, packageBases ?? null);
     const pkgNames = assignedPackages.map((p: any) => p.packageName).filter(Boolean).join(", ");
     return [
@@ -260,6 +262,24 @@ function breakdownHotel(
       `Package total per person: ${fmtUSD(pkgTotal)}`,
       ...mealLine,
       `= ${fmtUSD(pkgTotal + extraMealCostPerPerson)} for this column.`,
+    ];
+  }
+
+  // Room AND package both selected: each is charged, so show the working for both.
+  if (hasAssignedPackages) {
+    const noMeals = { ...sel, _selectedMealExtraIds: [] as string[] };
+    const roomLines = breakdownHotel(pricing, { ...noMeals, _assignedPackages: [] }, pax, gitFitType, selectedAgentNames, packageBases);
+    const packageLines = breakdownHotel(
+      pricing, { ...noMeals, _assignedRoomTypes: [], _assignedRooms: [] }, pax, gitFitType, selectedAgentNames, packageBases,
+    );
+    const combined = hotelCostParts(pricing, sel, pax, gitFitType, selectedAgentNames, packageBases)
+      .reduce((sum, part) => sum + part.cost, 0);
+    return [
+      "Room and package are both selected — both are charged, each on its own row.",
+      ...roomLines,
+      ...packageLines,
+      ...mealLine,
+      `= ${fmtUSD(combined)} for this column.`,
     ];
   }
 
@@ -369,13 +389,17 @@ export function buildHotelPartBreakdown(
   if (part.kind === "package") {
     const idx = Number(part.key.split(":")[1]);
     const pkg = (sel._assignedPackages ?? [])[idx];
+    // This row is the package alone — take the selected room(s) out so only the package is explained.
     return breakdownHotel(
       pricing,
-      pkg ? { ...withoutMeals, _assignedPackages: [pkg] } : withoutMeals,
+      pkg
+        ? { ...withoutMeals, _assignedPackages: [pkg], _assignedRoomTypes: [], _assignedRooms: [] }
+        : withoutMeals,
       pax, gitFitType, selectedAgentNames, packageBases,
     );
   }
-  return breakdownHotel(pricing, withoutMeals, pax, gitFitType, selectedAgentNames, packageBases);
+  // The room row is the room alone — take the packages out so only the room is explained.
+  return breakdownHotel(pricing, { ...withoutMeals, _assignedPackages: [] }, pax, gitFitType, selectedAgentNames, packageBases);
 }
 
 // ── Airline ──────────────────────────────────────────────────────────────

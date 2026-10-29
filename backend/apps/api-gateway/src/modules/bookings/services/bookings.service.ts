@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { hasBookingEditorRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
@@ -115,7 +115,10 @@ export class BookingsService {
    * Transport, Ticketing, ...) — sees only:
    *   • bookings they created,
    *   • bookings of an agent they have also booked for (several sales users sharing one
-   *     agent all see that agent's bookings), and
+   *     agent all see that agent's bookings),
+   *   • bookings of any agent they are a listed sales person of (Inventory → Agents → "Sales
+   *     Persons"), whoever on that agent's team created them — so when user X books for Agent 1,
+   *     every sales person on Agent 1 (users A, B, C…) sees that booking too, and
    *   • bookings they are assigned to: a booking task assigned to them
    *     (single or multi assignee), an "Assign Task" section task routed to their
    *     department, or a task routed to their department with nobody named
@@ -145,12 +148,28 @@ export class BookingsService {
     // Shared agents: if I have created a booking for an agent (e.g. agent Ram), I also see every other
     // sales user's bookings for that same agent. Only agents I have myself booked for count, so users
     // who never created a booking (department users) gain nothing from this clause.
+    //
+    // Agent sales team: Inventory lists the sales persons of each agent (agents.sales_person_ids /
+    // sales_person_id). Those rows are not linked to login accounts by id, only by email — the same
+    // match the itinerary module uses (case/space-insensitive). Every booking made for an agent
+    // therefore shows up for all of that agent's sales persons, including ones who never booked for it.
+    const myEmail = currentUser.email?.trim();
+    const teamAgentClause = myEmail
+      ? `OR (booking.agentId IS NOT NULL AND booking.agentId IN (
+          SELECT ta.id FROM inventory_schema.agents ta
+          JOIN inventory_schema.sales_persons tsp
+            ON (CAST(tsp.id AS text) = ANY(ta.sales_person_ids) OR tsp.id = ta.sales_person_id)
+          WHERE LOWER(TRIM(tsp.email)) = LOWER(TRIM(:myEmail))
+            AND ta.deleted_at IS NULL AND tsp.deleted_at IS NULL
+        ))`
+      : '';
     qb.andWhere(
       `(booking.createdBy = :ownerId
         OR (booking.agentId IS NOT NULL AND booking.agentId IN (
           SELECT mine.agent_id FROM booking_schema.bookings mine
           WHERE mine.created_by = :ownerId AND mine.agent_id IS NOT NULL
         ))
+        ${teamAgentClause}
         OR EXISTS (
           SELECT 1 FROM booking_schema.booking_tasks bt
           WHERE bt.booking_id = booking.id
@@ -162,6 +181,7 @@ export class BookingsService {
         meText: currentUser.id,
         meJson: JSON.stringify([{ id: currentUser.id }]),
         ...(departmentId ? { myDeptJson: JSON.stringify([departmentId]) } : {}),
+        ...(myEmail ? { myEmail } : {}),
       },
     );
   }
@@ -233,8 +253,81 @@ export class BookingsService {
     qb.andWhere(`(${clauses.join(' OR ')})`, params);
   }
 
+  /**
+   * Narrows to bookings built from one itinerary. A booking can combine several itineraries
+   * (itineraryIds); the primary one is also kept in itineraryId — match either. 'none' matches
+   * bookings with no itinerary at all (service-only).
+   */
+  private applyItineraryFilter(qb: SelectQueryBuilder<Booking>, itineraryId: string): void {
+    if (itineraryId === 'none') {
+      qb.andWhere(
+        `(booking.itineraryId IS NULL AND (booking.itineraryIds IS NULL OR booking.itineraryIds = CAST('[]' AS jsonb)))`,
+      );
+      return;
+    }
+    qb.andWhere(
+      `(booking.itineraryId = CAST(:filterItineraryId AS uuid) OR booking.itineraryIds @> CAST(:filterItineraryJson AS jsonb))`,
+      { filterItineraryId: itineraryId, filterItineraryJson: JSON.stringify([itineraryId]) },
+    );
+  }
+
+  /**
+   * Block bookings grouped by the itinerary they use — drives the "Block Booking" landing view on
+   * the All Bookings page. A block booking built from several itineraries counts under each of
+   * them; one with no itinerary lands in a single "No itinerary" group (id 'none').
+   * Visibility follows the same rules as the list (scopeListToMine).
+   */
+  async listBlockItineraries(currentUser?: RequestUser) {
+    const qb = this.bookingRepository.createQueryBuilder('booking');
+    await this.scopeListToMine(qb, currentUser);
+    qb.andWhere("booking.bookingType = 'block'");
+    const rows = await qb.getMany();
+
+    type Group = {
+      itineraryId: string;
+      title: string;
+      destination: string | null;
+      bookingCount: number;
+      singleRooms: number;
+      doubleTwinRooms: number;
+      nextDeparture: string | null;
+    };
+    const groups = new Map<string, Group>();
+    const today = new Date().toISOString().slice(0, 10);
+
+    for (const b of rows) {
+      const ids: string[] = b.itineraryIds?.length ? b.itineraryIds : b.itineraryId ? [b.itineraryId] : [];
+      const keys = ids.length ? ids : ['none'];
+      for (const key of keys) {
+        const pkg = (b.packages ?? []).find((p: any) => p?.itineraryId === key);
+        let g = groups.get(key);
+        if (!g) {
+          g = {
+            itineraryId: key,
+            title: key === 'none' ? 'No itinerary (services only)' : pkg?.title || (ids.length === 1 ? b.itineraryTitle : '') || 'Itinerary',
+            destination: key === 'none' ? null : pkg?.destination ?? ((b.destination as any) || null),
+            bookingCount: 0,
+            singleRooms: 0,
+            doubleTwinRooms: 0,
+            nextDeparture: null,
+          };
+          groups.set(key, g);
+        }
+        g.bookingCount += 1;
+        g.singleRooms += Number(b.blockSingleRooms) || 0;
+        g.doubleTwinRooms += Number(b.blockDoubleTwinRooms) || 0;
+        const dep = b.departureDate ? String(b.departureDate).slice(0, 10) : null;
+        if (dep && dep >= today && (!g.nextDeparture || dep < g.nextDeparture)) g.nextDeparture = dep;
+      }
+    }
+
+    return Array.from(groups.values()).sort(
+      (a, b) => b.bookingCount - a.bookingCount || a.title.localeCompare(b.title),
+    );
+  }
+
   async findAll(filterDto: BookingFilterDto, currentUser?: RequestUser) {
-    const { status, customerId, leadId, agentId, search, fromDate, toDate, sortBy, page = 1, limit = 10 } = filterDto;
+    const { status, customerId, leadId, agentId, search, fromDate, toDate, sortBy, bookingType, itineraryId, page = 1, limit = 10 } = filterDto;
     const qb = this.bookingRepository.createQueryBuilder('booking');
 
     // Scope the LIST to "my bookings" (created by me OR assigned to me) for
@@ -248,6 +341,8 @@ export class BookingsService {
     if (customerId) qb.andWhere('booking.customerId = :customerId', { customerId });
     if (leadId) qb.andWhere('booking.leadId = :leadId', { leadId });
     if (agentId) qb.andWhere('booking.agentId = :agentId', { agentId });
+    if (bookingType) qb.andWhere('booking.bookingType = :bookingType', { bookingType });
+    if (itineraryId) this.applyItineraryFilter(qb, itineraryId);
     if (search?.trim()) this.applySearch(qb, search.trim());
     if (fromDate) qb.andWhere('booking.departureDate >= :fromDate', { fromDate });
     if (toDate) qb.andWhere('booking.departureDate <= :toDate', { toDate });
@@ -367,12 +462,14 @@ export class BookingsService {
    * even if rows are deleted. Because every number for a given year has the
    * same fixed width, a plain string DESC sort reliably returns the highest one.
    */
-  private async generateNextBookingNumber(travelDate?: string | Date | null): Promise<string> {
+  async generateNextBookingNumber(travelDate?: string | Date | null, em?: EntityManager): Promise<string> {
     const year = this.resolveBookingYear(travelDate);
     const yearPrefix = String(year % 1000).padStart(3, '0');
     const prefix = `${yearPrefix}QT`;
 
-    const last = await this.bookingRepository
+    // `em` lets an amendment generate the number inside its own transaction.
+    const repo = em ? em.getRepository(Booking) : this.bookingRepository;
+    const last = await repo
       .createQueryBuilder('booking')
       .where('booking.bookingNumber LIKE :pattern', { pattern: `${prefix}%` })
       .orderBy('booking.bookingNumber', 'DESC')
@@ -385,6 +482,24 @@ export class BookingsService {
     }
 
     return `${prefix}${String(nextSeq).padStart(4, '0')}`;
+  }
+
+  /**
+   * Block bookings are created WITHOUT a booking ref number. It is generated the first
+   * time the (confirmed) block booking is amended — this is called from inside that
+   * amendment's transaction, just before the booking row is saved.
+   *
+   * No-op for standard bookings and for a block booking that already has its number.
+   * Returns true when a number was just assigned.
+   */
+  async assignBookingNumberIfMissing(
+    booking: Booking,
+    em: EntityManager,
+    travelDate?: string | Date | null,
+  ): Promise<boolean> {
+    if (booking.bookingType !== 'block' || booking.bookingNumber) return false;
+    booking.bookingNumber = await this.generateNextBookingNumber(travelDate ?? booking.departureDate, em);
+    return true;
   }
 
   /** Picks the calendar year to base the booking-number prefix on. Falls back
@@ -431,6 +546,13 @@ export class BookingsService {
       throw new BadRequestException(
         'Select at least one itinerary costing package, or add at least one service/vendor item, to create a booking.',
       );
+    }
+
+    // A block booking is a room block held for an agent — it only makes
+    // sense with at least one room to hold. (The New Booking screen already
+    // enforces this; kept here too so a direct API call can't skip it.)
+    if (dto.bookingType === 'block' && (dto.blockSingleRooms ?? 0) + (dto.blockDoubleTwinRooms ?? 0) < 1) {
+      throw new BadRequestException('A block booking needs at least one single or double/twin room.');
     }
 
     return itineraryIds.length
@@ -520,7 +642,17 @@ export class BookingsService {
     // — run over the same combined day sequence above — only when the
     // client doesn't send one (e.g. older clients, direct API callers)
     // keeps this endpoint backward compatible.
-    const costing = dto.costing?.lines?.length
+    // A block booking carries no costing at all (no cost breakdown, invoice
+    // or finance) — it is stored with an empty breakdown and a zero total.
+    const isBlock = dto.bookingType === 'block';
+    const costing = isBlock
+      ? {
+          lines: [] as BookingCostingLineDto[],
+          totalsByCurrency: {} as Record<string, number>,
+          groupSize,
+          generatedAt: new Date().toISOString(),
+        }
+      : dto.costing?.lines?.length
       ? {
           lines: dto.costing.lines,
           totalsByCurrency:
@@ -544,6 +676,9 @@ export class BookingsService {
       this.bookingRepository.create({
         bookingNumber,
         sourceType: 'itinerary',
+        bookingType: isBlock ? 'block' : 'standard',
+        blockSingleRooms: isBlock ? dto.blockSingleRooms ?? 0 : 0,
+        blockDoubleTwinRooms: isBlock ? dto.blockDoubleTwinRooms ?? 0 : 0,
         itineraryId: sources[0].id,
         itineraryIds,
         packages,
@@ -608,12 +743,16 @@ export class BookingsService {
         pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your personalised itinerary for ${combinedDestination ?? 'your trip'} below.`,
         pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
         pdfDayOverrides: {},
-        showCostingInPdf: true,
+        showCostingInPdf: !isBlock,
         notes: dto.notes ?? null,
         createdBy,
       });
 
-    const saved = await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
+    // A block booking is saved WITHOUT a booking ref number — it gets one the first
+    // time it is amended after confirmation (see assignBookingNumberIfMissing).
+    const saved = isBlock
+      ? await this.bookingRepository.save(buildBooking(''))
+      : await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
 
     // Close the CRM funnel loop automatically: if any of this booking's
     // selected packages was linked to a quotation (either by hand via the
@@ -665,7 +804,17 @@ export class BookingsService {
     // already reviewed on the Cost Breakdown screen; fall back to the
     // simplified calculation over the submitted days only if the client
     // didn't send one.
-    const costing = dto.costing?.lines?.length
+    // A block booking carries no costing at all (no cost breakdown, invoice
+    // or finance) — it is stored with an empty breakdown and a zero total.
+    const isBlock = dto.bookingType === 'block';
+    const costing = isBlock
+      ? {
+          lines: [] as BookingCostingLineDto[],
+          totalsByCurrency: {} as Record<string, number>,
+          groupSize,
+          generatedAt: new Date().toISOString(),
+        }
+      : dto.costing?.lines?.length
       ? {
           lines: dto.costing.lines,
           totalsByCurrency:
@@ -686,6 +835,9 @@ export class BookingsService {
       this.bookingRepository.create({
         bookingNumber,
         sourceType: 'service',
+        bookingType: isBlock ? 'block' : 'standard',
+        blockSingleRooms: isBlock ? dto.blockSingleRooms ?? 0 : 0,
+        blockDoubleTwinRooms: isBlock ? dto.blockDoubleTwinRooms ?? 0 : 0,
         itineraryId: null,
         itineraryIds: [],
         packages: [],
@@ -738,12 +890,16 @@ export class BookingsService {
         pdfIntro: `Dear ${dto.customerName ?? 'Guest'},\n\nThank you for choosing us. Please find your booking details for ${destination ?? 'your trip'} below.`,
         pdfOutro: 'We look forward to hosting you. Please reach out with any questions.',
         pdfDayOverrides: {},
-        showCostingInPdf: true,
+        showCostingInPdf: !isBlock,
         notes: dto.notes ?? null,
         createdBy,
       });
 
-    const saved = await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
+    // A block booking is saved WITHOUT a booking ref number — it gets one the first
+    // time it is amended after confirmation (see assignBookingNumberIfMissing).
+    const saved = isBlock
+      ? await this.bookingRepository.save(buildBooking(''))
+      : await this.saveWithUniqueBookingNumber(buildBooking, dto.departureDate);
 
     // Render an initial PDF preview immediately so the office can review it.
     return this.regeneratePdfHtml(saved.id, currentUser);
@@ -935,6 +1091,13 @@ export class BookingsService {
         booking.pdfBodyHtml = null; // rebuilt from the new snapshot; the office can re-edit in "Edit PDF"
         arrangementRebuilt = true;
       }
+    }
+
+    // A booking's type is fixed at creation, and room-block counts only mean something on a block booking.
+    delete (restDto as any).bookingType;
+    if (booking.bookingType !== 'block') {
+      delete (restDto as any).blockSingleRooms;
+      delete (restDto as any).blockDoubleTwinRooms;
     }
 
     Object.assign(booking, restDto);
@@ -1143,7 +1306,7 @@ export class BookingsService {
     // exactly what the office reviewed/edited in the "Edit PDF" tab and what
     // "Download PDF" produces, for both single- and multi-package bookings.
     const pdfBuffer = await this.getPdfBuffer(bookingId, currentUser);
-    const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle} (${booking.bookingNumber})`;
+    const subject = dto.subject ?? `Your Itinerary: ${booking.itineraryTitle}${booking.bookingNumber ? ` (${booking.bookingNumber})` : ''}`;
     const baseBodyHtml = `
       <p>${(dto.message ?? `Dear ${booking.customerName ?? 'Guest'},<br/>Please find attached your itinerary for ${booking.destination ?? 'your trip'}.`).replace(/\n/g, '<br/>')}</p>
     `;
@@ -1158,7 +1321,7 @@ export class BookingsService {
       html: bodyHtml,
       attachments: [
         {
-          filename: `${booking.bookingNumber}-itinerary.pdf`,
+          filename: `${booking.bookingNumber || 'block-booking'}-itinerary.pdf`,
           content: pdfBuffer,
           contentType: 'application/pdf',
         },

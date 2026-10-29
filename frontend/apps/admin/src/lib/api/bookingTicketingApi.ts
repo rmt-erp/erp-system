@@ -77,6 +77,14 @@ export interface TicketingLine {
   /** ISO date-time. */
   ticketUploadedAt: string | null;
   ticketUploadedByName: string | null;
+  /**
+   * Arrival / Departure details typed in by the SALES department (flight number + 24-hour "HH:mm" time).
+   * Optional so an older API response without them still type-checks.
+   */
+  arrivalFlightNumber?: string | null;
+  arrivalTime?: string | null;
+  departureFlightNumber?: string | null;
+  departureTime?: string | null;
 }
 
 /** The issued ticket file: PDF or image, up to 10 MB. Mirrors the server's rule. */
@@ -98,6 +106,17 @@ export interface SaveTicketingLinePayload {
   sectorClass?: TicketingSectorClass;
   ticketed?: boolean;
   notes?: string | null;
+}
+
+/**
+ * Arrival / Departure of one flight line — Sales department only. Send only the fields you want to change;
+ * null clears a field. Times are 24-hour "HH:mm".
+ */
+export interface SaveSalesFlightInfoPayload {
+  arrivalFlightNumber?: string | null;
+  arrivalTime?: string | null;
+  departureFlightNumber?: string | null;
+  departureTime?: string | null;
 }
 
 export interface TicketingEmailCompose {
@@ -181,6 +200,10 @@ export const bookingTicketingApi = {
 
   save: (bookingId: string, lineKey: string, payload: SaveTicketingLinePayload) =>
     apiClient.put<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}`, payload).then((r) => r.data),
+
+  /** Sales department only — save the Arrival / Departure flight number and time of one flight line. */
+  saveSalesInfo: (bookingId: string, lineKey: string, payload: SaveSalesFlightInfoPayload) =>
+    apiClient.put<TicketingLine>(`${base(bookingId)}/${encodeURIComponent(lineKey)}/sales-info`, payload).then((r) => r.data),
 
   compose: (bookingId: string, lineKeys: string[]) =>
     apiClient

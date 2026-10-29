@@ -269,7 +269,7 @@ export class TrialBalanceQueryDto {
   @Matches(DATE_REGEX, { message: `from ${DATE_MSG}` })
   from?: string;
 
-  @ApiPropertyOptional({ description: 'Hide accounts with a zero balance (default true)' })
+  @ApiPropertyOptional({ description: 'Hide accounts with a zero balance (default false — every account is listed)' })
   @IsOptional()
   @Transform(toBool)
   @IsBoolean()
