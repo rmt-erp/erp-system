@@ -181,6 +181,10 @@ export class Booking {
     @Column({ name: 'block_double_twin_rooms', type: 'int', default: 0 })
     blockDoubleTwinRooms: number;
 
+    /** Block bookings only — number of rooms held for the tour leader(s). 0 for standard bookings. */
+    @Column({ name: 'block_tour_leader_rooms', type: 'int', default: 0 })
+    blockTourLeaderRooms: number;
+
     /** Combined title, e.g. "International Arrival Package + Cooking Course + Annapurna Poonhill Trek" for multi-package bookings. */
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })
     itineraryTitle: string;

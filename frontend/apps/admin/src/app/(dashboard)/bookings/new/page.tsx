@@ -215,6 +215,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // while typing; parsed by blockSingleRooms / blockDoubleTwinRooms below.
   const [singleRoomsInput, setSingleRoomsInput] = useState("");
   const [doubleTwinRoomsInput, setDoubleTwinRoomsInput] = useState("");
+  const [tourLeaderRoomsInput, setTourLeaderRoomsInput] = useState("");
   const [departureDate, setDepartureDate] = useState<string | null>(null);
   const [returnDate, setReturnDate] = useState<string | null>(null);
   // Lets the office pick one travel day instead of a departure→return range
@@ -397,13 +398,20 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
     const handle = setTimeout(() => {
       setItineraryListLoading(true);
       itineraryApi
-        .list({ isLocked: true, ...(itinerarySearch.trim() ? { search: itinerarySearch.trim() } : {}) })
+        // Only this booking's agent's itineraries (matched against each
+        // itinerary's selected agents). No agent chosen (direct booking) =
+        // no agent filter, same as before.
+        .list({
+          isLocked: true,
+          ...(agentId ? { agentId } : {}),
+          ...(itinerarySearch.trim() ? { search: itinerarySearch.trim() } : {}),
+        })
         .then((data) => { setItineraryResults(data); setItineraryListError(null); })
         .catch((e: any) => setItineraryListError(e?.message ?? "Failed to load itineraries"))
         .finally(() => setItineraryListLoading(false));
     }, 300);
     return () => clearTimeout(handle);
-  }, [step, itemMode, itinerary, itinerarySearch]);
+  }, [step, itemMode, itinerary, itinerarySearch, agentId]);
 
   // Suggest a return date once we know how many days the trip covers —
   // itinerary path: the combined itinerary's day count; service path: the
@@ -456,7 +464,8 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   const parseRoomCount = (raw: string) => Math.max(0, Math.floor(Number(raw) || 0));
   const blockSingleRooms = parseRoomCount(singleRoomsInput);
   const blockDoubleTwinRooms = parseRoomCount(doubleTwinRoomsInput);
-  const totalBlockRooms = blockSingleRooms + blockDoubleTwinRooms;
+  const blockTourLeaderRooms = parseRoomCount(tourLeaderRoomsInput);
+  const totalBlockRooms = blockSingleRooms + blockDoubleTwinRooms + blockTourLeaderRooms;
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
   function handlePaxSizeChange(raw: number) {
@@ -885,7 +894,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
         // Only sent for a block booking — a standard booking's payload is
         // exactly what it always was.
         ...(isBlock
-          ? { bookingType: "block" as const, blockSingleRooms, blockDoubleTwinRooms }
+          ? { bookingType: "block" as const, blockSingleRooms, blockDoubleTwinRooms, blockTourLeaderRooms }
           : {}),
       };
 
@@ -1228,11 +1237,24 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
                         style={{ ...plainInputStyle, fontWeight: 700 }}
                       />
                     </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={fieldLabelStyle}>Tour Leader Rooms</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={tourLeaderRoomsInput}
+                        onChange={(e) => setTourLeaderRoomsInput(e.target.value)}
+                        placeholder="0"
+                        style={{ ...plainInputStyle, fontWeight: 700 }}
+                      />
+                    </div>
                   </div>
                   <div style={{ marginTop: 12, fontSize: 11.5, fontWeight: 600, color: totalBlockRooms >= 1 ? "#334155" : "#B45309" }}>
                     {totalBlockRooms >= 1
                       ? `Total rooms: ${totalBlockRooms}`
-                      : "Enter at least one single or double/twin room to continue."}
+                      : "Enter at least one single, double/twin or tour leader room to continue."}
                   </div>
                 </div>
               ) : (
@@ -1414,7 +1436,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
                   ) : !itineraryResults.length ? (
                     <div style={{ padding: 48, textAlign: "center" }}>
                       <ClipboardList size={32} color="#E2E8F0" style={{ marginBottom: 10 }} />
-                      <div style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>No verified &amp; locked itineraries found</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: "#64748B" }}>{agentId ? "No verified & locked itineraries found for this agent" : "No verified & locked itineraries found"}</div>
                     </div>
                   ) : (
                     <div>
@@ -1545,6 +1567,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
                     },
                     { label: "Single Rooms", value: String(blockSingleRooms) },
                     { label: "Double / Twin Rooms", value: String(blockDoubleTwinRooms) },
+                    { label: "Tour Leader Rooms", value: String(blockTourLeaderRooms) },
                   ].map((f) => (
                     <div key={f.label}>
                       <div style={{ ...fieldLabelStyle, marginBottom: 3 }}>{f.label}</div>

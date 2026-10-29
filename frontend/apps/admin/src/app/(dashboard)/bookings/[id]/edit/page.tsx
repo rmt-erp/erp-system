@@ -95,7 +95,7 @@ const COALESCE_MS = 1200;
 type Plan = { days: ItineraryDay[]; departureDate: string | null; returnDate: string | null };
 type Base = { originalDays: ItineraryDay[]; originalIds: string[]; originalMeta: any; fallbackMeta: any };
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error";
-type SyncedRefs = { plan: Plan; paxSize: number; paxList: BookingPaxDetail[]; rooms: BookingRoomAssignment[]; agentId: string; bookingFileName: string; blockSingleInput: string; blockDoubleInput: string };
+type SyncedRefs = { plan: Plan; paxSize: number; paxList: BookingPaxDetail[]; rooms: BookingRoomAssignment[]; agentId: string; bookingFileName: string; blockSingleInput: string; blockDoubleInput: string; blockTourLeaderInput: string };
 
 function StepLabel({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
   return (
@@ -310,6 +310,7 @@ function EditBookingPage() {
   // text so the field can be cleared while typing; parsed on save.
   const [blockSingleInput, setBlockSingleInput] = useState("0");
   const [blockDoubleInput, setBlockDoubleInput] = useState("0");
+  const [blockTourLeaderInput, setBlockTourLeaderInput] = useState("0");
   // A block booking only has the fields it was created with (agent, file name, pax size,
   // travel dates, room counts, itineraries / days) — pax details, room sharing, the booking
   // ref number and costing are hidden for it. Standard bookings show everything, as before.
@@ -558,6 +559,7 @@ function EditBookingPage() {
         setBookingFileName(bk.bookingFileName ?? "");
         setBlockSingleInput(String(bk.blockSingleRooms ?? 0));
         setBlockDoubleInput(String(bk.blockDoubleTwinRooms ?? 0));
+        setBlockTourLeaderInput(String(bk.blockTourLeaderRooms ?? 0));
         setPaxSize(size);
         setPaxList(loadedPax);
         setRooms(loadedRooms);
@@ -576,6 +578,7 @@ function EditBookingPage() {
           bookingFileName: bk.bookingFileName ?? "",
           blockSingleInput: String(bk.blockSingleRooms ?? 0),
           blockDoubleInput: String(bk.blockDoubleTwinRooms ?? 0),
+          blockTourLeaderInput: String(bk.blockTourLeaderRooms ?? 0),
         };
         setHydrated(true);
         if (repaired) say("Your last saved changes were not stored correctly, so this booking was restored to its original days. Please redo your last edits.");
@@ -778,7 +781,7 @@ function EditBookingPage() {
   const latestRef = useRef<any>(null);
   latestRef.current = {
     booking, base, plan, paxSize, paxList, rooms, agentId, bookingFileName, selectedAgent,
-    isBlock, blockSingleInput, blockDoubleInput,
+    isBlock, blockSingleInput, blockDoubleInput, blockTourLeaderInput,
     costingLines, costingCurrency, packageIds, packageInfos,
   };
 
@@ -819,10 +822,17 @@ function EditBookingPage() {
     // Block bookings: room counts are part of the booking, and at least one room must be held.
     const toRoomCount = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
     const blockRooms = L.isBlock
-      ? { blockSingleRooms: toRoomCount(L.blockSingleInput), blockDoubleTwinRooms: toRoomCount(L.blockDoubleInput) }
+      ? {
+          blockSingleRooms: toRoomCount(L.blockSingleInput),
+          blockDoubleTwinRooms: toRoomCount(L.blockDoubleInput),
+          blockTourLeaderRooms: toRoomCount(L.blockTourLeaderInput),
+        }
       : {};
-    if (L.isBlock && (blockRooms as any).blockSingleRooms + (blockRooms as any).blockDoubleTwinRooms < 1) {
-      throw new Error("A block booking needs at least one single or double/twin room.");
+    if (
+      L.isBlock &&
+      (blockRooms as any).blockSingleRooms + (blockRooms as any).blockDoubleTwinRooms + (blockRooms as any).blockTourLeaderRooms < 1
+    ) {
+      throw new Error("A block booking needs at least one single, double/twin or tour leader room.");
     }
 
     const res = await bookingApi.update(L.booking.id, {
@@ -867,6 +877,7 @@ function EditBookingPage() {
       bookingFileName: L.bookingFileName,
       blockSingleInput: L.blockSingleInput,
       blockDoubleInput: L.blockDoubleInput,
+      blockTourLeaderInput: L.blockTourLeaderInput,
     };
     // Pick up what the server stamped (originalCosting on the first edit, totals…).
     setBooking((prev) => (prev ? { ...prev, ...res } : prev));
@@ -919,7 +930,8 @@ function EditBookingPage() {
       sy &&
       sy.plan === plan && sy.paxSize === paxSize && sy.paxList === paxList &&
       sy.rooms === rooms && sy.agentId === agentId && sy.bookingFileName === bookingFileName &&
-      sy.blockSingleInput === blockSingleInput && sy.blockDoubleInput === blockDoubleInput
+      sy.blockSingleInput === blockSingleInput && sy.blockDoubleInput === blockDoubleInput &&
+      sy.blockTourLeaderInput === blockTourLeaderInput
     ) {
       // Identical to what's already stored (e.g. everything undone back to the saved state).
       const s = saver.current;
@@ -930,7 +942,7 @@ function EditBookingPage() {
       return;
     }
     markDirty();
-  }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, blockSingleInput, blockDoubleInput, markDirty]);
+  }, [hydrated, plan, paxSize, paxList, rooms, agentId, bookingFileName, blockSingleInput, blockDoubleInput, blockTourLeaderInput, markDirty]);
 
   const invalidateBooking = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -1507,12 +1519,25 @@ function EditBookingPage() {
                       style={{ ...plainInputStyle, fontWeight: 700 }}
                     />
                   </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={fieldLabelStyle}>Tour Leader Rooms</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      value={blockTourLeaderInput}
+                      onChange={(e) => setBlockTourLeaderInput(e.target.value)}
+                      placeholder="0"
+                      style={{ ...plainInputStyle, fontWeight: 700 }}
+                    />
+                  </div>
                 </div>
                 {(() => {
-                  const total = Math.max(0, Math.floor(Number(blockSingleInput) || 0)) + Math.max(0, Math.floor(Number(blockDoubleInput) || 0));
+                  const total = Math.max(0, Math.floor(Number(blockSingleInput) || 0)) + Math.max(0, Math.floor(Number(blockDoubleInput) || 0)) + Math.max(0, Math.floor(Number(blockTourLeaderInput) || 0));
                   return (
                     <div style={{ marginTop: 12, fontSize: 11.5, fontWeight: 600, color: total >= 1 ? "#334155" : "#B45309" }}>
-                      {total >= 1 ? `Total rooms: ${total}` : "Enter at least one single or double/twin room."}
+                      {total >= 1 ? `Total rooms: ${total}` : "Enter at least one single, double/twin or tour leader room."}
                     </div>
                   );
                 })()}

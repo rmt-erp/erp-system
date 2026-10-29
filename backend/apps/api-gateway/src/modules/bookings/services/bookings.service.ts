@@ -551,8 +551,11 @@ export class BookingsService {
     // A block booking is a room block held for an agent — it only makes
     // sense with at least one room to hold. (The New Booking screen already
     // enforces this; kept here too so a direct API call can't skip it.)
-    if (dto.bookingType === 'block' && (dto.blockSingleRooms ?? 0) + (dto.blockDoubleTwinRooms ?? 0) < 1) {
-      throw new BadRequestException('A block booking needs at least one single or double/twin room.');
+    if (
+      dto.bookingType === 'block' &&
+      (dto.blockSingleRooms ?? 0) + (dto.blockDoubleTwinRooms ?? 0) + (dto.blockTourLeaderRooms ?? 0) < 1
+    ) {
+      throw new BadRequestException('A block booking needs at least one single, double/twin or tour leader room.');
     }
 
     return itineraryIds.length
@@ -679,6 +682,7 @@ export class BookingsService {
         bookingType: isBlock ? 'block' : 'standard',
         blockSingleRooms: isBlock ? dto.blockSingleRooms ?? 0 : 0,
         blockDoubleTwinRooms: isBlock ? dto.blockDoubleTwinRooms ?? 0 : 0,
+        blockTourLeaderRooms: isBlock ? dto.blockTourLeaderRooms ?? 0 : 0,
         itineraryId: sources[0].id,
         itineraryIds,
         packages,
@@ -838,6 +842,7 @@ export class BookingsService {
         bookingType: isBlock ? 'block' : 'standard',
         blockSingleRooms: isBlock ? dto.blockSingleRooms ?? 0 : 0,
         blockDoubleTwinRooms: isBlock ? dto.blockDoubleTwinRooms ?? 0 : 0,
+        blockTourLeaderRooms: isBlock ? dto.blockTourLeaderRooms ?? 0 : 0,
         itineraryId: null,
         itineraryIds: [],
         packages: [],
@@ -1098,6 +1103,7 @@ export class BookingsService {
     if (booking.bookingType !== 'block') {
       delete (restDto as any).blockSingleRooms;
       delete (restDto as any).blockDoubleTwinRooms;
+      delete (restDto as any).blockTourLeaderRooms;
     }
 
     Object.assign(booking, restDto);

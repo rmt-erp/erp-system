@@ -379,7 +379,8 @@ export function AmendTripDetailsModal({
               </h3>
               <p className="mb-2 text-[11px] text-slate-500">
                 Rooms blocked: <span className="font-semibold text-slate-700">{booking.blockSingleRooms ?? 0} single</span> ·{' '}
-                <span className="font-semibold text-slate-700">{booking.blockDoubleTwinRooms ?? 0} double/twin</span>. Pick a room
+                <span className="font-semibold text-slate-700">{booking.blockDoubleTwinRooms ?? 0} double/twin</span> ·{' '}
+                <span className="font-semibold text-slate-700">{booking.blockTourLeaderRooms ?? 0} tour leader</span>. Pick a room
                 type, then tick the pax who share that room.
               </p>
               <RoomAssignmentSection paxList={pax} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />

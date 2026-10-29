@@ -130,6 +130,8 @@ export interface Booking {
   blockSingleRooms?: number;
   /** Block bookings only — double/twin rooms held. */
   blockDoubleTwinRooms?: number;
+  /** Block bookings only — rooms held for the tour leader(s). */
+  blockTourLeaderRooms?: number;
   /** Primary (first-selected) itinerary id — kept for backward compatibility. See itineraryIds for every selected package. */
   itineraryId: string;
   /** Every itinerary costing package folded into this booking, in the order they were selected. Just `[itineraryId]` for a single-package booking. */
@@ -289,6 +291,7 @@ export interface CreateBookingFromItineraryPayload {
   bookingType?: 'standard' | 'block';
   blockSingleRooms?: number;
   blockDoubleTwinRooms?: number;
+  blockTourLeaderRooms?: number;
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
