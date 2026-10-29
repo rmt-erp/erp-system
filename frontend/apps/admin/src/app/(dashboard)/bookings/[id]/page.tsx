@@ -74,6 +74,9 @@ const TICKETING_TAB = 'Ticketing' as const;
 // What the accounting ledger holds for this booking — only for people with finance.journal.view.
 const FINANCE_TAB = 'Finance' as const;
 type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
+// A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger,
+// so none of these tabs exist for it.
+const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -117,6 +120,8 @@ export default function BookingDetailPage() {
   // Admin or Sales Admin. Once the booking is confirmed it is locked — they can
   // still open Edit, but every field there is read-only.
   const canEditBooking = useCanEditBooking(booking);
+  // Block bookings (room blocks) hide Pax Detail, Cost Breakdown, Invoice, Vendor Invoices and Finance.
+  const isBlock = booking?.bookingType === 'block';
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
@@ -128,7 +133,7 @@ export default function BookingDetailPage() {
   // Communication (where the task chat lives), else on Pax Detail.
   const hasTaskLink = !!searchParams?.get('task');
   const itineraryUnavailable = itineraryMode === 'none';
-  const currentTab: Tab =
+  const baseTab: Tab =
     activeTab === 'Itinerary' && itineraryUnavailable
       ? (hasTaskLink ? 'Communication' : 'Pax Detail')
       // A ?tab=ticketing link opened by someone outside Ticketing / Admin (or by Sales) falls back to the first tab.
@@ -141,6 +146,11 @@ export default function BookingDetailPage() {
           : activeTab === FINANCE_TAB && authHydrated && !canViewFinance
             ? 'Pax Detail'
             : activeTab;
+  // A block booking has no Pax Detail tab (the default landing tab, and the fallback above), so it lands on
+  // the Itinerary instead — or Communication when the Itinerary isn't available to this user.
+  const currentTab: Tab = isBlock && BLOCK_HIDDEN_TABS.has(baseTab)
+    ? (itineraryUnavailable ? 'Communication' : 'Itinerary')
+    : baseTab;
 
   // Version history of a locked booking that has been amended (empty otherwise).
   // The booking itself always holds the LATEST version, so every tab below keeps
@@ -151,10 +161,11 @@ export default function BookingDetailPage() {
     queryKey: ['booking-vendor-invoices', bookingId],
     queryFn: () => vendorInvoiceApi.list(bookingId),
     // Sales never sees Vendor Invoices, so there is no point asking.
-    enabled: !!booking && !isSales,
+    // Block bookings have no vendor invoices either.
+    enabled: !!booking && !isSales && !isBlock,
     retry: false,
   });
-  const showVendorInvoices = !isSales && !!vendorInvoices?.access.canView;
+  const showVendorInvoices = !isSales && !isBlock && !!vendorInvoices?.access.canView;
 
   const { data: revisions = [] } = useQuery({
     queryKey: ['booking-revisions', bookingId],
@@ -214,10 +225,11 @@ export default function BookingDetailPage() {
   const visibleTabs: Tab[] = [
     // The Itinerary tab is hidden for a work-department user with no open task (and, while their tasks
     // load, for anyone we already know is task-gated — so it never flashes in and out).
-    ...TABS.filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
+    ...TABS.filter((t) => !(isBlock && BLOCK_HIDDEN_TABS.has(t)))
+      .filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
-    ...(canViewFinance ? [FINANCE_TAB] : []),
+    ...(canViewFinance && !isBlock ? [FINANCE_TAB] : []),
     ...(revisions.length > 0 ? [AMENDMENTS_TAB] : []),
   ];
 
@@ -251,6 +263,12 @@ export default function BookingDetailPage() {
             <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ml-1 ${sc.className}`}>
               {sc.icon}{sc.label}
             </span>
+            {isBlock && (
+              <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+                <BedDouble className="w-3 h-3" />
+                Block Booking
+              </span>
+            )}
             {locked && (
               <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
                 <Lock className="w-3 h-3" />
@@ -304,7 +322,8 @@ export default function BookingDetailPage() {
                 </p>
               )}
             </div>
-            {/* Payment bar */}
+            {/* Payment bar — a block booking has no costing, so nothing to pay */}
+            {!isBlock && (
             <div className="sm:text-right">
               <p className="text-xs text-slate-400 mb-1">
                 {booking.currency} {Number(booking.paidAmount).toLocaleString()} paid of {Number(booking.totalAmount).toLocaleString()}
@@ -317,6 +336,7 @@ export default function BookingDetailPage() {
               </div>
               <p className="text-[10px] text-slate-400 mt-1">{paidPct}% paid</p>
             </div>
+            )}
           </div>
         </div>
       </div>
@@ -339,6 +359,13 @@ export default function BookingDetailPage() {
             label="Return"
             value={new Date(booking.returnDate).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
           />
+          {isBlock ? (
+            <StatCard
+              icon={<BedDouble className="w-4 h-4 text-slate-400" />}
+              label="Rooms Blocked"
+              value={`${booking.blockSingleRooms ?? 0} single · ${booking.blockDoubleTwinRooms ?? 0} double/twin`}
+            />
+          ) : (
           <StatCard
             icon={<DollarSign className="w-4 h-4 text-slate-400" />}
             label="Balance Due"
@@ -351,6 +378,7 @@ export default function BookingDetailPage() {
             ).toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
             valueClass={booking.balanceAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}
           />
+          )}
         </div>
       </div>
 

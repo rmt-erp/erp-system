@@ -120,6 +120,16 @@ export interface Booking {
   frozenAt?: string | null;
   frozenBy?: string | null;
   frozenByName?: string | null;
+  /**
+   * 'standard' (the original booking) or 'block' (a room block held for an
+   * agent — no pax details, cost breakdown, invoices or finance). Optional
+   * so older API responses read as a standard booking.
+   */
+  bookingType?: 'standard' | 'block';
+  /** Block bookings only — single rooms held. */
+  blockSingleRooms?: number;
+  /** Block bookings only — double/twin rooms held. */
+  blockDoubleTwinRooms?: number;
   /** Primary (first-selected) itinerary id — kept for backward compatibility. See itineraryIds for every selected package. */
   itineraryId: string;
   /** Every itinerary costing package folded into this booking, in the order they were selected. Just `[itineraryId]` for a single-package booking. */
@@ -271,6 +281,14 @@ export interface CreateBookingFromItineraryPayload {
   bookingTitle?: string;
   /** Destination for a service-only booking, if relevant. */
   bookingDestination?: string;
+  /**
+   * Block booking (see Booking.bookingType). Only sent for a block booking —
+   * left out entirely for a standard one, so the standard payload is
+   * unchanged.
+   */
+  bookingType?: 'standard' | 'block';
+  blockSingleRooms?: number;
+  blockDoubleTwinRooms?: number;
   customerId?: string;
   customerName?: string;
   customerEmail?: string;
@@ -657,11 +675,28 @@ export interface CreateBookingPaymentPayload {
   referenceNumber?: string;
 }
 
+/** One itinerary used by block bookings, with how many block bookings (and rooms) it carries. */
+export interface BlockItinerarySummary {
+  /** Itinerary id, or 'none' for block bookings built without an itinerary. */
+  itineraryId: string;
+  title: string;
+  destination: string | null;
+  bookingCount: number;
+  singleRooms: number;
+  doubleTwinRooms: number;
+  /** Earliest upcoming arrival (YYYY-MM-DD) among its block bookings, if any. */
+  nextDeparture: string | null;
+}
+
 // ── API calls ────────────────────────────────────────────────────────────────
 
 export const bookingApi = {
-  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; search?: string; page?: number; limit?: number; sortBy?: 'arrival' }) =>
+  list: (params?: { status?: BookingStatus; customerId?: string; leadId?: string; agentId?: string; fromDate?: string; toDate?: string; search?: string; page?: number; limit?: number; sortBy?: 'arrival'; bookingType?: 'standard' | 'block'; itineraryId?: string }) =>
     apiClient.get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings', { params }).then((r) => r.data),
+
+  /** Block bookings grouped by the itinerary they use — the Block Booking view of the All Bookings page. */
+  listBlockItineraries: () =>
+    apiClient.get<BlockItinerarySummary[]>('/bookings/block-itineraries').then((r) => r.data),
 
   getOne: (id: string) =>
     apiClient.get<Booking>(`/bookings/${id}`).then((r) => r.data),

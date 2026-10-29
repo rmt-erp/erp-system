@@ -99,6 +99,22 @@ export class BookingTicketing {
     @Column({ name: 'ticket_uploaded_by_name', type: 'varchar', nullable: true })
     ticketUploadedByName: string | null;
 
+    /**
+     * Arrival / Departure details typed in by the SALES department (not Ticketing) — see migration
+     * 1793000000000. Flight numbers are upper-case text, times are 24-hour "HH:mm".
+     */
+    @Column({ name: 'arrival_flight_number', type: 'varchar', length: 20, nullable: true })
+    arrivalFlightNumber: string | null;
+
+    @Column({ name: 'arrival_time', type: 'varchar', length: 5, nullable: true })
+    arrivalTime: string | null;
+
+    @Column({ name: 'departure_flight_number', type: 'varchar', length: 20, nullable: true })
+    departureFlightNumber: string | null;
+
+    @Column({ name: 'departure_time', type: 'varchar', length: 5, nullable: true })
+    departureTime: string | null;
+
     @Column({ type: 'text', nullable: true })
     notes: string | null;
 

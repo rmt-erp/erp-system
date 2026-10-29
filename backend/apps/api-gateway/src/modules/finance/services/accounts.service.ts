@@ -30,6 +30,8 @@ export interface AccountView extends Account {
 @Injectable()
 export class AccountsService implements OnModuleInit {
   private readonly logger = new Logger(AccountsService.name);
+  /** Shared by concurrent first requests so the default chart is only ever seeded once. */
+  private chartCheck: Promise<void> | null = null;
 
   constructor(
     @InjectRepository(Account) private readonly accounts: Repository<Account>,
@@ -47,6 +49,35 @@ export class AccountsService implements OnModuleInit {
       // Typically "relation does not exist" before the migration has run.
       this.logger.warn(`Skipped default chart seeding: ${(err as Error).message}`);
     }
+  }
+
+  /**
+   * The chart can never legitimately be empty (system accounts cannot be deleted), so an
+   * empty table means seeding was skipped at boot — typically because the app started
+   * before the finance migration had run. Heal that the first time the chart is read, so
+   * the Chart of Accounts page always lists every account instead of coming up blank.
+   * Runs once per process; any failure is logged and the normal query reports the real error.
+   */
+  private ensureChart(): Promise<void> {
+    if (!this.chartCheck) {
+      const check = (async (): Promise<boolean> => {
+        try {
+          if ((await this.accounts.count()) === 0) {
+            const r = await this.seedDefaults();
+            this.logger.log(`Chart of accounts was empty — seeded ${r.created} default accounts`);
+          }
+          return true;
+        } catch (err) {
+          this.logger.warn(`Could not verify / seed the chart of accounts: ${(err as Error).message}`);
+          return false;
+        }
+      })();
+      // Assigned first, reset afterwards (a microtask later) — so a failed check is retried on the next read.
+      this.chartCheck = check.then((ok) => {
+        if (!ok) this.chartCheck = null;
+      });
+    }
+    return this.chartCheck;
   }
 
   /** Idempotent — matches by code, so running it twice (or on a partial chart) is safe. */
@@ -88,6 +119,7 @@ export class AccountsService implements OnModuleInit {
   }
 
   async list(q: AccountQueryDto): Promise<AccountView[]> {
+    await this.ensureChart();
     const qb = this.accounts.createQueryBuilder('a').orderBy('a.code', 'ASC');
     if (!q.includeInactive) qb.andWhere('a.isActive = true');
     if (q.type) qb.andWhere('a.type = :type', { type: q.type });

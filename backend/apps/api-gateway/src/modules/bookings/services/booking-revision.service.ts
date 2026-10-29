@@ -92,13 +92,36 @@ export class BookingRevisionService {
 
   // ── Apply an amendment ─────────────────────────────────────────────────────
 
+  /**
+   * A block booking gets its booking ref number the first time it is amended. The number is
+   * derived from the current highest one, so two amendments running at the same moment could
+   * compute the same "next" number and trip the unique constraint on booking_number. When that
+   * happens the whole amendment is simply run again, which recomputes the number.
+   */
+  private async withBookingNumberRetry<T>(run: () => Promise<T>): Promise<T> {
+    const MAX_ATTEMPTS = 5;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await run();
+      } catch (err: any) {
+        const isDuplicateBookingNumber =
+          (err?.code === '23505' || err?.driverError?.code === '23505') &&
+          `${err?.detail ?? err?.driverError?.detail ?? ''}`.includes('booking_number');
+        if (isDuplicateBookingNumber && attempt < MAX_ATTEMPTS) continue;
+        throw err;
+      }
+    }
+  }
+
   async apply(bookingId: string, dto: CreateBookingRevisionDto, user?: RequestUser | null) {
     // Ownership / existence check through the normal path first.
     await this.bookingsService.findOne(bookingId, user ?? undefined);
 
     let result: { booking: Booking; revision: BookingRevision; contentChanged: boolean };
     try {
-      result = await this.repo.manager.transaction(async (em) => this.applyInTransaction(em, bookingId, dto, user));
+      result = await this.withBookingNumberRetry(() =>
+        this.repo.manager.transaction(async (em) => this.applyInTransaction(em, bookingId, dto, user)),
+      );
     } catch (err) {
       if (err instanceof RevisionValidationError) throw new BadRequestException(err.message);
       throw err;
@@ -245,6 +268,8 @@ export class BookingRevisionService {
       booking.totalAmount = newTotal;
       booking.balanceAmount = Math.max(0, newTotal - Number(booking.paidAmount ?? 0));
     }
+    // A block booking has no booking ref number until its first amendment — it is generated here.
+    await this.bookingsService.assignBookingNumberIfMissing(booking, em);
     const savedBooking = await em.save(booking);
 
     const createdByName = await this.resolveName(em, user);
@@ -274,7 +299,9 @@ export class BookingRevisionService {
 
     let result: { booking: Booking; revision: BookingRevision; supplierDatesShifted: number; datesMoved: boolean };
     try {
-      result = await this.repo.manager.transaction(async (em) => this.applyTripInTransaction(em, bookingId, dto, user));
+      result = await this.withBookingNumberRetry(() =>
+        this.repo.manager.transaction(async (em) => this.applyTripInTransaction(em, bookingId, dto, user)),
+      );
     } catch (err) {
       if (err instanceof RevisionValidationError) throw new BadRequestException(err.message);
       throw err;
@@ -339,7 +366,10 @@ export class BookingRevisionService {
       },
       dto as any,
     );
-    if (plan.changes.length === 0) {
+    // A block booking with no booking ref number yet gets one with this amendment, so the amendment
+    // is valid (and worth a version) even when nothing else about the trip changed.
+    const needsBookingNumber = booking.bookingType === 'block' && !booking.bookingNumber;
+    if (plan.changes.length === 0 && !needsBookingNumber) {
       throw new RevisionValidationError('Nothing changed — the submitted values match the current booking');
     }
 
@@ -373,6 +403,12 @@ export class BookingRevisionService {
     booking.paxSize = plan.paxSize;
     booking.paxDetails = plan.paxDetails as any;
     booking.roomAssignments = plan.roomAssignments as any;
+
+    // Generate the booking ref number for a block booking (year prefix follows the NEW departure date).
+    if (needsBookingNumber) {
+      await this.bookingsService.assignBookingNumberIfMissing(booking, em, plan.departureDate);
+      plan.changes.unshift({ field: 'bookingNumber', label: 'Booking ref number', oldValue: null, newValue: booking.bookingNumber });
+    }
 
     // Hotel check-in / check-out are absolute dates inside the itinerary, so they move with the departure.
     let supplierDatesShifted = 0;

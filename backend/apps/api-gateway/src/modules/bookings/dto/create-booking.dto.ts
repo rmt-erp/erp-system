@@ -8,6 +8,7 @@ import {
   IsArray,
   IsIn,
   IsBoolean,
+  IsInt,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -251,6 +252,27 @@ export class CreateBookingFromItineraryDto {
   @IsString()
   @IsOptional()
   bookingDestination?: string;
+
+  // ── Block booking ───────────────────────────────────────────────────────
+  // Chosen on the first screen of /bookings/new. A "block" booking is a room
+  // block held for an agent: no pax details, no costing, no invoices. Omit
+  // all three fields for a normal booking (it defaults to 'standard').
+  @ApiPropertyOptional({ enum: ['standard', 'block'], default: 'standard' })
+  @IsIn(['standard', 'block'])
+  @IsOptional()
+  bookingType?: 'standard' | 'block';
+
+  @ApiPropertyOptional({ description: 'Block bookings only — number of single rooms held', minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  blockSingleRooms?: number;
+
+  @ApiPropertyOptional({ description: 'Block bookings only — number of double/twin rooms held', minimum: 0 })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  blockDoubleTwinRooms?: number;
 
   @ApiPropertyOptional({ description: 'Existing customer UUID, if known' })
   @IsUUID()

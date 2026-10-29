@@ -40,6 +40,19 @@ import { useIsReservation } from "@/hooks/use-is-reservation";
 // 3) Review & Create, showing the same day-by-day recap and Cost Breakdown
 // either way before the office commits.
 //
+// Before any of that, the office first chooses WHICH kind of booking to create
+// (see NewBookingPage / BookingTypeChooser at the bottom of this file):
+//   • Create Booking — the flow described above, completely unchanged.
+//   • Block Booking  — the same three steps, but the details step collects
+//     only agent, file name, pax size, travel dates and the number of
+//     Single / Double-Twin rooms (no pax details, no room sharing), and the
+//     review step has no Cost Breakdown. Everything in between (Select
+//     Itinerary / Add Service-Vendor) is shared as-is. See `isBlock` below.
+//     A block booking is created WITHOUT a booking ref number — nothing is
+//     previewed or shown here. The number is generated later, when the
+//     confirmed block booking is amended (where the pax details and room
+//     types are also filled in — see AmendTripDetailsModal).
+//
 // This route only ever creates a NEW booking with the itinerary/items still
 // to be decided. Starting a booking from an itinerary's own plan/pricing
 // page ("Proceed to Booking") already knows the itinerary and still goes
@@ -177,10 +190,15 @@ function StepperHeader({ step }: { step: Step }) {
   );
 }
 
-export default function NewBookingPage() {
+type BookingType = "standard" | "block";
+
+function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: BookingType; onBackToChooser: () => void }) {
   const router = useRouter();
   // Creating bookings is exclusively a Sales task — Reservation is kept out even by direct URL.
   const isReservation = useIsReservation();
+  // Block booking: a room block held for an agent. Same flow, but no pax
+  // details / room sharing, no cost breakdown — see the header comment.
+  const isBlock = bookingType === "block";
 
   const [step, setStep] = useState<Step>("details");
   const [itemMode, setItemMode] = useState<ItemMode>(null);
@@ -193,6 +211,10 @@ export default function NewBookingPage() {
   const [paxList, setPaxList] = useState<BookingPaxDetail[]>(() => buildEmptyPaxList(2));
   const [roomTypes, setRoomTypes] = useState<InventoryRoomTypeItem[]>([]);
   const [rooms, setRooms] = useState<BookingRoomAssignment[]>([]);
+  // Block booking only — kept as strings so the office can clear the box
+  // while typing; parsed by blockSingleRooms / blockDoubleTwinRooms below.
+  const [singleRoomsInput, setSingleRoomsInput] = useState("");
+  const [doubleTwinRoomsInput, setDoubleTwinRoomsInput] = useState("");
   const [departureDate, setDepartureDate] = useState<string | null>(null);
   const [returnDate, setReturnDate] = useState<string | null>(null);
   // Lets the office pick one travel day instead of a departure→return range
@@ -323,7 +345,7 @@ export default function NewBookingPage() {
         const [allAgents, allRoomTypes, nextNumber, financialPolicy] = await Promise.all([
           inventoryApi.getAgents().catch(() => []),
           inventoryApi.listRoomTypes().catch(() => []),
-          fetchNextBookingNumber(null),
+          isBlock ? Promise.resolve(null) : fetchNextBookingNumber(null),
           apiClient.get("/settings/financial-policy").then((r) => r.data).catch(() => null),
         ]);
         setAgents(allAgents ?? []);
@@ -404,7 +426,8 @@ export default function NewBookingPage() {
   // Re-preview the booking ref number when the departure date crosses into a
   // different year — same logic as the original form.
   useEffect(() => {
-    if (!departureDate) return;
+    // A block booking has no booking ref number at creation, so there is nothing to preview.
+    if (isBlock || !departureDate) return;
     const selectedYearPrefix = String(new Date(departureDate + "T00:00:00").getFullYear() % 1000).padStart(3, "0");
     const currentYearPrefix = bookingNumberPreview.slice(0, 3);
     if (selectedYearPrefix === currentYearPrefix) return;
@@ -430,6 +453,10 @@ export default function NewBookingPage() {
   }, [departureDate]);
 
   const selectedAgent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
+  const parseRoomCount = (raw: string) => Math.max(0, Math.floor(Number(raw) || 0));
+  const blockSingleRooms = parseRoomCount(singleRoomsInput);
+  const blockDoubleTwinRooms = parseRoomCount(doubleTwinRoomsInput);
+  const totalBlockRooms = blockSingleRooms + blockDoubleTwinRooms;
   const roomLabelForPax = useMemo(() => buildRoomLabelLookup(paxList, rooms), [paxList, rooms]);
 
   function handlePaxSizeChange(raw: number) {
@@ -776,7 +803,7 @@ export default function NewBookingPage() {
   const pricingTierChanged =
     !!baseItinerary && (paxSize > 6) !== (originalGroupSize > 6);
 
-  const canContinueFromDetails = !!departureDate && !!returnDate;
+  const canContinueFromDetails = !!departureDate && !!returnDate && (!isBlock || totalBlockRooms >= 1);
   const canContinueFromItems =
     itemMode === "itinerary" ? !!itinerary : itemMode === "service" ? customDays.some(dayHasItems) : false;
 
@@ -796,22 +823,42 @@ export default function NewBookingPage() {
     setSubmitError(null);
     try {
       const costingCurrency = itemMode === "itinerary" ? (itinerary.currency ?? "USD") : "USD";
-      const perPersonLines = buildCostingLinesFromPricing(baseItinerary, nprPerUsd, agentNames, 0, costingCurrency, vatRate, paxSize);
-      // Scale the per-person, pre-markup lines up to what the group is
-      // actually charged (markup folded in, quantity = pax size) — see the
-      // matching comment in bookings/new/[itineraryId]/page.tsx. Without
-      // this the booking's stored total silently under-bills every
-      // multi-pax or marked-up booking.
-      const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, baseItinerary, paxSize);
-      const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
-        acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
-        return acc;
-      }, {});
 
-      const paxDetailsWithRooms = paxList.map((pax) => {
-        const room = rooms.find((r) => r.paxIds.includes(pax.id));
-        return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
-      });
+      // A block booking has no cost breakdown, so none is computed or sent
+      // (the backend stores it with an empty costing and a zero total).
+      let costingPayload: {
+        lines: any[];
+        totalsByCurrency: Record<string, number>;
+        groupSize: number;
+        generatedAt: string;
+      } | undefined;
+      if (!isBlock) {
+        const perPersonLines = buildCostingLinesFromPricing(baseItinerary, nprPerUsd, agentNames, 0, costingCurrency, vatRate, paxSize);
+        // Scale the per-person, pre-markup lines up to what the group is
+        // actually charged (markup folded in, quantity = pax size) — see the
+        // matching comment in bookings/new/[itineraryId]/page.tsx. Without
+        // this the booking's stored total silently under-bills every
+        // multi-pax or marked-up booking.
+        const costingLines = scaleCostingLinesToGroupTotal(perPersonLines, baseItinerary, paxSize);
+        const totalsByCurrency = costingLines.reduce<Record<string, number>>((acc, l) => {
+          acc[l.currency] = (acc[l.currency] ?? 0) + l.total;
+          return acc;
+        }, {});
+        costingPayload = {
+          lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
+          totalsByCurrency,
+          groupSize: paxSize,
+          generatedAt: new Date().toISOString(),
+        };
+      }
+
+      // Block bookings capture no individual pax / room sharing.
+      const paxDetailsWithRooms = isBlock
+        ? []
+        : paxList.map((pax) => {
+            const room = rooms.find((r) => r.paxIds.includes(pax.id));
+            return { ...pax, roomTypeId: room?.roomTypeId ?? null, roomTypeName: room?.roomTypeName ?? null };
+          });
 
       // Aligned index-for-index with selectedItineraries/itineraryIds below —
       // the same auto-detected-unless-overridden flags confirmItinerarySelection
@@ -832,14 +879,14 @@ export default function NewBookingPage() {
         adultsCount: paxSize,
         paxSize,
         paxDetails: paxDetailsWithRooms,
-        roomAssignments: rooms,
+        roomAssignments: isBlock ? [] : rooms,
         currency: costingCurrency,
-        costing: {
-          lines: costingLines.map((l) => ({ ...l, dayNumber: null })),
-          totalsByCurrency,
-          groupSize: paxSize,
-          generatedAt: new Date().toISOString(),
-        },
+        ...(costingPayload ? { costing: costingPayload } : {}),
+        // Only sent for a block booking — a standard booking's payload is
+        // exactly what it always was.
+        ...(isBlock
+          ? { bookingType: "block" as const, blockSingleRooms, blockDoubleTwinRooms }
+          : {}),
       };
 
       const booking =
@@ -913,22 +960,25 @@ export default function NewBookingPage() {
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <button
-            onClick={() => (step === "details" ? router.push("/bookings") : setStep(step === "review" ? "items" : "details"))}
+            onClick={() => (step === "details" ? onBackToChooser() : setStep(step === "review" ? "items" : "details"))}
             style={{ background: "#F1F5F9", border: "none", color: "#334155", borderRadius: 8, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
           >
             <ArrowLeft size={14} /> Back
           </button>
           <div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>New Booking</div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>{isBlock ? "New Block Booking" : "New Booking"}</div>
             <div style={{ fontSize: 11, color: "#94A3B8" }}>{paxSize} PAX</div>
           </div>
         </div>
         <StepperHeader step={step} />
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
-            <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
-            {bookingNumberLoading ? <Loader2 size={12} className="animate-spin" /> : bookingNumberPreview}
-          </div>
+          {/* A block booking has no booking ref number until it is amended after confirmation */}
+          {!isBlock && (
+            <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
+              <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
+              {bookingNumberLoading ? <Loader2 size={12} className="animate-spin" /> : bookingNumberPreview}
+            </div>
+          )}
 
           {/* Primary action for the current step, always visible at the top */}
           {step === "details" && (
@@ -1059,7 +1109,7 @@ export default function NewBookingPage() {
                                 }}
                               >
                                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                                  <span style={{ fontSize: 11.5, fontWeight: 700, color: "#0F172A" }}>{b.bookingNumber}</span>
+                                  <span style={{ fontSize: 11.5, fontWeight: 700, color: "#0F172A" }}>{b.bookingNumber || "Block booking"}</span>
                                   <span style={{
                                     fontSize: 9, fontWeight: 700, padding: "2px 7px", borderRadius: 999,
                                     background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`,
@@ -1099,18 +1149,20 @@ export default function NewBookingPage() {
                         <Users size={14} color="#94A3B8" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
                         <input type="number" min={1} value={paxSize} onChange={(e) => handlePaxSizeChange(Number(e.target.value))} style={{ ...inputStyle, fontWeight: 700 }} />
                       </div>
-                      {pricingTierChanged && (
+                      {!isBlock && pricingTierChanged && (
                         <div style={{ marginTop: 6, fontSize: 10.5, fontWeight: 600, color: "#B45309", display: "flex", alignItems: "center", gap: 4 }}>
                           <Users size={11} /> {paxSize} pax prices as {paxSize > 6 ? "GIT" : "FIT"}
                         </div>
                       )}
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <label style={fieldLabelStyle}>Booking Ref Number</label>
-                      <div style={{ display: "flex", alignItems: "center", height: 40, borderRadius: 10, border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC", fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
-                        {bookingNumberLoading ? <Loader2 size={13} className="animate-spin" color="#94A3B8" /> : bookingNumberPreview}
+                    {!isBlock && (
+                      <div style={{ flex: 1 }}>
+                        <label style={fieldLabelStyle}>Booking Ref Number</label>
+                        <div style={{ display: "flex", alignItems: "center", height: 40, borderRadius: 10, border: "1px solid #E2E8F0", padding: "0 12px", background: "#F8FAFC", fontSize: 12.5, fontWeight: 700, color: "#0F172A" }}>
+                          {bookingNumberLoading ? <Loader2 size={13} className="animate-spin" color="#94A3B8" /> : bookingNumberPreview}
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1146,14 +1198,55 @@ export default function NewBookingPage() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              <div style={cardStyle}>
-                <StepLabel icon={Users} title="Pax Details" subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"}`} />
-                <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
-              </div>
-              <div style={cardStyle}>
-                <StepLabel icon={BedDouble} title="Room Sharing" subtitle="Connect pax to share a room" />
-                <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
-              </div>
+              {isBlock ? (
+                <div style={cardStyle}>
+                  <StepLabel icon={BedDouble} title="Number of Rooms" subtitle="How many rooms to block for this booking" />
+                  <div style={{ display: "flex", gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={fieldLabelStyle}>Single Rooms</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={singleRoomsInput}
+                        onChange={(e) => setSingleRoomsInput(e.target.value)}
+                        placeholder="0"
+                        style={{ ...plainInputStyle, fontWeight: 700 }}
+                      />
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <label style={fieldLabelStyle}>Double / Twin Rooms</label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        inputMode="numeric"
+                        value={doubleTwinRoomsInput}
+                        onChange={(e) => setDoubleTwinRoomsInput(e.target.value)}
+                        placeholder="0"
+                        style={{ ...plainInputStyle, fontWeight: 700 }}
+                      />
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12, fontSize: 11.5, fontWeight: 600, color: totalBlockRooms >= 1 ? "#334155" : "#B45309" }}>
+                    {totalBlockRooms >= 1
+                      ? `Total rooms: ${totalBlockRooms}`
+                      : "Enter at least one single or double/twin room to continue."}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div style={cardStyle}>
+                    <StepLabel icon={Users} title="Pax Details" subtitle={`${paxSize} form${paxSize === 1 ? "" : "s"}`} />
+                    <PaxDetailsForm paxList={paxList} onChange={setPaxList} roomLabelForPax={roomLabelForPax} />
+                  </div>
+                  <div style={cardStyle}>
+                    <StepLabel icon={BedDouble} title="Room Sharing" subtitle="Connect pax to share a room" />
+                    <RoomAssignmentSection paxList={paxList} roomTypes={roomTypes} rooms={rooms} onChange={setRooms} />
+                  </div>
+                </>
+              )}
             </div>
           </div>
           )
@@ -1438,6 +1531,34 @@ export default function NewBookingPage() {
               </div>
             )}
 
+            {isBlock && (
+              <div style={cardStyle}>
+                <StepLabel icon={BedDouble} title="Block Booking Details" subtitle="Rooms held for this booking" />
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 14 }}>
+                  {[
+                    { label: "Agent", value: selectedAgent?.name ?? "Direct booking" },
+                    { label: "Booking File Name", value: bookingFileName.trim() || "—" },
+                    { label: "Pax Size", value: String(paxSize) },
+                    {
+                      label: "Travel Dates",
+                      value: `${formatShortDate(departureDate)}${returnDate && returnDate !== departureDate ? ` – ${formatShortDate(returnDate)}` : ""}`,
+                    },
+                    { label: "Single Rooms", value: String(blockSingleRooms) },
+                    { label: "Double / Twin Rooms", value: String(blockDoubleTwinRooms) },
+                  ].map((f) => (
+                    <div key={f.label}>
+                      <div style={{ ...fieldLabelStyle, marginBottom: 3 }}>{f.label}</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#0F172A" }}>{f.value}</div>
+                    </div>
+                  ))}
+                </div>
+                <div style={{ marginTop: 14, fontSize: 11.5, color: "#64748B" }}>
+                  The booking ref number is generated later, when this block booking is amended after it is confirmed.
+                  Pax details and room types are added during that amendment.
+                </div>
+              </div>
+            )}
+
             <div style={cardStyle}>
               <StepLabel
                 icon={ClipboardList}
@@ -1493,6 +1614,8 @@ export default function NewBookingPage() {
               </div>
             )}
 
+            {/* Block bookings have no cost breakdown. */}
+            {!isBlock && (
             <div style={{ ...cardStyle, overflowX: "auto" }}>
               <StepLabel
                 icon={ReceiptText}
@@ -1507,6 +1630,7 @@ export default function NewBookingPage() {
               />
               <PricingSheet itinerary={baseItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={paxSize} />
             </div>
+            )}
 
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               {createdBooking ? (
@@ -1547,4 +1671,104 @@ export default function NewBookingPage() {
     </div>
     </Can>
   );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// First screen of /bookings/new — asks which kind of booking to create.
+// The sidebar "New Bookings" link, the Bookings page "New Booking" button and
+// the dashboard quick action all land here, so every way into booking
+// creation gets the same question. (Starting from an itinerary's own
+// "Proceed to Booking" still goes straight to /bookings/new/[itineraryId].)
+// ─────────────────────────────────────────────────────────────────────────────
+function BookingTypeChooser({ onChoose }: { onChoose: (type: BookingType) => void }) {
+  const router = useRouter();
+  const options: { type: BookingType; icon: any; iconBg: string; iconColor: string; title: string; body: string }[] = [
+    {
+      type: "standard",
+      icon: ClipboardList,
+      iconBg: "#EFF6FF",
+      iconColor: "#1D4ED8",
+      title: "Create Booking",
+      body: "A full booking — agent, pax details, room sharing, itinerary or services, and the cost breakdown.",
+    },
+    {
+      type: "block",
+      icon: BedDouble,
+      iconBg: "#FFF7ED",
+      iconColor: "#C2410C",
+      title: "Block Booking",
+      body: "Block rooms for an agent — agent, file name, pax size, travel dates and the number of single and double/twin rooms. No pax details or costing.",
+    },
+  ];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#F8FAFC", fontFamily: "'DM Sans', 'Segoe UI', sans-serif" }}>
+      <div style={{
+        background: "#fff", borderBottom: "1px solid #F1F5F9", padding: "14px 24px",
+        display: "flex", alignItems: "center", gap: 14, position: "sticky", top: 0, zIndex: 40,
+      }}>
+        <button
+          onClick={() => router.push("/bookings")}
+          style={{ background: "#F1F5F9", border: "none", color: "#334155", borderRadius: 8, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}
+        >
+          <ArrowLeft size={14} /> Back
+        </button>
+        <div style={{ fontSize: 15, fontWeight: 800, color: "#0F172A" }}>New Booking</div>
+      </div>
+
+      <div style={{ maxWidth: 760, margin: "0 auto", padding: "56px 24px 40px" }}>
+        <div style={{ textAlign: "center", marginBottom: 28 }}>
+          <div style={{ fontSize: 20, fontWeight: 800, color: "#0F172A" }}>What would you like to create?</div>
+          <div style={{ fontSize: 13, color: "#64748B", marginTop: 6 }}>Choose the type of booking to start.</div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 16 }}>
+          {options.map((o) => (
+            <button
+              key={o.type}
+              onClick={() => onChoose(o.type)}
+              style={{ ...cardStyle, textAlign: "left", cursor: "pointer", display: "flex", flexDirection: "column", gap: 10 }}
+            >
+              <div style={{ width: 36, height: 36, borderRadius: 10, background: o.iconBg, color: o.iconColor, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <o.icon size={17} />
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: "#0F172A" }}>{o.title}</div>
+              <div style={{ fontSize: 12, color: "#64748B" }}>{o.body}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function NewBookingPage() {
+  // null = still on the chooser screen.
+  const [bookingType, setBookingType] = useState<BookingType | null>(null);
+  // Creating bookings is exclusively a Sales task — Reservation is kept out even by direct URL.
+  const isReservation = useIsReservation();
+
+  if (isReservation) {
+    return (
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+        <AccessDeniedFallback mode="inline" action="create a booking — new bookings are created by Sales" />
+      </div>
+    );
+  }
+
+  if (!bookingType) {
+    return (
+      <Can
+        permission="bookings.create"
+        fallback={
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+            <AccessDeniedFallback mode="inline" action="create a booking" />
+          </div>
+        }
+      >
+        <BookingTypeChooser onChoose={setBookingType} />
+      </Can>
+    );
+  }
+
+  return <NewBookingForm bookingType={bookingType} onBackToChooser={() => setBookingType(null)} />;
 }

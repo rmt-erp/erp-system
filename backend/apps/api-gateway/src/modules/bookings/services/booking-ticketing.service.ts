@@ -30,7 +30,7 @@ import {
   type TicketingEmailFields,
   type TicketingEmailLine,
 } from '../booking-ticketing.templates';
-import { SaveTicketingLineDto, SendTicketingEmailDto } from '../dto/booking-ticketing.dto';
+import { SaveSalesFlightInfoDto, SaveTicketingLineDto, SendTicketingEmailDto } from '../dto/booking-ticketing.dto';
 
 /** The reminder goes out this many days before the ticketing time limit. */
 export const TTL_REMINDER_DAYS = 5;
@@ -61,6 +61,16 @@ function matchesSignature(mime: string, b: Buffer): boolean {
 
 const fullName = (u?: { firstName?: string; lastName?: string; email?: string } | null) =>
   (u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() : '') || u?.email || null;
+
+/**
+ * Is this the Sales department? Matched loosely on its code and name, exactly like `isSalesDepartment` in the
+ * front end (hooks/use-is-sales.ts) — keep the two in step.
+ */
+const isSalesDepartment = (dept: { code?: string | null; name?: string | null } | null | undefined): boolean =>
+  [dept?.code, dept?.name]
+    .map((v) => (v ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter(Boolean)
+    .some((k) => k.includes('sales'));
 
 /** yyyy-MM-dd of an instant, on the Kathmandu calendar (the airline's and the office's clock). */
 export const kathmanduDay = (d: Date | string): string =>
@@ -106,6 +116,11 @@ export interface TicketingLineView {
   ticketFileSize: number | null;
   ticketUploadedAt: string | null;
   ticketUploadedByName: string | null;
+  /** Arrival / Departure details typed in by the Sales department (flight number + 24-hour "HH:mm" time). */
+  arrivalFlightNumber: string | null;
+  arrivalTime: string | null;
+  departureFlightNumber: string | null;
+  departureTime: string | null;
 }
 
 export interface TicketingAirlineInfo {
@@ -214,6 +229,10 @@ export class BookingTicketingService {
       ticketFileSize: rec?.ticketFilePath ? (rec.ticketFileSize ?? null) : null,
       ticketUploadedAt: rec?.ticketFilePath && rec.ticketUploadedAt ? new Date(rec.ticketUploadedAt).toISOString() : null,
       ticketUploadedByName: rec?.ticketFilePath ? (rec.ticketUploadedByName ?? null) : null,
+      arrivalFlightNumber: rec?.arrivalFlightNumber ?? null,
+      arrivalTime: rec?.arrivalTime ?? null,
+      departureFlightNumber: rec?.departureFlightNumber ?? null,
+      departureTime: rec?.departureTime ?? null,
     };
     view.status = view.ticketedAt ? 'ticketed' : view.emailSentAt ? 'emailed' : view.pnr ? 'pnr_added' : 'not_started';
     return view;
@@ -370,6 +389,56 @@ export class BookingTicketingService {
     if (dto.pnr !== undefined || dto.ticketingTimeLimit !== undefined) {
       await this.mirrorToItineraryRow(booking.id, line.dayNumber, lineKey, saved, dto);
     }
+    return this.toView(line, saved);
+  }
+
+  // ── Arrival / Departure (Sales) ─────────────────────────────────────────
+
+  /**
+   * Save the Arrival / Departure details of ONE flight line. This is the Sales department's part of the
+   * Flight band — Ticketing's PNR / fare / time limit stay behind `save()` above and Sales cannot touch them.
+   *
+   * Only the SALES department may call this (Admins who are not in Sales may not). Works on a confirmed booking
+   * too, because arrival details usually arrive late. Only the fields present in the request are changed.
+   * It deliberately leaves `updatedBy*` alone, so the Ticketing screen keeps showing who last changed ticketing data.
+   */
+  async saveSalesFlightInfo(
+    booking: Booking,
+    lineKey: string,
+    dto: SaveSalesFlightInfoDto,
+    user?: RequestUser | null,
+  ): Promise<TicketingLineView> {
+    const { dept } = await this.context(user);
+    if (!isSalesDepartment(dept)) {
+      throw new ForbiddenException('Only the Sales department can update arrival and departure details');
+    }
+    const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
+    if (!line) throw new NotFoundException('That flight is not on this booking');
+
+    let rec = await this.repo.findOne({ where: { bookingId: booking.id, lineKey } });
+    if (!rec) {
+      // Same starting point Ticketing's first save would create.
+      rec = this.repo.create({
+        bookingId: booking.id,
+        lineKey,
+        dayNumber: line.dayNumber,
+        airlineId: line.airlineId,
+        airlineName: line.airlineName,
+        sectorName: line.sectorName,
+        flightNumber: line.flightNumber,
+        travelDate: line.travelDate,
+        sectorClass: line.sectorClass,
+        fareCurrency: 'USD',
+      });
+    }
+
+    const flightNo = (v: string | null) => v?.trim().replace(/\s+/g, ' ').toUpperCase() || null;
+    if (dto.arrivalFlightNumber !== undefined) rec.arrivalFlightNumber = flightNo(dto.arrivalFlightNumber);
+    if (dto.arrivalTime !== undefined) rec.arrivalTime = dto.arrivalTime || null;
+    if (dto.departureFlightNumber !== undefined) rec.departureFlightNumber = flightNo(dto.departureFlightNumber);
+    if (dto.departureTime !== undefined) rec.departureTime = dto.departureTime || null;
+
+    const saved = await this.repo.save(rec);
     return this.toView(line, saved);
   }
 

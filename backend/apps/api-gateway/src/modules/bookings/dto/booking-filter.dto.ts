@@ -39,6 +39,20 @@ export class BookingFilterDto {
   @IsOptional()
   search?: string;
 
+  // 'standard' = the normal (confirm) bookings, 'block' = room-block bookings. Omitted = both.
+  @ApiPropertyOptional({ enum: ['standard', 'block'] })
+  @IsIn(['standard', 'block'])
+  @IsOptional()
+  bookingType?: 'standard' | 'block';
+
+  // Only bookings that use this itinerary (any of the itineraries on a combined booking).
+  // The special value 'none' matches bookings with no itinerary at all (service-only).
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(64)
+  @IsOptional()
+  itineraryId?: string;
+
   @ApiPropertyOptional()
   @IsDateString()
   @IsOptional()

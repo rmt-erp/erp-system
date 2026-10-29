@@ -27,7 +27,8 @@ import { useItineraryAccess } from '@/hooks/use-itinerary-access';
  *
  * Who sees what (see useItineraryAccess):
  *   • Super Admin / Admin (and Sales Admin) — everything, editable as before.
- *   • Sales — everything, but VIEW-ONLY: nothing in the table or the PDF block can be changed.
+ *   • Sales — everything, but VIEW-ONLY: nothing in the table or the PDF block can be changed, except the
+ *     Flight band's Arrival / Departure columns (flight number + time), which only the Sales department fills in.
  *   • Work departments (Hotel, Transport, Ticketing, Guide, Permit, Activities) — only while a task
  *     from the Itinerary is open for them, and then ONLY the table with Date, Program and the
  *     assigned column group(s); the costing-package cards and the PDF block are not shown.
@@ -44,7 +45,10 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
       {salesView && (
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
           <Eye className="w-4 h-4 shrink-0" />
-          <span>You have view-only access to the itinerary. To change this booking, use Amend.</span>
+          <span>
+            You have view-only access to the itinerary, except the Arrival and Departure flight details, which you can fill in.
+            To change anything else on this booking, use Amend.
+          </span>
         </div>
       )}
       {taskView && (
@@ -60,7 +64,9 @@ export function BookingItineraryPanel({ booking, readOnly = false }: { booking: 
           <span>
             {readOnly
               ? 'This is a saved version of the booking — the itinerary is view-only.'
-              : 'This booking is confirmed and locked — the itinerary is view-only.'}
+              : salesView
+                ? 'This booking is confirmed and locked — the itinerary is view-only, except the Arrival and Departure flight details.'
+                : 'This booking is confirmed and locked — the itinerary is view-only.'}
           </span>
         </div>
       )}

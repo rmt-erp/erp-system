@@ -13,6 +13,7 @@ import { getConfirmBlockers } from './booking-confirm-readiness';
 import { SendAgentEmailButton } from './SendAgentEmailDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { bookingRef } from '@/lib/booking-ref';
 import { useIsAdmin } from '@/hooks/use-is-admin';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
@@ -28,7 +29,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   Search, ChevronLeft, ChevronRight,
-  Calendar, Users, FileText, Eye, Download, Loader2, ExternalLink, AlertTriangle, CheckCircle2,
+  Calendar, Users, FileText, Eye, Download, Loader2, ExternalLink, AlertTriangle, CheckCircle2, BedDouble,
 } from 'lucide-react';
 
 const STATUS_CONFIG: Record<BookingStatus, { label: string; className: string }> = {
@@ -327,8 +328,23 @@ function InvoiceTrackingCells({ booking }: { booking: Booking }) {
  * The bookings list: search, status filters, table, pagination and quick view.
  * Shared by the Bookings page and the Department Dashboard so both always show
  * exactly the same table.
+ *
+ * Optional props (used by the All Bookings page only — the Department Dashboard passes none, so
+ * it is unchanged):
+ *   bookingType  'standard' = confirm bookings only, 'block' = block bookings only.
+ *   itineraryId  only bookings that use this itinerary.
+ * A block list shows block-relevant columns (rooms, agent) instead of totals / invoices / ticketing.
  */
-export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total: number) => void }) {
+export function BookingsListSection({
+  onTotalChange,
+  bookingType,
+  itineraryId,
+}: {
+  onTotalChange?: (total: number) => void;
+  bookingType?: 'standard' | 'block';
+  itineraryId?: string;
+}) {
+  const isBlockView = bookingType === 'block';
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<BookingStatus | ''>('');
   const [search, setSearch] = useState('');
@@ -354,12 +370,14 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
-    queryKey: ['bookings', page, statusFilter, debouncedSearch],
+    queryKey: ['bookings', page, statusFilter, debouncedSearch, bookingType ?? null, itineraryId ?? null],
     queryFn: () => bookingApi.list({
       page,
       limit: 15,
       status: statusFilter || undefined,
       search: debouncedSearch || undefined,
+      bookingType,
+      itineraryId,
       // Server sorts the whole list by arrival date so ordering holds across pages.
       sortBy: 'arrival',
     }),
@@ -378,7 +396,8 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   // cached by React Query — switching pages/filters won't re-fetch an
   // itinerary already seen), used only to recompute each row's live Total
   // via liveBookingGroupTotal above.
-  const bookingsOnPage = data?.data ?? [];
+  // Block bookings carry no costing, so there is nothing to price for them.
+  const bookingsOnPage = isBlockView ? [] : data?.data ?? [];
   const uniqueItineraryIds = Array.from(
     new Set(bookingsOnPage.map((b) => b.itineraryId).filter((id): id is string => !!id))
   );
@@ -469,7 +488,7 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   const { data: ticketingSummaries = [] } = useQuery({
     queryKey: ['booking-ticketing-summary', ticketingIds.join(',')],
     queryFn: () => bookingTicketingApi.summary(ticketingIds),
-    enabled: showTicketing && ticketingIds.length > 0,
+    enabled: showTicketing && !isBlockView && ticketingIds.length > 0,
     retry: false,
     staleTime: 60_000,
   });
@@ -478,7 +497,7 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
   // Pending column — the itinerary's supplier statuses of every draft / tentative booking on this
   // page (same query key as the booking detail page, so the two share one cache entry).
   const confirmableIds = (filtered ?? [])
-    .filter((b) => b.status === 'draft' || b.status === 'tentative')
+    .filter((b) => !isBlockView && (b.status === 'draft' || b.status === 'tentative'))
     .map((b) => b.id);
   const supplierQueries = useQueries({
     queries: confirmableIds.map((id) => ({
@@ -558,14 +577,24 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
                   <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Booking File</th>
                   <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Dates</th>
                   <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Group</th>
-                  <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
-                  <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
-                  <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Pending</th>
-                  <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Invoice</th>
-                  <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Sent Date</th>
-                  <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Send Email</th>
-                  {showTicketing && (
-                    <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Ticketing</th>
+                  {isBlockView ? (
+                    <>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Agent</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Rooms</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Total</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Status</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Pending</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Invoice</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Sent Date</th>
+                      <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Send Email</th>
+                      {showTicketing && (
+                        <th className="text-left text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Ticketing</th>
+                      )}
+                    </>
                   )}
                   <th className="text-right text-[10px] font-semibold text-slate-400 uppercase tracking-wide px-4 py-3">Actions</th>
                 </tr>
@@ -583,7 +612,7 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
                           href={`/bookings/${b.id}`}
                           className="font-semibold text-slate-900 text-sm hover:text-slate-600 transition-colors"
                         >
-                          {b.bookingNumber}
+                          {bookingRef(b) || b.bookingNumber}
                         </Link>
                       </td>
                       <td className="px-4 py-3.5">
@@ -613,48 +642,86 @@ export function BookingsListSection({ onTotalChange }: { onTotalChange?: (total:
                           <span>{b.adultsCount + b.childrenCount}</span>
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 text-right">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {bookingTotalLabel(b)}
-                        </p>
-                        {b.paidAmount > 0 && (
-                          <p className="text-[10px] text-slate-400">
-                            Paid: {fmtUsd(Number(b.paidAmount), b.currency, nprPerUsd)}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
-                          {sc.label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <PendingCell
-                          booking={b}
-                          suppliers={suppliersByBooking.get(b.id)?.data}
-                          loading={suppliersByBooking.get(b.id)?.loading ?? false}
-                        />
-                      </td>
-                      <InvoiceTrackingCells booking={b} />
-                      <td className="px-4 py-3.5">
-                        <SendAgentEmailButton booking={b} priceLabel={bookingTotalLabel(b)} />
-                      </td>
-                      {showTicketing && (
-                        <td className="px-4 py-3.5">
-                          <TicketingCell booking={b} summary={ticketingByBooking.get(b.id)} />
-                        </td>
+                      {isBlockView ? (
+                        <>
+                          <td className="px-4 py-3.5">
+                            <p className="text-sm text-slate-700 truncate max-w-[150px]">
+                              {b.agentName || <span className="text-slate-400">Direct</span>}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                              <BedDouble className="w-3 h-3 text-slate-300 shrink-0" />
+                              <span>
+                                {b.blockSingleRooms ?? 0} single · {b.blockDoubleTwinRooms ?? 0} double/twin
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
+                              {sc.label}
+                            </span>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-4 py-3.5 text-right">
+                            <p className="text-sm font-semibold text-slate-900">
+                              {bookingTotalLabel(b)}
+                            </p>
+                            {b.paidAmount > 0 && (
+                              <p className="text-[10px] text-slate-400">
+                                Paid: {fmtUsd(Number(b.paidAmount), b.currency, nprPerUsd)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
+                              {sc.label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3.5">
+                            <PendingCell
+                              booking={b}
+                              suppliers={suppliersByBooking.get(b.id)?.data}
+                              loading={suppliersByBooking.get(b.id)?.loading ?? false}
+                            />
+                          </td>
+                          <InvoiceTrackingCells booking={b} />
+                          <td className="px-4 py-3.5">
+                            <SendAgentEmailButton booking={b} priceLabel={bookingTotalLabel(b)} />
+                          </td>
+                          {showTicketing && (
+                            <td className="px-4 py-3.5">
+                              <TicketingCell booking={b} summary={ticketingByBooking.get(b.id)} />
+                            </td>
+                          )}
+                        </>
                       )}
                       <td className="px-4 py-3.5 text-right">
                         <div className="flex items-center justify-end gap-0.5">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="text-slate-400 hover:text-slate-700 hover:bg-slate-100"
-                            title="Quick view"
-                            onClick={() => setQuickViewBooking(b)}
-                          >
-                            <Eye className="w-4 h-4" />
-                          </Button>
+                          {isBlockView ? (
+                            <Link href={`/bookings/${b.id}`} title="Open booking">
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                                tabIndex={-1}
+                              >
+                                <Eye className="w-4 h-4" />
+                              </Button>
+                            </Link>
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                              title="Quick view"
+                              onClick={() => setQuickViewBooking(b)}
+                            >
+                              <Eye className="w-4 h-4" />
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon-sm"
