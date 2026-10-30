@@ -24,6 +24,10 @@ import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "./[itineraryId
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "./[itineraryId]/components/RoomAssignmentSection";
 import { ServiceItemsBuilder } from "./components/ServiceItemsBuilder";
 import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "../[id]/edit/components/BookingAddedServicesAccordion";
+import { ExtendStayControl } from "../[id]/edit/components/ExtendStayControl";
+import { shiftIsoDate } from "../[id]/edit/components/booking-days";
+import { buildNightDays, clampNights, hotelNamesOf } from "@/lib/booking-nights";
+import type { NightKind } from "@/lib/booking-nights";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { useIsReservation } from "@/hooks/use-is-reservation";
@@ -327,6 +331,14 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // Whole extra days appended past the itinerary's own length (or past
   // whatever the picked travel dates imply), via "+ Add Day" below.
   const [manualExtraDays, setManualExtraDays] = useState(0);
+  // Pre night / Post night (see lib/booking-nights.ts): extra nights at the
+  // first-day / last-day hotel. `preNights` blank days sit in front of the
+  // itinerary (Day 1..preNights; the itinerary's own days shift later — see
+  // displayItineraryDays), `postNights` is only a tally so a re-confirmed
+  // selection can hand the dates back. The hotel for each night lives in
+  // `addedDays` like any other added item.
+  const [preNights, setPreNights] = useState(0);
+  const [postNights, setPostNights] = useState(0);
 
   // ── Add Items — "Add Service/Vendor" path ───────────────────────────────
   const [customDays, setCustomDays] = useState<ItineraryDay[]>([]);
@@ -570,6 +582,13 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
         });
       }
 
+      // Pre / post nights belong to the previous selection: give their dates
+      // back before starting clean (they are cleared with the additions below).
+      if (preNights > 0 && departureDate) setDepartureDate(shiftIsoDate(departureDate, preNights));
+      if (postNights > 0) setReturnDate((prev) => (prev ? shiftIsoDate(prev, -postNights) : prev));
+      setPreNights(0);
+      setPostNights(0);
+
       // A fresh confirm always starts additions clean — carrying over
       // additions keyed to a previous itinerary's day numbers could land on
       // the wrong day (or a day that no longer exists) once the selection
@@ -638,18 +657,29 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // `deletedDayNumbers`, however many deletions have happened before it.
   const displayItineraryDays = useMemo(() => {
     const days = (itinerary?.days ?? []) as ItineraryDay[];
+    let list: any[];
     if (!deletedDayNumbers.length) {
-      return days
+      list = days
         .slice()
         .sort((a, b) => a.dayNumber - b.dayNumber)
         .map((d) => ({ ...d, _originalDayNumber: d.dayNumber }));
+    } else {
+      const dropped = new Set(deletedDayNumbers);
+      list = days
+        .filter((d) => !dropped.has(d.dayNumber))
+        .sort((a, b) => a.dayNumber - b.dayNumber)
+        .map((d, i) => ({ ...d, _originalDayNumber: d.dayNumber, dayNumber: i + 1 }));
     }
-    const dropped = new Set(deletedDayNumbers);
-    return days
-      .filter((d) => !dropped.has(d.dayNumber))
-      .sort((a, b) => a.dayNumber - b.dayNumber)
-      .map((d, i) => ({ ...d, _originalDayNumber: d.dayNumber, dayNumber: i + 1 }));
-  }, [itinerary, deletedDayNumbers]);
+    if (!preNights) return list;
+    // Pre nights: blank days in front of the itinerary (their hotel is an
+    // added item — see handleExtendStay) and every itinerary day moves later.
+    const lead = Array.from({ length: preNights }, (_, i) => ({
+      ...emptyAddedDay(i + 1),
+      title: "Pre-night stay",
+      _insertedBlank: true,
+    })) as any[];
+    return [...lead, ...list.map((d) => ({ ...d, dayNumber: d.dayNumber + preNights }))];
+  }, [itinerary, deletedDayNumbers, preNights]);
 
   const originalDayNumbers = useMemo(
     () => displayItineraryDays.map((d: ItineraryDay) => d.dayNumber),
@@ -727,8 +757,15 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
     if (!canDeleteItineraryDay || displayItineraryDays.length <= 1) return;
     const original = day._originalDayNumber ?? day.dayNumber;
     const removedDisplayNumber = day.dayNumber;
+    // A blank pre-night day isn't part of the itinerary, so there is nothing
+    // to record in deletedDayNumbers — it just stops being a pre night.
+    const isPreNightBlank = !!(day as any)._insertedBlank;
 
-    setDeletedDayNumbers((prev) => (prev.includes(original) ? prev : [...prev, original]));
+    if (isPreNightBlank) {
+      setPreNights((n) => Math.max(0, n - 1));
+    } else {
+      setDeletedDayNumbers((prev) => (prev.includes(original) ? prev : [...prev, original]));
+    }
 
     setAddedDays((prev) => {
       const next: Record<number, ItineraryDay> = {};
@@ -740,6 +777,13 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
       }
       return next;
     });
+
+    // Deleting a pre-night day hands its date back: departure moves one day
+    // later, so every remaining day keeps the date it had.
+    if (isPreNightBlank && departureDate && returnDate && departureDate < returnDate) {
+      setDepartureDate(shiftIsoDate(departureDate, 1));
+      return;
+    }
 
     // Pull the return date back a day to match the now-shorter trip —
     // only when there's actually a day to give back (never below the
@@ -811,6 +855,57 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   const originalGroupSize = baseItinerary?.groupSize ?? 1;
   const pricingTierChanged =
     !!baseItinerary && (paxSize > 6) !== (originalGroupSize > 6);
+
+  // Hotels on the first / last day as the booking now stands (itinerary plus
+  // anything added on this page) — what "Pre night" / "Post night" extend.
+  const effectiveDays = ((effectiveItinerary as any)?.days ?? []) as ItineraryDay[];
+  const firstDayHotelNames = hotelNamesOf(effectiveDays[0]);
+  const lastDayHotelNames = hotelNamesOf(effectiveDays[effectiveDays.length - 1]);
+
+  /**
+   * Pre night / Post night — extends the stay at the hotel(s) on the FIRST /
+   * LAST day by adding that many days, each with a copy of the hotel, and
+   * moves the travel dates to match: pre nights move the DEPARTURE date
+   * earlier, post nights move the RETURN date later. The new days are stored
+   * as added days (same as anything else added on this step), plus
+   * `_insertedDayNumbers` for pre nights so the Edit page puts them in front.
+   */
+  function handleExtendStay(kind: NightKind, raw: number) {
+    if (itemMode !== "itinerary" || !effectiveDays.length) return;
+    const n = clampNights(raw);
+    const source = kind === "pre" ? effectiveDays[0] : effectiveDays[effectiveDays.length - 1];
+    const nights = buildNightDays(source, kind, n);
+    if (!nights.length) return;
+
+    // The trip is now longer than a single day — leave single-day mode.
+    setSingleDayBooking(false);
+
+    if (kind === "pre") {
+      // Every day moves n later, so everything already added moves with it,
+      // then the new nights take Day 1..n.
+      setAddedDays((prev) => {
+        const next: Record<number, ItineraryDay> = {};
+        for (const [key, value] of Object.entries(prev)) {
+          const shifted = Number(key) + n;
+          next[shifted] = { ...value, dayNumber: shifted };
+        }
+        nights.forEach((d, i) => { next[i + 1] = { ...d, dayNumber: i + 1 }; });
+        return next;
+      });
+      setPreNights((c) => c + n);
+      if (departureDate) setDepartureDate(shiftIsoDate(departureDate, -n));
+    } else {
+      // The new nights follow the current last day.
+      const last = maxDayNumber;
+      setAddedDays((prev) => {
+        const next = { ...prev };
+        nights.forEach((d, i) => { next[last + i + 1] = { ...d, dayNumber: last + i + 1 }; });
+        return next;
+      });
+      setPostNights((c) => c + n);
+      if (returnDate) setReturnDate(shiftIsoDate(returnDate, n));
+    }
+  }
 
   const canContinueFromDetails = !!departureDate && !!returnDate && (!isBlock || totalBlockRooms >= 1);
   const canContinueFromItems =
@@ -920,7 +1015,11 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
               // Any days/items added on the Review step (beyond the
               // selected itinerary's own content) — same shape/place they'd
               // land in if added later on the booking Edit page instead.
-              addedItems: addedDays,
+              // Pre nights also send which leading days are the inserted ones,
+              // so the Edit page puts them in front of the itinerary's days.
+              addedItems: (preNights > 0
+                ? { ...addedDays, _insertedDayNumbers: Array.from({ length: preNights }, (_, i) => i + 1) }
+                : addedDays) as any,
               ...commonPayload,
             })
           : await bookingApi.createFromItinerary({
@@ -1614,6 +1713,22 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
                       : "Need something the itinerary doesn't cover? Add hotel, transport, guide, permit or activity items per day — or add a whole new day below"
                   }
                 />
+                {/* Pre night / Post night — extend the first-day / last-day hotel's stay. */}
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 12, padding: "10px 12px", background: "#FAF5FF", border: "1px solid #EDE9FE", borderRadius: 12 }}>
+                  <div style={{ flex: "1 1 260px", minWidth: 0 }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: "#5B21B6" }}>Extend hotel stay</div>
+                    <div style={{ fontSize: 11, color: "#7C3AED", marginTop: 1 }}>
+                      Pre night adds nights before departure at the Day 1 hotel; post night adds nights after the last day at the last day's hotel. Travel dates update automatically.
+                      {(preNights > 0 || postNights > 0) && (
+                        <span style={{ fontWeight: 700 }}>
+                          {" "}Added so far: {preNights} pre-night{preNights === 1 ? "" : "s"}, {postNights} post-night{postNights === 1 ? "" : "s"}.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <ExtendStayControl kind="pre" hotelNames={firstDayHotelNames} onConfirm={(n) => handleExtendStay("pre", n)} />
+                  <ExtendStayControl kind="post" hotelNames={lastDayHotelNames} onConfirm={(n) => handleExtendStay("post", n)} />
+                </div>
                 <BookingAddedServicesAccordion
                   bookingId="new"
                   dayNumbers={dayNumbers}
