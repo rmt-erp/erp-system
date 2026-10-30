@@ -10,9 +10,10 @@ import { useIsReservation } from '@/hooks/use-is-reservation';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { bookingApi, BlockItinerarySummary } from '@/lib/api/bookingApi';
 import {
-  Plus, LayoutList, CheckCircle2, BedDouble, ChevronRight, ArrowLeft, MapPin, Calendar, Loader2,
+  Plus, LayoutList, CheckCircle2, BedDouble, ChevronRight, ArrowLeft, MapPin, Calendar, Loader2, FileSpreadsheet,
 } from 'lucide-react';
 import { BookingsListSection } from './components/BookingsListSection';
+import { ExportBookingsExcelDialog } from './components/ExportBookingsExceDialog';
 
 // The list itself (filters, table, pagination, quick view) lives in
 // ./components/BookingsListSection so the Department Dashboard shows the very same table.
@@ -164,6 +165,7 @@ function BookingsPageInner() {
   const router = useRouter();
   const params = useSearchParams();
   const [total, setTotal] = useState<number | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   // Creating bookings is exclusively a Sales task — Reservation works the tasks Sales sends it.
   const isReservation = useIsReservation();
 
@@ -211,16 +213,24 @@ function BookingsPageInner() {
                 </p>
               )}
             </div>
-            {!isReservation && (
-              <Can permission="bookings.create">
-                <Link href="/bookings/new">
-                  <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
-                    <Plus className="w-4 h-4" />
-                    New Booking
-                  </Button>
-                </Link>
-              </Can>
-            )}
+            <div className="flex items-center gap-2">
+              {view && (
+                <Button variant="outline" className="gap-1.5" onClick={() => setExportOpen(true)}>
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                  Export to Excel
+                </Button>
+              )}
+              {!isReservation && (
+                <Can permission="bookings.create">
+                  <Link href="/bookings/new">
+                    <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
+                      <Plus className="w-4 h-4" />
+                      New Booking
+                    </Button>
+                  </Link>
+                </Can>
+              )}
+            </div>
           </div>
         </div>
 
@@ -285,6 +295,23 @@ function BookingsPageInner() {
           )}
         </div>
       </div>
+
+      {/* Export to Excel — reads the bookings of the view being looked at (all pages). */}
+      <ExportBookingsExcelDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        bookingType={listType}
+        itineraryId={view === 'block' ? itineraryId ?? undefined : undefined}
+        scopeLabel={
+          view === 'block'
+            ? itineraryId
+              ? `Block bookings of ${itineraryTitle ?? 'this itinerary'}`
+              : 'All block bookings'
+            : view === 'confirm'
+              ? 'All confirm bookings'
+              : 'All bookings'
+        }
+      />
     </Can>
   );
 }

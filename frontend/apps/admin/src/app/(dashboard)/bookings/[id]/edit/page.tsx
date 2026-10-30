@@ -48,12 +48,16 @@ import {
   insertItineraryAtDay,
   isoSpanDays,
   mergeDays,
+  extendStay,
   moveDay,
   normalizeDays,
   removeItineraryDays,
   reorderDaysByPackages,
   shiftIsoDate,
 } from "./components/booking-days";
+import { ExtendStayControl } from "./components/ExtendStayControl";
+import { clampNights, hotelNamesOf } from "@/lib/booking-nights";
+import type { NightKind } from "@/lib/booking-nights";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
 import { usePermission } from "@/hooks/use-permission";
@@ -1052,6 +1056,42 @@ function EditBookingPage() {
     openOnly(uidOf(planRef.current.days[Math.max(0, position - 1)]));
   }
 
+  /**
+   * Pre night / Post night — extends the stay at the hotel(s) on the FIRST /
+   * LAST day. Adds that many new days (each with a copy of the hotel) before
+   * the first / after the last day, and moves the travel dates to match:
+   * pre nights move the DEPARTURE date earlier, post nights move the RETURN
+   * date later. Every existing day keeps its date. One undo step.
+   */
+  function handleExtendStay(kind: NightKind, raw: number) {
+    const n = clampNights(raw);
+    if (!extendStay(planRef.current.days, kind, n).added) return;
+    let names: string[] = [];
+    commit((p) => {
+      const r = extendStay(p.days, kind, n);
+      if (!r.added) return p;
+      names = r.hotelNames;
+      const out = withDays(p, r.days);
+      if (kind === "pre") {
+        // The new first nights take the dates BEFORE departure; the return date stays where it was.
+        return {
+          ...out,
+          departureDate: p.departureDate ? shiftIsoDate(p.departureDate, -r.added) : p.departureDate,
+          returnDate: p.returnDate,
+        };
+      }
+      // withDays has already moved the return date later by the number of days added.
+      return out;
+    });
+    const after = planRef.current;
+    openOnly(uidOf(kind === "pre" ? after.days[0] : after.days[after.days.length - 1]));
+    const dateNote =
+      kind === "pre"
+        ? after.departureDate ? ` — departure is now ${fmtDayDate(after.departureDate)}` : ""
+        : after.returnDate ? ` — return is now ${fmtDayDate(after.returnDate)}` : "";
+    say(`Added ${n} ${kind === "pre" ? "pre" : "post"}-night${n === 1 ? "" : "s"} at ${names.join(", ")}${dateNote}.`);
+  }
+
   function handleClearAllDays() {
     if (!days.length) return;
     if (!window.confirm(`Remove all ${days.length} day${days.length === 1 ? "" : "s"} (and every item on them) from this booking? You can undo this.`)) return;
@@ -1738,7 +1778,11 @@ function EditBookingPage() {
                     const mixed = daySourceTitles(day);
                     const isFirst = idx === 0;
                     const isLast = idx === days.length - 1;
-                    const canDeleteThis = canDeleteItineraryDay || (!!(day as any)._manualDay && countDayItems(day) === 0);
+                    const canDeleteThis =
+                      canDeleteItineraryDay ||
+                      (!!(day as any)._manualDay && countDayItems(day) === 0) ||
+                      // A pre / post night the office added themselves can be taken off again.
+                      !!(day as any)._nightExtension;
                     return (
                       <React.Fragment key={uid}>
                         {startsNewPackage && (
@@ -1773,6 +1817,16 @@ function EditBookingPage() {
                               {mixed.length > 1 && (
                                 <span style={{ fontSize: 9.5, fontWeight: 700, background: "#EEF2FF", color: "#4338CA", padding: "1px 6px", borderRadius: 6 }}>
                                   Mixed: {mixed.join(" + ")}
+                                </span>
+                              )}
+                              {(isFirst || isLast) && (
+                                <span className="no-print" style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                  {isFirst && (
+                                    <ExtendStayControl kind="pre" hotelNames={hotelNamesOf(day)} onConfirm={(n) => handleExtendStay("pre", n)} />
+                                  )}
+                                  {isLast && (
+                                    <ExtendStayControl kind="post" hotelNames={hotelNamesOf(day)} onConfirm={(n) => handleExtendStay("post", n)} />
+                                  )}
                                 </span>
                               )}
                             </div>
