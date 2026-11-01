@@ -11,12 +11,14 @@ import { grandTotalForPax } from '../../itinerary/components/PricingSheet';
 import { DeleteBookingDialog } from './DeleteBookingDailog';
 import { getConfirmBlockers } from './booking-confirm-readiness';
 import { SendAgentEmailButton } from './SendAgentEmailDialog';
+import { AssignBookingTaskMenu } from './AssignBookingTaskMenu';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { bookingRef } from '@/lib/booking-ref';
 import { useIsAdmin } from '@/hooks/use-is-admin';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
+import { usePermission } from '@/hooks/use-permission';
 import {
   bookingTicketingApi,
   TICKETING_STATUS_CHIP,
@@ -339,10 +341,13 @@ export function BookingsListSection({
   onTotalChange,
   bookingType,
   itineraryId,
+  allowAssignTask = false,
 }: {
   onTotalChange?: (total: number) => void;
   bookingType?: 'standard' | 'block';
   itineraryId?: string;
+  /** Show the per-row "Assign task to a department" action (Sales on the All Bookings page). Off by default. */
+  allowAssignTask?: boolean;
 }) {
   const isBlockView = bookingType === 'block';
   const [page, setPage] = useState(1);
@@ -367,6 +372,9 @@ export function BookingsListSection({
   const isReservation = useIsReservation();
   // Ticketing (and Admins) also see how far each booking's flight ticketing has got.
   const showTicketing = useCanWorkTicketing();
+  // Same permission the API requires for POST …/tasks/assign-section.
+  const canEditBookings = usePermission('bookings.edit');
+  const showAssignTask = allowAssignTask && canEditBookings && !isBlockView;
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
@@ -734,6 +742,9 @@ export function BookingsListSection({
                               ? <Loader2 className="w-4 h-4 animate-spin" />
                               : <Download className="w-4 h-4" />}
                           </Button>
+                          {showAssignTask && b.status !== 'cancelled' && (
+                            <AssignBookingTaskMenu bookingId={b.id} bookingNumber={b.bookingNumber} />
+                          )}
                           {isAdmin && (
                             <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
                           )}
