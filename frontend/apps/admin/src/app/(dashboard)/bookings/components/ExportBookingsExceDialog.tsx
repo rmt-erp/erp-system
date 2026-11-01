@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog';
 import {
   collectHotels, buildHotelSheetModel, downloadHotelBookingsExcel, type HotelOption,
+  collectBookingHotelOptions, buildCustomHotelWorkbookModel, downloadCustomHotelBookingsExcel, type BookingHotelOption,
 } from '@/lib/export/HotelBookingsExcel';
 import {
   collectSectors, buildFlightSheetModel, downloadFlightBookingsExcel, type SectorOption,
@@ -33,7 +34,9 @@ import {
 //                                then the sheet downloads.
 //
 // Built so far: Hotel → single hotel, Flight → sectors, Activities → single activity (all from
-// "All bookings"). "One booking" is shown but disabled ("Coming soon").
+// "All bookings"), and Hotel → "Custom" (tick any bookings — or select all — and get every hotel
+// of their itineraries, one row per booking). "Custom" is still disabled ("Coming soon") for
+// Flight and Activities.
 //
 // GROUP SIZE in all three sheets is pax, plus " + n" when the package has n tour leaders.
 //
@@ -44,6 +47,7 @@ import {
 
 type Step = 'type' | 'scope' | 'pick';
 type Kind = 'hotel' | 'flight' | 'activity';
+type Scope = 'all' | 'custom';
 
 interface Props {
   open: boolean;
@@ -112,6 +116,8 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
   const [hotelKey, setHotelKey] = useState<string | null>(null);
   const [sectorKeys, setSectorKeys] = useState<string[]>([]);
   const [activityKey, setActivityKey] = useState<string | null>(null);
+  const [scope, setScope] = useState<Scope>('all');
+  const [bookingIds, setBookingIds] = useState<string[]>([]);
   const [tourLeaders, setTourLeaders] = useState<TourLeaderMap | undefined>(undefined);
   const [search, setSearch] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -129,6 +135,8 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
       setHotelKey(null);
       setSectorKeys([]);
       setActivityKey(null);
+      setScope('all');
+      setBookingIds([]);
       setTourLeaders(undefined);
       setSearch('');
       setExporting(false);
@@ -137,7 +145,7 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
     }
   }, [open]);
 
-  const loadBookings = async () => {
+  const loadBookings = async (withTourLeaders: boolean = scope === 'all') => {
     const token = ++loadToken.current;
     setLoading(true);
     setLoadError(false);
@@ -145,9 +153,12 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
       const all = await fetchAllBookings(bookingType, itineraryId);
       if (token !== loadToken.current) return;
       // Tour-leader counts feed the GROUP SIZE column; a failed lookup just means "no tour leader".
-      const tl = await loadTourLeaderCounts(all).catch(() => undefined);
-      if (token !== loadToken.current) return;
-      setTourLeaders(tl);
+      // ("Custom" only needs the ticked bookings' counts, looked up when it is exported.)
+      if (withTourLeaders) {
+        const tl = await loadTourLeaderCounts(all).catch(() => undefined);
+        if (token !== loadToken.current) return;
+        setTourLeaders(tl);
+      }
       setBookings(all);
     } catch {
       if (token !== loadToken.current) return;
@@ -163,21 +174,40 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
     setStep('scope');
   };
 
-  const goPickStep = () => {
+  const goPickStep = (mode: Scope = 'all') => {
+    setScope(mode);
+    setSearch('');
     setStep('pick');
-    if (!bookings) void loadBookings();
+    // "All bookings" needs every booking's tour-leader count; reload if only the bookings were cached.
+    if (!bookings || (mode === 'all' && !tourLeaders)) void loadBookings(mode === 'all');
   };
 
   const toggleSector = (key: string) =>
     setSectorKeys((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
 
-  const hotels: HotelOption[] = useMemo(() => (bookings && kind === 'hotel' ? collectHotels(bookings) : []), [bookings, kind]);
+  const hotels: HotelOption[] = useMemo(() => (bookings && kind === 'hotel' && scope === 'all' ? collectHotels(bookings) : []), [bookings, kind, scope]);
   const sectors: SectorOption[] = useMemo(() => (bookings && kind === 'flight' ? collectSectors(bookings) : []), [bookings, kind]);
   const activities: ActivityOption[] = useMemo(() => (bookings && kind === 'activity' ? collectActivities(bookings) : []), [bookings, kind]);
   const visibleActivities = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? activities.filter((a) => a.name.toLowerCase().includes(q)) : activities;
   }, [activities, search]);
+  const bookingOptions: BookingHotelOption[] = useMemo(
+    () => (bookings && kind === 'hotel' && scope === 'custom' ? collectBookingHotelOptions(bookings) : []),
+    [bookings, kind, scope],
+  );
+  const visibleBookingOptions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? bookingOptions.filter((o) => o.searchText.includes(q)) : bookingOptions;
+  }, [bookingOptions, search]);
+  const toggleBooking = (id: string) =>
+    setBookingIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const allVisibleTicked = visibleBookingOptions.length > 0 && visibleBookingOptions.every((o) => bookingIds.includes(o.id));
+  const toggleAllVisible = () =>
+    setBookingIds((cur) => {
+      const ids = visibleBookingOptions.map((o) => o.id);
+      return allVisibleTicked ? cur.filter((id) => !ids.includes(id)) : Array.from(new Set([...cur, ...ids]));
+    });
   const visibleHotels = useMemo(() => {
     const q = search.trim().toLowerCase();
     return q ? hotels.filter((h) => h.name.toLowerCase().includes(q)) : hotels;
@@ -204,6 +234,21 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
         }
         await downloadActivityBookingsExcel(model);
         toast({ title: 'Excel exported', description: `${model.rows.length} booking${model.rows.length === 1 ? '' : 's'} with ${model.activityName}.` });
+      } else if (scope === 'custom') {
+        const picked = bookings.filter((b) => bookingIds.includes(b.id));
+        if (!picked.length) return;
+        // Only the ticked bookings' tour-leader counts are needed (or reuse the ones already loaded).
+        const tl = tourLeaders ?? (await loadTourLeaderCounts(picked).catch(() => undefined));
+        const model = buildCustomHotelWorkbookModel(picked, tl);
+        if (!model) {
+          toast({ title: 'Nothing to export', description: 'The selected bookings have no hotels in their itineraries.', variant: 'destructive' });
+          return;
+        }
+        await downloadCustomHotelBookingsExcel(model);
+        toast({
+          title: 'Excel exported',
+          description: `${model.bookingCount} booking${model.bookingCount === 1 ? '' : 's'}${model.sheets.length > 1 ? ` on ${model.sheets.length} sheets` : ''}.`,
+        });
       } else {
         if (!hotelKey) return;
         const model = buildHotelSheetModel(bookings, hotelKey, tourLeaders);
@@ -228,7 +273,9 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
     scope: { title: `Export ${noun} bookings`, blurb: `Where should the ${noun} data come from?` },
     pick: {
       title: `Export ${noun} bookings`,
-      blurb: kind === 'flight'
+      blurb: kind === 'hotel' && scope === 'custom'
+        ? 'Tick the bookings — every hotel in their itineraries goes into one row per booking.'
+        : kind === 'flight'
         ? `Pick the sectors — ${scopeLabel.toLowerCase()}, one row per booking.`
         : kind === 'activity'
         ? `Pick the activity — ${scopeLabel.toLowerCase()}, one row per booking.`
@@ -257,8 +304,8 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
 
         {step === 'scope' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <ChoiceCard icon={Layers} title="All bookings" blurb={`${scopeLabel} — one row per booking`} onClick={goPickStep} />
-            <ChoiceCard icon={FileText} title="One booking" blurb={`${kind === 'flight' ? 'Flights' : kind === 'activity' ? 'Activities' : 'Hotels'} from a single booking's itinerary`} disabled />
+            <ChoiceCard icon={Layers} title="All bookings" blurb={`${scopeLabel} — one row per booking`} onClick={() => goPickStep('all')} />
+            <ChoiceCard icon={FileText} title="Custom" blurb={kind === 'hotel' ? 'Pick any bookings, or all — every hotel of their itineraries' : `${kind === 'flight' ? 'Flights' : 'Activities'} from chosen bookings`} onClick={kind === 'hotel' ? () => goPickStep('custom') : undefined} disabled={kind !== 'hotel'} />
           </div>
         )}
 
@@ -274,6 +321,72 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
                 <p className="text-sm text-rose-500">Could not load the bookings.</p>
                 <Button variant="outline" size="sm" onClick={() => void loadBookings()}>Try again</Button>
               </div>
+            ) : kind === 'hotel' && scope === 'custom' ? (
+              bookingOptions.length === 0 ? (
+                <div className="py-10 text-center">
+                  <FileText className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+                  <p className="text-sm font-medium text-slate-500">No bookings with hotels found</p>
+                </div>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                    <Input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search by trip code, booking no., customer or agent…"
+                      className="pl-9 h-9 text-sm"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">{bookingIds.length} of {bookingOptions.length} selected</span>
+                    <div className="flex items-center gap-3">
+                      <button type="button" className="font-semibold text-slate-600 hover:text-slate-900" onClick={toggleAllVisible}>
+                        {allVisibleTicked ? 'Unselect' : 'Select'} {search.trim() ? 'shown' : 'all'}
+                      </button>
+                      <button type="button" className="font-semibold text-slate-400 hover:text-slate-700" onClick={() => setBookingIds([])}>
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                    {visibleBookingOptions.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-slate-400">No booking matches “{search}”</p>
+                    ) : (
+                      visibleBookingOptions.map((o) => {
+                        const checked = bookingIds.includes(o.id);
+                        const sub = 'text-slate-400';
+                        return (
+                          <button
+                            key={o.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            onClick={() => toggleBooking(o.id)}
+                            className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors ${checked ? 'bg-slate-50' : 'hover:bg-slate-50'}`}
+                          >
+                            <span className={`w-4 h-4 shrink-0 rounded border flex items-center justify-center ${
+                              checked ? 'bg-slate-900 border-slate-900 text-white' : 'border-slate-300 bg-white'
+                            }`}>
+                              {checked && <Check className="w-3 h-3" />}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold truncate">
+                                {o.tripCode || 'Untitled booking'}
+                                {o.isBlock && <span className={`ml-2 text-[10px] font-semibold ${sub}`}>Block</span>}
+                              </p>
+                              <p className={`text-[11px] ${sub}`}>
+                                {o.dateRange}{o.paxSize > 0 ? ` · ${o.paxSize} pax` : ''} · {o.hotelCount} hotel{o.hotelCount === 1 ? '' : 's'} · {o.nightCount} night{o.nightCount === 1 ? '' : 's'}
+                              </p>
+                              {o.subtitle && <p className={`text-[11px] truncate ${sub}`}>{o.subtitle}</p>}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </>
+              )
             ) : kind === 'flight' ? (
               sectors.length === 0 ? (
                 <div className="py-10 text-center">
@@ -436,7 +549,7 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
           )}
           {step === 'pick' && (
             <Button
-              disabled={(kind === 'flight' ? sectorKeys.length === 0 : kind === 'activity' ? !activityKey : !hotelKey) || loading || exporting}
+              disabled={(kind === 'flight' ? sectorKeys.length === 0 : kind === 'activity' ? !activityKey : scope === 'custom' ? bookingIds.length === 0 : !hotelKey) || loading || exporting}
               onClick={() => void handleExport()}
               className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5"
             >

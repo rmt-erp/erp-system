@@ -892,7 +892,7 @@ export default function ServiceDetailPage({
         )}
 
         {currentTab === 'agents' && (
-          <ServiceAgentTab service={service} usdRate={usdRate} />
+          <ServiceAgentTab service={service} usdRate={usdRate} vatRate={vatRate} />
         )}
 
         {currentTab === 'history' && isSuperAdmin && (
