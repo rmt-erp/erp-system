@@ -32,6 +32,14 @@ interface AssignSectionTaskButtonProps {
   section: TaskSection;
   /** Open tasks already assigned from this section (shown as a small count on the button). */
   openCount?: number;
+  /**
+   * Optional controlled mode — lets another component (e.g. the All Bookings list's row menu) open this
+   * dialog itself. Leave all three unset (as the Itinerary table does) and the button behaves exactly as before.
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Don't render the coloured-band pill; only the dialog (use together with `open` / `onOpenChange`). */
+  hideTrigger?: boolean;
 }
 
 /**
@@ -52,12 +60,25 @@ interface AssignSectionTaskButtonProps {
  * each can be tracked and resolved on its own). The package list comes from
  * the booking query the Itinerary table already runs (shared cache entry).
  */
-export function AssignSectionTaskButton({ bookingId, bookingNumber, section, openCount = 0 }: AssignSectionTaskButtonProps) {
+export function AssignSectionTaskButton({
+  bookingId,
+  bookingNumber,
+  section,
+  openCount = 0,
+  open: openProp,
+  onOpenChange,
+  hideTrigger = false,
+}: AssignSectionTaskButtonProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const label = TASK_SECTION_LABEL[section];
 
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (v: boolean) => {
+    if (openProp === undefined) setOpenState(v);
+    onOpenChange?.(v);
+  };
   const [note, setNote] = useState("");
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
   const [onlySelected, setOnlySelected] = useState(false);
@@ -159,6 +180,7 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
 
   return (
     <>
+      {!hideTrigger && (
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -173,6 +195,7 @@ export function AssignSectionTaskButton({ bookingId, bookingNumber, section, ope
           </span>
         )}
       </button>
+      )}
 
       <Dialog
         open={open}

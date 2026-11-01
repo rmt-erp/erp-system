@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Can } from '@/components/can';
 import { useIsReservation } from '@/hooks/use-is-reservation';
+import { useIsSales } from '@/hooks/use-is-sales';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { bookingApi, BlockItinerarySummary } from '@/lib/api/bookingApi';
 import {
@@ -168,6 +169,10 @@ function BookingsPageInner() {
   const [exportOpen, setExportOpen] = useState(false);
   // Creating bookings is exclusively a Sales task — Reservation works the tasks Sales sends it.
   const isReservation = useIsReservation();
+  // Sales don't export bookings — they hand work to Reservation / Transport / Permit / Ticketing with
+  // "Assign Task" instead; those departments use Export to Excel to email their suppliers.
+  // (Super Admin / Admin / Sales Admin are never treated as restricted Sales, so they keep Export.)
+  const isSales = useIsSales();
 
   const view = parseView(params.get('view'));
   const itineraryId = params.get('itinerary');
@@ -214,7 +219,7 @@ function BookingsPageInner() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              {view && (
+              {view && !isSales && (
                 <Button variant="outline" className="gap-1.5" onClick={() => setExportOpen(true)}>
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                   Export to Excel
@@ -289,6 +294,7 @@ function BookingsPageInner() {
                   onTotalChange={setTotal}
                   bookingType={listType}
                   itineraryId={view === 'block' ? itineraryId ?? undefined : undefined}
+                  allowAssignTask={isSales}
                 />
               )}
             </div>
@@ -298,7 +304,7 @@ function BookingsPageInner() {
 
       {/* Export to Excel — reads the bookings of the view being looked at (all pages). */}
       <ExportBookingsExcelDialog
-        open={exportOpen}
+        open={exportOpen && !isSales}
         onOpenChange={setExportOpen}
         bookingType={listType}
         itineraryId={view === 'block' ? itineraryId ?? undefined : undefined}
