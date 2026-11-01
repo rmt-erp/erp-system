@@ -42,6 +42,24 @@ export function hotelNamesOf(day: any): string[] {
   return out;
 }
 
+/**
+ * The day whose hotel(s) a pre / post night extends.
+ *   • pre  → the FIRST day.
+ *   • post → the LAST day that actually has a hotel. A trip's final day is
+ *     usually the departure day and carries no hotel (the last stay is on the
+ *     day before), so insisting on the literal last day made "Post night"
+ *     permanently disabled for most itineraries. Falls back to the last day
+ *     when no day has a hotel (the control then stays disabled).
+ */
+export function findStaySourceDay(days: any[] | null | undefined, kind: NightKind): any | undefined {
+  if (!days || !days.length) return undefined;
+  if (kind === "pre") return days[0];
+  for (let i = days.length - 1; i >= 0; i--) {
+    if (dayHotels(days[i]).length > 0) return days[i];
+  }
+  return days[days.length - 1];
+}
+
 function genInstanceKey(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }

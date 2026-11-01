@@ -29,10 +29,11 @@ export function ExtendStayControl({ kind, hotelNames, onConfirm }: ExtendStayCon
   const [value, setValue] = useState("1");
 
   const label = kind === "pre" ? "Pre night" : "Post night";
-  const dayWord = kind === "pre" ? "first" : "last";
   const disabled = hotelNames.length === 0;
   const tip = disabled
-    ? `Add a hotel to the ${dayWord} day first — ${label.toLowerCase()} extends that hotel's stay`
+    ? kind === "pre"
+      ? `Add a hotel to the first day first — ${label.toLowerCase()} extends that hotel's stay`
+      : `Add a hotel to the booking first — ${label.toLowerCase()} extends the last hotel's stay`
     : `${label}: extend the stay at ${hotelNames.join(", ")} ${kind === "pre" ? "before the trip" : "after the trip"}`;
 
   function close() {
