@@ -23,6 +23,7 @@
 //   Transport   → grid of vehicle × service, base rate (USD) vs agent selling
 //   Airline V2  → sector table with economy / business nett vs selling
 //   Guide/Staff → table of role rows with base rate/day (USD) vs agent selling
+//                 (agent selling for guides INCLUDES VAT — see calcSellingWithVat)
 //   Permit      → table of permit entries with base price (USD) vs agent selling
 
 import React, { useState } from 'react';
@@ -36,6 +37,18 @@ import { useIsSales } from '@/hooks/use-is-sales';
 function calcSelling(nett: number, markupPct: number): number {
   if (!nett) return 0;
   return Math.ceil(nett * (1 + markupPct / 100));
+}
+
+/**
+ * Guide / Staff agent selling price: base (USD) × (1 + agent markup%) × (1 + VAT%),
+ * rounded UP once at the end. Must stay identical to calcGuideAgentSellingUsd in
+ * itinerary/components/ResolvePricing.ts (and the backend resolve-pricing.util.ts)
+ * so the Service page and the itinerary costing sheet always show the same figure.
+ */
+function calcSellingWithVat(nett: number, markupPct: number, vatPct: number): number {
+  if (!nett) return 0;
+  const raw = nett * (1 + markupPct / 100) * (1 + vatPct / 100);
+  return Math.ceil(Math.round(raw * 1e6) / 1e6); // round(…,6) strips float noise before ceil
 }
 
 /**
@@ -97,16 +110,20 @@ function NettCell({ value, currency }: { value: number; currency: string }) {
   );
 }
 
-function SellingCell({ nett, markupPct, currency }: { nett: number; markupPct: number; currency: string }) {
+function SellingCell({ nett, markupPct, currency, vatPct = 0 }: { nett: number; markupPct: number; currency: string; vatPct?: number }) {
   if (!nett) return (
     <div className="rounded px-2 py-1.5 text-xs text-center bg-slate-50 text-slate-300 border border-slate-100">—</div>
   );
-  const selling = calcSelling(nett, markupPct);
+  // vatPct is only passed by the Guide / Staff grid; every other category keeps the original formula.
+  const selling = vatPct > 0 ? calcSellingWithVat(nett, markupPct, vatPct) : calcSelling(nett, markupPct);
   return (
     <div className="rounded px-2 py-1.5 text-center bg-violet-50 border border-violet-200">
       <div className="text-xs font-bold text-violet-700 tabular-nums">
         {getCurrSymbol(currency)} {selling.toLocaleString()}
       </div>
+      {vatPct > 0 && (
+        <div className="text-[9px] font-medium text-violet-400 mt-0.5">incl. {vatPct}% VAT</div>
+      )}
     </div>
   );
 }
@@ -238,7 +255,7 @@ function AgentAirlineSection({ service, markupPct }: { service: Service; markupP
 
 // ── Guide/Staff grid ──────────────────────────────────────────────────────────
 
-function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; markupPct: number; usdRate: number | null }) {
+function AgentGuideSection({ service, markupPct, usdRate, vatRate }: { service: Service; markupPct: number; usdRate: number | null; vatRate: number | null }) {
   const isSales = useIsSales();   // Sales dept: no Base Rate / day (USD) column
   const rates = (service.guideStaffRates ?? []) as any[];
   if (!rates.length) {
@@ -261,11 +278,14 @@ function AgentGuideSection({ service, markupPct, usdRate }: { service: Service; 
             {rates.map((r: any, i: number) => {
               // Pure base rate as entered (NPR/day), excluding the service's own group markup.
               const nett = toBaseUsd(r.paymentPerDay ?? 0, usdRate);
+              // VAT: the % saved on the row when it was created, else the current Financial
+              // Policy rate (same fallback the Guide / Staff rate table uses on this page).
+              const vatPct = Number(r.vatRateSnapshot ?? vatRate ?? 13) || 0;
               return (
                 <tr key={i}>
                   <td className="px-3 py-2 text-stone-700 font-medium">{r.roleName ?? `Role ${i + 1}`}</td>
                   {!isSales && <td className="px-3 py-2 text-right"><NettCell value={nett} currency="USD" /></td>}
-                  <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency="USD" /></td>
+                  <td className="px-3 py-2 text-right"><SellingCell nett={nett} markupPct={markupPct} currency="USD" vatPct={vatPct} /></td>
                 </tr>
               );
             })}
@@ -343,11 +363,14 @@ function AgentCard({
   service,
   catName,
   usdRate,
+  vatRate = null,
 }: {
   agent: ServiceAgentPricingRecord | null; // null = "Base (No Agent)"
   service: Service;
   catName: string;
   usdRate: number | null;
+  /** VAT % from Settings → Financial Policy — only used by the Guide / Staff grid. */
+  vatRate?: number | null;
 }) {
   const [open, setOpen] = useState(true);
   const markupPct = agent ? Number(agent.markup ?? 0) : 0;
@@ -391,7 +414,7 @@ function AgentCard({
         <div className="px-4 pb-4 pt-1 border-t border-stone-100 bg-stone-50/30">
           {catName === 'Transport'     && <AgentTransportSection service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Airline'       && <AgentAirlineSection   service={service} markupPct={markupPct} />}
-          {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} usdRate={usdRate} />}
+          {catName === 'Guide / Staff' && <AgentGuideSection     service={service} markupPct={markupPct} usdRate={usdRate} vatRate={vatRate} />}
           {catName === 'Permit'        && <AgentPermitSection    service={service} markupPct={markupPct} usdRate={usdRate} />}
           {catName === 'Activities'    && (
             <p className="text-xs text-stone-400 py-4 text-center">
@@ -406,7 +429,7 @@ function AgentCard({
 
 // ── Main exported tab ─────────────────────────────────────────────────────────
 
-export function ServiceAgentTab({ service, usdRate = null }: { service: Service; usdRate?: number | null }) {
+export function ServiceAgentTab({ service, usdRate = null, vatRate = null }: { service: Service; usdRate?: number | null; vatRate?: number | null }) {
   const agentPricing: ServiceAgentPricingRecord[] = (service.agentPricing ?? []) as ServiceAgentPricingRecord[];
   const catName = service.category?.name ?? '';
 
@@ -424,7 +447,7 @@ export function ServiceAgentTab({ service, usdRate = null }: { service: Service;
           </div>
         </div>
         {/* Base (no markup) preview */}
-        <AgentCard agent={null} service={service} catName={catName} usdRate={usdRate} />
+        <AgentCard agent={null} service={service} catName={catName} usdRate={usdRate} vatRate={vatRate} />
       </div>
     );
   }
@@ -435,13 +458,17 @@ export function ServiceAgentTab({ service, usdRate = null }: { service: Service;
       <div className="flex flex-wrap items-center gap-4 px-4 py-3 bg-white border border-stone-200 rounded-xl">
         <div className="flex items-center gap-2">
           <div className="w-3 h-3 rounded bg-violet-200 border border-violet-300" />
-          <span className="text-[11px] font-medium text-violet-600">Selling = Base Rate (USD) × (1 + Markup%)</span>
+          <span className="text-[11px] font-medium text-violet-600">
+            {catName === 'Guide / Staff'
+              ? 'Selling = Base Rate (USD) × (1 + Markup%) × (1 + VAT%)'
+              : 'Selling = Base Rate (USD) × (1 + Markup%)'}
+          </span>
         </div>
       </div>
 
       {/* One card per agent */}
       {agentPricing.map((agent, idx) => (
-        <AgentCard key={agent.id ?? idx} agent={agent} service={service} catName={catName} usdRate={usdRate} />
+        <AgentCard key={agent.id ?? idx} agent={agent} service={service} catName={catName} usdRate={usdRate} vatRate={vatRate} />
       ))}
     </div>
   );

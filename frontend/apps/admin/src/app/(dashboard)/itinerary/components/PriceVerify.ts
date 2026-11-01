@@ -38,6 +38,7 @@ import {
   type SingleSupplementHotelResult,
   type VehicleRate,
 } from "./ResolvePricing";
+import { uniqueSeasons } from "./HotelSeasons";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -557,19 +558,25 @@ export function buildHotelInventoryFromVendor(
     ];
   }
 
-  const fallbackSeasons = rateEntries.flatMap((r) => buildSeasonsForRate(r));
+  // Must stay identical to DayAccordion's add-time transform: seasons are
+  // matched by NAME downstream, so colliding names are made unique and every
+  // rate row of a slot contributes its seasons (see HotelSeasons.ts).
+  const fallbackSeasons = uniqueSeasons(rateEntries.flatMap((r) => buildSeasonsForRate(r)));
   const hotelRoomsList: Array<{ name: string; quantity: number }> = vendor?.hotelRooms ?? [];
 
   if (hotelRoomsList.length > 0) {
     return hotelRoomsList.map((slot) => {
-      const matchingRate = rateEntries.find(
+      const matchingRates = rateEntries.filter(
         (r: any) =>
           String(r.roomTypeName ?? "").trim().toLowerCase() === slot.name.trim().toLowerCase(),
       );
       return {
         name: slot.name,
         quantity: slot.quantity,
-        seasons: matchingRate ? buildSeasonsForRate(matchingRate) : fallbackSeasons,
+        seasons:
+          matchingRates.length > 0
+            ? uniqueSeasons(matchingRates.flatMap((r: any) => buildSeasonsForRate(r)))
+            : fallbackSeasons,
         roomTypes: resolvedRoomTypes,
       };
     });

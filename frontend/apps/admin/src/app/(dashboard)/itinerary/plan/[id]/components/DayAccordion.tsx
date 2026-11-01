@@ -14,6 +14,7 @@ import {
   syncActivitySupplierPackages,
   localManualSummaryLabel,
 } from "../../../components/ResolvePricing";
+import { uniqueSeasons } from "../../../components/HotelSeasons";
 import {
   LocalDayItem,
   AddItemType,
@@ -553,10 +554,15 @@ export function DayAccordion({
         // Fallback bucket used only when a hotelRooms slot has no matching
         // rate entry at all (kept identical to the old cross-slot fallback
         // so hotels without per-slot rates still show something).
-        const fallbackSeasons =
+        // uniqueSeasons(): seasons are looked up by NAME everywhere downstream
+        // (RoomAssignmentEditor, buildHotelPricing). Two seasons that share a
+        // name (e.g. both still called "Default Season") used to collapse into
+        // the first one — hiding the other season's price entirely.
+        const fallbackSeasons = uniqueSeasons(
           rateEntries.length > 0
             ? rateEntries.flatMap((r) => buildSeasonsForRate(r))
-            : [];
+            : [],
+        );
 
         const hotelRoomsList: Array<{ name: string; quantity: number }> =
           v.hotelRooms ?? [];
@@ -564,12 +570,16 @@ export function DayAccordion({
         const hotelInventory: HotelInventorySlot[] =
           hotelRoomsList.length > 0
             ? hotelRoomsList.map((slot) => {
-                const matchingRate = rateEntries.find(
+                // ALL rate rows for this slot (not just the first) — if a
+                // slot's seasons were stored across more than one row, only
+                // the first row's season used to be picked up.
+                const matchingRates = rateEntries.filter(
                   (r: any) => r.roomTypeName?.trim().toLowerCase() === slot.name.trim().toLowerCase(),
                 );
-                const slotSeasons = matchingRate
-                  ? buildSeasonsForRate(matchingRate)
-                  : fallbackSeasons;
+                const slotSeasons =
+                  matchingRates.length > 0
+                    ? uniqueSeasons(matchingRates.flatMap((r: any) => buildSeasonsForRate(r)))
+                    : fallbackSeasons;
                 return {
                   name: slot.name,
                   quantity: slot.quantity,

@@ -574,7 +574,9 @@ export function buildGuidePricing(
   // Mirrors the Service Detail → Agent tab's AgentGuideSection EXACTLY:
   //   nett    = pure paymentPerDay (excludes this service's own group markup),
   //             converted to USD and rounded to 2dp
-  //   selling = ceil(nett × (1 + agent markup% ))
+  //   selling = ceil(nett × (1 + agent markup%) × (1 + VAT%))
+  //   VAT%    = the row's own vatRateSnapshot, else the current Financial Policy
+  //             VAT (same rule resolveGuideSellingUsd uses for the standard price)
   // Built once per agent configured on this guide service's Agent tab, so
   // costing can pick the itinerary's selected agent's own pax-rate table and
   // run it through the exact same guidesNeeded/overflow math used for the
@@ -595,14 +597,16 @@ export function buildGuidePricing(
         .filter(r => r.pax != null && r.pax > 0)
         .map(r => {
           const nett = resolveGuideAgentNettUsd(Number(r.paymentPerDay ?? 0), nprPerUsd);
-          return { pax: Number(r.pax), totalUsd: nett > 0 ? Math.ceil(nett * (1 + markupPct / 100)) : 0 };
+          const vatPct = Number(r?.vatRateSnapshot ?? vatPercentage ?? 0);
+          return { pax: Number(r.pax), totalUsd: calcGuideAgentSellingUsd(nett, markupPct, vatPct) };
         })
         .filter(r => r.totalUsd > 0)
         .sort((a, b) => a.pax - b.pax);
       if (rowsForAgent.length > 0) agentPaxRates[ap.agent] = rowsForAgent;
 
       const fallbackNett = resolveGuideAgentNettUsd(Number(fallbackRate?.paymentPerDay ?? 0), nprPerUsd);
-      const fallbackAgentPrice = fallbackNett > 0 ? Math.ceil(fallbackNett * (1 + markupPct / 100)) : 0;
+      const fallbackVatPct = Number(fallbackRate?.vatRateSnapshot ?? vatPercentage ?? 0);
+      const fallbackAgentPrice = calcGuideAgentSellingUsd(fallbackNett, markupPct, fallbackVatPct);
       if (fallbackAgentPrice > 0) agentPricePerGuide[ap.agent] = fallbackAgentPrice;
     }
   }
@@ -615,6 +619,22 @@ export function buildGuidePricing(
     agentPaxRates,
     agentPricePerGuide,
   };
+}
+
+/**
+ * Guide / staff AGENT selling price (USD): nett × (1 + agent markup%) × (1 + VAT%),
+ * rounded UP once at the end. Identical to calcSellingWithVat in
+ * services/components/ServiceAgentTab.tsx so the costing sheet matches the
+ * Service Detail → Agent tab. round(…, 6) just strips float noise before the ceil.
+ */
+function calcGuideAgentSellingUsd(
+  nettUsd: number,
+  markupPct: number,
+  vatPct: number,
+): number {
+  if (!nettUsd || nettUsd <= 0) return 0;
+  const raw = nettUsd * (1 + markupPct / 100) * (1 + vatPct / 100);
+  return Math.ceil(Math.round(raw * 1e6) / 1e6);
 }
 
 /**
