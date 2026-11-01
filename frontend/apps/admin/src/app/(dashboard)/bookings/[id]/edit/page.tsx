@@ -56,7 +56,7 @@ import {
   shiftIsoDate,
 } from "./components/booking-days";
 import { ExtendStayControl } from "./components/ExtendStayControl";
-import { clampNights, hotelNamesOf } from "@/lib/booking-nights";
+import { clampNights, findStaySourceDay, hotelNamesOf } from "@/lib/booking-nights";
 import type { NightKind } from "@/lib/booking-nights";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -1057,8 +1057,8 @@ function EditBookingPage() {
   }
 
   /**
-   * Pre night / Post night — extends the stay at the hotel(s) on the FIRST /
-   * LAST day. Adds that many new days (each with a copy of the hotel) before
+   * Pre night / Post night — extends the stay at the hotel(s) on the FIRST day /
+   * the LAST day that has a hotel. Adds that many new days (each with a copy of the hotel) before
    * the first / after the last day, and moves the travel dates to match:
    * pre nights move the DEPARTURE date earlier, post nights move the RETURN
    * date later. Every existing day keeps its date. One undo step.
@@ -1825,7 +1825,7 @@ function EditBookingPage() {
                                     <ExtendStayControl kind="pre" hotelNames={hotelNamesOf(day)} onConfirm={(n) => handleExtendStay("pre", n)} />
                                   )}
                                   {isLast && (
-                                    <ExtendStayControl kind="post" hotelNames={hotelNamesOf(day)} onConfirm={(n) => handleExtendStay("post", n)} />
+                                    <ExtendStayControl kind="post" hotelNames={hotelNamesOf(findStaySourceDay(days, "post"))} onConfirm={(n) => handleExtendStay("post", n)} />
                                   )}
                                 </span>
                               )}

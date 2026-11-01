@@ -26,7 +26,7 @@ import { ServiceItemsBuilder } from "./components/ServiceItemsBuilder";
 import { BookingAddedServicesAccordion, countAddedItems, emptyAddedDay } from "../[id]/edit/components/BookingAddedServicesAccordion";
 import { ExtendStayControl } from "../[id]/edit/components/ExtendStayControl";
 import { shiftIsoDate } from "../[id]/edit/components/booking-days";
-import { buildNightDays, clampNights, hotelNamesOf } from "@/lib/booking-nights";
+import { buildNightDays, clampNights, findStaySourceDay, hotelNamesOf } from "@/lib/booking-nights";
 import type { NightKind } from "@/lib/booking-nights";
 import { Can } from "@/components/can";
 import { AccessDeniedFallback } from "@/components/access-denied-dialog";
@@ -713,7 +713,10 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // own length and what the current dates already imply) can be removed —
   // removing a date-implied day here would just leave it to silently
   // reappear as soon as `dayNumbers` recomputes.
-  const canRemoveLastDay = manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays);
+  // A trailing post-night day (added by "+ Post night") can be taken off again.
+  const lastDayIsPostNight = (addedDays[maxDayNumber] as any)?._nightExtension === "post";
+  const canRemoveLastDay =
+    (manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays)) || lastDayIsPostNight;
 
   function handleAddDay() {
     setManualExtraDays((n) => n + 1);
@@ -722,6 +725,17 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   function handleRemoveLastDay() {
     if (!canRemoveLastDay) return;
     const removedDay = maxDayNumber;
+    // Removing a post-night day hands its date back: the return date moves one day earlier.
+    if (lastDayIsPostNight) {
+      setAddedDays((prev) => {
+        const next = { ...prev };
+        delete next[removedDay];
+        return next;
+      });
+      setPostNights((n) => Math.max(0, n - 1));
+      setReturnDate((prev) => (prev && departureDate && prev > departureDate ? shiftIsoDate(prev, -1) : prev));
+      return;
+    }
     setManualExtraDays((n) => Math.max(0, n - 1));
     setAddedDays((prev) => {
       if (!(removedDay in prev)) return prev;
@@ -860,7 +874,9 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // anything added on this page) — what "Pre night" / "Post night" extend.
   const effectiveDays = ((effectiveItinerary as any)?.days ?? []) as ItineraryDay[];
   const firstDayHotelNames = hotelNamesOf(effectiveDays[0]);
-  const lastDayHotelNames = hotelNamesOf(effectiveDays[effectiveDays.length - 1]);
+  // Post night extends the last day THAT HAS A HOTEL — the literal last day is
+  // normally the departure day with no hotel (see findStaySourceDay).
+  const lastDayHotelNames = hotelNamesOf(findStaySourceDay(effectiveDays, "post"));
 
   /**
    * Pre night / Post night — extends the stay at the hotel(s) on the FIRST /
@@ -873,7 +889,7 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   function handleExtendStay(kind: NightKind, raw: number) {
     if (itemMode !== "itinerary" || !effectiveDays.length) return;
     const n = clampNights(raw);
-    const source = kind === "pre" ? effectiveDays[0] : effectiveDays[effectiveDays.length - 1];
+    const source = findStaySourceDay(effectiveDays, kind);
     const nights = buildNightDays(source, kind, n);
     if (!nights.length) return;
 

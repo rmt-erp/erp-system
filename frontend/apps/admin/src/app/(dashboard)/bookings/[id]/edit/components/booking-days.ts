@@ -14,7 +14,7 @@
 
 import type { Itinerary, ItineraryDay } from "@/lib/api/itineraryApi";
 import { expandHotelPackageDays } from "@/lib/package-days";
-import { buildNightDays, hotelNamesOf, type NightKind } from "@/lib/booking-nights";
+import { buildNightDays, findStaySourceDay, hotelNamesOf, type NightKind } from "@/lib/booking-nights";
 
 /** Per-day selection arrays (everything except custom `activities`). */
 export const SELECTION_KEYS = [
@@ -209,7 +209,8 @@ export function insertEmptyDay(days: ItineraryDay[], position: number): Itinerar
 
 /**
  * Pre night / Post night: extends the stay at the hotel(s) of the FIRST day
- * (pre) or LAST day (post) by `nights` nights. Each night is one new day that
+ * (pre) or the LAST day THAT HAS A HOTEL (post — see findStaySourceDay) by
+ * `nights` nights. Each night is one new day that
  * carries a copy of that hotel, placed before the first day / after the last
  * day, and everything renumbers. Returns the list unchanged (added: 0) when
  * there are no days or the day has no hotel. The caller moves the travel dates.
@@ -220,7 +221,7 @@ export function extendStay(
   nights: number,
 ): { days: ItineraryDay[]; added: number; hotelNames: string[] } {
   if (!days.length) return { days, added: 0, hotelNames: [] };
-  const source = kind === "pre" ? days[0] : days[days.length - 1];
+  const source = findStaySourceDay(days, kind);
   const extra = buildNightDays(source, kind, nights);
   if (!extra.length) return { days, added: 0, hotelNames: [] };
   const merged = kind === "pre" ? [...extra, ...days] : [...days, ...extra];
