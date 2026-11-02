@@ -1,11 +1,25 @@
-import { IsArray, IsDateString, IsEnum, IsInt, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayUnique, IsArray, IsDateString, IsEnum, IsIn, IsInt, IsOptional, IsString, MaxLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BookingTaskPriority } from '../entities/booking-task.entity';
 import { BookingPaxDetailDto, BookingRoomAssignmentDto } from './create-booking.dto';
 
-/** "Assign tasks" on a block booking — one call sends the block to Reservation, Ticketing, Transport and Permit. */
+/**
+ * "Assign task" on a block booking. Each department is assigned on its own: send ONE section per call
+ * (Reservation = 'stay', Ticketing = 'flight', Transport = 'transport', Permit = 'permit'), each with its
+ * own note / due date. Leaving `sections` out sends every department that has not been told yet.
+ */
 export class AssignBlockTasksDto {
+  @ApiPropertyOptional({
+    description: 'Which department(s) to tell: stay (Reservation), flight (Ticketing), transport, permit. Omit = every department not told yet.',
+    example: ['stay'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(['stay', 'flight', 'transport', 'permit'], { each: true })
+  sections?: ('stay' | 'flight' | 'transport' | 'permit')[];
+
   @ApiPropertyOptional({ description: 'Optional extra instruction added to every department message', example: 'Group arrives late evening.' })
   @IsOptional()
   @IsString()
