@@ -295,6 +295,7 @@ function BookingsPageInner() {
                   bookingType={listType}
                   itineraryId={view === 'block' ? itineraryId ?? undefined : undefined}
                   allowAssignTask={isSales}
+                  allowConfirmCancel={isSales}
                 />
               )}
             </div>

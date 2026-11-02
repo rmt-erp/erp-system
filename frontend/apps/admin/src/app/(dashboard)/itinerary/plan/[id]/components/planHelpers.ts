@@ -705,13 +705,24 @@ export async function fetchActivityGroups(
     });
 
     // ── Step 4: search filters on group name or a service inside the group ──
+    // A group stays when its own name matches OR at least one of its services
+    // matches. The services INSIDE a kept group are narrowed to the matching
+    // ones too, so opening a group after searching shows only what was searched
+    // for (not the group's full list). If only the group's NAME matched (none of
+    // its services did), all of its services are kept so the group isn't empty.
     const q = search.trim().toLowerCase();
+    const serviceMatches = (s: SelectOption) =>
+      [s.label, s.badge, s.subtitle].some((v) => String(v ?? "").toLowerCase().includes(q));
     const filtered = q
-      ? merged.filter(
-          (g) =>
-            g.group.toLowerCase().includes(q) ||
-            g.services.some((s) => s.label?.toLowerCase().includes(q)),
-        )
+      ? merged
+          .map((g) => {
+            const matched = g.services.filter(serviceMatches);
+            const nameMatches = g.group.toLowerCase().includes(q);
+            if (matched.length > 0) return { ...g, services: matched };
+            if (nameMatches) return g;
+            return null;
+          })
+          .filter((g): g is (typeof merged)[number] => g !== null)
       : merged;
 
     filtered.sort((a, b) => a.sortOrder - b.sortOrder || a.group.localeCompare(b.group));

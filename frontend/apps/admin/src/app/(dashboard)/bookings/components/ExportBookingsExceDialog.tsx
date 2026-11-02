@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { bookingApi, Booking } from '@/lib/api/bookingApi';
 import { useToast } from '@/hooks/use-toast';
+import { useIsReservation } from '@/hooks/use-is-reservation';
+import { useIsTicketing } from '@/hooks/use-is-ticketing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -61,6 +63,13 @@ interface Props {
 
 const PAGE_SIZE = 100;
 
+const ALL_KINDS: Kind[] = ['hotel', 'flight', 'activity'];
+const KIND_GRID: Record<number, string> = {
+  1: 'sm:grid-cols-1',
+  2: 'sm:grid-cols-2',
+  3: 'sm:grid-cols-3',
+};
+
 async function fetchAllBookings(bookingType?: 'standard' | 'block', itineraryId?: string): Promise<Booking[]> {
   const out: Booking[] = [];
   let page = 1;
@@ -108,6 +117,15 @@ function ChoiceCard({
 
 export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, itineraryId, scopeLabel }: Props) {
   const { toast } = useToast();
+  // What each department may export: Reservation → Hotel + Activities, Ticketing → Flight.
+  // Everyone else who can see Export (Admin, Super Admin, other departments) keeps all three.
+  const isReservation = useIsReservation();
+  const isTicketing = useIsTicketing();
+  const allowedKinds: Kind[] = useMemo(
+    () => (isReservation ? ['hotel', 'activity'] : isTicketing ? ['flight'] : ALL_KINDS),
+    [isReservation, isTicketing],
+  );
+  const singleKind = allowedKinds.length === 1 ? allowedKinds[0] : null;
   const [step, setStep] = useState<Step>('type');
   const [kind, setKind] = useState<Kind>('hotel');
   const [bookings, setBookings] = useState<Booking[] | null>(null);
@@ -127,8 +145,9 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
   // Start fresh every time the dialog is opened.
   useEffect(() => {
     if (open) {
-      setStep('type');
-      setKind('hotel');
+      // A department with only one export type skips the "what to export?" step.
+      setStep(singleKind ? 'scope' : 'type');
+      setKind(singleKind ?? allowedKinds[0] ?? 'hotel');
       setBookings(null);
       setLoading(false);
       setLoadError(false);
@@ -143,6 +162,7 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
     } else {
       loadToken.current += 1;
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const loadBookings = async (withTourLeaders: boolean = scope === 'all') => {
@@ -295,10 +315,16 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
         </DialogHeader>
 
         {step === 'type' && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <ChoiceCard icon={BedDouble} title="Hotel" blurb="Hotel stays, pre / post nights and rooms" onClick={() => pickKind('hotel')} />
-            <ChoiceCard icon={Plane} title="Flight" blurb="Flight dates by sector" onClick={() => pickKind('flight')} />
-            <ChoiceCard icon={Ticket} title="Activities" blurb="Activity dates by booking" onClick={() => pickKind('activity')} />
+          <div className={`grid grid-cols-1 ${KIND_GRID[allowedKinds.length] ?? 'sm:grid-cols-3'} gap-3`}>
+            {allowedKinds.includes('hotel') && (
+              <ChoiceCard icon={BedDouble} title="Hotel" blurb="Hotel stays, pre / post nights and rooms" onClick={() => pickKind('hotel')} />
+            )}
+            {allowedKinds.includes('flight') && (
+              <ChoiceCard icon={Plane} title="Flight" blurb="Flight dates by sector" onClick={() => pickKind('flight')} />
+            )}
+            {allowedKinds.includes('activity') && (
+              <ChoiceCard icon={Ticket} title="Activities" blurb="Activity dates by booking" onClick={() => pickKind('activity')} />
+            )}
           </div>
         )}
 
@@ -534,7 +560,7 @@ export function ExportBookingsExcelDialog({ open, onOpenChange, bookingType, iti
         )}
 
         <DialogFooter className="sm:justify-between">
-          {step === 'type' ? (
+          {step === 'type' || (step === 'scope' && singleKind) ? (
             <span />
           ) : (
             <Button

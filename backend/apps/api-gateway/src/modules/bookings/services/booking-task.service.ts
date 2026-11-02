@@ -30,6 +30,7 @@ import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 import { FINAL_BOOKING_NOTIFICATION_TYPE, isFinalBookingTaskTitle } from '../utils/final-booking-task.util';
+import { bookingDisplayRef } from '../utils/block-workflow.util';
 
 type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due';
 
@@ -58,6 +59,8 @@ interface NotifyOpts {
   exclude?: Set<string>;
   /** Automatic ('system_due') notifications: the notification headline. */
   title?: string;
+  /** Section 'assigned' notifications: replaces "You have a new task" (also the e-mail subject). */
+  headline?: string;
 }
 
 /** The signed-in user plus their department — what task visibility is decided on. */
@@ -289,7 +292,7 @@ export class BookingTaskService {
         .groupBy('r.taskId')
         .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null; lastOtherAt: Date | null }>(),
       this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
-      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'customerName'] }),
+      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'bookingFileName', 'customerName'] }),
       // Newest thread line per task (chat message or system line) — DISTINCT ON keeps it to one query.
       this.replyRepo
         .createQueryBuilder('r')
@@ -337,7 +340,8 @@ export class BookingTaskService {
       return {
         id: t.id,
         bookingId: t.bookingId,
-        bookingNumber: booking?.bookingNumber ?? null,
+        // A block booking has no ref number until QT Generate — fall back to its file name so the card is never blank.
+        bookingNumber: booking ? bookingDisplayRef(booking) : null,
         customerName: booking?.customerName ?? null,
         title: t.title,
         description: t.description,
@@ -669,7 +673,12 @@ export class BookingTaskService {
       const members = await this.userRepo.find({ where: { departmentId: In(owningIds), isActive: true } });
       recipients = members.map((m) => m.id);
     }
-    void this.notify(saved, 'assigned', user ?? undefined, { recipients, allowDepartment: true });
+    void this.notify(saved, 'assigned', user ?? undefined, {
+      recipients,
+      allowDepartment: true,
+      // Block-booking hand-over: "Hotels confirmed: booking file 027QT0123" instead of the generic wording.
+      headline: dto.headline?.trim() || undefined,
+    });
 
     return { ...saved, replyCount: 0, lastReplyAt: null } as BookingTaskWithActivity;
   }
@@ -1203,7 +1212,9 @@ export class BookingTaskService {
       for (const u of rows) participants.set(u.id, { name: fullName(u), email: u.email ?? null });
     }
 
-    const bookingLabel = booking.customerName ? `${booking.bookingNumber} — ${booking.customerName}` : booking.bookingNumber;
+    // A block booking has no ref number until QT Generate — use its file name so messages are never blank.
+    const bookingRef = bookingDisplayRef(booking);
+    const bookingLabel = booking.customerName ? `${bookingRef} — ${booking.customerName}` : bookingRef;
     // Section tasks open the exact spot on the Itinerary tab; ordinary tasks open the Communication tab.
     const link =
       task.section && isTaskSection(task.section)
@@ -1216,7 +1227,7 @@ export class BookingTaskService {
       assigned: sectionLabel
         ? {
             type: 'booking_task_section_assigned',
-            title: `You have a new task for booking file ${booking.bookingNumber}`,
+            title: opts.headline ? `${opts.headline}: booking file ${bookingRef}` : `You have a new task for booking file ${bookingRef}`,
             message: `${actorName} · ${sectionLabel}${task.itineraryTitle ? ` (${task.itineraryTitle})` : ''}${task.description ? ` — ${excerpt(task.description)}` : ''}`,
           }
         : { type: 'booking_task_assigned', title: `${actorName} assigned you a task on ${bookingLabel}`, message: `${dept} — ${excerpt(task.description ?? '')}`.replace(/ — $/, '') },
@@ -1230,7 +1241,7 @@ export class BookingTaskService {
       reopened: { type: 'booking_task_reopened', title: `${actorName} reopened a task on ${bookingLabel}`, message: dept },
       system_due: {
         type: FINAL_BOOKING_NOTIFICATION_TYPE,
-        title: opts.title ?? `Final booking due: ${booking.bookingNumber}`,
+        title: opts.title ?? `Final booking due: ${bookingRef}`,
         message: opts.excerpt ?? dept,
       },
       vendor_response: {
