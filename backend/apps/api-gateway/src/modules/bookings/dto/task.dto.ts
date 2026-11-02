@@ -63,6 +63,13 @@ export class AssignSectionTaskDto {
   @IsDateString()
   dueDate?: string;
 
+  /**
+   * INTERNAL — set only by server code (the block-booking hand-over), never by a client: it has no
+   * validators, so the global ValidationPipe rejects it in a request body. When set, it becomes the
+   * start of the notification title / e-mail subject, e.g. "Hotels confirmed".
+   */
+  headline?: string;
+
   @ApiPropertyOptional({
     description: 'Only notify these department members (omit to notify the whole department)',
     type: [String],

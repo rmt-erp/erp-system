@@ -16,6 +16,7 @@ import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingShee
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
+import { BlockBookingNextSteps } from '../components/BlockBookingNextSteps';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
 import { BookingVendorInvoicesPanel } from '../components/BookingVendorInvoicePanel';
@@ -259,7 +260,7 @@ export default function BookingDetailPage() {
               </button>
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-            <span className="text-sm font-bold text-slate-800 truncate">{booking.bookingNumber}</span>
+            <span className="text-sm font-bold text-slate-800 truncate">{booking.bookingNumber || booking.bookingFileName || 'Block booking'}</span>
             <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ml-1 ${sc.className}`}>
               {sc.icon}{sc.label}
             </span>
@@ -290,7 +291,8 @@ export default function BookingDetailPage() {
                 </button>
               </Link>
             )}
-            <ConfirmBookingButton booking={booking} />
+            {/* A block booking is confirmed through its own steps (Block booking — next steps), not this button. */}
+            {!isBlock && <ConfirmBookingButton booking={booking} />}
             {!isReservation && <SendItineraryPdfDialog booking={booking} />}
           </div>
         </div>
@@ -308,7 +310,7 @@ export default function BookingDetailPage() {
                 <span>{booking.itineraryTitle}{booking.destination ? ` · ${booking.destination}` : ''}</span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber}</h1>
+                <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber || booking.bookingFileName || 'Block booking'}</h1>
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">
@@ -381,6 +383,13 @@ export default function BookingDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Block booking — assign tasks → Excel sheets → confirm / cancel the departure */}
+      {isBlock && (
+        <div className="max-w-7xl mx-auto px-6 pt-5">
+          <BlockBookingNextSteps booking={booking} />
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="bg-white border-b border-slate-200 px-6">

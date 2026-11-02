@@ -12,6 +12,7 @@ import { BookingVendorInvoicesController, VendorInvoiceQueueController } from '.
 import { BookingTicketingController, TicketingOverviewController } from './controllers/booking-ticketing.controller';
 import { BookingInvoiceTrackingController } from './controllers/booking-invoice-tracking.controller';
 import { BookingAgentEmailController } from './controllers/booking-agent-email.controller';
+import { BookingBlockWorkflowController } from './controllers/booking-block-workflow.controller';
 
 // Services
 import { BookingsService } from './services/bookings.service';
@@ -31,6 +32,7 @@ import { BookingTicketingService } from './services/booking-ticketing.service';
 import { BookingTicketingReminderService } from './services/booking-ticketing-reminder.service';
 import { BookingInvoiceTrackingService } from './services/booking-invoice-tracking.service';
 import { BookingAgentEmailService } from './services/booking-agent-email.service';
+import { BookingBlockWorkflowService } from './services/booking-block-workflow.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -119,7 +121,7 @@ import { NotificationsModule } from '@app/notification';
     // reaching PaymentsController#findAll. BookingFulfillmentController's
     // routes are all two-plus segments ('bookings/:bookingId/...') so it
     // doesn't collide with anything here and its position doesn't matter.
-    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController],
+    controllers: [PaymentsController, BookingsController, BookingFulfillmentController, BookingRevisionsController, MyTasksController, VendorEmailRemindersController, BookingVendorInvoicesController, VendorInvoiceQueueController, BookingTicketingController, TicketingOverviewController, BookingInvoiceTrackingController, BookingAgentEmailController, BookingBlockWorkflowController],
     providers: [
         BookingsService,
         PaymentsService,
@@ -138,6 +140,7 @@ import { NotificationsModule } from '@app/notification';
         BookingTicketingReminderService,
         BookingInvoiceTrackingService,
         BookingAgentEmailService,
+        BookingBlockWorkflowService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService],
 })

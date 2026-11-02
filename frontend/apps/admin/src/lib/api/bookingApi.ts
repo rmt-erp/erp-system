@@ -126,6 +126,12 @@ export interface Booking {
    * so older API responses read as a standard booking.
    */
   bookingType?: 'standard' | 'block';
+  /**
+   * Block bookings only — the workflow step: created → tasks_assigned → departure_confirmed →
+   * qt_generated → handed_over, or cancelled (see blockWorkflowApi.BlockStage). Null / absent for
+   * standard bookings.
+   */
+  blockStage?: 'created' | 'tasks_assigned' | 'departure_confirmed' | 'qt_generated' | 'handed_over' | 'cancelled' | null;
   /** Block bookings only — single rooms held. */
   blockSingleRooms?: number;
   /** Block bookings only — double/twin rooms held. */
