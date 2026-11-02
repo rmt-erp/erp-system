@@ -23,8 +23,11 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 // "Next steps" card of a BLOCK booking (shown on the booking detail page).
 //
-//   1  Assign tasks      Sales sends the block to Reservation + Ticketing (tasks) and
-//                        Transport + Permit (information only).
+//   1  Assign tasks      Sales tells each department ON ITS OWN (one "Assign" per department card):
+//                        Reservation (hotels + activities) and Ticketing (flights) get a task;
+//                        Transport and Permit are only notified. Once Reservation and Ticketing both
+//                        have their task the booking moves on to step 3.
+//                        Department staff only ever see THEIR OWN department's card and task.
 //   2  Excel sheets      Reservation downloads the hotels to be booked; Ticketing downloads the
 //                        flight sectors to be booked. Transport / Permit have nothing to do.
 //   3  Decide            Sales confirms or cancels the departure date.
@@ -112,8 +115,11 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
   const mySection = sectionForDepartment(user?.department);
   const showHotelSheet = !mySection || mySection === 'stay';
   const showFlightSheet = !mySection || mySection === 'flight';
+  // Staff of a work department (Reservation, Ticketing, Transport, Permit …) receive tasks — they never hand them out.
+  const isDeptStaff = !!mySection;
 
-  const [assignOpen, setAssignOpen] = useState(false);
+  // The department card whose "Assign" dialog is open (departments are assigned one at a time).
+  const [assignTarget, setAssignTarget] = useState<BlockWorkflowTarget | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [qtOpen, setQtOpen] = useState(false);
@@ -131,13 +137,22 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
   };
 
   const assign = useMutation({
-    mutationFn: () => blockWorkflowApi.assignTasks(bookingId, { note: note.trim() || undefined, dueDate: dueDate || undefined }),
+    mutationFn: () =>
+      blockWorkflowApi.assignTasks(bookingId, {
+        // One department per call — each gets its own task, note and due date.
+        sections: assignTarget ? [assignTarget.section] : undefined,
+        note: note.trim() || undefined,
+        dueDate: dueDate || undefined,
+      }),
     onSuccess: (r) => {
-      setAssignOpen(false);
+      setAssignTarget(null);
       setNote('');
       setDueDate('');
       refresh();
-      toast({ title: 'Tasks assigned', description: `Sent to ${r.sent.map((s) => s.label).join(', ')}.` });
+      toast({
+        title: 'Task assigned',
+        description: r.sent.length ? `Sent to ${r.sent.map((s) => s.label).join(', ')}.` : 'Nothing was sent.',
+      });
     },
     onError: (e) => toast({ title: 'Could not assign tasks', description: errMsg(e, 'Please try again.'), variant: 'destructive' }),
   });
@@ -222,8 +237,20 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
   if (isError || !state) return null;
 
   const stage = state.stage;
-  const tasksSent = stage !== 'created';
+  // Has this department been given its task yet? (Bookings past the first step were assigned before departments
+  // were told one by one, so they count as told.)
+  const sentTo = (section: BlockWorkflowTarget['section']) =>
+    stage !== 'created' || !!state.targets.find((t) => t.section === section)?.assigned;
   const missingAction = state.targets.filter((t) => t.action && !t.ready);
+  const assignableStage = stage === 'created' || stage === 'tasks_assigned';
+  const canAssign = canEdit && !isDeptStaff && state.can.assignTasks;
+  // Reservation sees only Reservation, Ticketing only Ticketing …; everyone else sees every department.
+  const visibleTargets = mySection && state.targets.some((t) => t.section === mySection)
+    ? state.targets.filter((t) => t.section === mySection)
+    : state.targets;
+  const workTargets = state.targets.filter((t) => t.action);
+  const workTold = workTargets.filter((t) => t.assigned).length;
+  const myTarget = isDeptStaff ? state.targets.find((t) => t.section === mySection) : undefined;
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl shadow-sm">
@@ -236,12 +263,13 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
       </div>
 
       <div className="px-5 py-4 space-y-4">
-        {/* Who gets what */}
+        {/* Who gets what — one card per department, each assigned on its own */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {state.targets.map((t) => {
+          {visibleTargets.map((t) => {
             const Icon = TARGET_ICON[t.section];
+            const told = t.assigned || (stage !== 'created' && stage !== 'tasks_assigned');
             return (
-              <div key={t.section} className="rounded-lg border border-slate-200 px-3 py-2.5">
+              <div key={t.section} className="rounded-lg border border-slate-200 px-3 py-2.5 flex flex-col">
                 <div className="flex items-center gap-2">
                   <Icon className="w-4 h-4 text-slate-500" />
                   <span className="text-sm font-semibold text-slate-800">{t.label}</span>
@@ -249,7 +277,7 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
                 <p className="text-[11px] text-slate-500 mt-1">
                   {t.action
                     ? t.section === 'stay'
-                      ? 'Task — book the hotels'
+                      ? 'Task — book the hotels and activities'
                       : 'Task — book the flight sectors'
                     : 'Notification only — nothing to do'}
                 </p>
@@ -258,6 +286,19 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
                     <AlertTriangle className="w-3 h-3" /> No active department set up
                   </p>
                 )}
+                {t.assigned ? (
+                  <p className="text-[11px] text-emerald-700 mt-1.5 flex items-center gap-1 font-medium">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {t.action ? 'Task sent' : 'Notified'}
+                    {t.assignedAt ? ` · ${new Date(t.assignedAt).toLocaleDateString()}` : ''}
+                  </p>
+                ) : canAssign && assignableStage && t.ready ? (
+                  <Button size="sm" variant="outline" className="mt-2 self-start" onClick={() => setAssignTarget(t)}>
+                    <Send className="w-3.5 h-3.5" /> {t.action ? 'Assign task' : 'Notify'}
+                  </Button>
+                ) : !told ? (
+                  <p className="text-[11px] text-slate-400 mt-1.5">Not sent yet</p>
+                ) : null}
               </div>
             );
           })}
@@ -266,15 +307,22 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
         {/* Step 1 */}
         {stage === 'created' && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-orange-50 border border-orange-200 px-4 py-3">
-            <p className="text-xs text-orange-800">
-              Tell the departments about this block booking. Reservation and Ticketing get a task; Transport and Permit are only notified.
-            </p>
-            {canEdit && state.can.assignTasks ? (
-              <Button size="sm" onClick={() => setAssignOpen(true)} disabled={missingAction.length > 0}>
-                <Send className="w-3.5 h-3.5" /> Assign tasks
-              </Button>
+            {isDeptStaff ? (
+              <p className="text-xs text-orange-800">
+                {myTarget?.assigned
+                  ? 'Your department has its task for this block booking.'
+                  : 'Waiting for Sales to assign your department\'s task.'}
+              </p>
             ) : (
-              <span className="text-[11px] text-orange-700">Waiting for Sales to assign the tasks.</span>
+              <>
+                <p className="text-xs text-orange-800">
+                  Assign each department its own task using the cards above. Reservation (hotels and activities) and
+                  Ticketing (flights) get a task; Transport and Permit are only notified.
+                </p>
+                <span className="text-[11px] font-semibold text-orange-700">
+                  {workTold} of {workTargets.length} tasks assigned
+                </span>
+              </>
             )}
           </div>
         )}
@@ -285,16 +333,16 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
           </p>
         )}
 
-        {/* Step 2 — the Excel sheets */}
-        {tasksSent && stage !== 'cancelled' && (showHotelSheet || showFlightSheet) && (
+        {/* Step 2 — the Excel sheets (each shows once ITS department has been given the task) */}
+        {stage !== 'cancelled' && ((showHotelSheet && sentTo('stay')) || (showFlightSheet && sentTo('flight'))) && (
           <div className="flex flex-wrap items-center gap-2">
-            {showHotelSheet && (
+            {showHotelSheet && sentTo('stay') && (
               <Button variant="outline" size="sm" onClick={downloadHotels} disabled={downloading !== null}>
                 {downloading === 'hotel' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Hotels to be booked (Excel)
               </Button>
             )}
-            {showFlightSheet && (
+            {showFlightSheet && sentTo('flight') && (
               <Button variant="outline" size="sm" onClick={downloadFlights} disabled={downloading !== null}>
                 {downloading === 'flight' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Flight sectors to be booked (Excel)
@@ -383,29 +431,33 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
         <BlockQtGenerateDialog booking={booking} finalTargets={state.finalTargets} open={qtOpen} onClose={() => setQtOpen(false)} />
       )}
 
-      {/* Assign tasks */}
-      <Dialog open={assignOpen} onOpenChange={(o: boolean) => { if (!assign.isPending) setAssignOpen(o); }}>
+      {/* Assign ONE department */}
+      <Dialog open={!!assignTarget} onOpenChange={(o: boolean) => { if (!assign.isPending && !o) setAssignTarget(null); }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Assign tasks to the departments</DialogTitle>
+            <DialogTitle>{assignTarget?.action ? 'Assign task to' : 'Notify'} {assignTarget?.label}</DialogTitle>
             <DialogDescription>
-              Reservation and Ticketing get a task. Transport and Permit are only notified about the group departure.
+              {assignTarget?.section === 'stay' && 'Reservation gets a task to book the hotels and activities of this block booking. Only Reservation sees it.'}
+              {assignTarget?.section === 'flight' && 'Ticketing gets a task to book the flight sectors of this block booking. Only Ticketing sees it.'}
+              {assignTarget && !assignTarget.action && `${assignTarget.label} is only told about the group departure — there is nothing for them to do.`}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <div>
               <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Note (optional)</label>
-              <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={2000} placeholder="Anything the departments should know…" />
+              <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} maxLength={2000} placeholder={`Anything ${assignTarget?.label ?? 'the department'} should know…`} />
             </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Due date for Reservation / Ticketing (optional)</label>
-              <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-            </div>
+            {assignTarget?.action && (
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Due date (optional)</label>
+                <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+              </div>
+            )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAssignOpen(false)} disabled={assign.isPending}>Close</Button>
-            <Button onClick={() => assign.mutate()} disabled={assign.isPending}>
-              {assign.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Send to departments
+            <Button variant="outline" onClick={() => setAssignTarget(null)} disabled={assign.isPending}>Close</Button>
+            <Button onClick={() => assign.mutate()} disabled={assign.isPending || !assignTarget}>
+              {assign.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Send to {assignTarget?.label}
             </Button>
           </DialogFooter>
         </DialogContent>
