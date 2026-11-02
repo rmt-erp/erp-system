@@ -23,6 +23,10 @@ export interface BlockWorkflowTarget {
   departmentNames: string[];
   /** false when no active department owns this section (Settings → Departments). */
   ready: boolean;
+  /** This department has already been given its task / notification. */
+  assigned: boolean;
+  /** When it was told (ISO), if it has been. */
+  assignedAt: string | null;
 }
 
 /** A department told once the QT is generated. `headline` is the first line of its task and e-mail subject. */
@@ -83,6 +87,11 @@ export interface QtGeneratePayload {
 }
 
 export interface AssignBlockTasksPayload {
+  /**
+   * Which department(s) to tell — each department is assigned on its own: stay (Reservation), flight
+   * (Ticketing), transport, permit. Omit to tell every department that has not been told yet.
+   */
+  sections?: BlockWorkflowTarget['section'][];
   note?: string;
   priority?: BookingTaskPriority;
   /** yyyy-MM-dd — due date of the Reservation / Ticketing tasks. */

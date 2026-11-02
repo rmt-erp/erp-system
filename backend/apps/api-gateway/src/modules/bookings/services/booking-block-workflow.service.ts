@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
-import { hasBookingEditorRole } from '@app/auth';
+import { hasBookingEditorRole, User } from '@app/auth';
 import { Booking, BookingStatus } from '../entities/booking.entity';
 import { BookingTask, BookingTaskStatus } from '../entities/booking-task.entity';
 import { BookingTaskReply } from '../entities/booking-task-reply.entity';
@@ -13,7 +13,7 @@ import { BookingTaskService } from './booking-task.service';
 import { AssignBlockTasksDto, BlockHandoverDto, CancelBlockDepartureDto, QtGenerateDto } from '../dto/block-workflow.dto';
 import { planTripAmendment, toIsoDate } from '../utils/booking-trip-amend.util';
 import { RevisionValidationError } from '../utils/booking-revision.util';
-import { departmentOwnsSection } from '../utils/task-section.util';
+import { departmentOwnsSection, sectionForDepartment } from '../utils/task-section.util';
 import {
   BLOCK_DEPARTMENT_TARGETS,
   BLOCK_FINAL_TARGETS,
@@ -39,7 +39,16 @@ export interface BlockWorkflowState {
   /** The QT ref number — null until QT Generate. */
   bookingNumber: string | null;
   /** The departments a block booking is sent to, and whether each has an active department set up. */
-  targets: { section: string; label: string; action: boolean; departmentNames: string[]; ready: boolean }[];
+  targets: {
+    section: string;
+    label: string;
+    action: boolean;
+    departmentNames: string[];
+    ready: boolean;
+    /** This department has already been given its task / notification. */
+    assigned: boolean;
+    assignedAt: Date | null;
+  }[];
   /** Who is told when the QT is generated (Phase 3), and whether each has an active department. */
   finalTargets: { section: string; label: string; headline: string; required: boolean; ready: boolean }[];
   /** What the signed-in user may do right now. */
@@ -88,12 +97,15 @@ const fmtDate = fmtBlockDate;
 @Injectable()
 export class BookingBlockWorkflowService {
   private readonly logger = new Logger(BookingBlockWorkflowService.name);
+  /** Bookings whose departments are being told right now — stops a double click creating two tasks. */
+  private readonly assigning = new Set<string>();
 
   constructor(
     @InjectRepository(Booking) private readonly bookingRepo: Repository<Booking>,
     @InjectRepository(BookingTask) private readonly taskRepo: Repository<BookingTask>,
     @InjectRepository(BookingTaskReply) private readonly replyRepo: Repository<BookingTaskReply>,
     @InjectRepository(Department) private readonly departmentRepo: Repository<Department>,
+    @InjectRepository(User) private readonly userRepo: Repository<User>,
     private readonly bookingsService: BookingsService,
     private readonly taskService: BookingTaskService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
@@ -106,6 +118,26 @@ export class BookingBlockWorkflowService {
     const stage = this.stageOf(booking);
     const departments = await this.activeDepartments();
     const canDecide = this.canDecide(booking, user);
+    const assignedAt = await this.assignedSections(booking.id);
+    const assignable = stage === 'created' || stage === 'tasks_assigned';
+
+    const allTargets = BLOCK_DEPARTMENT_TARGETS.map((t) => {
+      const owning = departments.filter((d) => departmentOwnsSection(d, t.section));
+      return {
+        section: t.section as string,
+        label: t.label,
+        action: t.action,
+        departmentNames: owning.map((d) => d.name),
+        ready: owning.length > 0,
+        assigned: assignedAt.has(t.section),
+        assignedAt: assignedAt.get(t.section) ?? null,
+      };
+    });
+
+    // Department staff (Reservation, Ticketing, Transport, Permit) only see THEIR OWN part of the block booking —
+    // never another department's task. Sales / admins (who can decide) and anyone without a work department see all.
+    const mine = canDecide ? null : await this.viewerSection(user);
+    const targets = mine && allTargets.some((t) => t.section === mine) ? allTargets.filter((t) => t.section === mine) : allTargets;
 
     return {
       bookingId: booking.id,
@@ -114,16 +146,7 @@ export class BookingBlockWorkflowService {
       stageUpdatedAt: booking.blockStageUpdatedAt ?? null,
       cancelReason: booking.blockCancelReason ?? null,
       bookingNumber: booking.bookingNumber || null,
-      targets: BLOCK_DEPARTMENT_TARGETS.map((t) => {
-        const owning = departments.filter((d) => departmentOwnsSection(d, t.section));
-        return {
-          section: t.section,
-          label: t.label,
-          action: t.action,
-          departmentNames: owning.map((d) => d.name),
-          ready: owning.length > 0,
-        };
-      }),
+      targets,
       finalTargets: BLOCK_FINAL_TARGETS.map((t) => ({
         section: t.section,
         label: t.label,
@@ -132,7 +155,8 @@ export class BookingBlockWorkflowService {
         ready: departments.some((d) => departmentOwnsSection(d, t.section)),
       })),
       can: {
-        assignTasks: stage === 'created',
+        // Departments are told one by one, so this stays on while any department has not been told yet.
+        assignTasks: assignable && allTargets.some((t) => !t.assigned),
         confirmDeparture: stage === 'tasks_assigned' && canDecide,
         cancelDeparture: stage === 'tasks_assigned' && canDecide,
         qtGenerate: stage === 'departure_confirmed' && canDecide,
@@ -145,25 +169,52 @@ export class BookingBlockWorkflowService {
 
   async assignTasks(bookingId: string, dto: AssignBlockTasksDto, user?: RequestUser | null): Promise<BlockWorkflowResult> {
     const booking = await this.loadBlock(bookingId, user);
-    if (this.stageOf(booking) !== 'created') {
-      throw new BadRequestException('Tasks have already been assigned for this block booking.');
+    const stage = this.stageOf(booking);
+    if (stage !== 'created' && stage !== 'tasks_assigned') {
+      throw new BadRequestException('Tasks can only be assigned before the departure is confirmed or cancelled.');
     }
     if (booking.status === BookingStatus.CANCELLED) {
       throw new BadRequestException('This block booking is cancelled.');
     }
+    if (this.assigning.has(bookingId)) {
+      throw new ConflictException('The departments are already being told. Refresh the page.');
+    }
 
-    // Check every department BEFORE anything is created, so a missing department never leaves half the tasks sent.
-    const { runnable, skipped } = await this.planTargets();
-
-    // Claim the step first: a double click (or two users at once) can only win this update once.
-    await this.claimStage(bookingId, 'created', 'tasks_assigned');
+    this.assigning.add(bookingId);
     try {
+      // Each department is told on its own: the caller names the department(s); no name = everyone not told yet.
+      const done = await this.assignedSections(bookingId);
+      const known = new Set<string>(BLOCK_DEPARTMENT_TARGETS.map((t) => t.section));
+      const wanted = (dto.sections?.length ? [...new Set(dto.sections)] : BLOCK_DEPARTMENT_TARGETS.filter((t) => !done.has(t.section)).map((t) => t.section)) as string[];
+      const unknown = wanted.filter((sct) => !known.has(sct));
+      if (unknown.length) throw new BadRequestException(`Unknown department: ${unknown.join(', ')}.`);
+      if (wanted.length === 0) throw new BadRequestException('Every department has already been told about this block booking.');
+
+      const told = BLOCK_DEPARTMENT_TARGETS.filter((t) => wanted.includes(t.section) && done.has(t.section));
+      if (told.length) {
+        throw new BadRequestException(`${told.map((t) => t.label).join(' and ')} ${told.length === 1 ? 'has' : 'have'} already been given a task for this block booking.`);
+      }
+
+      const targets = BLOCK_DEPARTMENT_TARGETS.filter((t) => wanted.includes(t.section));
+      // Check the department(s) BEFORE anything is created.
+      const { runnable, skipped } = await this.planTargets(targets);
+      if (runnable.length === 0) {
+        throw new BadRequestException(`No active department found for ${targets.map((t) => t.label).join(' and ')}. Add it under Settings → Departments, then try again.`);
+      }
+
       const sent = await this.sendToDepartments(booking, runnable, 'assign', dto, user);
-      return { stage: 'tasks_assigned', sent, skipped };
-    } catch (err) {
-      // Nothing was announced as a whole — put the booking back so the user can try again.
-      await this.setStage(bookingId, 'created');
-      throw err;
+
+      // The booking moves on to "Confirm or cancel" once every department that has real work (Reservation, Ticketing) has its task.
+      const nowDone = new Set<string>([...done.keys(), ...runnable.map((t) => t.section)]);
+      const allWorkTold = BLOCK_DEPARTMENT_TARGETS.filter((t) => t.action).every((t) => nowDone.has(t.section));
+      let newStage: BlockStage = stage;
+      if (stage === 'created' && allWorkTold) {
+        await this.claimStage(bookingId, 'created', 'tasks_assigned');
+        newStage = 'tasks_assigned';
+      }
+      return { stage: newStage, sent, skipped };
+    } finally {
+      this.assigning.delete(bookingId);
     }
   }
 
@@ -188,7 +239,11 @@ export class BookingBlockWorkflowService {
       throw new BadRequestException('Assign the tasks to the departments first, then confirm or cancel the departure.');
     }
 
-    const { runnable, skipped } = await this.planTargets();
+    // Only the departments that were actually told about this departure are told to cancel. (A booking whose
+    // tasks cannot be found falls back to every department, as before.)
+    const told = await this.assignedSections(bookingId);
+    const toCancel = BLOCK_DEPARTMENT_TARGETS.filter((t) => told.has(t.section));
+    const { runnable, skipped } = await this.planTargets(toCancel.length ? toCancel : BLOCK_DEPARTMENT_TARGETS);
     const reason = dto.reason?.trim() || null;
 
     await this.claimStage(bookingId, 'tasks_assigned', 'cancelled');
@@ -452,13 +507,15 @@ export class BookingBlockWorkflowService {
    * Splits the four targets into the ones that can be sent and the information-only ones that have no
    * department yet. A missing department for Reservation / Ticketing is an error — real work would be lost.
    */
-  private async planTargets(): Promise<{ runnable: BlockDepartmentTarget[]; skipped: { section: string; label: string }[] }> {
+  private async planTargets(
+    only: readonly BlockDepartmentTarget[] = BLOCK_DEPARTMENT_TARGETS,
+  ): Promise<{ runnable: BlockDepartmentTarget[]; skipped: { section: string; label: string }[] }> {
     const departments = await this.activeDepartments();
     const runnable: BlockDepartmentTarget[] = [];
     const skipped: { section: string; label: string }[] = [];
     const missingAction: string[] = [];
 
-    for (const t of BLOCK_DEPARTMENT_TARGETS) {
+    for (const t of only) {
       const has = departments.some((d) => departmentOwnsSection(d, t.section));
       if (has) runnable.push(t);
       else if (t.action) missingAction.push(t.label);
@@ -470,6 +527,32 @@ export class BookingBlockWorkflowService {
       );
     }
     return { runnable, skipped };
+  }
+
+  /**
+   * Which departments have already been given their task for this block booking → when. Worked out from the
+   * tasks themselves, so it needs no extra column and also covers bookings assigned before departments were
+   * told one by one. A block assign task is recognised by its first line ("Block booking …", see buildNote);
+   * the cancel notice ("… has been CANCELLED") and tasks made from the Itinerary tab are not counted.
+   */
+  private async assignedSections(bookingId: string): Promise<Map<string, Date>> {
+    const tasks = await this.taskRepo.find({ where: { bookingId }, order: { createdAt: 'ASC' } });
+    const out = new Map<string, Date>();
+    for (const t of tasks) {
+      const desc = (t.description ?? '').trim();
+      if (!t.section || !desc.startsWith('Block booking') || desc.includes('has been CANCELLED')) continue;
+      if (!out.has(t.section)) out.set(t.section, t.createdAt);
+    }
+    return out;
+  }
+
+  /** The Itinerary-table section the signed-in user's department owns (null for Sales / admins / unknown). */
+  private async viewerSection(user?: RequestUser | null): Promise<string | null> {
+    if (!user?.id) return null;
+    const row = await this.userRepo.findOne({ where: { id: user.id }, select: ['id', 'departmentId'] });
+    if (!row?.departmentId) return null;
+    const dept = await this.departmentRepo.findOne({ where: { id: row.departmentId } });
+    return sectionForDepartment(dept);
   }
 
   /** Atomically moves the stage from `from` to `to`; fails if someone else already moved it. */
@@ -560,10 +643,10 @@ export class BookingBlockWorkflowService {
     let action: string;
     if (kind === 'cancel') {
       action = target.action
-        ? `This departure has been CANCELLED. Please cancel the ${target.label === 'Ticketing' ? 'flight' : 'hotel'} bookings made for it.`
+        ? `This departure has been CANCELLED. Please cancel the ${target.label === 'Ticketing' ? 'flight' : 'hotel and activity'} bookings made for it.`
         : 'This departure has been CANCELLED. No action needed from your department.';
     } else if (target.section === 'stay') {
-      action = 'Please download the Excel sheet of hotels to be booked from the booking page (Block booking panel) and book them.';
+      action = 'Please book the hotels and activities for this departure. Download the Excel sheet of hotels to be booked from the booking page (Block booking panel).';
     } else if (target.section === 'flight') {
       action = 'Please download the Excel sheet of flight sectors to be booked from the booking page (Block booking panel) and book them.';
     } else {
