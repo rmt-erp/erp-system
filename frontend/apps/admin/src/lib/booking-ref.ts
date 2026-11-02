@@ -2,8 +2,8 @@
  * Booking ref number helpers.
  *
  * A BLOCK booking is created without a booking ref number (e.g. "026QT0001"). The API
- * returns `bookingNumber: ''` for it until the confirmed block booking is amended — that
- * is when the number is generated. Use these helpers wherever the number is displayed so a
+ * returns `bookingNumber: ''` for it until Sales presses QT Generate (after confirming the
+ * departure) — that is when the number is generated. Use these helpers wherever the number is displayed so a
  * block booking never shows up with a blank title.
  */
 
@@ -30,4 +30,4 @@ export function bookingRef(b: BookingRefSource | null | undefined): string {
 
 /** The message shown wherever a block booking is still waiting for its ref number. */
 export const BLOCK_REF_PENDING_NOTE =
-  'No booking ref number yet. It is generated when this block booking is amended after confirmation.';
+  'No booking ref number yet. It is generated when Sales confirms the departure and presses QT Generate.';

@@ -225,7 +225,10 @@ export class BookingVendorEmailService {
         sent,
       };
     });
-    return { canSend: true, vendors: vendors.sort((a, b) => a.vendorName.localeCompare(b.vendorName)) };
+    // Keep the vendors in ITINERARY order — the order they first appear in the booking's day accordion
+    // (Day 1's first hotel first, and so on). `vendorIds` is built from `lines`, which collectVendorLines
+    // returns in itinerary order, and Set / map preserve it, so no further sorting is wanted here.
+    return { canSend: true, vendors };
   }
 
   // ── Compose ─────────────────────────────────────────────────────────────

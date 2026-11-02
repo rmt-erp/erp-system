@@ -418,7 +418,9 @@ export function ItemSearchModal({
         if (type === "activity") {
           const { groups } = await fetchActivityGroups(q);
           setActivityGroups(groups);
-          if (q) setSelectedGroup(null);
+          // Deliberately NOT resetting selectedGroup here: typing in the search box
+          // while inside a group must keep you in that group and just filter its
+          // services (previously it bounced you back to the group list).
         } else if (type === "airline" && !selectedAirlineGroup) {
           // Step 1: show airline partner groups (local / foreigner), not services yet.
           setLoadingGroups(true);
@@ -827,7 +829,7 @@ export function ItemSearchModal({
           {/* Activity: service list inside group */}
           {isActivityServiceView && groupServices.length === 0 && (
             <div style={{ padding: 32, textAlign: "center", color: "#94A3B8", fontSize: 13 }}>
-              No services in this group
+              {query.trim() ? `No services match “${query.trim()}” in this group` : "No services in this group"}
             </div>
           )}
           {isActivityServiceView &&

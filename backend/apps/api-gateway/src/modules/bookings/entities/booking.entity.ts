@@ -1,4 +1,5 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from 'typeorm';
+import type { BlockStage } from '../utils/block-workflow.util';
 
 export enum BookingStatus {
     DRAFT = 'draft',                 // created from itinerary, PDF not yet sent
@@ -184,6 +185,21 @@ export class Booking {
     /** Block bookings only — number of rooms held for the tour leader(s). 0 for standard bookings. */
     @Column({ name: 'block_tour_leader_rooms', type: 'int', default: 0 })
     blockTourLeaderRooms: number;
+
+    /**
+     * Block bookings only — the step of the block-booking workflow this booking is on
+     * (see utils/block-workflow.util.ts). NULL for standard bookings.
+     */
+    @Column({ name: 'block_stage', type: 'varchar', length: 30, nullable: true })
+    blockStage: BlockStage | null;
+
+    /** Block bookings only — when blockStage last changed. */
+    @Column({ name: 'block_stage_updated_at', type: 'timestamptz', nullable: true })
+    blockStageUpdatedAt: Date | null;
+
+    /** Block bookings only — optional note typed when the departure was cancelled. */
+    @Column({ name: 'block_cancel_reason', type: 'text', nullable: true })
+    blockCancelReason: string | null;
 
     /** Combined title, e.g. "International Arrival Package + Cooking Course + Annapurna Poonhill Trek" for multi-package bookings. */
     @Column({ name: 'itinerary_title', type: 'varchar', nullable: true })

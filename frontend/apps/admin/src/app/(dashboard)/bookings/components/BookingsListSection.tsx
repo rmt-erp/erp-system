@@ -12,6 +12,7 @@ import { DeleteBookingDialog } from './DeleteBookingDailog';
 import { getConfirmBlockers } from './booking-confirm-readiness';
 import { SendAgentEmailButton } from './SendAgentEmailDialog';
 import { AssignBookingTaskMenu } from './AssignBookingTaskMenu';
+import { BookingRowDecisionActions } from './BookingRowDecisionActions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { bookingRef } from '@/lib/booking-ref';
@@ -136,6 +137,19 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
   { value: 'completed', label: 'Completed' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
+
+/**
+ * Where a block booking is in its workflow (Assign tasks → Confirm / Cancel → QT Generate → Handed over).
+ * Shown under the booking status in the Block Booking view so Sales can see what is waiting for them.
+ */
+const BLOCK_STAGE_CHIP: Record<string, { label: string; className: string }> = {
+  created: { label: 'Step 1 · Assign tasks', className: 'bg-orange-50 text-orange-700 border-orange-200' },
+  tasks_assigned: { label: 'Step 2 · Confirm or cancel', className: 'bg-amber-50 text-amber-700 border-amber-200' },
+  departure_confirmed: { label: 'Step 3 · QT Generate', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  qt_generated: { label: 'QT done · tell departments', className: 'bg-amber-50 text-amber-700 border-amber-200' },
+  handed_over: { label: 'Handed over', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  cancelled: { label: 'Departure cancelled', className: 'bg-rose-50 text-rose-600 border-rose-200' },
+};
 
 /** Ticketing status of one booking: progress chip, "n/m with PNR", and the next time limit. */
 function TicketingCell({ booking, summary }: { booking: Booking; summary?: TicketingBookingSummary }) {
@@ -342,12 +356,15 @@ export function BookingsListSection({
   bookingType,
   itineraryId,
   allowAssignTask = false,
+  allowConfirmCancel = false,
 }: {
   onTotalChange?: (total: number) => void;
   bookingType?: 'standard' | 'block';
   itineraryId?: string;
   /** Show the per-row "Assign task to a department" action (Sales on the All Bookings page). Off by default. */
   allowAssignTask?: boolean;
+  /** Show the per-row Confirm / Cancel buttons (Sales on the All Bookings page). Off by default. */
+  allowConfirmCancel?: boolean;
 }) {
   const isBlockView = bookingType === 'block';
   const [page, setPage] = useState(1);
@@ -669,6 +686,11 @@ export function BookingsListSection({
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${sc.className}`}>
                               {sc.label}
                             </span>
+                            {b.blockStage && BLOCK_STAGE_CHIP[b.blockStage] && (
+                              <p className={`mt-1 inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${BLOCK_STAGE_CHIP[b.blockStage].className}`}>
+                                {BLOCK_STAGE_CHIP[b.blockStage].label}
+                              </p>
+                            )}
                           </td>
                         </>
                       ) : (
@@ -742,6 +764,13 @@ export function BookingsListSection({
                               ? <Loader2 className="w-4 h-4 animate-spin" />
                               : <Download className="w-4 h-4" />}
                           </Button>
+                          {allowConfirmCancel && (
+                            <BookingRowDecisionActions
+                              booking={b}
+                              suppliers={suppliersByBooking.get(b.id)?.data}
+                              suppliersLoading={suppliersByBooking.get(b.id)?.loading ?? false}
+                            />
+                          )}
                           {showAssignTask && b.status !== 'cancelled' && (
                             <AssignBookingTaskMenu bookingId={b.id} bookingNumber={b.bookingNumber} />
                           )}
