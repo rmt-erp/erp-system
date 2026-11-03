@@ -290,6 +290,9 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
   const invalidAddresses = [...to, ...cc, ...bcc].filter((e) => !EMAIL_RE.test(e));
   const stillAmendmentPlaceholder = kind === "amendment" && stripHtml(bodyHtml).includes(AMENDMENT_NOTE_MARKER);
   const alreadySent = selectedVendor?.sent[kind];
+  // The Stay preliminary email carries the borderless "Booking details" table — show it that way in the editor too,
+  // so the draft looks like what the hotel receives (the editor otherwise draws a grid around every table).
+  const plainTables = section === "stay" && kind === "preliminary";
   // The vendor's invoice is approved → its services are blocked, so no Amendment email (Preliminary / Final still go out).
   const amendmentLocked = kind === "amendment" && !!selectedVendor?.serviceBlocked;
   const canSend =
@@ -620,7 +623,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
 
                   <div className="space-y-1">
                     <Label className="text-xs">Message</Label>
-                    <div className="overflow-hidden rounded-lg border border-input">
+                    <div className={`overflow-hidden rounded-lg border border-input ${plainTables ? "vendor-plain-tables" : ""}`}>
                       <RichTextEditor value={bodyHtml} onChange={setBodyHtml} placeholder="Write your message…" minHeight={260} compact />
                     </div>
                     <p className="text-[11px] text-slate-400">
@@ -695,6 +698,19 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
               )}
             </div>
           </div>
+
+          <style jsx global>{`
+            .vendor-plain-tables .rte-shell .ck-editor__editable table,
+            .vendor-plain-tables .rte-shell .ck-editor__editable table td,
+            .vendor-plain-tables .rte-shell .ck-editor__editable table th {
+              border: 1px solid transparent !important;
+              background: transparent !important;
+              text-align: left;
+            }
+            .vendor-plain-tables .rte-shell .ck-editor__editable table th {
+              font-weight: 700;
+            }
+          `}</style>
 
           <DialogFooter className="mt-1 border-t border-border/60 pt-3">
             <Button variant="outline" size="sm" onClick={() => setOpen(false)} disabled={sendMutation.isPending}>

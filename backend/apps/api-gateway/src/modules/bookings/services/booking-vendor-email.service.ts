@@ -13,6 +13,7 @@ import { VoucherStatus } from '../entities/booking-voucher.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
+import { Agent } from '../../inventory/entities/inventory.entity';
 import { BookingVoucherService } from './booking-voucher.service';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingTaskService } from './booking-task.service';
@@ -37,6 +38,8 @@ import {
   VENDOR_EMAIL_KIND_LABEL,
   buildServicesListText,
   buildServicesTableHtml,
+  buildStayDetailsHtml,
+  escapeHtml,
   formatEmailDate,
   leftoverPlaceholders,
   mergeVendorBody,
@@ -130,6 +133,8 @@ export class BookingVendorEmailService {
     private readonly userRepo: Repository<User>,
     @InjectRepository(Quotation)
     private readonly quotationRepo: Repository<Quotation>,
+    @InjectRepository(Agent)
+    private readonly agentRepo: Repository<Agent>,
     private readonly voucherService: BookingVoucherService,
     private readonly taskService: BookingTaskService,
     private readonly mailService: MailService,
@@ -258,6 +263,40 @@ export class BookingVendorEmailService {
     return q?.quotationNumber?.trim() ?? '';
   }
 
+  /**
+   * The company that handles this booking's agent (Agent → Invoicing Company, a Company legal name) —
+   * the "Greetings from …" line of the stay email. '' when the booking has no agent or the agent has none set.
+   */
+  private async agentCompanyFor(booking: Booking): Promise<string> {
+    if (!booking.agentId) return '';
+    const agent = await this.agentRepo
+      .findOne({ where: { id: booking.agentId }, select: ['id', 'invoicingCompany'] })
+      .catch(() => null);
+    return agent?.invoicingCompany?.trim() ?? '';
+  }
+
+  /** True when the sender has an email-signature image (Profile → Email Signature) that is added on send. */
+  private async senderHasSignatureImage(user?: RequestUser | null): Promise<boolean> {
+    if (!user?.id) return false;
+    return this.signatureService
+      .getPublic(user.id)
+      .then((s) => s.configured)
+      .catch(() => false);
+  }
+
+  /** "4 Adults" / "2 Adults + 1 Child" / "2 Adults + 1 Child + 1 Infant". */
+  private guestsText(booking: Booking): string {
+    const children = Math.max(0, Number(booking.childrenCount) || 0);
+    const infants = Math.max(0, Number(booking.infantsCount) || 0);
+    // paxSize is the booking's total pax count (adults + children); it wins when the adult count was left at its default.
+    const total = Math.max(Number(booking.paxSize) || 0, (Number(booking.adultsCount) || 0) + children);
+    const adults = Math.max(0, total - children);
+    const part = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : '');
+    return [part(adults, 'Adult', 'Adults'), part(children, 'Child', 'Children'), part(infants, 'Infant', 'Infants')]
+      .filter(Boolean)
+      .join(' + ');
+  }
+
   /** The latest preliminary email already sent to this vendor for these services (the thread a final email replies to). */
   private async latestPreliminary(
     bookingId: string,
@@ -286,6 +325,8 @@ export class BookingVendorEmailService {
     user: RequestUser | null | undefined,
     voucherNumbers: string,
     qtRefNo = '',
+    agentCompany = '',
+    hasSignatureImage = false,
   ): VendorEmailMergeFields {
     const tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
     const tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
@@ -309,6 +350,10 @@ export class BookingVendorEmailService {
       .filter((n): n is string => !!n)
       .join(', ');
 
+    const senderName = fullName(user) ?? process.env.MAIL_FROM_NAME ?? 'Reservations';
+    const senderEmail = user?.email ?? '';
+    const companyName = process.env.MAIL_FROM_NAME ?? 'Travel Desk';
+
     return {
       vendorName: vendor.name,
       contactPerson: vendor.contactPerson?.trim() || `${vendor.name} Team`,
@@ -319,9 +364,9 @@ export class BookingVendorEmailService {
       arrivalDate: formatEmailDate(tripStart),
       departureDate: formatEmailDate(tripEnd),
       voucherNumbers,
-      senderName: fullName(user) ?? process.env.MAIL_FROM_NAME ?? 'Reservations',
-      senderEmail: user?.email ?? '',
-      companyName: process.env.MAIL_FROM_NAME ?? 'Travel Desk',
+      senderName,
+      senderEmail,
+      companyName,
       bookingFileName: fileName,
       qtRefNo,
       fileRef: [fileName, qtRefNo].filter(Boolean).join(' / '),
@@ -331,16 +376,36 @@ export class BookingVendorEmailService {
       serviceDepartureDate: formatEmailDate(serviceEnd),
       serviceDates,
       servicesTableHtml: buildServicesTableHtml(lines, section),
+      agentCompany: agentCompany || companyName,
+      stayDetailsHtml:
+        section === 'stay'
+          ? buildStayDetailsHtml(lines, {
+              // The QT reference number; a booking that did not come from a quotation falls back to its own number.
+              bookingReference: qtRefNo || booking.bookingNumber,
+              bookingFileName: fileName,
+              guests: this.guestsText(booking),
+            })
+          : '',
+      // The sender's signature image is added at the end on send; without one, sign off with name / email / company.
+      senderSignatureHtml: hasSignatureImage
+        ? ''
+        : `<p>${[senderName, senderEmail, companyName].filter(Boolean).map(escapeHtml).join('<br/>')}</p>`,
     };
   }
 
   /** Saved template of this kind's category — the one asked for, else the default, else null (= built-in text). */
-  private async pickTemplate(kind: VendorEmailKind, templateId?: string) {
+  private async pickTemplate(kind: VendorEmailKind, section: VendorEmailSection, templateId?: string) {
     const category = VENDOR_EMAIL_CATEGORY[kind];
     // findAll(category) also returns "general" templates; vendor emails only use their own categories.
     const saved = (await this.emailTemplateService.findAll(category)).filter((t) => t.category === category);
-    const chosen = (templateId ? saved.find((t) => t.id === templateId) : null) ?? saved.find((t) => t.isDefault) ?? null;
-    return { saved, chosen };
+    // The Stay preliminary email always opens with the built-in hotel booking request (Reservation Team format);
+    // a saved template — the shared "default" one included — is only used when the sender picks it by hand.
+    const builtInIsDefault = section === 'stay' && kind === VendorEmailKind.PRELIMINARY;
+    const chosen =
+      (templateId ? saved.find((t) => t.id === templateId) : null) ??
+      (builtInIsDefault ? null : saved.find((t) => t.isDefault)) ??
+      null;
+    return { saved, chosen, builtInIsDefault };
   }
 
   async compose(
@@ -357,14 +422,18 @@ export class BookingVendorEmailService {
     const vendor = await this.vendorRepo.findOne({ where: { id: q.vendorId } });
     const vendorInfo = { name: vendor?.name ?? lines[0].vendorName, contactPerson: vendor?.contactPerson ?? null };
 
-    const { saved, chosen } = await this.pickTemplate(q.kind, q.templateId);
+    const { saved, chosen, builtInIsDefault } = await this.pickTemplate(q.kind, q.section, q.templateId);
     const builtIn = defaultVendorTemplate(q.kind, q.section);
     const subjectSrc = chosen?.subject ?? builtIn.subject;
     const bodySrc = chosen?.bodyHtml ?? builtIn.bodyHtml;
 
     // Voucher numbers don't exist until the final email is sent — leave the token in place.
-    const qtRefNo = await this.qtRefFor(booking);
-    const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo);
+    const [qtRefNo, agentCompany, hasSignatureImage] = await Promise.all([
+      this.qtRefFor(booking),
+      this.agentCompanyFor(booking),
+      this.senderHasSignatureImage(user),
+    ]);
+    const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage);
 
     // Every email the supplier has on file goes in To (sales desk first, then the general inbox);
     // the sender can still add more by hand in the dialog.
@@ -408,8 +477,8 @@ export class BookingVendorEmailService {
       templateId: chosen?.id ?? null,
       templateName: chosen?.name ?? builtIn.name,
       templates: [
-        { id: null, name: builtIn.name, isDefault: !saved.some((t) => t.isDefault) },
-        ...saved.map((t) => ({ id: t.id, name: t.name, isDefault: t.isDefault })),
+        { id: null, name: builtIn.name, isDefault: builtInIsDefault || !saved.some((t) => t.isDefault) },
+        ...saved.map((t) => ({ id: t.id, name: t.name, isDefault: t.isDefault && !builtInIsDefault })),
       ],
       serviceCount: lines.length,
       dayNumbers: [...new Set(lines.map((l) => l.dayNumber))].sort((a, b) => a - b),
@@ -468,8 +537,12 @@ export class BookingVendorEmailService {
     const voucherNumbers = vouchers.map((v) => v.voucherNumber);
 
     // 2) Merge once more (resolves {{voucherNumbers}} and any placeholder the sender typed in by hand).
-    const qtRefNo = await this.qtRefFor(booking);
-    const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo);
+    const [qtRefNo, agentCompany, hasSignatureImage] = await Promise.all([
+      this.qtRefFor(booking),
+      this.agentCompanyFor(booking),
+      this.senderHasSignatureImage(user),
+    ]);
+    const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo, agentCompany, hasSignatureImage);
     const subject = mergeVendorSubject(dto.subject, fields);
     const mergedBody = mergeVendorBody(dto.bodyHtml, fields, dto.kind);
 

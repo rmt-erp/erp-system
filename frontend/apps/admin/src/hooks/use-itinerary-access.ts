@@ -68,6 +68,7 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
   });
 
   const userId = user?.id ?? null;
+  const departmentId = user?.department?.id ?? null;
   return useMemo<ItineraryAccess>(() => {
     if (!hydrated) return { mode: 'loading', sections: [], hydrated };
     if (!user) return { mode: 'full', sections: [], hydrated };
@@ -83,11 +84,16 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
       if (!t.section || !isTaskSection(t.section)) continue;
       if (t.status === 'done' || t.status === 'cancelled') continue;
       if (userId && t.authorId === userId) continue; // sent BY this user, not assigned TO them
+      // The API also returns tasks an Admin / department head merely OVERSEES (view-only). Those must not
+      // unlock table columns: only a task routed to the user's own department, or one they are named on, does.
+      const routedToMyDepartment = !!departmentId && (t.departmentIds ?? []).includes(departmentId);
+      const namedOnTask = !!userId && ((t.assignees ?? []).some((a) => a.id === userId) || t.assigneeId === userId);
+      if (!routedToMyDepartment && !namedOnTask) continue;
       found.add(t.section);
     }
     const sections = Array.from(found);
     return sections.length > 0
       ? { mode: 'task', sections, hydrated }
       : { mode: 'none', sections: [], hydrated };
-  }, [hydrated, user, userId, isFullRole, isSales, taskGated, isLoading, isError, tasks]);
+  }, [hydrated, user, userId, departmentId, isFullRole, isSales, taskGated, isLoading, isError, tasks]);
 }

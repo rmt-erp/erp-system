@@ -24,6 +24,7 @@ import { PaxDetailsForm, buildEmptyPaxList, resizePaxList } from "../../new/[iti
 import { PaxSizeField, PaxRemovalDialog } from "../../new/[itineraryId]/components/PaxRemoval";
 import { removePaxByIds, paxHasDetails } from "@/lib/booking-pax";
 import { RoomAssignmentSection, buildRoomLabelLookup, pruneRoomAssignments } from "../../new/[itineraryId]/components/RoomAssignmentSection";
+import { hasBookingRef } from "@/lib/booking-ref";
 import { DayAccordion } from "../../../itinerary/plan/[id]/components/DayAccordion";
 import {
   fetchInventoryVehicleTypes,
@@ -319,6 +320,12 @@ function EditBookingPage() {
   // travel dates, room counts, itineraries / days) — pax details, room sharing, the booking
   // ref number and costing are hidden for it. Standard bookings show everything, as before.
   const isBlock = booking?.bookingType === "block";
+  // Once QT Generate has run (the block booking has its ref number, and its pax details + room types are
+  // saved) the booking is shown like a normal one: ref number, Pax Details and Room Sharing come back.
+  // Costing stays hidden — a block booking has none.
+  const qtDone = isBlock && hasBookingRef(booking);
+  const showPaxAndRooms = !isBlock || qtDone;
+  const showRefNumber = !isBlock || qtDone;
 
   // Pax size + pax details. Room booking is handled separately in `rooms`
   // (see RoomAssignmentSection) since a room is normally shared across
@@ -1403,7 +1410,7 @@ function EditBookingPage() {
           </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
-          {!isBlock && (
+          {showRefNumber && (
             <div style={{ fontSize: 10, fontWeight: 700, background: "#F0FDF4", color: "#15803D", border: "1px solid #DCFCE7", padding: "6px 12px", borderRadius: 8, display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.3 }}>
               <span style={{ textTransform: "uppercase", letterSpacing: "0.05em", fontSize: 9, opacity: 0.75 }}>Booking Ref Number</span>
               {booking.bookingNumber}
@@ -1499,7 +1506,7 @@ function EditBookingPage() {
                       </div>
                     )}
                   </div>
-                  {!isBlock && (
+                  {showRefNumber && (
                     <div style={{ flex: 1 }}>
                       <label style={fieldLabelStyle}>Booking Ref Number</label>
                       <div style={{
@@ -1594,7 +1601,7 @@ function EditBookingPage() {
             }}
           >
 
-            {!isBlock ? (
+            {showPaxAndRooms ? (
               <>
                 <div style={cardStyle}>
                   <StepLabel
@@ -1624,7 +1631,7 @@ function EditBookingPage() {
                 </div>
               </>
             ) : (
-              // Block booking: no pax / room-sharing cards. The "who goes" dialog is still
+              // Block booking before QT Generate: no pax / room-sharing cards. The "who goes" dialog is still
               // available in case travellers were already added through an amendment.
               pendingPaxSize !== null && pendingPaxSize < paxList.length && (
                 <PaxRemovalDialog

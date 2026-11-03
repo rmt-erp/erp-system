@@ -1521,15 +1521,33 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const isReservationView = ownSection === "stay";
   const showAssign = !readOnly && canAssignTasks && ready && !isReservationView;
   const assignFor = (section: TaskSection): ReactNode => {
-    if (!showAssign || ownSection === accessKeyForTaskSection(section)) return null;
-    return (
-      <AssignSectionTaskButton
-        bookingId={bookingId}
-        bookingNumber={booking?.bookingNumber ?? null}
-        section={section}
-        openCount={openTaskCount[section] ?? 0}
-      />
-    );
+    if (readOnly || !ready) return null;
+    if (showAssign && ownSection !== accessKeyForTaskSection(section)) {
+      // The dialog behind this button has a "New task" tab and an "Assigned tasks" tab (the tasks already
+      // sent from this band, with their conversations).
+      return (
+        <AssignSectionTaskButton
+          bookingId={bookingId}
+          bookingNumber={booking?.bookingNumber ?? null}
+          section={section}
+          openCount={openTaskCount[section] ?? 0}
+        />
+      );
+    }
+    // Can't assign from this band (it is the user's own department's band, or they lack edit permission) —
+    // but the task that was sent to them must still be visible right here, so show a "Tasks" button.
+    if ((sectionTaskTotals[section] ?? 0) > 0) {
+      return (
+        <AssignSectionTaskButton
+          bookingId={bookingId}
+          bookingNumber={booking?.bookingNumber ?? null}
+          section={section}
+          openCount={openTaskCount[section] ?? 0}
+          viewOnly
+        />
+      );
+    }
+    return null;
   };
 
   // "Email vendor" on the vendor-backed bands (Stay, Transport, Flight, Suppliers) — one email to ONE vendor
@@ -1600,7 +1618,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const { data: bookingTasks = [] } = useQuery({
     queryKey: ["booking-tasks", bookingId],
     queryFn: () => bookingTasksApi.list(bookingId),
-    enabled: showAssign,
+    // Needed by everyone who sees the table now — not just people who can assign — so a department can
+    // see the task that was sent to it (and an Admin / department head the ones they oversee).
+    enabled: !readOnly && ready,
     staleTime: 30_000,
   });
   const openTaskCount = useMemo(() => {
@@ -1611,6 +1631,26 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     }
     return out;
   }, [bookingTasks]);
+  // Every task per band, open or resolved — decides whether a "Tasks" button is worth showing there.
+  const sectionTaskTotals = useMemo(() => {
+    const out: Partial<Record<TaskSection, number>> = {};
+    for (const t of bookingTasks) {
+      if (!t.section) continue;
+      out[t.section] = (out[t.section] ?? 0) + 1;
+    }
+    return out;
+  }, [bookingTasks]);
+  // A department user (restricted view) who opens the booking WITHOUT a notification link still sees the
+  // request(s) sent to them above the table: open section tasks sent by someone else, newest first.
+  const incomingTaskIds = useMemo(() => {
+    if (access.mode !== "task") return [] as string[];
+    return bookingTasks
+      .filter((t) => !!t.section && t.status !== "done" && t.status !== "cancelled" && (!user || t.authorId !== user.id))
+      .filter((t) => !!user?.department?.id && (t.departmentIds ?? []).includes(user.department.id))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 3)
+      .map((t) => t.id);
+  }, [access.mode, bookingTasks, user]);
 
   // Every guide/staff member in the inventory.
   const {
@@ -2359,6 +2399,10 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
       {linkedTaskId && !readOnly && (
         <SectionTaskCallout bookingId={bookingId} bookingNumber={booking?.bookingNumber ?? null} taskId={linkedTaskId} />
       )}
+      {!linkedTaskId && !readOnly &&
+        incomingTaskIds.map((id) => (
+          <SectionTaskCallout key={id} bookingId={bookingId} bookingNumber={booking?.bookingNumber ?? null} taskId={id} />
+        ))}
 
       <style>{SECTION_FLASH_CSS}</style>
       <DualScrollbar>
