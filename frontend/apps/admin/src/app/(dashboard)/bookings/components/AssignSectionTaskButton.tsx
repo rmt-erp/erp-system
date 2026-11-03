@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ClipboardPlus, Layers, Loader2, Users } from "lucide-react";
+import { AlertTriangle, ClipboardPlus, Layers, ListChecks, Loader2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { bookingApi, type BookingTaskPriority } from "@/lib/api/bookingApi";
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { departmentOwnsSection, TASK_SECTION_LABEL, type TaskSection } from "@/lib/task-sections";
+import { SectionTasksView } from "./SectionTasksView";
 
 const PRIORITIES: { value: BookingTaskPriority; label: string; active: string }[] = [
   { value: "low", label: "Low", active: "border-slate-400 bg-slate-100 text-slate-700" },
@@ -60,6 +61,12 @@ interface AssignSectionTaskButtonProps {
   blockBookings?: BlockTaskTarget[];
   /** Block mode: the itinerary's title, shown in the dialog description. */
   scopeLabel?: string;
+  /**
+   * View-only mode: the button is a "Tasks" pill and the dialog only lists the tasks assigned from this band
+   * (with their conversations) — no "new task" form. Used on bands the user can't assign from (their own
+   * department's band, or no edit permission) so the people a task was sent TO can still see it in the table.
+   */
+  viewOnly?: boolean;
 }
 
 /**
@@ -74,6 +81,9 @@ interface AssignSectionTaskButtonProps {
  * booking file …" — and clicking it reopens this exact section of the
  * Itinerary tab. The department is never chosen here: the server derives it
  * from the section, so a request can't be sent to the wrong team.
+ *
+ * The dialog has two tabs: "New task" (the form) and "Assigned tasks" — every task already assigned from
+ * this band, with its status, who it went to and its conversation (see SectionTasksView).
  *
  * Multi-package bookings: the request can be for the whole booking or for one
  * or more of its itineraries (one request is created per itinerary picked, so
@@ -90,6 +100,7 @@ export function AssignSectionTaskButton({
   hideTrigger = false,
   blockBookings,
   scopeLabel,
+  viewOnly = false,
 }: AssignSectionTaskButtonProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -101,7 +112,13 @@ export function AssignSectionTaskButton({
   const setOpen = (v: boolean) => {
     if (openProp === undefined) setOpenState(v);
     onOpenChange?.(v);
+    if (!v) setTab(defaultTab);
   };
+  // "New task" form or the list of tasks already assigned from this band (view-only mode only has the list).
+  const defaultTab = viewOnly ? "tasks" : "new";
+  const [tab, setTab] = useState<"new" | "tasks">(defaultTab);
+  const showTabs = !blockMode && !viewOnly;
+  const tasksTab = viewOnly || (!blockMode && tab === "tasks");
   const [note, setNote] = useState("");
   const [priority, setPriority] = useState<BookingTaskPriority>("medium");
   const [onlySelected, setOnlySelected] = useState(false);
@@ -127,7 +144,7 @@ export function AssignSectionTaskButton({
   const { data: options, isLoading: optionsLoading, isError: optionsError } = useQuery({
     queryKey: ["booking-task-options", bookingId],
     queryFn: () => bookingTasksApi.options(bookingId),
-    enabled: open,
+    enabled: open && !viewOnly,
     staleTime: 60_000,
   });
 
@@ -260,11 +277,11 @@ export function AssignSectionTaskButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title={`Assign a task to the ${label} department`}
+        title={viewOnly ? `See the tasks assigned from the ${label} section` : `Assign a task to the ${label} department`}
         className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold normal-case tracking-normal text-white shadow-sm ring-1 ring-white/30 transition-colors hover:bg-white/35 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
       >
-        <ClipboardPlus className="h-3 w-3" />
-        Assign Task
+        {viewOnly ? <ListChecks className="h-3 w-3" /> : <ClipboardPlus className="h-3 w-3" />}
+        {viewOnly ? "Tasks" : "Assign Task"}
         {openCount > 0 && (
           <span className="ml-0.5 rounded-full bg-white px-1.5 text-[9px] font-bold leading-4 text-slate-700">
             {openCount}
@@ -282,22 +299,69 @@ export function AssignSectionTaskButton({
       >
         <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
           <DialogHeader className="shrink-0 border-b border-slate-100 px-6 pb-4 pt-6 pr-12">
-            <DialogTitle>Assign Task — {label}</DialogTitle>
+            <DialogTitle>{tasksTab ? `Tasks — ${label}` : `Assign Task — ${label}`}</DialogTitle>
             <DialogDescription>
-              {blockMode
+              {tasksTab
+                ? `${bookingNumber ? `Booking file ${bookingNumber}. ` : ""}Every task assigned from the ${label} section of this itinerary, with its conversation.`
+                : blockMode
                 ? scopeLabel
                   ? `Itinerary ${scopeLabel}. `
                   : ""
                 : bookingNumber
                   ? `Booking file ${bookingNumber}. `
                   : ""}
-              {optionsLoading
-                ? "Finding the right department…"
-                : noDepartment
-                  ? ""
-                  : `This goes straight to the ${deptNames || label} team's dashboard and My Tasks page — it only appears there once you send it.`}
+              {tasksTab
+                ? ""
+                : optionsLoading
+                  ? "Finding the right department…"
+                  : noDepartment
+                    ? ""
+                    : `This goes straight to the ${deptNames || label} team's dashboard and My Tasks page — it only appears there once you send it.`}
             </DialogDescription>
           </DialogHeader>
+
+          {showTabs && (
+            <div className="flex shrink-0 gap-1 border-b border-slate-100 px-6 pt-2" role="tablist">
+              {([
+                ["new", "New task"],
+                ["tasks", openCount > 0 ? `Assigned tasks (${openCount})` : "Assigned tasks"],
+              ] as const).map(([key, text]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === key}
+                  onClick={() => setTab(key)}
+                  className={`-mb-px border-b-2 px-3 py-2 text-xs font-semibold transition-colors ${
+                    tab === key
+                      ? "border-orange-500 text-orange-700"
+                      : "border-transparent text-slate-400 hover:text-slate-700"
+                  }`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {tasksTab ? (
+            <>
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+                <SectionTasksView bookingId={bookingId} section={section} onCreateNew={showTabs ? () => setTab("new") : undefined} />
+              </div>
+              <DialogFooter className="shrink-0 border-t border-slate-100 px-6 py-4">
+                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                  Close
+                </Button>
+                {showTabs && (
+                  <Button type="button" onClick={() => setTab("new")}>
+                    <ClipboardPlus className="h-4 w-4" /> New task
+                  </Button>
+                )}
+              </DialogFooter>
+            </>
+          ) : (
+          <>
 
           {/* Scrollable body — the dialog is capped to 90% of the screen height, so long content scrolls here */}
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
@@ -516,6 +580,8 @@ export function AssignSectionTaskButton({
               )}
             </Button>
           </DialogFooter>
+          </>
+          )}
         </DialogContent>
       </Dialog>
     </>
