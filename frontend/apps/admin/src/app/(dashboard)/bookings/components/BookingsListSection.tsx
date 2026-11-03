@@ -139,13 +139,14 @@ const STATUS_FILTERS: { value: BookingStatus | ''; label: string }[] = [
 ];
 
 /**
- * Where a block booking is in its workflow (Assign tasks → Confirm / Cancel → QT Generate → Handed over).
+ * Where a block booking is in its workflow (Confirm / Cancel → QT Generate → Handed over).
  * Shown under the booking status in the Block Booking view so Sales can see what is waiting for them.
  */
 const BLOCK_STAGE_CHIP: Record<string, { label: string; className: string }> = {
-  created: { label: 'Step 1 · Assign tasks', className: 'bg-orange-50 text-orange-700 border-orange-200' },
-  tasks_assigned: { label: 'Step 2 · Confirm or cancel', className: 'bg-amber-50 text-amber-700 border-amber-200' },
-  departure_confirmed: { label: 'Step 3 · QT Generate', className: 'bg-sky-50 text-sky-700 border-sky-200' },
+  created: { label: 'Step 1 · Confirm or cancel', className: 'bg-orange-50 text-orange-700 border-orange-200' },
+  // Older bookings assigned under the previous flow — same step as "created".
+  tasks_assigned: { label: 'Step 1 · Confirm or cancel', className: 'bg-orange-50 text-orange-700 border-orange-200' },
+  departure_confirmed: { label: 'Step 2 · QT Generate', className: 'bg-sky-50 text-sky-700 border-sky-200' },
   qt_generated: { label: 'QT done · tell departments', className: 'bg-amber-50 text-amber-700 border-amber-200' },
   handed_over: { label: 'Handed over', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   cancelled: { label: 'Departure cancelled', className: 'bg-rose-50 text-rose-600 border-rose-200' },

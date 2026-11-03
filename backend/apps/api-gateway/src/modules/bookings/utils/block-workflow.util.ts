@@ -3,16 +3,21 @@ import { TaskSection } from './task-section.util';
 /**
  * Block-booking workflow.
  *
- *   created ──► tasks_assigned ──► departure_confirmed ──► qt_generated ──► handed_over
- *                     │
- *                     └──────────► cancelled
+ *   created ──► departure_confirmed ──► qt_generated ──► handed_over
+ *      │
+ *      └──────► cancelled
  *
- *   created             Block booking saved. Sales has not told the departments yet.
- *   tasks_assigned      Sales sent the block to Reservation / Ticketing (work) and Transport / Permit (FYI).
+ *   created             Block booking saved. Sales decides first: confirm or cancel the departure.
+ *   tasks_assigned      LEGACY — older bookings that were assigned under the previous flow. Treated exactly like
+ *                       "created" (confirm / cancel is still open).
  *   departure_confirmed Sales confirmed the departure date. Next: QT Generate (pax + room types).
- *   qt_generated        QT ref number generated and pax / room types saved.        (Phase 3)
- *   handed_over         Final tasks sent to every department for further process.  (Phase 3)
- *   cancelled           Sales cancelled the departure; departments were told to cancel.
+ *   qt_generated        QT ref number generated and pax / room types saved.
+ *   handed_over         Final tasks sent to every department for further process.
+ *   cancelled           Sales cancelled the departure; every department that had been given a task was told to cancel.
+ *
+ * Giving a department a task is NOT a step: Sales does it from All Bookings → Block Booking → itinerary →
+ * "Assign Task" (an ordinary section task per block booking, same as the Itinerary table's Assign Task) and it
+ * never changes the stage.
  */
 export const BLOCK_STAGES = [
   'created',

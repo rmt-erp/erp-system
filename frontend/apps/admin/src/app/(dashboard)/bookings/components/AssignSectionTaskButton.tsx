@@ -25,6 +25,17 @@ const PRIORITIES: { value: BookingTaskPriority; label: string; active: string }[
   { value: "urgent", label: "Urgent", active: "border-rose-400 bg-rose-50 text-rose-700" },
 ];
 
+/** One block booking an itinerary-level request can be sent for (see `blockBookings`). */
+export interface BlockTaskTarget {
+  id: string;
+  /** Chip text, e.g. the block booking's file name. */
+  label: string;
+  /** Tooltip, e.g. agent and dates. */
+  sub?: string | null;
+  /** Set when the block booking holds several itineraries: the request is then sent for just this one. */
+  itineraryId?: string | null;
+}
+
 interface AssignSectionTaskButtonProps {
   bookingId: string;
   /** Shown in the dialog and the confirmation toast, e.g. "027QT00123". */
@@ -40,6 +51,15 @@ interface AssignSectionTaskButtonProps {
   onOpenChange?: (open: boolean) => void;
   /** Don't render the coloured-band pill; only the dialog (use together with `open` / `onOpenChange`). */
   hideTrigger?: boolean;
+  /**
+   * Itinerary-level mode (All Bookings → Block Booking → itinerary): the request is for block bookings, not
+   * for one booking. Same form; the "Which itinerary…" picker becomes "Which block bookings…", and one
+   * request is created per block booking picked (each is tracked and resolved on its own). `bookingId` is then
+   * only used to load the department / people lists — pass the first block booking's id.
+   */
+  blockBookings?: BlockTaskTarget[];
+  /** Block mode: the itinerary's title, shown in the dialog description. */
+  scopeLabel?: string;
 }
 
 /**
@@ -68,10 +88,13 @@ export function AssignSectionTaskButton({
   open: openProp,
   onOpenChange,
   hideTrigger = false,
+  blockBookings,
+  scopeLabel,
 }: AssignSectionTaskButtonProps) {
   const { toast } = useToast();
   const qc = useQueryClient();
   const label = TASK_SECTION_LABEL[section];
+  const blockMode = !!blockBookings?.length;
 
   const [openState, setOpenState] = useState(false);
   const open = openProp ?? openState;
@@ -86,15 +109,19 @@ export function AssignSectionTaskButton({
   // Multi-package bookings: whole booking (default) or a hand-picked set of itineraries.
   const [wholeBooking, setWholeBooking] = useState(true);
   const [pickedItineraries, setPickedItineraries] = useState<string[]>([]);
+  // Block mode: every block booking (default) or a hand-picked set.
+  const [wholeBlocks, setWholeBlocks] = useState(true);
+  const [pickedBlocks, setPickedBlocks] = useState<string[]>([]);
 
   // Same query (and cache entry) the Itinerary table runs — gives us the booking's packages.
   const { data: booking } = useQuery({
     queryKey: ["booking", bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
     staleTime: 60_000,
+    enabled: !blockMode,
   });
   const packages = booking?.packages ?? [];
-  const isMultiPackage = packages.length > 1;
+  const isMultiPackage = !blockMode && packages.length > 1;
 
   // Departments + users — same endpoint the Communication tab's "New task" form uses.
   const { data: options, isLoading: optionsLoading, isError: optionsError } = useQuery({
@@ -121,33 +148,68 @@ export function AssignSectionTaskButton({
     setPicked([]);
     setWholeBooking(true);
     setPickedItineraries([]);
+    setWholeBlocks(true);
+    setPickedBlocks([]);
   }
 
   const assign = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (): Promise<{ created: unknown[]; failed: number; bookingIds: string[] }> => {
       const base = {
         section,
         note: note.trim() || undefined,
         priority,
         assigneeIds: onlySelected && picked.length ? picked : undefined,
       };
+      // Itinerary level: one request per block booking (each is tracked and resolved on its own).
+      if (blockMode && blockBookings) {
+        const targets = wholeBlocks ? blockBookings : blockBookings.filter((b) => pickedBlocks.includes(b.id));
+        const results = await Promise.allSettled(
+          targets.map((b) =>
+            bookingTasksApi.assignSection(b.id, { ...base, itineraryId: b.itineraryId ?? undefined }),
+          ),
+        );
+        const created = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+        // Nothing went through: surface the real reason instead of a vague "0 sent".
+        if (created.length === 0) {
+          const firstFailure = results.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+          throw firstFailure?.reason ?? new Error("Could not send the request");
+        }
+        return {
+          created,
+          failed: results.length - created.length,
+          bookingIds: targets.filter((_, i) => results[i].status === "fulfilled").map((b) => b.id),
+        };
+      }
       // One request per itinerary picked (each is tracked and resolved on its own); otherwise a single whole-booking request.
       if (isMultiPackage && !wholeBooking) {
-        return Promise.all(
+        const created = await Promise.all(
           pickedItineraries.map((itineraryId) => bookingTasksApi.assignSection(bookingId, { ...base, itineraryId })),
         );
+        return { created, failed: 0, bookingIds: [bookingId] };
       }
-      return [await bookingTasksApi.assignSection(bookingId, base)];
+      return { created: [await bookingTasksApi.assignSection(bookingId, base)], failed: 0, bookingIds: [bookingId] };
     },
-    onSuccess: (created) => {
+    onSuccess: ({ created, failed, bookingIds }) => {
       const n = created.length;
+      const noun = blockMode ? (n > 1 ? "block bookings" : "block booking") : null;
       toast({
-        title: n > 1 ? `${n} requests sent to ${deptNames || label}` : `Request sent to ${deptNames || label}`,
-        description: bookingNumber
-          ? `They'll see ${n > 1 ? "them" : "it"} for booking file ${bookingNumber} on their dashboard and in My Tasks.`
-          : `They'll see ${n > 1 ? "them" : "it"} on their dashboard and in My Tasks.`,
+        title: blockMode
+          ? `Request sent to ${deptNames || label} for ${n} ${noun}`
+          : n > 1
+            ? `${n} requests sent to ${deptNames || label}`
+            : `Request sent to ${deptNames || label}`,
+        description:
+          (blockMode
+            ? `They'll see ${n > 1 ? "them" : "it"} on their dashboard and in My Tasks.`
+            : bookingNumber
+              ? `They'll see ${n > 1 ? "them" : "it"} for booking file ${bookingNumber} on their dashboard and in My Tasks.`
+              : `They'll see ${n > 1 ? "them" : "it"} on their dashboard and in My Tasks.`) +
+          (failed > 0 ? ` ${failed} could not be sent — please try those again.` : ""),
       });
-      qc.invalidateQueries({ queryKey: ["booking-tasks", bookingId] });
+      for (const id of bookingIds) {
+        qc.invalidateQueries({ queryKey: ["booking-tasks", id] });
+        if (blockMode) qc.invalidateQueries({ queryKey: ["block-workflow", id] });
+      }
       qc.invalidateQueries({ queryKey: ["my-tasks"] });
       setOpen(false);
       reset();
@@ -163,8 +225,15 @@ export function AssignSectionTaskButton({
   const noDepartment = !optionsLoading && !optionsError && owningDepartments.length === 0;
   const needsPeople = onlySelected && picked.length === 0;
   const needsItinerary = isMultiPackage && !wholeBooking && pickedItineraries.length === 0;
+  const needsBlocks = blockMode && !wholeBlocks && pickedBlocks.length === 0;
   const canSubmit =
-    !assign.isPending && !optionsLoading && !optionsError && !noDepartment && !needsPeople && !needsItinerary;
+    !assign.isPending &&
+    !optionsLoading &&
+    !optionsError &&
+    !noDepartment &&
+    !needsPeople &&
+    !needsItinerary &&
+    !needsBlocks;
 
   const toggleItinerary = (id: string) => {
     const next = pickedItineraries.includes(id)
@@ -173,6 +242,13 @@ export function AssignSectionTaskButton({
     setPickedItineraries(next);
     // Un-picking the last itinerary falls back to "whole booking".
     setWholeBooking(next.length === 0);
+  };
+
+  const toggleBlock = (id: string) => {
+    const next = pickedBlocks.includes(id) ? pickedBlocks.filter((p) => p !== id) : [...pickedBlocks, id];
+    setPickedBlocks(next);
+    // Un-picking the last block booking falls back to "all".
+    setWholeBlocks(next.length === 0);
   };
 
   const togglePerson = (id: string) =>
@@ -208,7 +284,13 @@ export function AssignSectionTaskButton({
           <DialogHeader className="shrink-0 border-b border-slate-100 px-6 pb-4 pt-6 pr-12">
             <DialogTitle>Assign Task — {label}</DialogTitle>
             <DialogDescription>
-              {bookingNumber ? `Booking file ${bookingNumber}. ` : ""}
+              {blockMode
+                ? scopeLabel
+                  ? `Itinerary ${scopeLabel}. `
+                  : ""
+                : bookingNumber
+                  ? `Booking file ${bookingNumber}. `
+                  : ""}
               {optionsLoading
                 ? "Finding the right department…"
                 : noDepartment
@@ -236,6 +318,53 @@ export function AssignSectionTaskButton({
           )}
 
           <div className="space-y-4">
+            {blockMode && blockBookings && (
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-slate-600">Which block bookings is this request for?</span>
+                <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWholeBlocks(true);
+                      setPickedBlocks([]);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                      wholeBlocks ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                    }`}
+                  >
+                    <Layers className="h-3 w-3" />
+                    All block bookings ({blockBookings.length})
+                  </button>
+                  {blockBookings.map((b) => {
+                    const on = pickedBlocks.includes(b.id);
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => toggleBlock(b.id)}
+                        className={`max-w-full truncate rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                          on ? "border-orange-400 bg-orange-50 text-orange-700" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+                        }`}
+                        title={b.sub ? `${b.label} — ${b.sub}` : b.label}
+                      >
+                        {b.label}
+                        {b.sub ? ` · ${b.sub}` : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {wholeBlocks
+                    ? blockBookings.length > 1
+                      ? `A separate request is sent for each of the ${blockBookings.length} block bookings, so each can be followed up on its own.`
+                      : "One request for this block booking."
+                    : pickedBlocks.length > 1
+                      ? `A separate request is sent for each of the ${pickedBlocks.length} block bookings you picked, so each can be followed up on its own.`
+                      : "Only this block booking's request is sent."}
+                </p>
+              </div>
+            )}
+
             {isMultiPackage && (
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-600">Which itinerary is this request for?</span>
