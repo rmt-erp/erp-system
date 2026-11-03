@@ -215,7 +215,7 @@ function MultiSelect({
 
 // ── Chat thread on a single task ────────────────────────────────────────────
 
-function TaskThread({
+export function TaskThread({
   bookingId,
   task,
   currentUserId,
@@ -385,7 +385,8 @@ function TaskThread({
         </div>
       ) : (
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-400">
-          Only the person who assigned this task and the people it&apos;s assigned to can reply.
+          View-only — you can follow this conversation, but only the person who assigned this task and the people
+          it&apos;s assigned to can reply.
         </p>
       )}
     </div>
@@ -549,7 +550,8 @@ export function BookingTasksPanel({ bookingId, readOnly = false }: { bookingId: 
     const author = task.authorName || task.authorEmail || 'Someone';
     const assignees = task.assignees ?? [];
     // Only the person who created the task and the people it is assigned to may reply / resolve / reopen
-    // (the API enforces the same rule — admins get no special access to someone else's task).
+    // (the API enforces the same rule). Admins and department heads can SEE every task they oversee and read
+    // its conversation, but stay view-only here.
     // "Assign Task" (section) tasks are shared with the whole department they were routed to, so
     // its members may take part too. Only the assigner / named assignees may delete one (isOwner).
     const isOwner =

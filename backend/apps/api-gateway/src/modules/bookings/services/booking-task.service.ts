@@ -25,7 +25,7 @@ import {
   TASK_SECTION_LABEL,
 } from '../utils/task-section.util';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
-import { User } from '@app/auth';
+import { User, hasBookingEditorRole, normalizeRoleName } from '@app/auth';
 import { NotificationService } from '@app/notification';
 import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
@@ -63,10 +63,28 @@ interface NotifyOpts {
   headline?: string;
 }
 
-/** The signed-in user plus their department — what task visibility is decided on. */
+/**
+ * Roles that make someone the HEAD of their department for task oversight. Matched on the normalised
+ * role name ("Reservation Manager", "sales_manager", "Department Head", "HOD" …). There is no
+ * separate "department head" column in the database, so the role name is the signal — add a word
+ * here if your heads carry a differently named role.
+ */
+const DEPARTMENT_HEAD_ROLE_WORDS = ['manager', 'head', 'hod', 'incharge'];
+const isDepartmentHeadRole = (role: string): boolean => {
+  const key = normalizeRoleName(role);
+  return DEPARTMENT_HEAD_ROLE_WORDS.some((w) => key === w || key.includes(w));
+};
+
+/** The signed-in user plus their department and oversight standing — what task visibility is decided on. */
 interface Viewer {
   id: string;
   departmentId: string | null;
+  /** Super Admin / Admin / Sales Admin: may SEE every task and its conversation (view-only). */
+  isAdmin: boolean;
+  /** Holds a manager / head role in their department: may SEE that department's tasks (view-only). */
+  isDepartmentHead: boolean;
+  /** Head only: ids of everyone in the head's own department. */
+  departmentMemberIds: Set<string>;
 }
 
 /** A task as returned by the list endpoint — the row plus a little chat roll-up. */
@@ -136,10 +154,14 @@ const fullName = (u?: { firstName?: string; lastName?: string; email?: string } 
  * Only the creator and the assigned users are ever notified — see participantIds().
  * Notification delivery is best-effort and never blocks or fails the request.
  *
- * PRIVACY: a task is visible ONLY to the person who created it and the users
- * it is assigned to — see canSeeTask(). Nobody else, including admins and
- * other people who can open the booking, can list it, read its chat, or act
- * on it. Every read and write in this service goes through that one rule.
+ * PRIVACY: a task is worked on ONLY by the person who created it and the users
+ * it is assigned to — see isOnTask(). Every write (reply, resolve, reopen, edit, delete)
+ * goes through that rule.
+ *
+ * OVERSIGHT (read-only): Admins (Super Admin / Admin / Sales Admin) can SEE every task and its
+ * conversation, and a department HEAD (manager / head role) can see the tasks routed to their
+ * department or created by / assigned to people in it — see isOversight() and canSeeTask().
+ * Oversight never grants the right to reply, resolve, reopen, edit or delete.
  *
  * SECOND EXCEPTION — a task routed to one or more departments with NOBODY named is shared with every
  * member of those departments (isDepartmentShared). Naming even one person makes it private again.
@@ -175,7 +197,8 @@ export class BookingTaskService {
 
   /**
    * Task list for a booking, oldest first, each with its reply count / last
-   * reply time — ONLY the tasks the current user created or is assigned to.
+   * reply time — the tasks the current user is on (created / assigned / department-shared), plus every
+   * task an Admin or department head oversees.
    */
   async history(bookingId: string, user?: RequestUser | null): Promise<BookingTaskWithActivity[]> {
     const viewer = await this.viewerOf(user);
@@ -273,8 +296,9 @@ export class BookingTaskService {
         { myDept: JSON.stringify([viewer.departmentId]) },
       );
     }
-    // The SQL above only narrows the rows; canSeeTask() stays the single source of truth for visibility.
-    const tasks = (await query.orderBy('t.createdAt', 'DESC').getMany()).filter((t) => this.canSeeTask(t, viewer));
+    // The SQL above only narrows the rows; isOnTask() stays the rule — "My Tasks" is personal, so Admin /
+    // department-head oversight (canSeeTask) deliberately does NOT widen it (no inbox flood, no blinking navbar).
+    const tasks = (await query.orderBy('t.createdAt', 'DESC').getMany()).filter((t) => this.isOnTask(t, viewer));
     if (tasks.length === 0) return [];
 
     const taskIds = tasks.map((t) => t.id);
@@ -403,10 +427,11 @@ export class BookingTaskService {
    * THE list of people on a task: its creator plus every assignee (the
    * `assignees` list, or the legacy single-assignee column on older rows).
    * Nobody else — not an admin, not a department-mate, not anyone who merely
-   * has access to the booking. Visibility (canSeeTask), chat / resolve /
-   * reopen rights (assertCanParticipate) AND notification recipients
-   * (doNotify) are ALL derived from this one function, so they can never
-   * drift apart.
+   * has access to the booking. Working rights (isOnTask → chat / resolve /
+   * reopen via assertCanParticipate) AND notification recipients (doNotify)
+   * are derived from this one function, so they can never drift apart.
+   * Admin / department-head oversight (isOversight) is read-only and is NOT
+   * part of this set, so those people are never notified or counted as assignees.
    */
   private participantIds(task: BookingTask): Set<string> {
     const ids = new Set<string>();
@@ -420,7 +445,22 @@ export class BookingTaskService {
   private async viewerOf(user?: RequestUser | null): Promise<Viewer | null> {
     if (!user?.id) return null;
     const row = await this.userRepo.findOne({ where: { id: user.id }, select: ['id', 'departmentId'] });
-    return { id: user.id, departmentId: row?.departmentId ?? null };
+    const departmentId = row?.departmentId ?? null;
+    const roles = user.roles ?? [];
+    const isAdmin = hasBookingEditorRole(roles);
+    const isDepartmentHead = !isAdmin && !!departmentId && roles.some(isDepartmentHeadRole);
+
+    // A head also oversees what their own people created or were given.
+    let departmentMemberIds = new Set<string>();
+    if (isDepartmentHead && departmentId) {
+      try {
+        const members = await this.userRepo.find({ where: { departmentId }, select: ['id'] });
+        departmentMemberIds = new Set(members.map((m) => m.id));
+      } catch (err) {
+        this.logger.warn(`department members lookup failed for ${departmentId}: ${(err as Error)?.message}`);
+      }
+    }
+    return { id: user.id, departmentId, isAdmin, isDepartmentHead, departmentMemberIds };
   }
 
   /** True when nobody was named on the task — not even through the legacy single-assignee column. */
@@ -450,15 +490,34 @@ export class BookingTaskService {
   }
 
   /**
-   * THE visibility rule: a task is visible to the user who created it and to
-   * every user it is assigned to — and, for an "Assign Task" (section) task
-   * or a task routed to a department with nobody named, to every member of the
-   * department it was routed to. Nobody else, not even an admin. No signed-in
-   * user → nothing is visible.
+   * Is the viewer ON the task? The user who created it, every user it is assigned to — and, for an
+   * "Assign Task" (section) task or a task routed to a department with nobody named, every member of
+   * the department it was routed to. Being on a task is what allows replying, resolving, reopening
+   * and (for the assigner / named assignees) editing. No signed-in user → false.
    */
-  private canSeeTask(task: BookingTask, viewer?: Viewer | null): boolean {
+  private isOnTask(task: BookingTask, viewer?: Viewer | null): boolean {
     if (!viewer?.id) return false;
     return this.participantIds(task).has(viewer.id) || this.isDepartmentMember(task, viewer);
+  }
+
+  /**
+   * Read-only oversight. Admins see every task. A department head sees the tasks routed to their
+   * department, plus the ones created by or assigned to someone in their department (so a Sales
+   * manager sees what the Sales team sent out, a Reservation manager sees what Reservation received).
+   */
+  private isOversight(task: BookingTask, viewer?: Viewer | null): boolean {
+    if (!viewer?.id) return false;
+    if (viewer.isAdmin) return true;
+    if (!viewer.isDepartmentHead || !viewer.departmentId) return false;
+    if ((task.departmentIds ?? []).includes(viewer.departmentId)) return true;
+    const members = viewer.departmentMemberIds;
+    for (const id of this.participantIds(task)) if (members.has(id)) return true;
+    return false;
+  }
+
+  /** THE visibility rule for READING a task and its conversation: people on it, plus Admins and department heads. */
+  private canSeeTask(task: BookingTask, viewer?: Viewer | null): boolean {
+    return this.isOnTask(task, viewer) || this.isOversight(task, viewer);
   }
 
   /** Editing / deleting a task is limited to the assigner and the named assignees (department members can only take part). */
@@ -525,12 +584,13 @@ export class BookingTaskService {
   }
 
   /**
-   * Only people who can see a task (its creator and assignees) may take part
-   * in its chat / resolve / reopen it. getTask() already enforces this, so
-   * this is a belt-and-braces re-check on the loaded task.
+   * Only people who are ON a task (its creator, assignees and, for department-shared tasks, the
+   * department) may take part in its chat / resolve / reopen it. getTask() lets Admins and department
+   * heads LOAD a task to read it, so this is the check that keeps them view-only.
    */
   private async assertCanParticipate(task: BookingTask, user?: RequestUser | null): Promise<void> {
-    if (this.canSeeTask(task, await this.viewerOf(user))) return;
+    // Admins and department heads can READ a task (canSeeTask) but only the people on it may take part.
+    if (this.isOnTask(task, await this.viewerOf(user))) return;
     throw new ForbiddenException('Only the person who assigned this task or the people it is assigned to can take part in it');
   }
 
@@ -844,7 +904,7 @@ export class BookingTaskService {
   async summary(bookingId: string, user?: RequestUser | null): Promise<{
     total: number; todo: number; inProgress: number; done: number; cancelled: number; overdue: number;
   }> {
-    // Counts only the tasks this user can see.
+    // Counts only the tasks this user can see (including the ones they oversee as an Admin / department head).
     const viewer = await this.viewerOf(user);
     const rows = (await this.repo.find({ where: { bookingId } })).filter((t) => this.canSeeTask(t, viewer));
     const now = new Date();

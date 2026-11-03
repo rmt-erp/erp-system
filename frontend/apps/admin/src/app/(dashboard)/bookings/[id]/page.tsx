@@ -28,6 +28,7 @@ import { BookingVersionSwitcher } from '../components/BookingVersionSwitcher';
 import { BookingRevisionHistory } from '../components/BookingRevisionHistory';
 import { formatWhen, latestAmendment } from '@/lib/booking-revision-view';
 import { isBookingLocked } from '@/lib/booking-lock';
+import { hasBookingRef } from '@/lib/booking-ref';
 import {
   ArrowLeft, ChevronRight, MapPin, Calendar, Users,
   DollarSign, FileText, Send, CreditCard, Receipt,
@@ -75,9 +76,12 @@ const TICKETING_TAB = 'Ticketing' as const;
 // What the accounting ledger holds for this booking — only for people with finance.journal.view.
 const FINANCE_TAB = 'Finance' as const;
 type Tab = typeof TABS[number] | typeof AMENDMENTS_TAB | typeof VENDOR_INVOICES_TAB | typeof TICKETING_TAB | typeof FINANCE_TAB;
-// A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger,
-// so none of these tabs exist for it.
+// A Block booking (a room block held for an agent) has no traveller details, costing, invoices or ledger
+// while it is only a block, so none of these tabs exist for it.
 const BLOCK_HIDDEN_TABS: ReadonlySet<Tab> = new Set<Tab>(['Pax Detail', 'Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
+// Once QT Generate has run (ref number + pax details + room types saved) the Pax Detail tab comes back, like on
+// a normal booking. A block booking still has no costing, so the costing / invoice / ledger tabs stay hidden.
+const BLOCK_HIDDEN_TABS_AFTER_QT: ReadonlySet<Tab> = new Set<Tab>(['Cost Breakdown', 'Invoice', VENDOR_INVOICES_TAB, FINANCE_TAB]);
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -123,6 +127,9 @@ export default function BookingDetailPage() {
   const canEditBooking = useCanEditBooking(booking);
   // Block bookings (room blocks) hide Pax Detail, Cost Breakdown, Invoice, Vendor Invoices and Finance.
   const isBlock = booking?.bookingType === 'block';
+  // QT Generate done: the block booking has its ref number (and the pax details + room types saved with it).
+  const blockQtDone = isBlock && hasBookingRef(booking);
+  const blockHiddenTabs = blockQtDone ? BLOCK_HIDDEN_TABS_AFTER_QT : BLOCK_HIDDEN_TABS;
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
@@ -149,7 +156,7 @@ export default function BookingDetailPage() {
             : activeTab;
   // A block booking has no Pax Detail tab (the default landing tab, and the fallback above), so it lands on
   // the Itinerary instead — or Communication when the Itinerary isn't available to this user.
-  const currentTab: Tab = isBlock && BLOCK_HIDDEN_TABS.has(baseTab)
+  const currentTab: Tab = isBlock && blockHiddenTabs.has(baseTab)
     ? (itineraryUnavailable ? 'Communication' : 'Itinerary')
     : baseTab;
 
@@ -226,7 +233,7 @@ export default function BookingDetailPage() {
   const visibleTabs: Tab[] = [
     // The Itinerary tab is hidden for a work-department user with no open task (and, while their tasks
     // load, for anyone we already know is task-gated — so it never flashes in and out).
-    ...TABS.filter((t) => !(isBlock && BLOCK_HIDDEN_TABS.has(t)))
+    ...TABS.filter((t) => !(isBlock && blockHiddenTabs.has(t)))
       .filter((t) => !(t === 'Itinerary' && (itineraryUnavailable || (itineraryMode === 'loading' && itineraryAccess.hydrated)))),
     ...(canWorkTicketing ? [TICKETING_TAB] : []),
     ...(showVendorInvoices ? [VENDOR_INVOICES_TAB] : []),
@@ -414,13 +421,20 @@ export default function BookingDetailPage() {
       <div className="max-w-7xl mx-auto px-6 py-6">
         {currentTab === 'Pax Detail' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Travellers — every pax captured at booking creation */}
+            {/* Travellers — every pax captured at booking creation (for a block booking: at QT Generate) */}
             <div className="md:col-span-2">
               <PaxDetailsPanel booking={booking} />
             </div>
 
-            {/* PDF Status — customer-facing, so hidden for Reservation */}
-            {!isReservation && (
+            {/* Rooms and who is in them — block bookings get their room types at QT Generate */}
+            {isBlock && (
+              <div className="md:col-span-2">
+                <RoomsPanel booking={booking} />
+              </div>
+            )}
+
+            {/* PDF Status — customer-facing, so hidden for Reservation (and for a block booking, which is held for an agent) */}
+            {!isReservation && !isBlock && (
             <Panel title="PDF & Communication" icon={<Send className="w-4 h-4" />}>
               {booking.pdfSentAt ? (
                 <>
@@ -646,6 +660,69 @@ function PaxDetailsPanel({ booking }: { booking: import('@/lib/api/bookingApi').
         <div className="p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {pax.map((p, i) => (
             <PaxCard key={p.id ?? i} pax={p} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RoomsPanel({ booking }: { booking: import('@/lib/api/bookingApi').Booking }) {
+  const rooms = booking.roomAssignments ?? [];
+  const pax = booking.paxDetails ?? [];
+  const nameOf = (id: string) => {
+    const p = pax.find((x) => x.id === id);
+    return p ? (p.paxName?.trim() || `Pax ${p.label}`) : 'Unknown pax';
+  };
+  // "2 × Twin, 1 × Single" — biggest group first.
+  const counts = new Map<string, number>();
+  for (const r of rooms) {
+    const n = r.roomTypeName?.trim() || 'Room type not set';
+    counts.set(n, (counts.get(n) ?? 0) + 1);
+  }
+  const summary = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([n, c]) => `${c} × ${n}`).join(', ');
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-100 text-slate-500">
+        <div className="flex items-center gap-2">
+          <BedDouble className="w-4 h-4" />
+          <span className="text-xs font-semibold uppercase tracking-wide">Rooms</span>
+        </div>
+        <span className="text-[11px] text-slate-400">
+          {rooms.length > 0 ? `${rooms.length} room${rooms.length === 1 ? '' : 's'}${summary ? ` · ${summary}` : ''}` : 'None assigned'}
+        </span>
+      </div>
+
+      {rooms.length === 0 ? (
+        <div className="px-5 py-8 text-center">
+          <BedDouble className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+          <p className="text-sm text-slate-400">
+            {hasBookingRef(booking)
+              ? 'No room types were saved for this booking.'
+              : 'Room types are added when Sales presses QT Generate.'}
+          </p>
+        </div>
+      ) : (
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {rooms.map((r, i) => (
+            <div key={r.id ?? i} className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-sm font-semibold text-slate-800">Room {i + 1}</span>
+                <span className={`text-[11px] font-medium ${r.roomTypeName ? 'text-slate-600' : 'text-slate-300'}`}>
+                  {r.roomTypeName || 'Room type not set'}
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {(r.paxIds ?? []).map((id) => (
+                  <li key={id} className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                    <User className="w-3 h-3 text-slate-300 shrink-0" />
+                    <span className="truncate">{nameOf(id)}</span>
+                  </li>
+                ))}
+                {(r.paxIds ?? []).length === 0 && <li className="text-[11px] text-slate-300">Nobody in this room</li>}
+              </ul>
+            </div>
           ))}
         </div>
       )}

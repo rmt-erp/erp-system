@@ -1,5 +1,5 @@
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
-import type { VendorEmailLine } from './utils/vendor-email-lines.util';
+import { nightsBetween, type VendorEmailLine } from './utils/vendor-email-lines.util';
 
 /**
  * The three vendor emails the Reservation department sends, as built-in defaults.
@@ -14,6 +14,7 @@ import type { VendorEmailLine } from './utils/vendor-email-lines.util';
  *   {{senderName}} {{senderEmail}} {{companyName}}
  *   Preliminary-booking fields: {{bookingFileName}} {{qtRefNo}} {{fileRef}} {{paxNames}} {{servicesList}}
  *   {{serviceArrivalDate}} {{serviceDepartureDate}} {{serviceDates}}
+ *   Stay (hotel) booking-request fields: {{agentCompany}} {{stayDetails}} {{senderSignature}}
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -52,6 +53,9 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{serviceArrivalDate}}',
   '{{serviceDepartureDate}}',
   '{{serviceDates}}',
+  '{{agentCompany}}',
+  '{{stayDetails}}',
+  '{{senderSignature}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -152,8 +156,33 @@ export const DEFAULT_SUPPLIER_VENDOR_TEMPLATES: Partial<Record<VendorEmailKind, 
   },
 };
 
-/** The built-in email text for this kind — the activity-supplier variant for the suppliers section. */
+/**
+ * Stay (hotel) variant of the preliminary booking email — the "Reservation Team" booking request:
+ *   - {{agentCompany}}   the company that handles the booking's agent (Agent → Invoicing Company)
+ *   - {{stayDetails}}    the borderless Particulars / Details table (QT reference, file name, check-in /
+ *                        check-out, nights, rooms, room category, guests, meal plan)
+ *   - {{senderSignature}} empty when the sender has an email-signature image (that image is added at the
+ *                        end on send), otherwise the sender's name / email / company
+ * Amendment and final emails of the Stay section keep the standard text above.
+ */
+const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
+  name: 'Preliminary booking – stay (standard)',
+  subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY].subject,
+  bodyHtml: `<p>Dear Reservation Team,</p>
+<p>Greetings from {{agentCompany}}</p>
+<p>We would like to request you to kindly book and confirm the accommodation for our clients as per the details outlined below.</p>
+<p><strong>BOOKING DETAILS</strong></p>
+{{stayDetails}}
+<p>We would be thankful if you could kindly check availability and confirm the reservation at your earliest convenience.</p>
+<p>We will keep you updated with any changes to the booking on a timely basis.</p>
+<p>Service Voucher and billing information shall be shared with you nearer to service date.</p>
+<p>Warm Regards,</p>
+{{senderSignature}}`,
+};
+
+/** The built-in email text for this kind — the stay / activity-supplier variants for those sections. */
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
+  if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
   if (section === 'suppliers') return DEFAULT_SUPPLIER_VENDOR_TEMPLATES[kind] ?? DEFAULT_VENDOR_TEMPLATES[kind];
   return DEFAULT_VENDOR_TEMPLATES[kind];
 }
@@ -200,6 +229,12 @@ export interface VendorEmailMergeFields {
   serviceDates: string;
   /** Raw HTML (already safe) — built by buildServicesTableHtml. */
   servicesTableHtml: string;
+  /** Company that handles the booking's agent (Agent → Invoicing Company); falls back to companyName. */
+  agentCompany: string;
+  /** Raw HTML (already safe) — the stay email's Particulars / Details table, built by buildStayDetailsHtml. */
+  stayDetailsHtml: string;
+  /** Raw HTML (already safe) — the sender's text sign-off; '' when their signature image is added on send instead. */
+  senderSignatureHtml: string;
 }
 
 /** Subject line: plain text, so values are NOT html-escaped and the table placeholder is dropped. */
@@ -227,6 +262,9 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     serviceDates: f.serviceDates,
     servicesTable: '',
     amendmentNote: '',
+    agentCompany: f.agentCompany,
+    stayDetails: '',
+    senderSignature: '',
   };
   return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
 }
@@ -259,6 +297,9 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     serviceDepartureDate: escapeHtml(f.serviceDepartureDate),
     serviceDates: escapeHtml(f.serviceDates),
     servicesTable: f.servicesTableHtml,
+    agentCompany: escapeHtml(f.agentCompany),
+    stayDetails: f.stayDetailsHtml,
+    senderSignature: f.senderSignatureHtml,
     amendmentNote:
       kind === VendorEmailKind.AMENDMENT
         ? `<span style="background:#FEF3C7;">${escapeHtml(AMENDMENT_NOTE_MARKER)}</span>`
@@ -343,6 +384,86 @@ ${rows}
 </table>`;
 }
 
+/** "10 November 2026" — the long form the stay booking-request email uses. */
+export function formatEmailDateLong(iso: string | null): string {
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+// ── Stay: "Booking details" table (Particulars / Details) ───────────────────
+
+const DETAILS_TABLE_STYLE = 'border-collapse:collapse;width:auto;margin:0 0 14px 0;';
+const DETAILS_CELL_BASE = 'border:none;background:none;text-align:left;vertical-align:top;font-size:14px;line-height:1.6;color:#1E293B;';
+const detailsCellStyle = (tag: 'th' | 'td', first: boolean): string =>
+  `${DETAILS_CELL_BASE}${tag === 'th' ? 'padding:0 28px 4px 0;font-weight:bold;' : 'padding:1px 28px 1px 0;font-weight:normal;'}${first ? 'white-space:nowrap;' : ''}`;
+
+/** The stay table is recognised by its "Particulars" header cell — the editor drops classes / data attributes. */
+const DETAILS_TABLE_MARKER = /<t[hd](?:\s[^>]*)?>\s*(?:<[^>]+>\s*)*Particulars\b/i;
+
+export interface StayDetailsContext {
+  /** QT reference number of the booking (falls back to the booking number when there is no quotation). */
+  bookingReference: string;
+  bookingFileName: string;
+  /** "4 Adults" / "2 Adults + 1 Child". */
+  guests: string;
+}
+
+/**
+ * The stay booking-request table — Particulars / Details, no borders:
+ * Booking Reference · Booking File Name · Check-in · Check-out · No. of Nights · No. of Rooms ·
+ * Room Category · No. of Guests · Meal Plan.
+ * One table per distinct stay (same check-in / check-out) of this hotel, so a hotel that is used
+ * twice on a trip (e.g. Kathmandu at the start and at the end) gets one table for each stay.
+ */
+export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsContext): string {
+  const stays = new Map<string, { checkIn: string | null; checkOut: string | null; rooms: Map<string, number>; meals: Set<string> }>();
+  for (const l of lines) {
+    const key = `${l.date ?? ''}|${l.endDate ?? ''}`;
+    let st = stays.get(key);
+    if (!st) {
+      st = { checkIn: l.date, checkOut: l.endDate, rooms: new Map(), meals: new Set() };
+      stays.set(key, st);
+    }
+    for (const r of l.stay?.rooms ?? []) st.rooms.set(r.name, Math.max(st.rooms.get(r.name) ?? 0, r.count));
+    for (const m of l.stay?.mealPlans ?? []) st.meals.add(m);
+  }
+  const ordered = [...stays.values()].sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
+
+  const table = (rows: [string, string][]): string => {
+    const head = `<thead><tr><th style="${detailsCellStyle('th', true)}">Particulars</th><th style="${detailsCellStyle('th', false)}">Details</th></tr></thead>`;
+    const body = rows
+      .map(([k, v]) => `<tr><td style="${detailsCellStyle('td', true)}">${escapeHtml(k)}</td><td style="${detailsCellStyle('td', false)}">${escapeHtml(v)}</td></tr>`)
+      .join('');
+    return `<table role="presentation" cellpadding="0" cellspacing="0" style="${DETAILS_TABLE_STYLE}">${head}<tbody>${body}</tbody></table>`;
+  };
+
+  return ordered
+    .map((st, i) => {
+      const nights = nightsBetween(st.checkIn, st.checkOut);
+      const roomCount = [...st.rooms.values()].reduce((a, b) => a + b, 0);
+      const rows: [string, string][] = [
+        ['Booking Reference', ctx.bookingReference || '—'],
+        ['Booking File Name', ctx.bookingFileName || '—'],
+        ['Check-in', formatEmailDateLong(st.checkIn)],
+        ['Check-out', formatEmailDateLong(st.checkOut)],
+        ['No. of Nights', nights ? String(nights) : '—'],
+        ['No. of Rooms', roomCount ? String(roomCount) : '—'],
+        ['Room Category', [...st.rooms.entries()].map(([n, c]) => `${c} ${n}`).join(' + ') || '—'],
+        ['No. of Guests', ctx.guests || '—'],
+        ['Meal Plan', [...st.meals].join(', ') || '—'],
+      ];
+      const heading = ordered.length > 1 ? `<p><strong>Stay ${i + 1} of ${ordered.length}</strong></p>` : '';
+      return heading + table(rows);
+    })
+    .join('\n');
+}
+
 // ── Table styling after the rich-text editor ────────────────────────────────
 
 const TABLE_STYLE = 'border-collapse:collapse;width:100%;margin:12px 0;';
@@ -357,8 +478,32 @@ const TD_STYLE = 'padding:8px 10px;border:1px solid #E2E8F0;font-size:13px;verti
 export function styleBareTables(html: string): string {
   const add = (tag: string, style: string) => (m: string, attrs: string) =>
     /\sstyle\s*=/i.test(attrs) ? m : `<${tag}${attrs} style="${style}">`;
-  return html
-    .replace(/<table((?:\s[^>]*)?)>/gi, add('table', TABLE_STYLE))
-    .replace(/<th((?:\s[^>]*)?)>/gi, add('th', TH_STYLE))
-    .replace(/<td((?:\s[^>]*)?)>/gi, add('td', TD_STYLE));
+
+  /** Services table etc.: grid with a grey header row. */
+  const styleGeneric = (block: string): string =>
+    block
+      .replace(/<table((?:\s[^>]*)?)>/gi, add('table', TABLE_STYLE))
+      .replace(/<th((?:\s[^>]*)?)>/gi, add('th', TH_STYLE))
+      .replace(/<td((?:\s[^>]*)?)>/gi, add('td', TD_STYLE));
+
+  /** Stay "Booking details" table: no borders, bold header, labels on one line. */
+  const styleDetails = (block: string): string =>
+    block
+      .replace(/<table((?:\s[^>]*)?)>/i, add('table', DETAILS_TABLE_STYLE))
+      .replace(/<tr(?:\s[^>]*)?>[\s\S]*?<\/tr>/gi, (row) => {
+        let cell = 0;
+        return row.replace(/<(th|td)((?:\s[^>]*)?)>/gi, (m: string, tag: string, attrs: string) => {
+          const first = cell++ === 0;
+          return /\sstyle\s*=/i.test(attrs) ? m : `<${tag}${attrs} style="${detailsCellStyle(tag.toLowerCase() as 'th' | 'td', first)}">`;
+        });
+      });
+
+  return (
+    html
+      // The editor wraps tables in <figure class="table">, which browsers indent by default.
+      .replace(/<figure((?:\s[^>]*)?\sclass\s*=\s*"[^"]*\btable\b[^"]*"[^>]*)>/gi, add('figure', 'margin:0;'))
+      .replace(/<table(?:\s[^>]*)?>[\s\S]*?<\/table>/gi, (block) =>
+        DETAILS_TABLE_MARKER.test(block) ? styleDetails(block) : styleGeneric(block),
+      )
+  );
 }
