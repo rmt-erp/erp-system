@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Can } from '@/components/can';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useIsSales } from '@/hooks/use-is-sales';
+import { usePermission } from '@/hooks/use-permission';
+import { useAuthStore } from '@/store/auth.store';
+import { sectionForDepartment } from '@/lib/task-sections';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { bookingApi, BlockItinerarySummary } from '@/lib/api/bookingApi';
 import {
@@ -15,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BookingsListSection } from './components/BookingsListSection';
 import { ExportBookingsExcelDialog } from './components/ExportBookingsExceDialog';
+import { AssignBlockItineraryTaskMenu } from './components/AssignBlockItineraryTaskMenu';
 
 // The list itself (filters, table, pagination, quick view) lives in
 // ./components/BookingsListSection so the Department Dashboard shows the very same table.
@@ -23,7 +27,9 @@ import { ExportBookingsExcelDialog } from './components/ExportBookingsExceDialog
 //   All              → the full table, exactly as before
 //   Confirm Booking  → normal (standard) bookings only
 //   Block Booking    → first the itineraries the block bookings use; clicking one lists
-//                      the block bookings that belong to it
+//                      the block bookings that belong to it. Each itinerary card also has "Assign Task":
+//                      the department's task goes to that itinerary's block bookings (the booking detail
+//                      page of a block booking has no assign step — it starts with confirm / cancel).
 // The choice lives in the URL (?view=…&itinerary=…) so Back from a booking returns to it.
 
 type View = 'all' | 'confirm' | 'block';
@@ -90,7 +96,14 @@ function ViewChooser({ onPick }: { onPick: (v: View) => void }) {
 }
 
 /** Step 1 of the Block Booking view: the itineraries block bookings are built on. */
-function BlockItineraryList({ onOpen }: { onOpen: (it: BlockItinerarySummary) => void }) {
+function BlockItineraryList({
+  onOpen,
+  canAssign = false,
+}: {
+  onOpen: (it: BlockItinerarySummary) => void;
+  /** Show "Assign Task" on each itinerary card (Sales / admins — never the department that receives the task). */
+  canAssign?: boolean;
+}) {
   const { data, isLoading, isError } = useQuery({
     queryKey: ['bookings', 'block-itineraries'],
     queryFn: () => bookingApi.listBlockItineraries(),
@@ -123,39 +136,49 @@ function BlockItineraryList({ onOpen }: { onOpen: (it: BlockItinerarySummary) =>
       </p>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {data.map((it) => (
-          <button
+          <div
             key={it.itineraryId}
-            type="button"
-            onClick={() => onOpen(it)}
-            className="text-left bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:border-slate-400 hover:shadow transition-all group"
+            className="flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm hover:border-slate-400 hover:shadow transition-all"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-900 truncate" title={it.title}>{it.title}</div>
-                {it.destination && (
-                  <div className="flex items-center gap-1 text-xs text-slate-500 mt-1">
-                    <MapPin className="w-3 h-3 text-slate-300 shrink-0" />
-                    <span className="truncate">{it.destination}</span>
-                  </div>
-                )}
+            <button
+              type="button"
+              onClick={() => onOpen(it)}
+              className={`group flex-1 text-left p-5 rounded-t-2xl ${canAssign ? '' : 'rounded-b-2xl'}`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-900 truncate" title={it.title}>{it.title}</div>
+                  {it.destination && (
+                    <div className="flex items-center gap-1 text-xs text-slate-500 mt-1">
+                      <MapPin className="w-3 h-3 text-slate-300 shrink-0" />
+                      <span className="truncate">{it.destination}</span>
+                    </div>
+                  )}
+                </div>
+                <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-700 shrink-0 mt-0.5" />
               </div>
-              <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-slate-700 shrink-0 mt-0.5" />
-            </div>
-            <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-600">
-              <span className="font-semibold text-slate-900">
-                {it.bookingCount} block booking{it.bookingCount === 1 ? '' : 's'}
-              </span>
-              <span className="flex items-center gap-1">
-                <BedDouble className="w-3 h-3 text-slate-300" />
-                {it.singleRooms} single · {it.doubleTwinRooms} double/twin
-              </span>
-            </div>
-            {it.nextDeparture && (
-              <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-2">
-                <Calendar className="w-3 h-3" /> Next arrival {fmtDate(it.nextDeparture)}
+              <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-600">
+                <span className="font-semibold text-slate-900">
+                  {it.bookingCount} block booking{it.bookingCount === 1 ? '' : 's'}
+                </span>
+                <span className="flex items-center gap-1">
+                  <BedDouble className="w-3 h-3 text-slate-300" />
+                  {it.singleRooms} single · {it.doubleTwinRooms} double/twin
+                </span>
+              </div>
+              {it.nextDeparture && (
+                <div className="flex items-center gap-1 text-[11px] text-slate-400 mt-2">
+                  <Calendar className="w-3 h-3" /> Next arrival {fmtDate(it.nextDeparture)}
+                </div>
+              )}
+            </button>
+            {canAssign && (
+              <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-2.5">
+                <span className="text-[11px] text-slate-400">Task for a department</span>
+                <AssignBlockItineraryTaskMenu itineraryId={it.itineraryId} itineraryTitle={it.title} />
               </div>
             )}
-          </button>
+          </div>
         ))}
       </div>
     </div>
@@ -173,6 +196,11 @@ function BookingsPageInner() {
   // "Assign Task" instead; those departments use Export to Excel to email their suppliers.
   // (Super Admin / Admin / Sales Admin are never treated as restricted Sales, so they keep Export.)
   const isSales = useIsSales();
+  // Handing a block booking's work to a department: whoever may edit bookings, except the departments that
+  // RECEIVE the tasks (Reservation, Ticketing, Transport, Permit …) — same rule the old block "next steps" card used.
+  const canEditBookings = usePermission('bookings.edit');
+  const userDepartment = useAuthStore((s) => s.user?.department);
+  const canAssignBlockTasks = canEditBookings && !sectionForDepartment(userDepartment);
 
   const view = parseView(params.get('view'));
   const itineraryId = params.get('itinerary');
@@ -287,6 +315,7 @@ function BookingsPageInner() {
               {showBlockItineraries ? (
                 <BlockItineraryList
                   onOpen={(it) => go('block', it.itineraryId)}
+                  canAssign={canAssignBlockTasks}
                 />
               ) : (
                 <BookingsListSection

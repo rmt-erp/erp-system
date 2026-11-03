@@ -174,8 +174,12 @@ function BlockDepartureActions({ booking }: { booking: Booking }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [reason, setReason] = useState('');
 
-  // Only at the "Confirm or cancel" step; the workflow state also tells whether THIS user may decide.
-  const atDecisionStep = booking.blockStage === 'tasks_assigned';
+  // Only at the "Confirm or cancel" step — the FIRST step (a booking never stamped with a step counts as just
+  // created; 'tasks_assigned' is the same step on older bookings). The workflow state also tells whether THIS
+  // user may decide.
+  const atDecisionStep =
+    booking.status !== 'cancelled' &&
+    (!booking.blockStage || booking.blockStage === 'created' || booking.blockStage === 'tasks_assigned');
   const { data: state } = useQuery({
     queryKey: ['block-workflow', booking.id],
     queryFn: () => blockWorkflowApi.state(booking.id),
@@ -205,7 +209,7 @@ function BlockDepartureActions({ booking }: { booking: Booking }) {
       setCancelOpen(false);
       setReason('');
       refresh();
-      toast({ title: 'Departure cancelled', description: 'The departments have been told to cancel their bookings.' });
+      toast({ title: 'Departure cancelled', description: 'Any department that had a task for this block booking has been told to cancel.' });
     },
     onError: (e) => toast({ title: 'Could not cancel the departure', description: errMsg(e, 'Please try again.'), variant: 'destructive' }),
   });
@@ -255,7 +259,7 @@ function BlockDepartureActions({ booking }: { booking: Booking }) {
           <DialogHeader>
             <DialogTitle>Cancel this departure?</DialogTitle>
             <DialogDescription>
-              Reservation and Ticketing will get a task to cancel their bookings, and Transport and Permit will be told. This cannot be undone.
+              Every department that was given a task for this block booking (Reservation, Ticketing, Transport, Permit) will be told to cancel its bookings. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <div>
