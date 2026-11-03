@@ -119,7 +119,10 @@ export class BookingBlockWorkflowService {
     const departments = await this.activeDepartments();
     const canDecide = this.canDecide(booking, user);
     const assignedAt = await this.assignedSections(booking.id);
-    const assignable = stage === 'created' || stage === 'tasks_assigned';
+    // Confirm / cancel is the FIRST step: it is open as soon as the block booking exists. ('tasks_assigned' only
+    // survives on older bookings that were assigned under the previous flow — they are decided the same way.)
+    const awaitingDecision = stage === 'created' || stage === 'tasks_assigned';
+    const assignable = awaitingDecision;
 
     const allTargets = BLOCK_DEPARTMENT_TARGETS.map((t) => {
       const owning = departments.filter((d) => departmentOwnsSection(d, t.section));
@@ -157,15 +160,19 @@ export class BookingBlockWorkflowService {
       can: {
         // Departments are told one by one, so this stays on while any department has not been told yet.
         assignTasks: assignable && allTargets.some((t) => !t.assigned),
-        confirmDeparture: stage === 'tasks_assigned' && canDecide,
-        cancelDeparture: stage === 'tasks_assigned' && canDecide,
+        confirmDeparture: awaitingDecision && canDecide,
+        cancelDeparture: awaitingDecision && canDecide,
         qtGenerate: stage === 'departure_confirmed' && canDecide,
         handover: stage === 'qt_generated' && canDecide,
       },
     };
   }
 
-  // ── Step 1: assign tasks ────────────────────────────────────────────────
+  // ── Assign tasks (legacy) ───────────────────────────────────────────────
+  //
+  // Departments are now given their tasks from All Bookings → Block Booking → itinerary → Assign Task, which
+  // creates ordinary section tasks through POST /bookings/:id/tasks/assign-section and does NOT move the stage.
+  // This method is no longer called by the app; it is kept so older clients / scripts keep working.
 
   async assignTasks(bookingId: string, dto: AssignBlockTasksDto, user?: RequestUser | null): Promise<BlockWorkflowResult> {
     const booking = await this.loadBlock(bookingId, user);
@@ -218,41 +225,48 @@ export class BookingBlockWorkflowService {
     }
   }
 
-  // ── Step 2a: confirm the departure date ─────────────────────────────────
+  // ── Step 1a: confirm the departure date ─────────────────────────────────
 
   async confirmDeparture(bookingId: string, user?: RequestUser | null): Promise<{ stage: BlockStage }> {
     const booking = await this.loadBlock(bookingId, user);
     this.assertCanDecide(booking, user);
-    if (this.stageOf(booking) !== 'tasks_assigned') {
-      throw new BadRequestException('Assign the tasks to the departments first, then confirm or cancel the departure.');
+    const stage = this.stageOf(booking);
+    if (stage !== 'created' && stage !== 'tasks_assigned') {
+      throw new BadRequestException('The departure has already been confirmed or cancelled.');
     }
-    await this.claimStage(bookingId, 'tasks_assigned', 'departure_confirmed');
+    await this.claimStage(bookingId, stage, 'departure_confirmed');
     return { stage: 'departure_confirmed' };
   }
 
-  // ── Step 2b: cancel the departure ───────────────────────────────────────
+  // ── Step 1b: cancel the departure ───────────────────────────────────────
 
   async cancelDeparture(bookingId: string, dto: CancelBlockDepartureDto, user?: RequestUser | null): Promise<BlockWorkflowResult> {
     const booking = await this.loadBlock(bookingId, user);
     this.assertCanDecide(booking, user);
-    if (this.stageOf(booking) !== 'tasks_assigned') {
-      throw new BadRequestException('Assign the tasks to the departments first, then confirm or cancel the departure.');
+    const stage = this.stageOf(booking);
+    if (stage !== 'created' && stage !== 'tasks_assigned') {
+      throw new BadRequestException('The departure has already been confirmed or cancelled.');
     }
 
-    // Only the departments that were actually told about this departure are told to cancel. (A booking whose
-    // tasks cannot be found falls back to every department, as before.)
+    // Only the departments that were actually given a task for this block booking (Assign Task, All Bookings →
+    // Block Booking → itinerary) are told to cancel. A departure cancelled before anybody was told has nobody to
+    // tell. (An older booking that sat at "tasks_assigned" whose tasks cannot be found keeps the previous
+    // behaviour and tells every department.)
     const told = await this.assignedSections(bookingId);
     const toCancel = BLOCK_DEPARTMENT_TARGETS.filter((t) => told.has(t.section));
-    const { runnable, skipped } = await this.planTargets(toCancel.length ? toCancel : BLOCK_DEPARTMENT_TARGETS);
+    const targets = toCancel.length ? toCancel : stage === 'tasks_assigned' ? BLOCK_DEPARTMENT_TARGETS : [];
+    const { runnable, skipped } = targets.length
+      ? await this.planTargets(targets)
+      : { runnable: [] as BlockDepartmentTarget[], skipped: [] as { section: string; label: string }[] };
     const reason = dto.reason?.trim() || null;
 
-    await this.claimStage(bookingId, 'tasks_assigned', 'cancelled');
+    await this.claimStage(bookingId, stage, 'cancelled');
     try {
-      const sent = await this.sendToDepartments(booking, runnable, 'cancel', { note: reason ?? undefined }, user);
+      const sent = runnable.length ? await this.sendToDepartments(booking, runnable, 'cancel', { note: reason ?? undefined }, user) : [];
       await this.bookingRepo.update(bookingId, { status: BookingStatus.CANCELLED, blockCancelReason: reason });
       return { stage: 'cancelled', sent, skipped };
     } catch (err) {
-      await this.setStage(bookingId, 'tasks_assigned');
+      await this.setStage(bookingId, stage);
       throw err;
     }
   }
@@ -530,17 +544,20 @@ export class BookingBlockWorkflowService {
   }
 
   /**
-   * Which departments have already been given their task for this block booking → when. Worked out from the
-   * tasks themselves, so it needs no extra column and also covers bookings assigned before departments were
-   * told one by one. A block assign task is recognised by its first line ("Block booking …", see buildNote);
-   * the cancel notice ("… has been CANCELLED") and tasks made from the Itinerary tab are not counted.
+   * Which departments have been given a task for this block booking → when (first one). Worked out from the
+   * tasks themselves, so it needs no extra column. A task counts when a person sent it (Assign Task from All
+   * Bookings → Block Booking → itinerary, or from the Itinerary tab) to Reservation / Ticketing / Transport /
+   * Permit. Not counted: the automatic "Final booking due" tasks (no author), the cancel notice
+   * ("… has been CANCELLED") and the QT hand-over tasks (first line "✔ Hotels confirmed" …).
    */
   private async assignedSections(bookingId: string): Promise<Map<string, Date>> {
     const tasks = await this.taskRepo.find({ where: { bookingId }, order: { createdAt: 'ASC' } });
+    const known = new Set<string>(BLOCK_DEPARTMENT_TARGETS.map((t) => t.section));
     const out = new Map<string, Date>();
     for (const t of tasks) {
+      if (!t.section || !known.has(t.section) || !t.authorId) continue;
       const desc = (t.description ?? '').trim();
-      if (!t.section || !desc.startsWith('Block booking') || desc.includes('has been CANCELLED')) continue;
+      if (desc.startsWith('✔') || desc.includes('has been CANCELLED')) continue;
       if (!out.has(t.section)) out.set(t.section, t.createdAt);
     }
     return out;
