@@ -475,6 +475,12 @@ export type UpdateItineraryPayload = Partial<CreateItineraryPayload>;
 export interface SavePlanPayload {
   days: ItineraryDay[];
   agentOverride?: ItineraryAgentOverride | null;
+  /**
+   * Ask the server to set numberOfDays / totalDays / totalNights / endDate
+   * from the number of days being saved. Only sent when a multi-day hotel
+   * package added days to the plan; leave unset everywhere else.
+   */
+  syncDayCount?: boolean;
 }
 
 export interface ItineraryQuery {

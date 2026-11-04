@@ -35,6 +35,7 @@ import { inventoryApi } from "@/lib/api/vendorApi";
 import { usePermission } from "@/hooks/use-permission";
 import { AddPackageDialog } from "../../components/AddPackageDialog";
 import { collectPackageIds, insertItineraryAtDay } from "../../[id]/edit/components/booking-days";
+import { expandHotelPackageDays } from "@/lib/package-days";
 
 function emptyDay(dayNumber: number): ItineraryDay {
   return {
@@ -61,6 +62,12 @@ interface ServiceItemsBuilderProps {
   hasTourLeader?: boolean;
   tourLeaderCount?: number;
   currency?: string;
+  /**
+   * Called when a multi-day hotel package (e.g. 2N/3D) picked inside a hotel
+   * item added extra days to the list, so the page can move the return date
+   * out by the same amount. Not called for anything else.
+   */
+  onDaysAdded?: (added: number) => void;
 }
 
 export function ServiceItemsBuilder({
@@ -70,6 +77,7 @@ export function ServiceItemsBuilder({
   hasTourLeader = false,
   tourLeaderCount = 0,
   currency = "USD",
+  onDaysAdded,
 }: ServiceItemsBuilderProps) {
   const [vehicleTypes, setVehicleTypes] = useState<any[]>([]);
   const [guideRoles, setGuideRoles] = useState<any[]>([]);
@@ -139,7 +147,34 @@ export function ServiceItemsBuilder({
   const gitFitType: "GIT" | "FIT" = syntheticItinerary.groupSize > 6 ? "GIT" : "FIT";
 
   function updateDay(updated: ItineraryDay) {
-    onChange(days.map((d) => (d.dayNumber === updated.dayNumber ? updated : d)));
+    const replaced = days.map((d) => (d.dayNumber === updated.dayNumber ? updated : d));
+
+    // A hotel item on this day may just have been given a multi-day package
+    // (e.g. 2N/3D): its remaining days are added right after this one so the
+    // booking covers the whole package (lib/package-days.ts). Only this day
+    // is checked, and an already-expanded package is stamped, so nothing is
+    // ever added twice.
+    const r = expandHotelPackageDays(replaced, { onlyDayNumbers: [updated.dayNumber] });
+    if (!r.changed) {
+      onChange(replaced);
+      return;
+    }
+    onChange(r.days as ItineraryDay[]);
+    if (r.added > 0) {
+      const at = updated.dayNumber;
+      const added = r.added;
+      // Days after this one moved down — keep their open state and show the new days.
+      setOpenDays((prev) => {
+        const next: Record<number, boolean> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          const n = Number(k);
+          next[n > at ? n + added : n] = v;
+        }
+        for (let i = 1; i <= added; i++) next[at + i] = true;
+        return next;
+      });
+      onDaysAdded?.(added);
+    }
   }
 
   function reorderDay(fromDayNumber: number, toDayNumber: number) {
