@@ -38,6 +38,9 @@ import {
 import { EditableDayTitle, DayItemRow } from "./DayItemRow";
 import { TypePickerModal, ItemSearchModal, ActivitySupplierRateModal } from "./Modals";
 import { CommentPopover } from "../../../components/CommentPopover";
+// Shows the package's own title + activities for a day created by a multi-day
+// hotel package (see lib/package-days.ts). Renders nothing for any other day.
+import { PackageDayInfoBlock } from "../../../../bookings/new/[itineraryId]/components/BookingDayAccordion";
 
 // Comment threads are backend rows keyed by a real Itinerary UUID.
 // DayAccordion is also reused against client-only "synthetic" itineraries
@@ -1204,7 +1207,10 @@ export function DayAccordion({
               gap: 8,
             }}
           >
-            {localItems.length === 0 && (
+            {/* Hotel-package day: what the package covers on this day. */}
+            <PackageDayInfoBlock infos={(day as any)._packageDays} />
+
+            {localItems.length === 0 && !((day as any)._packageDays ?? []).length && (
               <div
                 style={{
                   textAlign: "center",

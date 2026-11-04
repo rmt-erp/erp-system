@@ -1093,12 +1093,37 @@ export class ItineraryService {
     return this.normalizeTourLeaderFields(saved);
   }
 
-  async savePlan(id: string, days: any[], agentOverride?: any, currentUser?: RequestUser): Promise<Itinerary> {
+  async savePlan(
+    id: string,
+    days: any[],
+    agentOverride?: any,
+    currentUser?: RequestUser,
+    syncDayCount = false,
+  ): Promise<Itinerary> {
     const itinerary = await this.findOne(id, currentUser);
     await this.assertNotLocked(itinerary, currentUser);
     itinerary.days = days;
     if (agentOverride !== undefined) {
       itinerary.agentOverride = agentOverride;
+    }
+
+    // Opt-in (the plan page sets it only when a hotel package such as 2N/3D
+    // added days to the plan): make the trip length follow the saved days —
+    // numberOfDays/totalDays/totalNights and, when a start date is set, the
+    // end date — using the same rule as deleteDay() below. Every other
+    // caller of savePlan leaves the header untouched, exactly as before.
+    if (syncDayCount && Array.isArray(days) && days.length > 0) {
+      const newCount = days.length;
+      itinerary.numberOfDays = newCount;
+      itinerary.totalDays = newCount;
+      itinerary.totalNights = newCount > 0 ? newCount - 1 : 0;
+      if (itinerary.startDate) {
+        const start = new Date(`${itinerary.startDate}T00:00:00Z`);
+        if (!isNaN(start.getTime())) {
+          const end = new Date(start.getTime() + Math.max(0, newCount - 1) * 24 * 60 * 60 * 1000);
+          itinerary.endDate = end.toISOString().slice(0, 10);
+        }
+      }
     }
     return this.repo.save(itinerary);
   }

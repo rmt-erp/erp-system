@@ -339,6 +339,10 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // `addedDays` like any other added item.
   const [preNights, setPreNights] = useState(0);
   const [postNights, setPostNights] = useState(0);
+  // Days appended at the end of the trip because a hotel item added on this
+  // step carries a multi-day package (e.g. 2N/3D) — see handleAddedDayChange.
+  // Only a tally, so a re-confirmed selection can hand the dates back.
+  const [packageExtraDays, setPackageExtraDays] = useState(0);
 
   // ── Add Items — "Add Service/Vendor" path ───────────────────────────────
   const [customDays, setCustomDays] = useState<ItineraryDay[]>([]);
@@ -586,8 +590,10 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
       // back before starting clean (they are cleared with the additions below).
       if (preNights > 0 && departureDate) setDepartureDate(shiftIsoDate(departureDate, preNights));
       if (postNights > 0) setReturnDate((prev) => (prev ? shiftIsoDate(prev, -postNights) : prev));
+      if (packageExtraDays > 0) setReturnDate((prev) => (prev ? shiftIsoDate(prev, -packageExtraDays) : prev));
       setPreNights(0);
       setPostNights(0);
+      setPackageExtraDays(0);
 
       // A fresh confirm always starts additions clean — carrying over
       // additions keyed to a previous itinerary's day numbers could land on
@@ -715,8 +721,10 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   // reappear as soon as `dayNumbers` recomputes.
   // A trailing post-night day (added by "+ Post night") can be taken off again.
   const lastDayIsPostNight = (addedDays[maxDayNumber] as any)?._nightExtension === "post";
+  // A trailing day created for a multi-day hotel package can be taken off again too.
+  const lastDayIsPackageDay = !!(addedDays[maxDayNumber] as any)?._packageExtension;
   const canRemoveLastDay =
-    (manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays)) || lastDayIsPostNight;
+    (manualExtraDays > 0 && maxDayNumber > Math.max(originalMaxDay, dateSpanDays)) || lastDayIsPostNight || lastDayIsPackageDay;
 
   function handleAddDay() {
     setManualExtraDays((n) => n + 1);
@@ -736,6 +744,17 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
       setReturnDate((prev) => (prev && departureDate && prev > departureDate ? shiftIsoDate(prev, -1) : prev));
       return;
     }
+    // Removing a package day hands its date back: the return date moves one day earlier.
+    if (lastDayIsPackageDay) {
+      setAddedDays((prev) => {
+        const next = { ...prev };
+        delete next[removedDay];
+        return next;
+      });
+      setPackageExtraDays((n) => Math.max(0, n - 1));
+      setReturnDate((prev) => (prev && departureDate && prev > departureDate ? shiftIsoDate(prev, -1) : prev));
+      return;
+    }
     setManualExtraDays((n) => Math.max(0, n - 1));
     setAddedDays((prev) => {
       if (!(removedDay in prev)) return prev;
@@ -746,7 +765,33 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
   }
 
   function handleAddedDayChange(dayNumber: number, updated: ItineraryDay) {
-    setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
+    // A hotel item added on this day may just have been given a multi-day
+    // package (e.g. 2N/3D). The day it sits on is package Day 1; the other
+    // package days are added as new days so the booking and its return date
+    // cover the whole package (lib/package-days.ts). Items added here are an
+    // overlay on the itinerary, which can't take days in the middle, so the
+    // extra days follow the current last day (same as a post night) — the
+    // Edit page can move them afterwards. An already-expanded package is
+    // stamped, so nothing is ever added twice.
+    const probe = expandHotelPackageDays([{ ...updated, dayNumber: 1 }] as any[], { onlyDayNumbers: [1] });
+    if (!probe.changed) {
+      setAddedDays((prev) => ({ ...prev, [dayNumber]: updated }));
+      return;
+    }
+    const [carrier, ...extra] = probe.days as any[];
+    const last = maxDayNumber;
+    setAddedDays((prev) => {
+      const next: Record<number, ItineraryDay> = { ...prev, [dayNumber]: { ...carrier, dayNumber } as ItineraryDay };
+      extra.forEach((d, i) => {
+        next[last + i + 1] = { ...d, dayNumber: last + i + 1, _packageExtension: true } as ItineraryDay;
+      });
+      return next;
+    });
+    if (extra.length > 0) {
+      setSingleDayBooking(false);
+      setPackageExtraDays((c) => c + extra.length);
+      if (returnDate) setReturnDate(shiftIsoDate(returnDate, extra.length));
+    }
   }
 
   /**
@@ -1635,7 +1680,16 @@ function NewBookingForm({ bookingType, onBackToChooser }: { bookingType: Booking
 
                 <div style={cardStyle}>
                   <StepLabel icon={Wrench} title="Add Service / Vendor Items" subtitle="Same Add Item popup used on the itinerary Day Accordion — hotel, transport, airline, guide, permit, activity, or activity supplier." />
-                  <ServiceItemsBuilder days={customDays} onChange={setCustomDays} groupSize={paxSize} />
+                  <ServiceItemsBuilder
+                    days={customDays}
+                    onChange={setCustomDays}
+                    groupSize={paxSize}
+                    onDaysAdded={(n) => {
+                      // A multi-day hotel package added days — the trip is longer, so move the return date out too.
+                      setSingleDayBooking(false);
+                      setReturnDate((prev) => (prev ? shiftIsoDate(prev, n) : prev));
+                    }}
+                  />
                 </div>
 
                 <div style={{ display: "flex", justifyContent: "flex-end" }}>
