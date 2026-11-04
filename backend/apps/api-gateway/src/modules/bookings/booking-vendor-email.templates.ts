@@ -1,5 +1,5 @@
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
-import { nightsBetween, type VendorEmailLine } from './utils/vendor-email-lines.util';
+import { addDaysIso, nightsBetween, type VendorEmailLine } from './utils/vendor-email-lines.util';
 
 /**
  * The three vendor emails the Reservation department sends, as built-in defaults.
@@ -414,26 +414,65 @@ export interface StayDetailsContext {
   guests: string;
 }
 
+/** 1 → "1st", 2 → "2nd", 3 → "3rd", 4 → "4th" … 11 → "11th", 21 → "21st". */
+function ordinal(n: number): string {
+  const v = n % 100;
+  const suffix = ['th', 'st', 'nd', 'rd'];
+  return `${n}${suffix[(v - 20) % 10] || suffix[v] || suffix[0]}`;
+}
+
+/**
+ * Check-out of one stay line. A hotel is picked per night on the itinerary, so a line normally carries
+ * only its check-in date (the night it covers); its check-out is then the next day. An explicit
+ * check-out later than the check-in is kept as is.
+ */
+function stayCheckOut(l: VendorEmailLine): string | null {
+  if (!l.date) return l.endDate;
+  return l.endDate && l.endDate > l.date ? l.endDate : addDaysIso(l.date, 1);
+}
+
 /**
  * The stay booking-request table — Particulars / Details, no borders:
  * Booking Reference · Booking File Name · Check-in · Check-out · No. of Nights · No. of Rooms ·
  * Room Category · No. of Guests · Meal Plan.
- * One table per distinct stay (same check-in / check-out) of this hotel, so a hotel that is used
- * twice on a trip (e.g. Kathmandu at the start and at the end) gets one table for each stay.
+ * Back-to-back nights at the same hotel are ONE visit: check-in is the first night and check-out the
+ * day after the last night (i.e. the day the guests move on — the next hotel's check-in). A hotel that
+ * is used again later on the trip (e.g. Kathmandu at the start and at the end) gets a separate table,
+ * headed "1st Visit", "2nd Visit" … in date order.
  */
 export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsContext): string {
-  const stays = new Map<string, { checkIn: string | null; checkOut: string | null; rooms: Map<string, number>; meals: Set<string> }>();
-  for (const l of lines) {
-    const key = `${l.date ?? ''}|${l.endDate ?? ''}`;
-    let st = stays.get(key);
-    if (!st) {
-      st = { checkIn: l.date, checkOut: l.endDate, rooms: new Map(), meals: new Set() };
-      stays.set(key, st);
-    }
-    for (const r of l.stay?.rooms ?? []) st.rooms.set(r.name, Math.max(st.rooms.get(r.name) ?? 0, r.count));
-    for (const m of l.stay?.mealPlans ?? []) st.meals.add(m);
+  interface Visit {
+    checkIn: string | null;
+    checkOut: string | null;
+    rooms: Map<string, number>;
+    meals: Set<string>;
   }
-  const ordered = [...stays.values()].sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
+
+  const nights = lines
+    .map((l) => ({ l, checkIn: l.date, checkOut: stayCheckOut(l) }))
+    .sort((a, b) => (a.checkIn ?? '').localeCompare(b.checkIn ?? ''));
+
+  const visits: Visit[] = [];
+  for (const n of nights) {
+    const last = visits[visits.length - 1];
+    // Same visit when this night starts on / before the day the previous night(s) check out (or neither has a date).
+    const continues =
+      !!last &&
+      (last.checkIn === null
+        ? n.checkIn === null
+        : n.checkIn !== null && last.checkOut !== null && n.checkIn <= last.checkOut);
+    let v: Visit;
+    if (continues) {
+      v = last!;
+      if (n.checkOut && (!v.checkOut || n.checkOut > v.checkOut)) v.checkOut = n.checkOut;
+    } else {
+      v = { checkIn: n.checkIn, checkOut: n.checkOut, rooms: new Map(), meals: new Set() };
+      visits.push(v);
+    }
+    // Same room type on several nights of one visit is the same rooms, not extra rooms.
+    for (const r of n.l.stay?.rooms ?? []) v.rooms.set(r.name, Math.max(v.rooms.get(r.name) ?? 0, r.count));
+    for (const m of n.l.stay?.mealPlans ?? []) v.meals.add(m);
+  }
 
   const table = (rows: [string, string][]): string => {
     const head = `<thead><tr><th style="${detailsCellStyle('th', true)}">Particulars</th><th style="${detailsCellStyle('th', false)}">Details</th></tr></thead>`;
@@ -443,22 +482,22 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
     return `<table role="presentation" cellpadding="0" cellspacing="0" style="${DETAILS_TABLE_STYLE}">${head}<tbody>${body}</tbody></table>`;
   };
 
-  return ordered
+  return visits
     .map((st, i) => {
-      const nights = nightsBetween(st.checkIn, st.checkOut);
+      const nightCount = nightsBetween(st.checkIn, st.checkOut);
       const roomCount = [...st.rooms.values()].reduce((a, b) => a + b, 0);
       const rows: [string, string][] = [
         ['Booking Reference', ctx.bookingReference || '—'],
         ['Booking File Name', ctx.bookingFileName || '—'],
         ['Check-in', formatEmailDateLong(st.checkIn)],
         ['Check-out', formatEmailDateLong(st.checkOut)],
-        ['No. of Nights', nights ? String(nights) : '—'],
+        ['No. of Nights', nightCount ? String(nightCount) : '—'],
         ['No. of Rooms', roomCount ? String(roomCount) : '—'],
         ['Room Category', [...st.rooms.entries()].map(([n, c]) => `${c} ${n}`).join(' + ') || '—'],
         ['No. of Guests', ctx.guests || '—'],
         ['Meal Plan', [...st.meals].join(', ') || '—'],
       ];
-      const heading = ordered.length > 1 ? `<p><strong>Stay ${i + 1} of ${ordered.length}</strong></p>` : '';
+      const heading = visits.length > 1 ? `<p><strong>${ordinal(i + 1)} Visit</strong></p>` : '';
       return heading + table(rows);
     })
     .join('\n');

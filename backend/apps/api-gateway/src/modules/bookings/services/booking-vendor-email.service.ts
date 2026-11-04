@@ -28,7 +28,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { collectVendorLines, itineraryIdsOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { addDaysIso, collectVendorLines, itineraryIdsOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
@@ -334,7 +334,11 @@ export class BookingVendorEmailService {
     // Service Required Date: when THIS vendor is needed — first check-in / service date to last
     // check-out / service date. Falls back to the trip dates if the lines carry none.
     const starts = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
-    const ends = lines.map((l) => l.endDate ?? l.date).filter((d): d is string => !!d).sort();
+    // A stay line carries only its check-in night, so its check-out is the next day.
+    const ends = lines
+      .map((l) => l.endDate ?? (section === 'stay' && l.date ? addDaysIso(l.date, 1) : l.date))
+      .filter((d): d is string => !!d)
+      .sort();
     const serviceStart = starts[0] ?? tripStart;
     const serviceEnd = ends[ends.length - 1] ?? tripEnd;
 

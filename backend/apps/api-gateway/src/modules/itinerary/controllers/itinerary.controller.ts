@@ -109,10 +109,10 @@ export class ItineraryController {
   @RequirePermission('itinerary.edit')
   savePlan(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() body: { days: any[]; agentOverride?: any },
+    @Body() body: { days: any[]; agentOverride?: any; syncDayCount?: boolean },
     @CurrentUser() user: RequestUser | null,
   ) {
-    return this.itineraryService.savePlan(id, body.days, body.agentOverride, user ?? undefined);
+    return this.itineraryService.savePlan(id, body.days, body.agentOverride, user ?? undefined, body.syncDayCount === true);
   }
 
   /**

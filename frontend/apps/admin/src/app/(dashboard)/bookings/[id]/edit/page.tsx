@@ -16,7 +16,7 @@ import { bookingApi, Booking, BookingPaxDetail, BookingRoomAssignment, BookingPa
 import { apiClient } from "@/lib/api/client";
 import { PricingSheet, buildCostingLinesFromPricing, scaleCostingLinesToGroupTotal } from "../../../itinerary/components/PricingSheet";
 import { DateRangeCalendar } from "../../new/[itineraryId]/components/DateRangeCalendar";
-import { getDayItems, PackageDayInfoBlock } from "../../new/[itineraryId]/components/BookingDayAccordion";
+import { getDayItems } from "../../new/[itineraryId]/components/BookingDayAccordion";
 import { expandHotelPackageDays } from "@/lib/package-days";
 import type { PackageDayInfo } from "@/lib/package-days";
 import type { DisplayItem } from "../../new/[itineraryId]/components/BookingDayAccordion";
@@ -1033,10 +1033,32 @@ function EditBookingPage() {
 
   /** The day editor (DayAccordion) reports every change to a day through here. */
   function handleUpdateDay(updated: ItineraryDay) {
+    // A hotel item on THIS day may just have been given a multi-day package
+    // (e.g. 2N/3D). Its remaining days are added right away, so the booking's
+    // days and return date cover the whole package (lib/package-days.ts).
+    // Only this day is checked — older, not-yet-expanded packages elsewhere
+    // are still left to the "Add package days" banner. Packages already
+    // expanded are stamped, so this never adds days twice.
+    const expandOnDay = (days: ItineraryDay[]) => {
+      const target = days.find((d) => uidOf(d) === uidOf(updated));
+      return target ? expandHotelPackageDays(days, { onlyDayNumbers: [target.dayNumber] }) : null;
+    };
+    const basePreview = replaceDayByUid(planRef.current.days, updated);
+    const preview = basePreview === planRef.current.days ? null : expandOnDay(basePreview);
+
     commit((p) => {
       const nextDays = replaceDayByUid(p.days, updated);
-      return nextDays === p.days ? p : { ...p, days: nextDays };
+      if (nextDays === p.days) return p;
+      const r = expandOnDay(nextDays);
+      if (r?.changed) return withDays(p, normalizeDays(r.days as ItineraryDay[]));
+      return { ...p, days: nextDays };
     }, { coalesceKey: `day-${uidOf(updated)}` });
+
+    if (preview?.changed && preview.added > 0) {
+      say(
+        `Added ${preview.added} day${preview.added === 1 ? "" : "s"} for the hotel package — the travel dates moved with ${preview.added === 1 ? "it" : "them"}.`,
+      );
+    }
   }
 
   function handleReorderDay(from: number, to: number) {
@@ -1862,8 +1884,7 @@ function EditBookingPage() {
                                 setPackageDayUid(uidOf(d));
                               }}
                             />
-                            {/* Hotel-package day: the package's own title + activities for this day. */}
-                            {!!openUids[uid] && <PackageDayInfoBlock infos={(day as any)._packageDays} />}
+                            {/* The hotel-package day's own title + activities are shown inside DayAccordion itself. */}
                           </div>
                         </div>
                       </React.Fragment>

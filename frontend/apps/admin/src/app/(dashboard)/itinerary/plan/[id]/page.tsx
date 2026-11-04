@@ -38,6 +38,7 @@ import {
   DAY_COLORS,
 } from "./components/types";
 import { materializeDaysPricing } from "../../components/ResolvePricing";
+import { expandHotelPackageDays } from "@/lib/package-days";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -495,6 +496,9 @@ export default function PlanItineraryPage() {
   const dayRefs       = useRef<Record<number, HTMLDivElement | null>>({});
   const dragDayRef    = useRef<number | null>(null);
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when a hotel package (e.g. 2N/3D) added days to the plan, so the next
+  // save also updates the trip length / end date on the server.
+  const syncDayCountRef = useRef(false);
 
   const gitFitType: "GIT" | "FIT" = itinerary
     ? ((itinerary as any).gitFitType?.toUpperCase() === "GIT" || itinerary.groupSize > 6 ? "GIT" : "FIT")
@@ -559,8 +563,27 @@ export default function PlanItineraryPage() {
         .map(a => a.name);
       const materializedDays = materializeDaysPricing(target.days, target.groupSize, nprPerUsd, selectedAgentNames);
 
-      const updated = await itineraryApi.savePlan(target.id, { days: materializedDays, agentOverride: target.agentOverride ?? undefined });
-      setItinerary(prev => prev ? { ...prev, days: updated.days } : prev);
+      const syncDayCount = syncDayCountRef.current;
+      const updated = await itineraryApi.savePlan(target.id, {
+        days: materializedDays,
+        agentOverride: target.agentOverride ?? undefined,
+        ...(syncDayCount ? { syncDayCount: true } : {}),
+      });
+      if (syncDayCount) syncDayCountRef.current = false;
+      setItinerary(prev => prev
+        ? {
+            ...prev,
+            days: updated.days,
+            ...(syncDayCount
+              ? {
+                  numberOfDays: updated.numberOfDays,
+                  totalDays: updated.totalDays,
+                  totalNights: updated.totalNights,
+                  endDate: updated.endDate,
+                }
+              : {}),
+          }
+        : prev);
       setIsDirty(false);
       setLastSaved(new Date());
       pendingRef.current = null;
@@ -653,7 +676,36 @@ export default function PlanItineraryPage() {
   }, [saveNow]);
 
   const handleDayUpdate = useCallback((updatedDay: ItineraryDay) => {
-    mutate(prev => ({ ...prev, days: prev.days.map(d => d.dayNumber === updatedDay.dayNumber ? updatedDay : d) }));
+    mutate(prev => {
+      const replaced = prev.days.map(d => d.dayNumber === updatedDay.dayNumber ? updatedDay : d);
+
+      // A hotel item on this day may just have been given a multi-day package
+      // (e.g. 2N/3D). Package Day 1 stays on this day; the other package days
+      // are added right after it, the later days move down, and the trip
+      // length follows (lib/package-days.ts). Only this day is checked and an
+      // already-expanded package is stamped, so nothing is added twice.
+      const r = expandHotelPackageDays(replaced, { onlyDayNumbers: [updatedDay.dayNumber] });
+      if (!r.changed) return { ...prev, days: replaced };
+      if (r.added <= 0) return { ...prev, days: r.days as ItineraryDay[] };
+
+      const count = r.days.length;
+      syncDayCountRef.current = true;
+      let endDate = prev.endDate;
+      if (prev.startDate) {
+        const start = new Date(`${prev.startDate}T00:00:00Z`);
+        if (!isNaN(start.getTime())) {
+          endDate = new Date(start.getTime() + Math.max(0, count - 1) * 86400000).toISOString().slice(0, 10);
+        }
+      }
+      return {
+        ...prev,
+        days: r.days as ItineraryDay[],
+        numberOfDays: count,
+        totalDays: count,
+        totalNights: count > 0 ? count - 1 : 0,
+        endDate,
+      };
+    });
   }, [mutate]);
 
   const handleDayReorder = useCallback((fromDayNumber: number, toDayNumber: number) => {

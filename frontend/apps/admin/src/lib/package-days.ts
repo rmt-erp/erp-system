@@ -112,13 +112,25 @@ function blankPackageDay(origin: any): any {
   return day;
 }
 
+export interface ExpandPackageDaysOptions {
+  /**
+   * Only look for packages on the days with these day numbers (current
+   * numbering). Used when the office has JUST picked a package on one day, so
+   * older, not-yet-expanded packages elsewhere in the list are left alone.
+   * Omit to check every day (the original behaviour).
+   */
+  onlyDayNumbers?: number[];
+}
+
 export function expandHotelPackageDays<T extends Record<string, any>>(
   input: T[] | null | undefined,
+  opts?: ExpandPackageDaysOptions,
 ): ExpandPackageDaysResult<T> {
   const original = (input ?? []) as T[];
   if (!original.length) return { days: original, added: 0, changed: false };
 
   const work: any[] = [...original].sort((a, b) => a.dayNumber - b.dayNumber).map((d) => ({ ...d }));
+  const only = opts?.onlyDayNumbers ? new Set<number>(opts.onlyDayNumbers) : null;
   const consumed = new Set<string>(); // `${dayIdx}|${vendorKey}|${packageId}`
   const insertsAfter = new Map<number, any[]>();
   let added = 0;
@@ -130,6 +142,7 @@ export function expandHotelPackageDays<T extends Record<string, any>>(
 
   for (let i = 0; i < work.length; i++) {
     const day = work[i];
+    if (only && !only.has(day.dayNumber)) continue;
     const hits: Array<{ h: any; a: any; pkg: any; span: number; covered: number }> = [];
 
     for (const h of day.hotelSelections ?? []) {
