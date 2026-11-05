@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, DeleteDateColumn } from 'typeorm';
 import type { BlockStage } from '../utils/block-workflow.util';
 
 export enum BookingStatus {
@@ -462,4 +462,23 @@ export class Booking {
 
     @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
     updatedAt: Date;
+
+    // ── Trash (soft delete) ──────────────────────────────────────────────────
+    // Deleting a booking only moves it to the Trash: `deletedAt` is stamped and
+    // TypeORM then hides the row from every normal find / query-builder call
+    // automatically (list, detail, dashboards, schedulers…). The row — and its
+    // booking number, which stays reserved by the UNIQUE constraint — is kept
+    // until someone permanently deletes it from the Trash, or restores it
+    // (deletedAt back to NULL). See BookingsService#remove / restore /
+    // permanentlyDelete.
+    @DeleteDateColumn({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+    deletedAt: Date | null;
+
+    /** User id of whoever moved this booking to the Trash. */
+    @Column({ name: 'deleted_by', type: 'uuid', nullable: true })
+    deletedBy: string | null;
+
+    /** Display name of whoever trashed it (denormalised so the Trash page needs no user lookup). */
+    @Column({ name: 'deleted_by_name', type: 'varchar', nullable: true })
+    deletedByName: string | null;
 }
