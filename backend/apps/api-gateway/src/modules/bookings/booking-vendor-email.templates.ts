@@ -1,5 +1,5 @@
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
-import { addDaysIso, nightsBetween, type VendorEmailLine } from './utils/vendor-email-lines.util';
+import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/vendor-email-lines.util';
 
 /**
  * The three vendor emails the Reservation department sends, as built-in defaults.
@@ -15,6 +15,7 @@ import { addDaysIso, nightsBetween, type VendorEmailLine } from './utils/vendor-
  *   Preliminary-booking fields: {{bookingFileName}} {{qtRefNo}} {{fileRef}} {{paxNames}} {{servicesList}}
  *   {{serviceArrivalDate}} {{serviceDepartureDate}} {{serviceDates}}
  *   Stay (hotel) booking-request fields: {{agentCompany}} {{stayDetails}} {{senderSignature}}
+ *   {{fileAndReference}}  "<file name> (<booking reference>)" — just the file name when both are the same
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -56,6 +57,7 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{agentCompany}}',
   '{{stayDetails}}',
   '{{senderSignature}}',
+  '{{fileAndReference}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -167,7 +169,8 @@ export const DEFAULT_SUPPLIER_VENDOR_TEMPLATES: Partial<Record<VendorEmailKind, 
  */
 const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
   name: 'Preliminary booking – stay (standard)',
-  subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY].subject,
+  // "Preliminary Booking <Booking File Name> (<Booking Reference>)", e.g. "Preliminary Booking GPAANEA261204-O1 (GPAANEA262105)".
+  subject: 'Preliminary Booking {{fileAndReference}}',
   bodyHtml: `<p>Dear Reservation Team,</p>
 <p>Greetings from {{agentCompany}}</p>
 <p>We would like to request you to kindly book and confirm the accommodation for our clients as per the details outlined below.</p>
@@ -218,6 +221,8 @@ export interface VendorEmailMergeFields {
   qtRefNo: string;
   /** "File name / QT ref" — the part of the preliminary subject line inside the brackets. */
   fileRef: string;
+  /** "File name (booking reference)" — the Stay preliminary subject; just the file name when it IS the reference. */
+  fileAndReference: string;
   /** Names of every pax on the booking file. */
   paxNames: string;
   /** Plain-text service types of this vendor (room types etc.), one per line, joined with newlines. */
@@ -255,6 +260,7 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     bookingFileName: f.bookingFileName,
     qtRefNo: f.qtRefNo,
     fileRef: f.fileRef,
+    fileAndReference: f.fileAndReference,
     paxNames: f.paxNames,
     servicesList: f.servicesListText.replace(/\n/g, '; '),
     serviceArrivalDate: f.serviceArrivalDate,
@@ -287,6 +293,7 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     bookingFileName: escapeHtml(f.bookingFileName),
     qtRefNo: escapeHtml(f.qtRefNo),
     fileRef: escapeHtml(f.fileRef),
+    fileAndReference: escapeHtml(f.fileAndReference),
     paxNames: escapeHtml(f.paxNames),
     servicesList: f.servicesListText
       .split('\n')
@@ -356,9 +363,10 @@ export function buildServicesTableHtml(lines: VendorEmailLine[], section: Vendor
 
   const rows = lines
     .map((l) => {
+      // A stay line shows its range when it has an explicit check-out or spans several nights (multi-day hotel package).
       const when =
-        section === 'stay' && l.endDate
-          ? `${fmtDate(l.date)} → ${fmtDate(l.endDate)}`
+        section === 'stay' && (l.endDate || (l.stayNights ?? 1) > 1)
+          ? `${fmtDate(l.date)} → ${fmtDate(stayCheckOutOf(l))}`
           : fmtDate(l.date);
       const detail = [
         ...l.details.map((d) => escapeHtml(d)),
@@ -423,12 +431,12 @@ function ordinal(n: number): string {
 
 /**
  * Check-out of one stay line. A hotel is picked per night on the itinerary, so a line normally carries
- * only its check-in date (the night it covers); its check-out is then the next day. An explicit
- * check-out later than the check-in is kept as is.
+ * only its check-in date (the night it covers); its check-out is then the next day. A line that carries a
+ * multi-day hotel package ("2N/3D") checks out after all of the package's nights, and an explicit check-out
+ * later than that is kept as is (see stayCheckOutOf).
  */
 function stayCheckOut(l: VendorEmailLine): string | null {
-  if (!l.date) return l.endDate;
-  return l.endDate && l.endDate > l.date ? l.endDate : addDaysIso(l.date, 1);
+  return stayCheckOutOf(l);
 }
 
 /**

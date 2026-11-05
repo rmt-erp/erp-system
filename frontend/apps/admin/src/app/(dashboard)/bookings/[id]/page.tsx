@@ -9,6 +9,7 @@ import { itineraryApi } from '@/lib/api/itineraryApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
+import { EditBookingNumberDialog } from '../components/EditBookingNumberDialog';
 // Office Sheet / Client Sheet tabs are temporarily disabled — imports kept commented out so they can be restored.
 // import { ClientItinerary } from '@/app/(dashboard)/itinerary/components/ClientItinerary';
 // import { OfficeItinerary } from '@/app/(dashboard)/itinerary/components/OfficeItinerary';
@@ -318,6 +319,8 @@ export default function BookingDetailPage() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-2xl font-bold text-slate-900">{booking.bookingNumber || booking.bookingFileName || 'Block booking'}</h1>
+                {/* Super Admin only — renders nothing for anyone else (or while the booking has no number yet). */}
+                <EditBookingNumberDialog bookingId={booking.id} bookingNumber={booking.bookingNumber} />
                 <BookingVersionSwitcher bookingId={booking.id} revisions={revisions} />
               </div>
               <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-1">

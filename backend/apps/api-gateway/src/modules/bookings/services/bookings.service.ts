@@ -1,5 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { hasBookingEditorRole, User } from '@app/auth';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { hasBookingEditorRole, hasSuperAdminRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 import { Booking, BookingStatus } from '../entities/booking.entity';
@@ -38,6 +38,8 @@ export const LOCKED_BOOKING_STATUSES: readonly BookingStatus[] = [
 
 @Injectable()
 export class BookingsService {
+  private readonly logger = new Logger(BookingsService.name);
+
   constructor(
     @InjectRepository(Booking)
     private readonly bookingRepository: Repository<Booking>,
@@ -167,7 +169,7 @@ export class BookingsService {
       `(booking.createdBy = :ownerId
         OR (booking.agentId IS NOT NULL AND booking.agentId IN (
           SELECT mine.agent_id FROM booking_schema.bookings mine
-          WHERE mine.created_by = :ownerId AND mine.agent_id IS NOT NULL
+          WHERE mine.created_by = :ownerId AND mine.agent_id IS NOT NULL AND mine.deleted_at IS NULL
         ))
         ${teamAgentClause}
         OR EXISTS (
@@ -412,11 +414,76 @@ export class BookingsService {
     });
   }
 
-  // ── Delete ───────────────────────────────────────────────────────────────
+  // ── Delete → Trash → Restore / Permanently delete ──────────────────────────
+  //
+  // remove() no longer deletes anything: it moves the booking to the Trash
+  // (soft delete — `deleted_at` is stamped). TypeORM then hides the row from
+  // every normal find / query-builder call, so a trashed booking disappears
+  // from the list, detail page, dashboards and schedulers without touching
+  // any of those. The booking keeps its number (still reserved by the UNIQUE
+  // constraint), so a restore can never collide with a number issued meanwhile.
+  // The same rules as before apply: a confirmed / locked booking cannot be deleted.
 
   async remove(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
     const booking = await this.findOne(id, currentUser);
     this.assertNotLocked(booking);
+
+    let deletedByName: string | null = null;
+    if (currentUser?.id) {
+      try {
+        const u = await this.userRepository.findOne({ where: { id: currentUser.id } });
+        deletedByName = u ? [u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.email || null : null;
+      } catch {
+        /* the name is only for display — never block a delete on it */
+      }
+    }
+
+    await this.bookingRepository.update(id, {
+      deletedAt: new Date(),
+      deletedBy: currentUser?.id ?? null,
+      deletedByName,
+    });
+    return { success: true };
+  }
+
+  /** A booking that is currently in the Trash — 404 for a normal (or unknown) booking. */
+  private async findTrashed(id: string, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.bookingRepository.findOne({ where: { id }, withDeleted: true });
+    if (!booking || !booking.deletedAt) throw new NotFoundException('Booking not found in the Trash');
+    this.assertOwner(booking, currentUser);
+    return booking;
+  }
+
+  /** The Trash: every soft-deleted booking, most recently deleted first. Same visibility rules as the list. */
+  async listTrash(filterDto: BookingFilterDto, currentUser?: RequestUser) {
+    const { search, bookingType, page = 1, limit = 10 } = filterDto;
+    const qb = this.bookingRepository
+      .createQueryBuilder('booking')
+      .withDeleted()
+      .where('booking.deletedAt IS NOT NULL');
+
+    await this.scopeListToMine(qb, currentUser);
+    if (bookingType) qb.andWhere('booking.bookingType = :bookingType', { bookingType });
+    if (search?.trim()) this.applySearch(qb, search.trim());
+
+    qb.orderBy('booking.deletedAt', 'DESC').skip((page - 1) * limit).take(limit);
+
+    const [rows, total] = await qb.getManyAndCount();
+    const data = await this.attachCreatorNames(rows);
+    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  }
+
+  /** Puts a trashed booking back exactly as it was. */
+  async restore(id: string, currentUser?: RequestUser): Promise<Booking> {
+    await this.findTrashed(id, currentUser);
+    await this.bookingRepository.restore(id);
+    await this.bookingRepository.update(id, { deletedBy: null, deletedByName: null });
+    return this.findOneWithCreator(id, currentUser);
+  }
+
+  /** Removes a trashed booking for good (and its PDF image rows). Cannot be undone. */
+  async permanentlyDelete(id: string, currentUser?: RequestUser): Promise<{ success: true }> {
+    const booking = await this.findTrashed(id, currentUser);
 
     // Clean up dependent PDF image rows first so nothing is left orphaned.
     const images = await this.imageRepository.find({ where: { bookingId: id } });
@@ -424,6 +491,75 @@ export class BookingsService {
 
     await this.bookingRepository.remove(booking);
     return { success: true };
+  }
+
+  // ── Change a booking number (Super Admin only) ─────────────────────────────
+
+  /**
+   * Lets a Super Admin replace a booking's number (QT) — works for standard and
+   * block bookings, and for confirmed / locked ones too (that is the whole point:
+   * fixing a wrongly issued number). The new number must not be used by ANY other
+   * booking, including bookings sitting in the Trash (they keep their number
+   * reserved until they are permanently deleted).
+   *
+   * A block booking that has no number yet cannot be edited here — its number is
+   * issued by the QT Generate step.
+   */
+  async updateBookingNumber(id: string, rawNumber: string, currentUser?: RequestUser): Promise<Booking> {
+    if (!currentUser || !hasSuperAdminRole(currentUser.roles)) {
+      throw new ForbiddenException('Only a super admin can change a booking number');
+    }
+    const bookingNumber = (rawNumber ?? '').trim().toUpperCase();
+    if (!bookingNumber) throw new BadRequestException('Booking number is required');
+
+    const booking = await this.findOne(id, currentUser);
+    if (!booking.bookingNumber) {
+      throw new BadRequestException(
+        'This block booking has no booking number yet. Generate its QT first, then the number can be edited.',
+      );
+    }
+    if (booking.bookingNumber === bookingNumber) return booking;
+
+    const taken = (n: string) => this.bookingNumberTakenMessage(n, id);
+    const clash = await taken(bookingNumber);
+    if (clash) throw new ConflictException(clash);
+
+    const previous = booking.bookingNumber;
+    booking.bookingNumber = bookingNumber;
+    // The cached itinerary PDF render carries the number in its footer — drop it so it is rebuilt.
+    booking.pdfHtml = null;
+
+    let saved: Booking;
+    try {
+      saved = await this.bookingRepository.save(booking);
+    } catch (err: any) {
+      const isDuplicate =
+        (err?.code === '23505' || err?.driverError?.code === '23505') &&
+        `${err?.detail ?? err?.driverError?.detail ?? ''}`.includes('booking_number');
+      if (isDuplicate) {
+        throw new ConflictException(`Booking number ${bookingNumber} is already used by another booking. Please choose a different number.`);
+      }
+      throw err;
+    }
+
+    this.logger.log(`Booking number changed ${previous} → ${bookingNumber} (booking ${id}) by user ${currentUser.id}`);
+    return this.findOneWithCreator(id, currentUser);
+  }
+
+  /** null when `number` is free; otherwise a message saying who holds it. Trashed bookings count as holders. */
+  private async bookingNumberTakenMessage(number: string, exceptBookingId: string): Promise<string | null> {
+    const holder = await this.bookingRepository
+      .createQueryBuilder('booking')
+      .withDeleted()
+      .where('LOWER(booking.bookingNumber) = LOWER(:number)', { number })
+      .andWhere('booking.id <> :exceptBookingId', { exceptBookingId })
+      .getOne();
+    if (!holder) return null;
+    const who = holder.customerName || holder.bookingFileName || holder.agentName || null;
+    const whoText = who ? ` (${who})` : '';
+    return holder.deletedAt
+      ? `Booking number ${number} is already used by a booking in the Trash${whoText}. Restore or permanently delete that booking first, or choose a different number.`
+      : `Booking number ${number} is already used by another booking${whoText}. Please choose a different number.`;
   }
 
   // ── Step 1: preview costing for an itinerary before creating a booking ────
@@ -459,8 +595,9 @@ export class BookingsService {
    *
    * The sequence is derived from the highest existing booking number for that
    * year's prefix rather than a separate counter table, so it stays correct
-   * even if rows are deleted. Because every number for a given year has the
-   * same fixed width, a plain string DESC sort reliably returns the highest one.
+   * even if rows are deleted. Bookings in the Trash still count (their numbers
+   * stay reserved), and a Super Admin hand-editing a number never breaks the
+   * sequence because the highest one is compared numerically.
    */
   async generateNextBookingNumber(travelDate?: string | Date | null, em?: EntityManager): Promise<string> {
     const year = this.resolveBookingYear(travelDate);
@@ -469,17 +606,20 @@ export class BookingsService {
 
     // `em` lets an amendment generate the number inside its own transaction.
     const repo = em ? em.getRepository(Booking) : this.bookingRepository;
-    const last = await repo
-      .createQueryBuilder('booking')
-      .where('booking.bookingNumber LIKE :pattern', { pattern: `${prefix}%` })
-      .orderBy('booking.bookingNumber', 'DESC')
-      .getOne();
 
-    let nextSeq = 1;
-    if (last?.bookingNumber) {
-      const parsed = parseInt(last.bookingNumber.slice(prefix.length), 10);
-      if (!Number.isNaN(parsed)) nextSeq = parsed + 1;
-    }
+    // The highest sequence already used for this year's prefix, compared as a NUMBER (so a
+    // hand-set number such as 026QT10000 is still seen as the highest) and counting bookings
+    // in the Trash too — their numbers stay reserved by the UNIQUE constraint until they are
+    // permanently deleted. Anything that does not look like <prefix><digits> is ignored.
+    const row = await repo
+      .createQueryBuilder('booking')
+      .withDeleted()
+      .select(`MAX(CAST(SUBSTRING(booking.bookingNumber FROM ${prefix.length + 1}) AS BIGINT))`, 'maxSeq')
+      .where('booking.bookingNumber ~ :pattern', { pattern: `^${prefix}[0-9]{1,15}$` })
+      .getRawOne();
+
+    const parsed = row?.maxSeq != null ? Number(row.maxSeq) : NaN;
+    const nextSeq = Number.isNaN(parsed) ? 1 : parsed + 1;
 
     return `${prefix}${String(nextSeq).padStart(4, '0')}`;
   }

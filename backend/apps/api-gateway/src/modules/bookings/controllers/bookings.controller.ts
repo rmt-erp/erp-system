@@ -28,6 +28,7 @@ import { BookingTaskService, prettyStatus } from '../services/booking-task.servi
 import { BookingHotelFinalTaskService } from '../services/booking-hotel-final-task.service';
 import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
+import { UpdateBookingNumberDto } from '../dto/update-booking-number.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
@@ -96,6 +97,13 @@ export class BookingsController {
   @RequirePermission('bookings.create')
   previewNextBookingNumber(@Query('travelDate') travelDate?: string) {
     return this.bookingsService.previewNextBookingNumber(travelDate);
+  }
+
+  @Get('trash')
+  @ApiOperation({ summary: 'Trash: bookings that were deleted (soft-deleted) and can still be restored' })
+  @RequirePermission('bookings.delete')
+  listTrash(@Query() filterDto: BookingFilterDto, @CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.listTrash(filterDto, user ?? undefined);
   }
 
   @Get(':id')
@@ -171,12 +179,42 @@ export class BookingsController {
     return confirmed;
   }
 
+  @Patch(':id/booking-number')
+  @ApiOperation({ summary: 'Change a booking number (QT) — Super Admin only; the number must be unique' })
+  // Route-level gate is bookings.view only; the real rule (Super Admin) is enforced in
+  // BookingsService#updateBookingNumber, which also rejects a number already used by any other
+  // booking (409), trashed ones included.
+  @RequirePermission('bookings.view')
+  updateBookingNumber(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBookingNumberDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.updateBookingNumber(id, dto.bookingNumber, user ?? undefined);
+  }
+
   @Delete(':id')
-  @ApiOperation({ summary: 'Permanently delete a booking' })
+  @ApiOperation({ summary: 'Delete a booking — moves it to the Trash (soft delete); it can be restored from there' })
   @RequirePermission('bookings.delete')
   @HttpCode(HttpStatus.OK)
   remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
     return this.bookingsService.remove(id, user ?? undefined);
+  }
+
+  @Post(':id/restore')
+  @ApiOperation({ summary: 'Restore a booking from the Trash' })
+  @RequirePermission('bookings.delete')
+  @HttpCode(HttpStatus.OK)
+  restore(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.restore(id, user ?? undefined);
+  }
+
+  @Delete(':id/permanent')
+  @ApiOperation({ summary: 'Permanently delete a booking that is in the Trash (cannot be undone)' })
+  @RequirePermission('bookings.delete')
+  @HttpCode(HttpStatus.OK)
+  permanentlyDelete(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.permanentlyDelete(id, user ?? undefined);
   }
 
   // ── Step 3: editable PDF content ────────────────────────────────────────────
