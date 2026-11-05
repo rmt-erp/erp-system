@@ -14,7 +14,7 @@ import { sectionForDepartment } from '@/lib/task-sections';
 import { AccessDeniedFallback } from '@/components/access-denied-dialog';
 import { bookingApi, BlockItinerarySummary } from '@/lib/api/bookingApi';
 import {
-  Plus, LayoutList, CheckCircle2, BedDouble, ChevronRight, ArrowLeft, MapPin, Calendar, Loader2, FileSpreadsheet,
+  Plus, LayoutList, CheckCircle2, BedDouble, ChevronRight, ArrowLeft, MapPin, Calendar, Loader2, FileSpreadsheet, Trash2,
 } from 'lucide-react';
 import { BookingsListSection } from './components/BookingsListSection';
 import { ExportBookingsExcelDialog } from './components/ExportBookingsExceDialog';
@@ -247,6 +247,15 @@ function BookingsPageInner() {
               )}
             </div>
             <div className="flex items-center gap-2">
+              {/* Deleted bookings live in the Trash until they are restored or permanently deleted. */}
+              <Can permission="bookings.delete">
+                <Link href="/bookings/trash">
+                  <Button variant="outline" className="gap-1.5">
+                    <Trash2 className="w-4 h-4 text-slate-500" />
+                    Trash
+                  </Button>
+                </Link>
+              </Can>
               {view && !isSales && (
                 <Button variant="outline" className="gap-1.5" onClick={() => setExportOpen(true)}>
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />

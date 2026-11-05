@@ -1,5 +1,6 @@
 import type { Booking } from '../entities/booking.entity';
 import type { VendorEmailSection } from '../entities/booking-vendor-email.entity';
+import { parsePackageDuration } from './package-days.util';
 
 /**
  * Turns a booking's frozen itinerarySnapshot into the "services" lines that go into an email to
@@ -28,6 +29,11 @@ export interface VendorEmailLine {
   notes: string | null;
   /** Stays only: structured room / meal-plan info, used by the stay booking-request email. */
   stay?: VendorStayInfo | null;
+  /**
+   * Stays only: how many nights this line covers. 1 for an ordinary hotel night (and for every Pre / Post night);
+   * more when the night carries a multi-day hotel package ("2N/3D" → 2) or an explicit check-in / check-out range.
+   */
+  stayNights?: number;
 }
 
 /** What one hotel stay needs for the "Booking details" table of the stay email. */
@@ -59,6 +65,60 @@ export function nightsBetween(a: string | null, b: string | null): number | null
   if (!a || !b) return null;
   const n = Math.round((+new Date(b) - +new Date(a)) / 86400000);
   return n > 0 ? n : null;
+}
+
+/**
+ * Nights a hotel-package duration covers — "2N/3D" → 2, "3D" → 2, "2 Nights" → 2.
+ * 0 when the package is a one-day / unreadable one (it then adds nothing to the ordinary single night).
+ * Same duration reading as the itinerary's package expansion (package-days.util), so the two always agree.
+ */
+function nightsOfPackage(duration?: unknown, listedDays = 0): number {
+  const { nights, days } = parsePackageDuration(duration == null ? null : String(duration));
+  let n = 0;
+  if (nights != null && nights > 0) n = nights;
+  else if (days != null && days > 1) n = days - 1;
+  else if (listedDays > 1) n = listedDays - 1;
+  return Math.min(n, 60);
+}
+
+/**
+ * Nights a multi-day hotel package on this hotel selection covers (the carrying night included).
+ * Read from every place the booking keeps it, taking the largest — never a sum, so the same package seen
+ * twice is not counted twice:
+ *   1. the packages picked on the hotel (`_assignedPackages` → `packages[].duration`),
+ *   2. the priced package line (`packageLines[_selectedPkgIdx].duration`),
+ *   3. the info stamped on the day when the package was expanded into booking days (`_packageDays`, Day 1 only).
+ */
+function packageNightsOf(h: any, day: any): number {
+  let best = 0;
+
+  const offered: any[] = Array.isArray(h?.packages) ? h.packages : [];
+  for (const a of Array.isArray(h?._assignedPackages) ? h._assignedPackages : []) {
+    const pkg = offered.find((p) => String(p?.id) === String(a?.packageId));
+    if (pkg) best = Math.max(best, nightsOfPackage(pkg.duration, Array.isArray(pkg.days) ? pkg.days.length : 0));
+  }
+
+  const lines: any[] = Array.isArray(h?.packageLines) ? h.packageLines : [];
+  const idx = h?._selectedPkgIdx;
+  if (typeof idx === 'number' && lines[idx]) best = Math.max(best, nightsOfPackage(lines[idx]?.duration));
+
+  for (const info of Array.isArray(day?._packageDays) ? day._packageDays : []) {
+    if (Number(info?.dayIndex) !== 1) continue; // Day 2..N of a package are covered by Day 1's nights
+    if (info?.vendorId && h?.vendorId && String(info.vendorId) !== String(h.vendorId)) continue;
+    const n = Number(info?.nights) > 0 ? Number(info.nights) : Number(info?.totalDays) > 1 ? Number(info.totalDays) - 1 : 0;
+    best = Math.max(best, Math.min(n, 60));
+  }
+  return best;
+}
+
+/**
+ * Check-out of one stay line: the day after its LAST night. A normal hotel night checks out the next day; a package
+ * line checks out `stayNights` later; an explicit check-out later than that is kept as is.
+ */
+export function stayCheckOutOf(l: Pick<VendorEmailLine, 'date' | 'endDate' | 'stayNights'>): string | null {
+  if (!l.date) return l.endDate;
+  const byNights = addDaysIso(l.date, Math.max(1, l.stayNights ?? 1));
+  return l.endDate && l.endDate > byNights ? l.endDate : byNights;
 }
 
 /** Rooms booked for the trip, grouped by room type — "Deluxe Double × 2 (A, B · C, D)". */
@@ -153,6 +213,8 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
   const distinctPackages = new Set(days.map(dayPackageId).filter((id): id is string => !!id));
   const isMulti = distinctPackages.size > 1;
   const out: VendorEmailLine[] = [];
+  /** Stay lines: per hotel, the day number up to which an earlier multi-day package already covers the guests. */
+  const packageClaimedUntilDay = new Map<string, number>();
 
   days.forEach((day, idx) => {
     const dayNumber: number = day?.dayNumber ?? idx + 1;
@@ -166,11 +228,27 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
     };
 
     if (section === 'stay') {
+      // Pre / Post nights are one-night days that carry a COPY of the neighbouring hotel (lib/booking-nights.ts). They
+      // always count exactly one night on their own date, whatever check-in / check-out or package the copied hotel had.
+      const isNightExtension = day?._nightExtension === 'pre' || day?._nightExtension === 'post';
       for (const h of day?.hotelSelections ?? []) {
         if (!h?.vendorId) continue;
-        const checkIn = toIsoDate(h.checkIn) ?? dayDate;
-        const checkOut = toIsoDate(h.checkOut);
-        const nights = nightsBetween(checkIn, checkOut);
+        const ownDates = isNightExtension && !!dayDate;
+        const checkIn = ownDates ? dayDate : toIsoDate(h.checkIn) ?? dayDate;
+        const checkOut = ownDates ? null : toIsoDate(h.checkOut);
+        const explicitNights = nightsBetween(checkIn, checkOut);
+
+        // A multi-day hotel package ("2N/3D") keeps the guests in the hotel for all its nights, although it sits on ONE
+        // itinerary day (its other days are blank booking days with no hotel line of their own). When the same package is
+        // picked again on a following day inside its span, that day is part of the same stay — not a second package.
+        const vendorKey = String(h.vendorId);
+        const insideEarlierPackage = !isNightExtension && (packageClaimedUntilDay.get(vendorKey) ?? 0) > dayNumber;
+        const packageNights = isNightExtension || insideEarlierPackage ? 0 : packageNightsOf(h, day);
+        const nights = isNightExtension ? 1 : Math.max(1, explicitNights ?? 0, packageNights);
+        if (!isNightExtension && nights > 1) {
+          packageClaimedUntilDay.set(vendorKey, Math.max(packageClaimedUntilDay.get(vendorKey) ?? 0, dayNumber + nights));
+        }
+
         const packages: string[] = (h.packageLines ?? []).length
           ? (h.packageLines as any[]).map((p) => (p?.duration ? `${p.name} (${p.duration})` : p?.name)).filter(Boolean)
           : (h.mealLines ?? []).map((m: any) => m?.name).filter(Boolean);
@@ -181,8 +259,10 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
           ...(addOns.length ? [`Add-ons: ${addOns.join(', ')}`] : []),
         ];
         const rooms = roomCounts(booking, h);
-        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
-          service: nights ? `Accommodation · ${nights} night${nights === 1 ? '' : 's'}` : 'Accommodation',
+        // The "· N nights" label shows when the line spans more than one night (package / explicit range) — as before for explicit ranges.
+        const showNights = nights > 1 || explicitNights != null;
+        pushLine(out, { ...ctx, date: checkIn, endDate: checkOut, stayNights: nights, vendorId: h.vendorId, vendorName: h.vendorName ?? 'Hotel' }, {
+          service: showNights ? `Accommodation · ${nights} night${nights === 1 ? '' : 's'}` : 'Accommodation',
           details,
           notes: h.notes,
           stay: { rooms, mealPlans: mealPlansOf(h, rooms.map((r) => r.name)) },

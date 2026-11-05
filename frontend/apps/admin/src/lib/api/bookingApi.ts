@@ -105,6 +105,12 @@ export interface Booking {
   createdBy?: string | null;
   /** Display name of whoever created this booking (null if unknown). Filled in by the API on the list and detail endpoints. */
   createdByName?: string | null;
+  /** Trash (soft delete): set only on bookings returned by the Trash list — null / absent on every normal booking. */
+  deletedAt?: string | null;
+  /** User id of whoever moved this booking to the Trash. */
+  deletedBy?: string | null;
+  /** Display name of whoever moved this booking to the Trash. */
+  deletedByName?: string | null;
   /**
    * Freeze (edit lock). While true the booking is read-only for everyone —
    * including admins — until a Super Admin / Admin / Administrator / Sales
@@ -762,8 +768,30 @@ export const bookingApi = {
       )
       .then((r) => r.data),
 
+  /** Moves the booking to the Trash (soft delete) — it can be restored from there. */
   remove: (id: string) =>
     apiClient.delete<{ success: true }>(`/bookings/${id}`).then((r) => r.data),
+
+  /**
+   * Super Admin only — changes the booking's number (QT). The API answers 409 with a readable
+   * message when the number is already used by another booking (trashed ones included).
+   */
+  updateBookingNumber: (id: string, bookingNumber: string) =>
+    apiClient.patch<Booking>(`/bookings/${id}/booking-number`, { bookingNumber }).then((r) => r.data),
+
+  /** Trash — deleted bookings, most recently deleted first. */
+  listTrash: (params?: { search?: string; page?: number; limit?: number; bookingType?: 'standard' | 'block' }) =>
+    apiClient
+      .get<{ data: Booking[]; meta: { total: number; page: number; limit: number; totalPages: number } }>('/bookings/trash', { params })
+      .then((r) => r.data),
+
+  /** Puts a booking back from the Trash. */
+  restore: (id: string) =>
+    apiClient.post<Booking>(`/bookings/${id}/restore`).then((r) => r.data),
+
+  /** Permanently deletes a booking that is in the Trash. Cannot be undone. */
+  permanentlyDelete: (id: string) =>
+    apiClient.delete<{ success: true }>(`/bookings/${id}/permanent`).then((r) => r.data),
 
   getPdfPreview: (id: string) =>
     apiClient.get<{ html: string }>(`/bookings/${id}/pdf-preview`).then((r) => r.data.html),

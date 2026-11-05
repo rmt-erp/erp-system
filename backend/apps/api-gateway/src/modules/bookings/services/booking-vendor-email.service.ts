@@ -28,7 +28,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { departmentHandlesAllVendors, departmentOwnsSection, sectionForDepartment, type TaskSection } from '../utils/task-section.util';
-import { addDaysIso, collectVendorLines, itineraryIdsOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
+import { collectVendorLines, itineraryIdsOf, stayCheckOutOf, type VendorEmailLine } from '../utils/vendor-email-lines.util';
 import { lockKey } from '../utils/vendor-invoice-lock.util';
 import { earliestDate, finalDueInfo } from '../utils/vendor-final-due.util';
 import {
@@ -334,9 +334,10 @@ export class BookingVendorEmailService {
     // Service Required Date: when THIS vendor is needed — first check-in / service date to last
     // check-out / service date. Falls back to the trip dates if the lines carry none.
     const starts = lines.map((l) => l.date).filter((d): d is string => !!d).sort();
-    // A stay line carries only its check-in night, so its check-out is the next day.
+    // A stay line's check-out is the day after its last night: the next day for an ordinary night, later for a
+    // multi-day hotel package or an explicit check-out (see stayCheckOutOf).
     const ends = lines
-      .map((l) => l.endDate ?? (section === 'stay' && l.date ? addDaysIso(l.date, 1) : l.date))
+      .map((l) => (section === 'stay' ? stayCheckOutOf(l) ?? l.date : l.endDate ?? l.date))
       .filter((d): d is string => !!d)
       .sort();
     const serviceStart = starts[0] ?? tripStart;
@@ -349,6 +350,11 @@ export class BookingVendorEmailService {
       : formatEmailDate(serviceStart);
 
     const fileName = booking.bookingFileName?.trim() || booking.bookingNumber;
+    // Same reference the stay email's "Booking Reference" row shows: the QT number, else the booking's own number.
+    const bookingReference = qtRefNo || booking.bookingNumber || '';
+    // "GPAANEA261204-O1 (GPAANEA262105)" — no brackets when the file name is missing / the same as the reference.
+    const fileAndReference =
+      fileName && bookingReference && fileName !== bookingReference ? `${fileName} (${bookingReference})` : fileName || bookingReference;
     const paxNames = (booking.paxDetails ?? [])
       .map((p) => p?.paxName?.trim())
       .filter((n): n is string => !!n)
@@ -374,6 +380,7 @@ export class BookingVendorEmailService {
       bookingFileName: fileName,
       qtRefNo,
       fileRef: [fileName, qtRefNo].filter(Boolean).join(' / '),
+      fileAndReference,
       paxNames: paxNames || booking.customerName?.trim() || 'Guest',
       servicesListText: buildServicesListText(lines),
       serviceArrivalDate: formatEmailDate(serviceStart),
