@@ -84,7 +84,7 @@ export const Header = memo(function Header() {
       <div className="relative border-b border-border bg-sidebar text-sidebar-foreground shadow-lg shadow-black/10 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-full items-center gap-2 px-4 lg:px-6">
           {/* Logo */}
-          {/* <RMTLogo iconSize={68} collapsed={false} /> */}
+          <RMTLogo iconSize={68} collapsed={false} />
 
           <Separator
             orientation="vertical"
