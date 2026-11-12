@@ -249,9 +249,12 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
             <p className="text-xs text-slate-600">Is this departure going ahead?</p>
             {state.can.confirmDeparture ? (
               <div className="flex items-center gap-2">
-                <Button variant="destructive" size="sm" onClick={() => setCancelOpen(true)}>
-                  <XCircle className="w-3.5 h-3.5" /> Cancel departure
-                </Button>
+                {/* Cancelling tells every department to cancel — it stays with Sales / admins (an Operation member can only confirm). */}
+                {state.can.cancelDeparture && (
+                  <Button variant="destructive" size="sm" onClick={() => setCancelOpen(true)}>
+                    <XCircle className="w-3.5 h-3.5" /> Cancel departure
+                  </Button>
+                )}
                 <Button size="sm" onClick={() => setConfirmOpen(true)}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> Confirm departure
                 </Button>
@@ -259,7 +262,7 @@ export function BlockBookingNextSteps({ booking }: { booking: Booking }) {
             ) : isDeptStaff ? (
               <span className="text-[11px] text-slate-500">Waiting for Sales to confirm or cancel the departure.</span>
             ) : (
-              <span className="text-[11px] text-slate-500">Only the booking&apos;s creator or a sales admin can confirm or cancel the departure.</span>
+              <span className="text-[11px] text-slate-500">Only the booking&apos;s creator, a sales member of its agent or a sales admin can confirm or cancel the departure.</span>
             )}
           </div>
         )}

@@ -10,6 +10,8 @@ import { BookingSupplierStatus } from '../entities/booking-supplier-status.entit
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
+import { BookingOperationAccessService } from './booking-operation-access.service';
+import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import {
   RevisionChanges,
   RevisionCostingChange,
@@ -68,6 +70,8 @@ export class BookingRevisionService {
     private readonly repo: Repository<BookingRevision>,
     private readonly bookingsService: BookingsService,
     private readonly invoices: BookingVendorInvoiceService,
+    private readonly operationAccess: BookingOperationAccessService,
+    private readonly agentTeamAccess: BookingAgentTeamAccessService,
   ) {}
 
   // ── Reads ──────────────────────────────────────────────────────────────────
@@ -149,6 +153,21 @@ export class BookingRevisionService {
     };
   }
 
+  /**
+   * Who may amend a locked booking: the booking's creator, any sales member of the booking's agent, Super Admin / Admin / Administrator, Sales Admin, or an
+   * Operation Team member who holds an open "Operation Team" task for it. No user context (internal call) is allowed.
+   */
+  private async assertMayAmend(booking: Booking, user?: RequestUser | null): Promise<void> {
+    if (!user) return;
+    if (hasBookingEditorRole(user.roles)) return;
+    if (booking.createdBy && booking.createdBy === user.id) return;
+    if (await this.agentTeamAccess.isTeamMember(booking, user)) return;
+    if (await this.operationAccess.canWork(booking.id, user)) return;
+    throw new ForbiddenException(
+      'Only the user who created this booking, a sales member of its agent, a super admin, admin or sales admin — or an Operation Team member who has been given this booking — can amend it',
+    );
+  }
+
   private async applyInTransaction(
     em: EntityManager,
     bookingId: string,
@@ -160,10 +179,8 @@ export class BookingRevisionService {
     const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
     if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
 
-    // Same "who may edit" rule as BookingsService#assertCanEdit.
-    if (user && !hasBookingEditorRole(user.roles) && !(booking.createdBy && booking.createdBy === user.id)) {
-      throw new ForbiddenException('Only the user who created this booking, a super admin, admin or sales admin can amend it');
-    }
+    // Same "who may edit" rule as BookingsService#assertCanEdit (incl. the Operation member the booking was handed to).
+    await this.assertMayAmend(booking, user);
 
     // Amendments are the ONLY way to change a locked booking; an unlocked one is edited directly.
     if (!LOCKED_BOOKING_STATUSES.includes(booking.status)) {
@@ -334,9 +351,7 @@ export class BookingRevisionService {
     const booking = await em.findOne(Booking, { where: { id: bookingId }, lock: { mode: 'pessimistic_write' } });
     if (!booking) throw new NotFoundException(`Booking with ID ${bookingId} not found`);
 
-    if (user && !hasBookingEditorRole(user.roles) && !(booking.createdBy && booking.createdBy === user.id)) {
-      throw new ForbiddenException('Only the user who created this booking, a super admin, admin or sales admin can amend it');
-    }
+    await this.assertMayAmend(booking, user);
     if (!LOCKED_BOOKING_STATUSES.includes(booking.status)) {
       throw new BadRequestException(
         'Only a confirmed (locked) booking is amended. This booking is not locked yet — edit it directly instead.',

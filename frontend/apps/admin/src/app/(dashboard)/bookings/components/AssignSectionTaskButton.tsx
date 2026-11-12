@@ -138,7 +138,8 @@ export function AssignSectionTaskButton({
     enabled: !blockMode,
   });
   const packages = booking?.packages ?? [];
-  const isMultiPackage = !blockMode && packages.length > 1;
+  // An Operation Team task is always for the WHOLE package — no per-itinerary picking.
+  const isMultiPackage = !blockMode && section !== "operation" && packages.length > 1;
 
   // Departments + users — same endpoint the Communication tab's "New task" form uses.
   const { data: options, isLoading: optionsLoading, isError: optionsError } = useQuery({
@@ -157,6 +158,7 @@ export function AssignSectionTaskButton({
     return (options?.users ?? []).filter((u) => !!u.departmentId && ids.has(u.departmentId));
   }, [options, owningDepartments]);
   const deptNames = owningDepartments.map((d) => d.name).join(" / ");
+  const isOperation = section === "operation";
 
   function reset() {
     setNote("");
@@ -310,6 +312,9 @@ export function AssignSectionTaskButton({
                 : bookingNumber
                   ? `Booking file ${bookingNumber}. `
                   : ""}
+              {isOperation && !tasksTab && !optionsLoading && !noDepartment
+                ? "The Operation Team takes over the whole booking — they add the booking details and then send the requests to Reservation, Transport, Ticketing and Permit. "
+                : ""}
               {tasksTab
                 ? ""
                 : optionsLoading

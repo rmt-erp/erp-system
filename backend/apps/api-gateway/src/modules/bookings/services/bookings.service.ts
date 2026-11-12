@@ -13,6 +13,8 @@ import { ItineraryService, RequestUser } from '../../itinerary/services/itinerar
 import { calculateItineraryCosting } from '../utils/booking-costing.util';
 import { combineBookingItineraryDays, applyDeletedDayNumbers } from '../utils/booking-itinerary-combine.util';
 import { BookingPdfService } from './booking-pdf.service';
+import { BookingOperationAccessService } from './booking-operation-access.service';
+import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import { MailService } from '../../mail/services/mail.service';
 import { UserGmailCredentialService } from '../../mail/services/user-gmail-credential.service';
 import { UserEmailSignatureService } from '../../mail/services/user-email-signature.service';
@@ -55,6 +57,8 @@ export class BookingsService {
     private readonly quotationsService: QuotationsService,
     private readonly communicationsService: CommunicationsService,
     private readonly autoPosting: AutoPostingService,
+    private readonly operationAccess: BookingOperationAccessService,
+    private readonly agentTeamAccess: BookingAgentTeamAccessService,
   ) {}
 
   // ── Ownership helpers ─────────────────────────────────────────────────────────
@@ -76,22 +80,47 @@ export class BookingsService {
   }
 
   /**
-   * Who may EDIT a booking (Booking Edit page → PATCH /bookings/:id):
+   * Who may EDIT a booking (Booking Edit page → PATCH /bookings/:id), confirm it, or amend it:
    *   • the user who created the booking,
-   *   • Super Admin / Admin / Administrator, and
-   *   • Sales Admin.
+   *   • any other sales member of the booking's agent — when user A creates a booking for agent "Atravel", every
+   *     sales member of Atravel works on it exactly like A (see BookingAgentTeamAccessService),
+   *   • Super Admin / Admin / Administrator,
+   *   • Sales Admin, and
+   *   • an Operation Team member who holds an OPEN "Operation Team" task for THIS booking (Sales handed
+   *     them the booking to complete — see BookingOperationAccessService).
    * Everyone else (who can still VIEW the booking) gets a 403. Role names
    * are matched on a normalised name, see hasBookingEditorRole in
    * libs/auth/src/utils/role-access.ts. Calls with no user context
    * (internal/system use) are always allowed.
    */
-  private assertCanEdit(booking: Booking, currentUser?: RequestUser | null): void {
+  private async assertCanEdit(booking: Booking, currentUser?: RequestUser | null): Promise<void> {
     if (!currentUser) return;
     if (hasBookingEditorRole(currentUser.roles)) return;
     if (booking.createdBy && booking.createdBy === currentUser.id) return;
+    if (await this.agentTeamAccess.isTeamMember(booking, currentUser)) return;
+    if (await this.operationAccess.canWork(booking.id, currentUser)) return;
     throw new ForbiddenException(
-      'Only the user who created this booking, a super admin, admin or sales admin can edit it',
+      'Only the user who created this booking, a sales member of its agent, a super admin, admin or sales admin — or an Operation Team member who has been given this booking — can edit it',
     );
+  }
+
+  /**
+   * Operation Team members may only work the bookings they were handed. The PDF / image / e-mail routes are
+   * gated by the bookings.edit permission only (no per-booking owner rule), so an Operation member who holds
+   * that permission is held to their open Operation task here. Admins, Sales Admin, the booking's creator and
+   * every non-Operation user are NOT affected — their behaviour is exactly what it was before.
+   */
+  private async assertOperationScope(booking: Booking, currentUser?: RequestUser | null): Promise<void> {
+    if (!currentUser?.id) return;
+    if (hasBookingEditorRole(currentUser.roles)) return;
+    if (booking.createdBy && booking.createdBy === currentUser.id) return;
+    if (await this.agentTeamAccess.isTeamMember(booking, currentUser)) return;
+    const { member, canWork } = await this.operationAccess.standing(booking.id, currentUser);
+    if (member && !canWork) {
+      throw new ForbiddenException(
+        'You can only work on a booking while an Operation Team task for it is open and assigned to you',
+      );
+    }
   }
 
   // ── Confirmed bookings are locked ─────────────────────────────────────────
@@ -121,6 +150,8 @@ export class BookingsService {
    *   • bookings of any agent they are a listed sales person of (Inventory → Agents → "Sales
    *     Persons"), whoever on that agent's team created them — so when user X books for Agent 1,
    *     every sales person on Agent 1 (users A, B, C…) sees that booking too, and
+   *   • bookings they sent a task on (they are the task's author — e.g. the Sales consultant who handed a
+   *     booking to the Operation Team, or the Operation member who then handed it to Reservation),
    *   • bookings they are assigned to: a booking task assigned to them
    *     (single or multi assignee), an "Assign Task" section task routed to their
    *     department, or a task routed to their department with nobody named
@@ -176,6 +207,7 @@ export class BookingsService {
           SELECT 1 FROM booking_schema.booking_tasks bt
           WHERE bt.booking_id = booking.id
             AND (CAST(bt.assignee_id AS text) = :meText
+                 OR CAST(bt.author_id AS text) = :meText
                  OR bt.assignees @> CAST(:meJson AS jsonb)${deptClause})
         ))`,
       {
@@ -358,7 +390,7 @@ export class BookingsService {
     qb.skip((page - 1) * limit).take(limit);
 
     const [rows, total] = await qb.getManyAndCount();
-    const data = await this.attachCreatorNames(rows);
+    const data = await this.attachAgentTeamFlag(await this.attachCreatorNames(rows), currentUser);
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
   }
 
@@ -394,7 +426,21 @@ export class BookingsService {
   async findOneWithCreator(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
     await this.attachCreatorNames([booking]);
+    await this.attachAgentTeamFlag([booking], currentUser);
     return booking;
+  }
+
+  /**
+   * Fills `isAgentTeamMember` — true when the signed-in user is on the sales team of the booking's agent — on each
+   * booking, using ONE lookup for the whole list. The UI reads it (hooks/use-can-edit-booking.ts) to show Edit /
+   * Confirm / Amend to every sales member of the agent, the same rule assertCanEdit enforces. Read-only — never
+   * persisted, and a failed lookup simply leaves it false.
+   */
+  async attachAgentTeamFlag<T extends Booking>(bookings: T[], currentUser?: RequestUser | null): Promise<T[]> {
+    if (!currentUser?.id || !bookings.some((b) => b.agentId)) return bookings;
+    const agentIds = await this.agentTeamAccess.agentIdsForUser(currentUser);
+    bookings.forEach((b) => { b.isAgentTeamMember = !!b.agentId && agentIds.has(b.agentId); });
+    return bookings;
   }
 
   async findOne(id: string, currentUser?: RequestUser): Promise<Booking> {
@@ -680,6 +726,11 @@ export class BookingsService {
     // either the legacy singular itineraryId or the new itineraryIds array —
     // see CreateBookingFromItineraryDto's doc comments.
     const itineraryIds = dto.itineraryIds?.length ? dto.itineraryIds : dto.itineraryId ? [dto.itineraryId] : [];
+
+    // The Operation Team completes bookings Sales hands them — it never creates one (whatever its role ticks).
+    if (await this.operationAccess.isMember(currentUser)) {
+      throw new ForbiddenException('The Operation Team cannot create bookings. Sales creates the booking and assigns it to you.');
+    }
 
     // Neither an itinerary nor service items were selected — nothing to book.
     if (!itineraryIds.length && !dto.customDays?.length) {
@@ -1080,7 +1131,7 @@ export class BookingsService {
 
   async update(id: string, dto: UpdateBookingDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
-    this.assertCanEdit(booking, currentUser);
+    await this.assertCanEdit(booking, currentUser);
     this.assertNotLocked(booking);
 
     // Capture the pre-edit costing as `originalCosting` the FIRST time this
@@ -1264,8 +1315,8 @@ export class BookingsService {
   async confirmBooking(id: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
     // Confirming locks the booking, so it needs the same right as editing it:
-    // the creator, Super Admin / Admin / Administrator, or Sales Admin.
-    this.assertCanEdit(booking, currentUser);
+    // the creator, Super Admin / Admin / Administrator, Sales Admin, or the Operation member the booking was handed to.
+    await this.assertCanEdit(booking, currentUser);
     if (![BookingStatus.DRAFT, BookingStatus.TENTATIVE].includes(booking.status)) {
       throw new BadRequestException(
         `Booking is already "${booking.status}" — only a draft or tentative (sent) booking can be confirmed this way.`,
@@ -1288,6 +1339,7 @@ export class BookingsService {
 
   async updatePdfContent(id: string, dto: UpdateBookingPdfDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(id, currentUser);
+    await this.assertOperationScope(booking, currentUser);
     this.assertNotLocked(booking);
 
     if (dto.pdfIntro !== undefined) booking.pdfIntro = dto.pdfIntro;
@@ -1360,6 +1412,7 @@ export class BookingsService {
     currentUser?: RequestUser,
   ): Promise<Booking> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    await this.assertOperationScope(booking, currentUser);
     this.assertNotLocked(booking);
     const count = await this.imageRepository.count({ where: { bookingId } });
     await this.imageRepository.save(
@@ -1376,6 +1429,7 @@ export class BookingsService {
 
   async removeImage(bookingId: string, imageId: string, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(bookingId, currentUser); // 404s if missing, 403s if not owner
+    await this.assertOperationScope(booking, currentUser);
     this.assertNotLocked(booking);
     const image = await this.imageRepository.findOne({ where: { id: imageId, bookingId } });
     if (!image) throw new NotFoundException('Image not found on this booking');
@@ -1427,6 +1481,7 @@ export class BookingsService {
 
   async sendEmail(bookingId: string, dto: SendBookingEmailDto, currentUser?: RequestUser): Promise<Booking> {
     const booking = await this.findOne(bookingId, currentUser);
+    await this.assertOperationScope(booking, currentUser);
     if (!dto.toEmails?.length) {
       throw new BadRequestException('At least one recipient email is required');
     }

@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { In, Repository } from 'typeorm';
 import { User, hasAdminTierRole } from '@app/auth';
+import { Company } from '@app/settings';
 import { Booking } from '../entities/booking.entity';
 import {
   BookingVendorEmail,
@@ -10,6 +11,7 @@ import {
   VendorEmailSection,
 } from '../entities/booking-vendor-email.entity';
 import { VoucherStatus } from '../entities/booking-voucher.entity';
+import { BookingTicketing } from '../entities/booking-ticketing.entity';
 import { Department } from '../../departments/entities/department.entity';
 import { Vendor } from '../../vendors/entities/vendor.entity';
 import { Quotation } from '../../crm/entities/quotation.entity';
@@ -36,6 +38,8 @@ import {
   defaultVendorTemplate,
   VENDOR_EMAIL_CATEGORY,
   VENDOR_EMAIL_KIND_LABEL,
+  buildFlightPaxDetailsTableHtml,
+  buildFlightPaxTableHtml,
   buildServicesListText,
   buildServicesTableHtml,
   buildStayDetailsHtml,
@@ -144,6 +148,10 @@ export class BookingVendorEmailService {
     private readonly signatureService: UserEmailSignatureService,
     private readonly invoices: BookingVendorInvoiceService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
+    @InjectRepository(Company)
+    private readonly companyRepo: Repository<Company>,
+    @InjectRepository(BookingTicketing)
+    private readonly ticketingRepo: Repository<BookingTicketing>,
   ) {}
 
   // ── Who may send ────────────────────────────────────────────────────────
@@ -275,6 +283,31 @@ export class BookingVendorEmailService {
     return agent?.invoicingCompany?.trim() ?? '';
   }
 
+  /**
+   * PAN / VAT number of the company that handles the booking's agent — the Company (Settings → Company) whose legal
+   * name is the agent's Invoicing Company. Flight emails only; '' when there is no such company.
+   */
+  private async agentCompanyPanFor(agentCompany: string, section: VendorEmailSection): Promise<string> {
+    const name = agentCompany?.trim();
+    if (section !== 'flight' || !name) return '';
+    const company = await this.companyRepo
+      .createQueryBuilder('c')
+      .where('LOWER(c.legalName) = LOWER(:name)', { name })
+      .getOne()
+      .catch(() => null);
+    return company?.vatPan?.trim() ?? '';
+  }
+
+  /** The PNR(s) Ticketing entered for these flight lines (Ticketing screen), comma-separated; '' when none yet. */
+  private async flightPnrFor(booking: Booking, lines: VendorEmailLine[], section: VendorEmailSection): Promise<string> {
+    if (section !== 'flight') return '';
+    const keys = lines.map((l) => l.lineKey).filter((k): k is string => !!k);
+    if (keys.length === 0) return '';
+    const recs = await this.ticketingRepo.find({ where: { bookingId: booking.id, lineKey: In(keys) } }).catch(() => []);
+    const pnrByKey = new Map(recs.map((r) => [r.lineKey, r.pnr?.trim() ?? '']));
+    return [...new Set(keys.map((k) => pnrByKey.get(k) ?? '').filter(Boolean))].join(', ');
+  }
+
   /** True when the sender has an email-signature image (Profile → Email Signature) that is added on send. */
   private async senderHasSignatureImage(user?: RequestUser | null): Promise<boolean> {
     if (!user?.id) return false;
@@ -327,6 +360,7 @@ export class BookingVendorEmailService {
     qtRefNo = '',
     agentCompany = '',
     hasSignatureImage = false,
+    flight: { pnr?: string; agentCompanyPan?: string } = {},
   ): VendorEmailMergeFields {
     const tripStart = booking.departureDate ? String(booking.departureDate).slice(0, 10) : null;
     const tripEnd = booking.returnDate ? String(booking.returnDate).slice(0, 10) : null;
@@ -363,6 +397,15 @@ export class BookingVendorEmailService {
     const senderName = fullName(user) ?? process.env.MAIL_FROM_NAME ?? 'Reservations';
     const senderEmail = user?.email ?? '';
     const companyName = process.env.MAIL_FROM_NAME ?? 'Travel Desk';
+
+    // Flight emails: sector and date of each of this airline's flights, in itinerary order. The two lists line up
+    // position by position, so an identical sector + date pair is only listed once.
+    const isFlight = section === 'flight';
+    const flightPairs = isFlight
+      ? lines
+          .map((l) => [l.service, formatEmailDate(l.date)] as const)
+          .filter((p, i, all) => all.findIndex((x) => x[0] === p[0] && x[1] === p[1]) === i)
+      : [];
 
     return {
       vendorName: vendor.name,
@@ -401,6 +444,12 @@ export class BookingVendorEmailService {
       senderSignatureHtml: hasSignatureImage
         ? ''
         : `<p>${[senderName, senderEmail, companyName].filter(Boolean).map(escapeHtml).join('<br/>')}</p>`,
+      flightSectors: flightPairs.map((p) => p[0]).join('; '),
+      flightDates: flightPairs.map((p) => p[1]).join('; '),
+      pnr: isFlight ? flight.pnr || '—' : '',
+      agentCompanyPan: isFlight ? flight.agentCompanyPan || '—' : '',
+      flightPaxTableHtml: isFlight ? buildFlightPaxTableHtml(booking.paxDetails ?? []) : '',
+      flightPaxDetailsTableHtml: isFlight ? buildFlightPaxDetailsTableHtml(booking.paxDetails ?? []) : '',
     };
   }
 
@@ -411,7 +460,10 @@ export class BookingVendorEmailService {
     const saved = (await this.emailTemplateService.findAll(category)).filter((t) => t.category === category);
     // The Stay preliminary email always opens with the built-in hotel booking request (Reservation Team format);
     // a saved template — the shared "default" one included — is only used when the sender picks it by hand.
-    const builtInIsDefault = section === 'stay' && kind === VendorEmailKind.PRELIMINARY;
+    // The flight preliminary and final emails likewise always open with the built-in Ticketing format.
+    const builtInIsDefault =
+      (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) ||
+      (section === 'flight' && (kind === VendorEmailKind.PRELIMINARY || kind === VendorEmailKind.FINAL));
     const chosen =
       (templateId ? saved.find((t) => t.id === templateId) : null) ??
       (builtInIsDefault ? null : saved.find((t) => t.isDefault)) ??
@@ -439,12 +491,17 @@ export class BookingVendorEmailService {
     const bodySrc = chosen?.bodyHtml ?? builtIn.bodyHtml;
 
     // Voucher numbers don't exist until the final email is sent — leave the token in place.
-    const [qtRefNo, agentCompany, hasSignatureImage] = await Promise.all([
+    const [qtRefNo, agentCompany, hasSignatureImage, pnr] = await Promise.all([
       this.qtRefFor(booking),
       this.agentCompanyFor(booking),
       this.senderHasSignatureImage(user),
+      this.flightPnrFor(booking, lines, q.section),
     ]);
-    const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage);
+    const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, q.section);
+    const fields = this.mergeFields(booking, vendorInfo, lines, q.section, user, VOUCHER_TOKEN, qtRefNo, agentCompany, hasSignatureImage, {
+      pnr,
+      agentCompanyPan,
+    });
 
     // Every email the supplier has on file goes in To (sales desk first, then the general inbox);
     // the sender can still add more by hand in the dialog.
@@ -548,12 +605,17 @@ export class BookingVendorEmailService {
     const voucherNumbers = vouchers.map((v) => v.voucherNumber);
 
     // 2) Merge once more (resolves {{voucherNumbers}} and any placeholder the sender typed in by hand).
-    const [qtRefNo, agentCompany, hasSignatureImage] = await Promise.all([
+    const [qtRefNo, agentCompany, hasSignatureImage, pnr] = await Promise.all([
       this.qtRefFor(booking),
       this.agentCompanyFor(booking),
       this.senderHasSignatureImage(user),
+      this.flightPnrFor(booking, lines, dto.section),
     ]);
-    const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo, agentCompany, hasSignatureImage);
+    const agentCompanyPan = await this.agentCompanyPanFor(agentCompany, dto.section);
+    const fields = this.mergeFields(booking, vendorInfo, lines, dto.section, user, voucherNumbers.join(', ') || '—', qtRefNo, agentCompany, hasSignatureImage, {
+      pnr,
+      agentCompanyPan,
+    });
     const subject = mergeVendorSubject(dto.subject, fields);
     const mergedBody = mergeVendorBody(dto.bodyHtml, fields, dto.kind);
 

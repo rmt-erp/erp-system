@@ -20,6 +20,7 @@ import { sharedSenderIdentity } from '../../mail/utils/shared-sender.util';
 import { renderDesignedEmailHtml, DEFAULT_EMAIL_DESIGN_KEY } from '../../mail/utils/email-design.utils';
 import type { RequestUser } from '../../itinerary/services/itinerary.service';
 import { sectionForDepartment } from '../utils/task-section.util';
+import { BookingOperationAccessService } from './booking-operation-access.service';
 import { collectAirlineLines, isEmailedSectorClass, type TicketingAirlineLine } from '../utils/ticketing-sector.util';
 import { daysBetween } from '../utils/vendor-final-due.util';
 import { styleBareTables } from '../booking-vendor-email.templates';
@@ -173,6 +174,7 @@ export class BookingTicketingService {
     private readonly emailLogService: EmailLogService,
     private readonly gmailCredentialService: UserGmailCredentialService,
     private readonly signatureService: UserEmailSignatureService,
+    private readonly operationAccess: BookingOperationAccessService,
   ) {}
 
   // ── Who may work the ticketing screen ──────────────────────────────────
@@ -398,7 +400,8 @@ export class BookingTicketingService {
    * Save the Arrival / Departure details of ONE flight line. This is the Sales department's part of the
    * Flight band — Ticketing's PNR / fare / time limit stay behind `save()` above and Sales cannot touch them.
    *
-   * Only the SALES department may call this (Admins who are not in Sales may not). Works on a confirmed booking
+   * Only the SALES department may call this (Admins who are not in Sales may not) — and the Operation Team member
+   * who holds an open "Operation Team" task for this booking (they are Sales' assistants). Works on a confirmed booking
    * too, because arrival details usually arrive late. Only the fields present in the request are changed.
    * It deliberately leaves `updatedBy*` alone, so the Ticketing screen keeps showing who last changed ticketing data.
    */
@@ -409,8 +412,8 @@ export class BookingTicketingService {
     user?: RequestUser | null,
   ): Promise<TicketingLineView> {
     const { dept } = await this.context(user);
-    if (!isSalesDepartment(dept)) {
-      throw new ForbiddenException('Only the Sales department can update arrival and departure details');
+    if (!isSalesDepartment(dept) && !(await this.operationAccess.canWork(booking.id, user))) {
+      throw new ForbiddenException('Only the Sales department (or the Operation Team member this booking was handed to) can update arrival and departure details');
     }
     const line = collectAirlineLines(booking).find((l) => l.lineKey === lineKey);
     if (!line) throw new NotFoundException('That flight is not on this booking');

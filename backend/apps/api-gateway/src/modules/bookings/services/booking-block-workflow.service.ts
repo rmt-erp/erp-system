@@ -10,6 +10,8 @@ import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
 import { BookingHotelFinalTaskService } from './booking-hotel-final-task.service';
 import { BookingTaskService } from './booking-task.service';
+import { BookingOperationAccessService } from './booking-operation-access.service';
+import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import { AssignBlockTasksDto, BlockHandoverDto, CancelBlockDepartureDto, QtGenerateDto } from '../dto/block-workflow.dto';
 import { planTripAmendment, toIsoDate } from '../utils/booking-trip-amend.util';
 import { RevisionValidationError } from '../utils/booking-revision.util';
@@ -109,6 +111,8 @@ export class BookingBlockWorkflowService {
     private readonly bookingsService: BookingsService,
     private readonly taskService: BookingTaskService,
     private readonly hotelFinalTasks: BookingHotelFinalTaskService,
+    private readonly operationAccess: BookingOperationAccessService,
+    private readonly agentTeamAccess: BookingAgentTeamAccessService,
   ) {}
 
   // ── Reads ───────────────────────────────────────────────────────────────
@@ -117,7 +121,10 @@ export class BookingBlockWorkflowService {
     const booking = await this.loadBlock(bookingId, user);
     const stage = this.stageOf(booking);
     const departments = await this.activeDepartments();
-    const canDecide = this.canDecide(booking, user);
+    // Cancelling a departure stays with the people who decide (creator / admin / Sales Admin). The Operation
+    // member the booking was handed to may also confirm the departure, generate the QT and send the hand-over.
+    const canDecide = await this.canDecide(booking, user);
+    const canWork = canDecide || (await this.operationAccess.canWork(booking.id, user));
     const assignedAt = await this.assignedSections(booking.id);
     // Confirm / cancel is the FIRST step: it is open as soon as the block booking exists. ('tasks_assigned' only
     // survives on older bookings that were assigned under the previous flow — they are decided the same way.)
@@ -139,7 +146,7 @@ export class BookingBlockWorkflowService {
 
     // Department staff (Reservation, Ticketing, Transport, Permit) only see THEIR OWN part of the block booking —
     // never another department's task. Sales / admins (who can decide) and anyone without a work department see all.
-    const mine = canDecide ? null : await this.viewerSection(user);
+    const mine = canWork ? null : await this.viewerSection(user);
     const targets = mine && allTargets.some((t) => t.section === mine) ? allTargets.filter((t) => t.section === mine) : allTargets;
 
     return {
@@ -160,10 +167,10 @@ export class BookingBlockWorkflowService {
       can: {
         // Departments are told one by one, so this stays on while any department has not been told yet.
         assignTasks: assignable && allTargets.some((t) => !t.assigned),
-        confirmDeparture: awaitingDecision && canDecide,
+        confirmDeparture: awaitingDecision && canWork,
         cancelDeparture: awaitingDecision && canDecide,
-        qtGenerate: stage === 'departure_confirmed' && canDecide,
-        handover: stage === 'qt_generated' && canDecide,
+        qtGenerate: stage === 'departure_confirmed' && canWork,
+        handover: stage === 'qt_generated' && canWork,
       },
     };
   }
@@ -229,7 +236,7 @@ export class BookingBlockWorkflowService {
 
   async confirmDeparture(bookingId: string, user?: RequestUser | null): Promise<{ stage: BlockStage }> {
     const booking = await this.loadBlock(bookingId, user);
-    this.assertCanDecide(booking, user);
+    await this.assertCanWork(booking, user);
     const stage = this.stageOf(booking);
     if (stage !== 'created' && stage !== 'tasks_assigned') {
       throw new BadRequestException('The departure has already been confirmed or cancelled.');
@@ -242,7 +249,7 @@ export class BookingBlockWorkflowService {
 
   async cancelDeparture(bookingId: string, dto: CancelBlockDepartureDto, user?: RequestUser | null): Promise<BlockWorkflowResult> {
     const booking = await this.loadBlock(bookingId, user);
-    this.assertCanDecide(booking, user);
+    await this.assertCanDecide(booking, user);
     const stage = this.stageOf(booking);
     if (stage !== 'created' && stage !== 'tasks_assigned') {
       throw new BadRequestException('The departure has already been confirmed or cancelled.');
@@ -285,7 +292,7 @@ export class BookingBlockWorkflowService {
    */
   async qtGenerate(bookingId: string, dto: QtGenerateDto, user?: RequestUser | null): Promise<BlockQtResult> {
     const booking = await this.loadBlock(bookingId, user);
-    this.assertCanDecide(booking, user);
+    await this.assertCanWork(booking, user);
     const stage = this.stageOf(booking);
     if (stage === 'qt_generated') {
       throw new BadRequestException('The QT is already generated. Use "Send to departments" to tell the departments.');
@@ -327,7 +334,7 @@ export class BookingBlockWorkflowService {
   /** Sends the final tasks again for a booking whose QT exists but whose departments were not told. */
   async handover(bookingId: string, dto: BlockHandoverDto, user?: RequestUser | null): Promise<BlockQtResult> {
     const booking = await this.loadBlock(bookingId, user);
-    this.assertCanDecide(booking, user);
+    await this.assertCanWork(booking, user);
     if (this.stageOf(booking) !== 'qt_generated') {
       throw new BadRequestException('There is nothing to send: the QT has not been generated, or the departments were already told.');
     }
@@ -502,15 +509,33 @@ export class BookingBlockWorkflowService {
     return isBlockStage(booking.blockStage) ? booking.blockStage : 'created';
   }
 
-  /** Confirming / cancelling a departure is the same call as editing the booking: its creator, or an admin / sales admin. */
-  private canDecide(booking: Booking, user?: RequestUser | null): boolean {
+  /**
+   * Confirming / cancelling a departure is the same call as editing the booking: its creator, any sales member of
+   * the booking's agent, or an admin / sales admin.
+   */
+  private async canDecide(booking: Booking, user?: RequestUser | null): Promise<boolean> {
     if (!user) return true; // internal call
-    return hasBookingEditorRole(user.roles) || (!!booking.createdBy && booking.createdBy === user.id);
+    if (hasBookingEditorRole(user.roles)) return true;
+    if (booking.createdBy && booking.createdBy === user.id) return true;
+    return this.agentTeamAccess.isTeamMember(booking, user);
   }
 
-  private assertCanDecide(booking: Booking, user?: RequestUser | null): void {
-    if (this.canDecide(booking, user)) return;
-    throw new ForbiddenException('Only the user who created this booking, a super admin, admin or sales admin can confirm or cancel the departure.');
+  private async assertCanDecide(booking: Booking, user?: RequestUser | null): Promise<void> {
+    if (await this.canDecide(booking, user)) return;
+    throw new ForbiddenException('Only the user who created this booking, a sales member of its agent, a super admin, admin or sales admin can confirm or cancel the departure.');
+  }
+
+  /**
+   * Confirm the departure / QT Generate / send the hand-over: everyone who may decide, plus the Operation Team
+   * member who holds an open "Operation Team" task for this booking. (Cancelling the departure is NOT included —
+   * it tells every department to cancel, so it stays with assertCanDecide.)
+   */
+  private async assertCanWork(booking: Booking, user?: RequestUser | null): Promise<void> {
+    if (await this.canDecide(booking, user)) return;
+    if (await this.operationAccess.canWork(booking.id, user)) return;
+    throw new ForbiddenException(
+      'Only the user who created this booking, a sales member of its agent, a super admin, admin or sales admin — or the Operation Team member it was handed to — can do this.',
+    );
   }
 
   private activeDepartments(): Promise<Department[]> {

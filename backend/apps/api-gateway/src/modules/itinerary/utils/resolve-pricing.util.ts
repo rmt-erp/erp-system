@@ -939,6 +939,113 @@ const MEAL_PLAN_CODES_RESOLVE = [
   { keywords: ["RO", "ROOM ONLY", "EP", "EUROPEAN PLAN"], code: "RO" },
 ];
 
+// ── Room-line lookup (meal-plan aware) ─────────────────────────────────────
+// A hotel's room lines are named "<occupancy> <meal plan>" (e.g. "Twin EP",
+// "Twin BB", "Single AP"). Several lines share the same capacity, so picking a
+// line by capacity alone silently lands on whichever one is listed first
+// (usually BB) — even though the office selected a different plan.
+//
+// Canonical meal-plan key of a room name, so "EP"/"RO"/"Room Only" compare
+// equal and "BB"/"CP"/"B&B" compare equal. Returns null when the name carries
+// no recognisable plan (such hotels behave exactly as before).
+const ROOM_PLAN_PHRASES: Array<[string, string]> = [
+  ["MODIFIED AMERICAN PLAN", "MAP"],
+  ["AMERICAN PLAN", "AP"],
+  ["EUROPEAN PLAN", "EP"],
+  ["CONTINENTAL PLAN", "BB"],
+  ["ROOM ONLY", "EP"],
+  ["BED AND BREAKFAST", "BB"],
+  ["B&B", "BB"],
+  ["HALF BOARD", "HB"],
+  ["HALF-BOARD", "HB"],
+  ["FULL BOARD", "FB"],
+  ["FULL-BOARD", "FB"],
+  ["ALL INCLUSIVE", "AI"],
+  ["ALL-INCLUSIVE", "AI"],
+];
+const ROOM_PLAN_TOKEN_RE = /(?<![A-Z])(EP|RO|BB|CP|MAP|AP|HB|FB|AI|BD|LI|DI)(?![A-Z])/g;
+const ROOM_PLAN_ALIAS: Record<string, string> = { RO: "EP", CP: "BB" };
+
+export function roomPlanKey(name: string | null | undefined): string | null {
+  let upper = (name ?? "").toUpperCase();
+  if (!upper) return null;
+  let bestIdx = -1;
+  let bestCode: string | null = null;
+  for (const [phrase, code] of ROOM_PLAN_PHRASES) {
+    const idx = upper.lastIndexOf(phrase);
+    if (idx < 0) continue;
+    if (idx > bestIdx) { bestIdx = idx; bestCode = code; }
+    // blank the phrase out so a shorter one can't re-match inside it
+    // (e.g. "AMERICAN PLAN" inside "MODIFIED AMERICAN PLAN")
+    upper = upper.slice(0, idx) + " ".repeat(phrase.length) + upper.slice(idx + phrase.length);
+  }
+  for (const m of upper.matchAll(ROOM_PLAN_TOKEN_RE)) {
+    const idx = m.index ?? -1;
+    if (idx > bestIdx) { bestIdx = idx; bestCode = ROOM_PLAN_ALIAS[m[1]] ?? m[1]; }
+  }
+  return bestCode;
+}
+
+function normRoomName(name: string | null | undefined): string {
+  return (name ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Picks the room price line to charge for an occupancy of `targetCap`.
+ *
+ *  1. A room the office actually selected whose capacity is `targetCap`
+ *     (matched by name — exact, then case/whitespace-insensitive — and by the
+ *     capacity of the PRICED line, not only the capacity saved on the selection).
+ *  2. Otherwise a line with the SAME MEAL PLAN as the selected room(s) and the
+ *     right capacity (Twin EP selected, 1 pax → "Single EP", never "Single BB"),
+ *     else the selected room itself when it can hold the occupancy.
+ *  3. Only when nothing was selected / resolvable: the original capacity-only search.
+ */
+export function findHotelRoomLine(
+  roomPrices: Record<string, RoomPriceLine>,
+  effectiveLines: RoomPriceLine[],
+  assignedRooms: Array<{ roomTypeName: string; capacity: number }>,
+  targetCap: number,
+): RoomPriceLine {
+  const byNorm = new Map<string, RoomPriceLine>();
+  for (const l of Object.values(roomPrices)) byNorm.set(normRoomName(l.roomTypeName), l);
+
+  const assigned: Array<{ line: RoomPriceLine; storedCap: number }> = [];
+  for (const a of assignedRooms ?? []) {
+    const line = roomPrices[a?.roomTypeName] ?? byNorm.get(normRoomName(a?.roomTypeName));
+    if (line && !assigned.some((x) => x.line === line)) assigned.push({ line, storedCap: a.capacity });
+  }
+
+  // 1. A selected room that is exactly the occupancy asked for.
+  const exact =
+    assigned.find((a) => a.line.capacity === targetCap) ??
+    assigned.find((a) => a.storedCap === targetCap);
+  if (exact) return exact.line;
+
+  // 2. Selected room(s) exist but none is this occupancy → stay on their meal plan.
+  const primary = assigned.filter((a) => !isExtraBed(a.line.roomTypeName));
+  if (primary.length) {
+    const plan = roomPlanKey(primary[0].line.roomTypeName);
+    const samePlan = effectiveLines.filter((l) => roomPlanKey(l.roomTypeName) === plan);
+    const planHit =
+      samePlan.find((l) => l.capacity === targetCap) ??
+      samePlan.find((l) => l.capacity >= targetCap);
+    if (planHit) return planHit;
+    const roomyEnough = primary
+      .map((a) => a.line)
+      .filter((l) => l.capacity >= targetCap)
+      .sort((a, b) => a.capacity - b.capacity)[0];
+    if (roomyEnough) return roomyEnough;
+  }
+
+  // 3. Nothing selected / resolvable — original capacity-only search.
+  return (
+    effectiveLines.find((r) => r.capacity === targetCap) ??
+    effectiveLines.find((r) => r.capacity >= targetCap) ??
+    effectiveLines[0]
+  );
+}
+
 /**
  * Extra meals/extras cost — PER PERSON — for a hotel selection's currently
  * selected (non-auto-included) meal/extra services. Shared by both the
@@ -1070,15 +1177,9 @@ function hotelCostPerPax(
     if (!effectiveLines.length) return 0;
 
     function findLineForCap(targetCap: number): RoomPriceLine {
-      // 1. Prefer a room whose name is in _assignedRoomTypes with the matching capacity
-      const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
-      if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
-      // 2. Fall back to capacity search (extra bed excluded)
-      return (
-        effectiveLines.find(r => r.capacity === targetCap) ??
-        effectiveLines.find(r => r.capacity >= targetCap) ??
-        effectiveLines[0]
-      );
+      // Selected room first (by name), then the SAME meal plan, then capacity-only —
+      // see findHotelRoomLine().
+      return findHotelRoomLine(pricing.roomPrices, effectiveLines, assignedRooms, targetCap);
     }
 
     // ── Meals/extras-only mode ────────────────────────────────────────────
@@ -1690,23 +1791,22 @@ export function computeSingleSupplement(
       const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
         h._assignedRoomTypes ?? h._assignedRooms ?? [];
       const assignedSingleName = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
-      const assignedDoubleName = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
+
+      // Selected room first, then same meal plan, then capacity-only (see findHotelRoomLine).
+      const doubleLine: RoomPriceLine = findHotelRoomLine(pricing.roomPrices, effectiveLines, assignedRooms, 2);
 
       // Only contribute if a true capacity-1 room exists — no fallback to cap-2.
+      // Prefer the selected single, then a single on the SAME meal plan as the double.
+      const singleCandidates = effectiveLines.filter(r => r.capacity === 1);
       const singleLine: RoomPriceLine | null =
         (assignedSingleName && pricing.roomPrices[assignedSingleName]?.capacity === 1
           ? pricing.roomPrices[assignedSingleName]
           : null) ??
-        effectiveLines.find(r => r.capacity === 1) ??
+        singleCandidates.find(r => roomPlanKey(r.roomTypeName) === roomPlanKey(doubleLine?.roomTypeName)) ??
+        singleCandidates[0] ??
         null;
 
       if (!singleLine) continue;
-
-      const doubleLine: RoomPriceLine =
-        (assignedDoubleName ? pricing.roomPrices[assignedDoubleName] : null) ??
-        effectiveLines.find(r => r.capacity === 2) ??
-        effectiveLines.find(r => r.capacity >= 2) ??
-        effectiveLines[0];
 
       calculatedSingleTotal += resolveRoomUsdPrice(
         singleLine, isGit, isFit, isVendorNPR, nprRate, agentMarkupPct,
@@ -1805,19 +1905,9 @@ function findTourLeaderLineForCap(
   //    hotel still offers a room of that name.
   const byName = findByName(targetRoomTypeName);
   if (byName) return byName;
-  // 2. Prefer the group's own assigned room name at the matching capacity
-  //    (re-uses the exact rate already resolved for that hotel, when present)
-  const assignedName = assignedRooms.find(r => r.capacity === targetCap)?.roomTypeName;
-  const byAssignedName = findByName(assignedName);
-  if (byAssignedName) return byAssignedName;
-  // 3. Exact capacity match among the hotel's own room lines
-  const exact = effectiveLines.find(r => r.capacity === targetCap);
-  if (exact) return exact;
-  // 4. Next size up
-  const nextUp = effectiveLines.find(r => r.capacity >= targetCap);
-  if (nextUp) return nextUp;
-  // 5. Fall back to the first available line
-  return effectiveLines[0];
+  // 2-5. The group's own assigned room at the matching capacity, else the same
+  //    meal plan at that capacity, else capacity-only (see findHotelRoomLine).
+  return findHotelRoomLine(roomPrices, effectiveLines, assignedRooms, targetCap) ?? effectiveLines[0];
 }
 
 export function computeTourLeaderHotelCosting(

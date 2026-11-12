@@ -42,6 +42,7 @@ import { useCanEditBooking } from '@/hooks/use-can-edit-booking';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useCanWorkTicketing } from '@/hooks/use-is-ticketing';
 import { useIsSales } from '@/hooks/use-is-sales';
+import { useIsOperation, useOperationBookingAccess } from '@/hooks/use-operation-access';
 import { useItineraryAccess } from '@/hooks/use-itinerary-access';
 import { BookingTicketingPanel } from '../components/BookingTicketingPanel';
 import { useAuthStore } from '@/store/auth.store';
@@ -117,6 +118,10 @@ export default function BookingDetailPage() {
   // Sales: edit their own booking until it is confirmed, then amend it. The itinerary table stays view-only for
   // them, and they get no Ticketing / Vendor Invoices sections.
   const isSales = useIsSales();
+  // Operation Team = Sales' assistants: same restricted view as Sales (no Ticketing / Vendor Invoices sections).
+  const isOperation = useIsOperation();
+  const operationAccess = useOperationBookingAccess(bookingId);
+  const salesLike = isSales || isOperation;
   const { data: booking, isLoading } = useQuery({
     queryKey: ['booking', bookingId],
     queryFn: () => bookingApi.getOne(bookingId),
@@ -134,7 +139,7 @@ export default function BookingDetailPage() {
   // Reservation works the tasks Sales sends it — sending the itinerary PDF to the customer is a Sales job.
   const isReservation = useIsReservation();
   // Ticketing staff (and Admins) get a Ticketing tab on every booking — never Sales.
-  const canWorkTicketing = useCanWorkTicketing() && !isSales;
+  const canWorkTicketing = useCanWorkTicketing() && !salesLike;
   const locked = isBookingLocked(booking);
   // Deep links (?tab=itinerary&section=…&task=…) from notifications / dashboards: a work-department user
   // with that task open lands on the Itinerary (just their assigned columns). If they have no open task
@@ -149,7 +154,7 @@ export default function BookingDetailPage() {
       : activeTab === TICKETING_TAB && authHydrated && !canWorkTicketing
         ? 'Pax Detail'
         // Same for ?tab=vendor-invoices for Sales.
-        : activeTab === VENDOR_INVOICES_TAB && isSales
+        : activeTab === VENDOR_INVOICES_TAB && salesLike
           ? 'Pax Detail'
           // ?tab=finance without finance.journal.view.
           : activeTab === FINANCE_TAB && authHydrated && !canViewFinance
@@ -171,10 +176,10 @@ export default function BookingDetailPage() {
     queryFn: () => vendorInvoiceApi.list(bookingId),
     // Sales never sees Vendor Invoices, so there is no point asking.
     // Block bookings have no vendor invoices either.
-    enabled: !!booking && !isSales && !isBlock,
+    enabled: !!booking && !salesLike && !isBlock,
     retry: false,
   });
-  const showVendorInvoices = !isSales && !isBlock && !!vendorInvoices?.access.canView;
+  const showVendorInvoices = !salesLike && !isBlock && !!vendorInvoices?.access.canView;
 
   const { data: revisions = [] } = useQuery({
     queryKey: ['booking-revisions', bookingId],
@@ -301,12 +306,24 @@ export default function BookingDetailPage() {
             )}
             {/* A block booking is confirmed through its own steps (Block booking — next steps), not this button. */}
             {!isBlock && <ConfirmBookingButton booking={booking} />}
-            {!isReservation && <SendItineraryPdfDialog booking={booking} />}
+            {/* An Operation member may send the PDF only while an Operation task for this booking is open. */}
+            {!isReservation && (!isOperation || canEditBooking) && <SendItineraryPdfDialog booking={booking} />}
           </div>
         </div>
       </div>
 
       <BookingLockedBanner booking={booking} />
+
+      {/* Operation Team: say whether this booking is theirs to work right now. */}
+      {operationAccess.isOperation && !operationAccess.loading && (
+        <div className={`px-6 py-2.5 border-b text-sm ${operationAccess.canWork ? 'bg-indigo-50 border-indigo-200 text-indigo-800' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+          <div className="max-w-7xl mx-auto">
+            {operationAccess.canWork
+              ? 'Sales handed you this booking. Add the trip start date and pax details, send the itinerary PDF, use Amend once it is confirmed, and send the requests to Reservation, Transport, Ticketing and Permit with Assign Task on the Itinerary tab.'
+              : 'You have no open Operation Team task on this booking, so it is view-only until Sales assigns it to you.'}
+          </div>
+        </div>
+      )}
 
       {/* Hero strip */}
       <div className="bg-white border-b border-slate-100 px-6 py-5">

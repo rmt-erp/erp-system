@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { itineraryApi, Itinerary, ItineraryStatusCounts } from "@/lib/api/itineraryApi";
 import { Can } from "@/components/can";
 import {
-  costPerPax, buildHotelPricing,
+  costPerPax, buildHotelPricing, findHotelRoomLine,
   GitFitType, SelectionPricing,
 } from "../components/ResolvePricing";
 
@@ -226,20 +226,10 @@ function buildRichBreakdown(
       // rooms of the same capacity (EP/BB/MAP/AP variants) always pick the first one.
       const assignedRooms: Array<{ roomTypeName: string; capacity: number }> =
         h._assignedRoomTypes ?? h._assignedRooms ?? [];
-      const assignedSingle = assignedRooms.find((r: any) => r.capacity === 1)?.roomTypeName;
-      const assignedDouble = assignedRooms.find((r: any) => r.capacity === 2)?.roomTypeName;
-      // Extra Bed rooms excluded upfront — pick by assigned name then capacity
-      const singleLine =
-        (assignedSingle ? p.roomPrices[assignedSingle] : null) ??
-        lines.find(r => r.capacity === 1) ??
-        (assignedDouble ? p.roomPrices[assignedDouble] : null) ??
-        lines.find(r => r.capacity === 2) ??
-        lines[0];
-      const doubleLine =
-        (assignedDouble ? p.roomPrices[assignedDouble] : null) ??
-        lines.find(r => r.capacity === 2) ??
-        lines.find(r => r.capacity >= 2) ??
-        lines[0];
+      // Selected room first (by name), then the SAME meal plan, then capacity-only —
+      // shared with the pricing sheet via findHotelRoomLine().
+      const singleLine = lines.length ? findHotelRoomLine(p.roomPrices, lines, assignedRooms, 1) : undefined;
+      const doubleLine = lines.length ? findHotelRoomLine(p.roomPrices, lines, assignedRooms, 2) : undefined;
 
       const singleUsd = singleLine ? resolvePrice(singleLine) : 0;
       const doubleUsd = doubleLine ? resolvePrice(doubleLine) : 0;

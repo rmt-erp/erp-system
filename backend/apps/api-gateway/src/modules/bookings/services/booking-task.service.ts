@@ -19,6 +19,7 @@ import { AssignSectionTaskDto, CreateTaskDto, UpdateTaskDto } from '../dto/task.
 import {
   departmentOwnsSection,
   isTaskSection,
+  OPERATION_HANDOFF_SECTIONS,
   sectionsMatching,
   sectionTaskLink,
   TaskSection,
@@ -31,6 +32,7 @@ import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 import { FINAL_BOOKING_NOTIFICATION_TYPE, isFinalBookingTaskTitle } from '../utils/final-booking-task.util';
 import { bookingDisplayRef } from '../utils/block-workflow.util';
+import { BookingOperationAccessService } from './booking-operation-access.service';
 
 type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due';
 
@@ -191,6 +193,7 @@ export class BookingTaskService {
     @InjectRepository(Department)
     private readonly departmentRepo: Repository<Department>,
     private readonly notificationService: NotificationService,
+    private readonly operationAccess: BookingOperationAccessService,
   ) {}
 
   // ── Reads ───────────────────────────────────────────────────────────────
@@ -667,6 +670,57 @@ export class BookingTaskService {
   }
 
   /**
+   * Operation Team hand-off rule (Phase 3), applied to the "Assign Task" HTTP route only — the block-booking
+   * workflow calls assignSection() directly and keeps its own rules.
+   *
+   * An Operation member may send a booking to Reservation, Transport, Ticketing or Permit, but only:
+   *   • on a booking they hold an OPEN Operation task for (Sales handed it to them), and
+   *   • for those four sections — never to the Operation Team itself, and not the Guide / Activities bands.
+   * Everyone else (Sales, Sales Admin, admins …) is unaffected and keeps exactly the behaviour they had.
+   */
+  async assertOperationMayAssign(bookingId: string, dto: AssignSectionTaskDto, user?: RequestUser | null): Promise<void> {
+    const { member, canWork } = await this.operationAccess.standing(bookingId, user);
+    if (!member) return;
+    if (!canWork) {
+      throw new ForbiddenException(
+        'You can send requests to the departments only while an Operation Team task for this booking is open and assigned to you',
+      );
+    }
+    if (!(OPERATION_HANDOFF_SECTIONS as readonly string[]).includes(dto.section)) {
+      throw new ForbiddenException(
+        dto.section === 'operation'
+          ? 'The Operation Team cannot assign a task to itself — send it to Reservation, Transport, Ticketing or Permit'
+          : 'The Operation Team can send requests to Reservation, Transport, Ticketing and Permit only',
+      );
+    }
+  }
+
+  /**
+   * When an Operation member hands a booking to a department, write one line into the Operation task's thread
+   * ("Operation sent a Reservation request"). The Sales consultant who assigned the booking is on that task, so
+   * this is how they follow the hand-offs, and they get the usual "changed …" notification. Best-effort.
+   */
+  private async logOperationHandoff(sent: BookingTask, user?: RequestUser | null): Promise<void> {
+    try {
+      if (!user?.id || !sent.section || sent.section === 'operation') return;
+      if (!(await this.operationAccess.isMember(user))) return;
+      const open = (await this.repo.find({ where: { bookingId: sent.bookingId, section: 'operation' } })).filter((t) =>
+        isOpenTaskStatus(t.status),
+      );
+      const label = TASK_SECTION_LABEL[sent.section as TaskSection] ?? sent.section;
+      const line = `${fullName(user) ?? 'Someone'} sent a ${label} request${sent.itineraryTitle ? ` (${sent.itineraryTitle})` : ''}`;
+      const told = new Set<string>();
+      for (const t of open) {
+        await this.addSystemLine(t, line, user);
+        const ids = await this.notify(t, 'status_changed', user, { what: 'a hand-off', excerpt: line, exclude: told });
+        ids.forEach((id) => told.add(id));
+      }
+    } catch (err) {
+      this.logger.warn(`logOperationHandoff failed for task ${sent.id}: ${(err as Error)?.message}`);
+    }
+  }
+
+  /**
    * "Assign Task" on a coloured header band of the Itinerary table. The owning
    * department is derived from the section (never chosen by the caller), so a
    * task can't be sent to the wrong team. Everyone in that department — or
@@ -680,15 +734,18 @@ export class BookingTaskService {
     const owning = activeDepartments.filter((d) => departmentOwnsSection(d, dto.section));
     if (owning.length === 0) {
       throw new BadRequestException(
-        `No active department handles the ${label} section yet. Add one under Settings → Departments.`,
+        dto.section === 'operation'
+          ? 'No active Operation department found. Add one under Settings → Departments (its name or code must contain “Operation”), then try again.'
+          : `No active department handles the ${label} section yet. Add one under Settings → Departments.`,
       );
     }
     const owningIds = owning.map((d) => d.id);
 
     // Multi-package bookings: the request can be for ONE costing package. It must belong to this booking.
+    // The Operation Team always gets the WHOLE package (booking) — never a single itinerary of it.
     let itineraryId: string | null = null;
     let itineraryTitle: string | null = null;
-    if (dto.itineraryId) {
+    if (dto.itineraryId && dto.section !== 'operation') {
       const booking = await this.bookingRepo.findOne({ where: { id: bookingId } });
       const pkg = (booking?.packages ?? []).find((p) => p.itineraryId === dto.itineraryId);
       if (!pkg) throw new BadRequestException('That itinerary is not part of this booking');
@@ -716,7 +773,9 @@ export class BookingTaskService {
       assignees: named,
       description:
         dto.note?.trim() ||
-        `Please take a look at the ${label} section of this booking${itineraryTitle ? ` (${itineraryTitle})` : ''}.`,
+        (dto.section === 'operation'
+          ? 'Please take over this booking: add the booking details (trip start date, pax names & details), then send the requests to Reservation, Transport, Ticketing and Permit.'
+          : `Please take a look at the ${label} section of this booking${itineraryTitle ? ` (${itineraryTitle})` : ''}.`),
       dueDate: dto.dueDate ? new Date(dto.dueDate) : null,
       priority: dto.priority ?? BookingTaskPriority.MEDIUM,
       status: BookingTaskStatus.TODO,
@@ -739,6 +798,8 @@ export class BookingTaskService {
       // Block-booking hand-over: "Hotels confirmed: booking file 027QT0123" instead of the generic wording.
       headline: dto.headline?.trim() || undefined,
     });
+    // Operation → department hand-off: leave a trace on the Operation task so the Sales consultant can follow it.
+    void this.logOperationHandoff(saved, user);
 
     return { ...saved, replyCount: 0, lastReplyAt: null } as BookingTaskWithActivity;
   }
@@ -941,6 +1002,9 @@ export class BookingTaskService {
     const task = await this.getTask(bookingId, id, user);
     if (!task.section) {
       throw new BadRequestException('Only requests sent from the Itinerary table can be answered this way');
+    }
+    if (task.section === 'operation') {
+      throw new BadRequestException('A task for the Operation Team is not a vendor request — reply in its chat instead');
     }
     const viewer = await this.viewerOf(user);
     const namedAssignee =

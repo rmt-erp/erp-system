@@ -33,6 +33,8 @@ import { BookingTicketingReminderService } from './services/booking-ticketing-re
 import { BookingInvoiceTrackingService } from './services/booking-invoice-tracking.service';
 import { BookingAgentEmailService } from './services/booking-agent-email.service';
 import { BookingBlockWorkflowService } from './services/booking-block-workflow.service';
+import { BookingOperationAccessService } from './services/booking-operation-access.service';
+import { BookingAgentTeamAccessService } from './services/booking-agent-team-access.service';
 
 // Entities
 import { Booking } from './entities/booking.entity';
@@ -141,6 +143,10 @@ import { NotificationsModule } from '@app/notification';
         BookingInvoiceTrackingService,
         BookingAgentEmailService,
         BookingBlockWorkflowService,
+        // Operation Team: who may do the booking work on a booking they were handed (see the service's header).
+        BookingOperationAccessService,
+        // Agent sales team: every sales member of a booking's agent works on it like its creator (see the service's header).
+        BookingAgentTeamAccessService,
     ],
     exports: [BookingsService, PaymentsService, BookingSupplierStatusService, BookingVendorInvoiceService, BookingTaskService, BookingHotelFinalTaskService],
 })

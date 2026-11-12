@@ -12,6 +12,7 @@ import { DeleteBookingDialog } from './DeleteBookingDailog';
 import { getConfirmBlockers } from './booking-confirm-readiness';
 import { SendAgentEmailButton } from './SendAgentEmailDialog';
 import { AssignBookingTaskMenu } from './AssignBookingTaskMenu';
+import { useIsOperation, useOperationWorkingBookingIds } from '@/hooks/use-operation-access';
 import { BookingRowDecisionActions } from './BookingRowDecisionActions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -393,6 +394,10 @@ export function BookingsListSection({
   // Same permission the API requires for POST …/tasks/assign-section.
   const canEditBookings = usePermission('bookings.edit');
   const showAssignTask = allowAssignTask && canEditBookings && !isBlockView;
+  // Operation Team: "Assign task" is a hand-off to Reservation / Transport / Ticketing / Permit, and only on the
+  // bookings they currently hold an open Operation task for (the API enforces the same rule).
+  const isOperation = useIsOperation();
+  const { ids: operationBookingIds } = useOperationWorkingBookingIds();
   const { toast } = useToast();
 
   const { data, isLoading } = useQuery({
@@ -772,8 +777,8 @@ export function BookingsListSection({
                               suppliersLoading={suppliersByBooking.get(b.id)?.loading ?? false}
                             />
                           )}
-                          {showAssignTask && b.status !== 'cancelled' && (
-                            <AssignBookingTaskMenu bookingId={b.id} bookingNumber={b.bookingNumber} />
+                          {showAssignTask && b.status !== 'cancelled' && (!isOperation || operationBookingIds.has(b.id)) && (
+                            <AssignBookingTaskMenu bookingId={b.id} bookingNumber={b.bookingNumber} handoffOnly={isOperation} />
                           )}
                           {isAdmin && (
                             <DeleteBookingDialog bookingId={b.id} bookingNumber={b.bookingNumber} variant="icon" />
