@@ -8,6 +8,7 @@ import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
 import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_LABEL } from "@/lib/task-sections";
 import { Can } from "@/components/can";
 import { BookingsListSection } from "@/app/(dashboard)/bookings/components/BookingsListSection";
+import { OperationDeskPanel } from "./OperationDeskPanel";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // My Tasks — first thing on the page, and only rendered when there are tasks
@@ -236,6 +237,9 @@ export default function DepartmentDashboardPage() {
           <RefreshCw size={14} color="#64748B" style={fetching ? { animation: "spin 1s linear infinite" } : undefined} />
         </button>
       </div>
+
+      {/* ── Operation desk: bookings handed to the signed-in Operation member + their hand-off progress (Operation only) ── */}
+      <OperationDeskPanel />
 
       {/* ── My Tasks (hidden when there are none) ── */}
       <TasksPanel />

@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/auth.store';
 import { bookingTasksApi } from '@/lib/api/bookingTasksApi';
-import { isTaskSection, sectionForDepartment, type TaskSection } from '@/lib/task-sections';
+import { departmentHandlesAllVendors, isTaskSection, sectionForDepartment, type TaskSection } from '@/lib/task-sections';
 import { isSalesDepartment } from '@/hooks/use-is-sales';
 
 const normalizeRoleName = (role: string) => (role ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -23,7 +23,8 @@ const FULL_ACCESS_ROLE_KEYS = new Set([
  *   • loading — auth store / task list not ready yet (render nothing sensitive).
  *   • full    — Super Admin, Admin, Sales Admin, Travel Consultant (outside Sales) and anyone whose
  *               department isn't one of the work departments: the whole table, as before.
- *   • sales   — Sales department: the whole table, but VIEW-ONLY (nothing can be changed).
+ *   • sales   — Sales department AND the Operation Team (Sales' assistants): the whole table, but VIEW-ONLY
+ *               (nothing can be changed — an Operation member changes a booking through Edit / Amend instead).
  *   • task    — Hotel / Transport / Ticketing / Guide / Permit / Activities departments: only while a
  *               task from the Itinerary ("Assign Task") is open for them, and then only Date, Program
  *               and the column group(s) the task was assigned from (`sections`).
@@ -54,6 +55,9 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
   const roles = user?.roles ?? [];
   const isFullRole = roles.some((r) => FULL_ACCESS_ROLE_KEYS.has(normalizeRoleName(r)));
   const isSales = !!user && !isFullRole && isSalesDepartment(user.department);
+  // Operation Team: Sales' assistants. They get Sales' view-only table; the booking work itself is done through
+  // Edit / Amend / QT Generate (see use-operation-access.ts), never by typing into the itinerary table.
+  const isOperation = !!user && !isFullRole && !isSales && departmentHandlesAllVendors(user.department);
   const isTravelConsultant = roles.some((r) => normalizeRoleName(r) === 'travelconsultant');
   const ownSection = user ? sectionForDepartment(user.department) : null;
   // Only a work-department user who isn't Sales / admin-tier / Travel Consultant is task-gated.
@@ -73,7 +77,7 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     if (!hydrated) return { mode: 'loading', sections: [], hydrated };
     if (!user) return { mode: 'full', sections: [], hydrated };
     if (isFullRole) return { mode: 'full', sections: [], hydrated };
-    if (isSales) return { mode: 'sales', sections: [], hydrated };
+    if (isSales || isOperation) return { mode: 'sales', sections: [], hydrated };
     if (!taskGated) return { mode: 'full', sections: [], hydrated };
 
     if (isLoading) return { mode: 'loading', sections: [], hydrated };
@@ -95,5 +99,5 @@ export function useItineraryAccess(bookingId: string | undefined): ItineraryAcce
     return sections.length > 0
       ? { mode: 'task', sections, hydrated }
       : { mode: 'none', sections: [], hydrated };
-  }, [hydrated, user, userId, departmentId, isFullRole, isSales, taskGated, isLoading, isError, tasks]);
+  }, [hydrated, user, userId, departmentId, isFullRole, isSales, isOperation, taskGated, isLoading, isError, tasks]);
 }

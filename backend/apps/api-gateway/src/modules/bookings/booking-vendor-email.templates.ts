@@ -1,3 +1,4 @@
+import type { BookingPaxDetail } from './entities/booking.entity';
 import { VendorEmailKind, VendorEmailSection } from './entities/booking-vendor-email.entity';
 import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/vendor-email-lines.util';
 
@@ -16,6 +17,8 @@ import { nightsBetween, stayCheckOutOf, type VendorEmailLine } from './utils/ven
  *   {{serviceArrivalDate}} {{serviceDepartureDate}} {{serviceDates}}
  *   Stay (hotel) booking-request fields: {{agentCompany}} {{stayDetails}} {{senderSignature}}
  *   {{fileAndReference}}  "<file name> (<booking reference>)" — just the file name when both are the same
+ *   Flight (ticketing) fields: {{flightSectors}} {{flightDates}} {{pnr}} {{agentCompanyPan}}
+ *   {{flightPaxTable}}  Name of the Client / Nationality  ·  {{flightPaxDetailsTable}}  the full pax list with passport details
  */
 
 export const VENDOR_EMAIL_CATEGORY: Record<VendorEmailKind, string> = {
@@ -58,6 +61,12 @@ export const VENDOR_EMAIL_PLACEHOLDERS = [
   '{{stayDetails}}',
   '{{senderSignature}}',
   '{{fileAndReference}}',
+  '{{flightSectors}}',
+  '{{flightDates}}',
+  '{{pnr}}',
+  '{{agentCompanyPan}}',
+  '{{flightPaxTable}}',
+  '{{flightPaxDetailsTable}}',
 ];
 
 /** Left in the body of an amendment email until the sender replaces it with what actually changed. */
@@ -183,9 +192,66 @@ const STAY_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
 {{senderSignature}}`,
 };
 
-/** The built-in email text for this kind — the stay / activity-supplier variants for those sections. */
+/**
+ * Flight (airline ticketing) variants of the preliminary / final emails — the Ticketing Department's formats:
+ *   - {{agentCompany}}            the company that handles the booking's agent (Agent → Invoicing Company)
+ *   - {{flightPaxTable}}          "Name of the Client / Nationality", one row per pax of the booking's pax list
+ *   - {{flightSectors}} / {{flightDates}}   sector and date of this airline's flights on the itinerary
+ *   - {{pnr}}                     the PNR Ticketing inserted
+ *   - {{flightPaxDetailsTable}}   Pax Name / Date of Birth / Nationality / Passport Number / Passport Expiry date
+ *   - {{agentCompanyPan}}         PAN No of that invoicing company (Settings → Company)
+ *   - {{senderSignature}}         empty when the sender has an email-signature image (added on send)
+ * The subject lines are the standard ones (the final email replies into the preliminary email's thread).
+ */
+const FLIGHT_PRELIMINARY_TEMPLATE: BuiltInVendorTemplate = {
+  name: 'Preliminary booking – flight (standard)',
+  subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.PRELIMINARY].subject,
+  bodyHtml: `<p>Dear Team,</p>
+<p>Greetings from {{agentCompany}}</p>
+<p>Kindly make reservation as per details given below for your kind perusal.</p>
+{{flightPaxTable}}
+<p>Bookings for</p>
+<p>
+  Flight Sector: {{flightSectors}}<br/>
+  Flight Date: {{flightDates}}
+</p>
+<p>We look forward for your confirmation at the earliest</p>
+<p>Best Regards</p>
+{{senderSignature}}`,
+};
+
+const FLIGHT_FINAL_TEMPLATE: BuiltInVendorTemplate = {
+  name: 'Final booking – flight (standard)',
+  subject: DEFAULT_VENDOR_TEMPLATES[VendorEmailKind.FINAL].subject,
+  bodyHtml: `<p>Dear Team,</p>
+<p>Greetings from {{agentCompany}}</p>
+<p>
+  Kindly issue flight ticket as per details given below for your kind perusal.<br/>
+  Required pax details &amp; documents is attached here for your kind reference
+</p>
+<p>
+  Booking File Name: {{bookingFileName}}<br/>
+  Number of Pax: {{pax}}<br/>
+  PNR: {{pnr}}<br/>
+  Flight Date: {{flightDates}}<br/>
+  Flight Sector: {{flightSectors}}
+</p>
+{{flightPaxDetailsTable}}
+<p>
+  We kindly request you to send us your invoice in favor of<br/>
+  {{agentCompany}}<br/>
+  PAN No: {{agentCompanyPan}}
+</p>
+<p>Thank You</p>
+<p>Best Regards</p>
+{{senderSignature}}`,
+};
+
+/** The built-in email text for this kind — the stay / flight / activity-supplier variants for those sections. */
 export function defaultVendorTemplate(kind: VendorEmailKind, section: VendorEmailSection): BuiltInVendorTemplate {
   if (section === 'stay' && kind === VendorEmailKind.PRELIMINARY) return STAY_PRELIMINARY_TEMPLATE;
+  if (section === 'flight' && kind === VendorEmailKind.PRELIMINARY) return FLIGHT_PRELIMINARY_TEMPLATE;
+  if (section === 'flight' && kind === VendorEmailKind.FINAL) return FLIGHT_FINAL_TEMPLATE;
   if (section === 'suppliers') return DEFAULT_SUPPLIER_VENDOR_TEMPLATES[kind] ?? DEFAULT_VENDOR_TEMPLATES[kind];
   return DEFAULT_VENDOR_TEMPLATES[kind];
 }
@@ -240,6 +306,18 @@ export interface VendorEmailMergeFields {
   stayDetailsHtml: string;
   /** Raw HTML (already safe) — the sender's text sign-off; '' when their signature image is added on send instead. */
   senderSignatureHtml: string;
+  /** Flight emails: the sector of every flight line of this airline ("KTM → PKR; PKR → KTM"), in itinerary order. */
+  flightSectors: string;
+  /** Flight emails: the date of each of those flights, in the same order ("10 Nov 2026; 15 Nov 2026"). */
+  flightDates: string;
+  /** Flight emails: the PNR Ticketing entered for these flights ('' when none yet). */
+  pnr: string;
+  /** PAN / VAT number of the agent's invoicing company (Settings → Company); '' when it cannot be found. */
+  agentCompanyPan: string;
+  /** Raw HTML (already safe) — "Name of the Client / Nationality" table of the preliminary flight email. */
+  flightPaxTableHtml: string;
+  /** Raw HTML (already safe) — pax name / date of birth / nationality / passport table of the final flight email. */
+  flightPaxDetailsTableHtml: string;
 }
 
 /** Subject line: plain text, so values are NOT html-escaped and the table placeholder is dropped. */
@@ -271,6 +349,12 @@ export function mergeVendorSubject(subject: string, f: VendorEmailMergeFields): 
     agentCompany: f.agentCompany,
     stayDetails: '',
     senderSignature: '',
+    flightSectors: f.flightSectors,
+    flightDates: f.flightDates,
+    pnr: f.pnr,
+    agentCompanyPan: f.agentCompanyPan,
+    flightPaxTable: '',
+    flightPaxDetailsTable: '',
   };
   return subject.replace(PLACEHOLDER_RE, (m, k) => (k in plain ? plain[k] : m)).replace(/\s{2,}/g, ' ').trim();
 }
@@ -307,6 +391,12 @@ export function mergeVendorBody(body: string, f: VendorEmailMergeFields, kind: V
     agentCompany: escapeHtml(f.agentCompany),
     stayDetails: f.stayDetailsHtml,
     senderSignature: f.senderSignatureHtml,
+    flightSectors: escapeHtml(f.flightSectors),
+    flightDates: escapeHtml(f.flightDates),
+    pnr: escapeHtml(f.pnr),
+    agentCompanyPan: escapeHtml(f.agentCompanyPan),
+    flightPaxTable: f.flightPaxTableHtml,
+    flightPaxDetailsTable: f.flightPaxDetailsTableHtml,
     amendmentNote:
       kind === VendorEmailKind.AMENDMENT
         ? `<span style="background:#FEF3C7;">${escapeHtml(AMENDMENT_NOTE_MARKER)}</span>`
@@ -511,6 +601,62 @@ export function buildStayDetailsHtml(lines: VendorEmailLine[], ctx: StayDetailsC
     .join('\n');
 }
 
+// ── Flight: pax tables ──────────────────────────────────────────────────────
+
+const FLIGHT_TABLE_STYLE = 'border-collapse:collapse;width:100%;margin:12px 0;';
+const FLIGHT_TH_STYLE = 'padding:4px 8px;border:1px solid #000000;background:#C5D0E6;text-align:left;font-size:13px;font-weight:normal;color:#000000;';
+const FLIGHT_TD_STYLE = 'padding:4px 8px;border:1px solid #000000;font-size:13px;vertical-align:top;color:#000000;';
+
+/** The flight pax tables are recognised by their first header cell — the editor drops classes / data attributes. */
+const FLIGHT_TABLE_MARKER = /<t[hd](?:\s[^>]*)?>\s*(?:<[^>]+>\s*)*(?:Name of the Client|Pax Name)\b/i;
+
+/** yyyy-MM-dd (or a longer ISO string) → "10 Nov 2026"; '—' when empty or not a date. */
+function paxDate(v: string | null | undefined): string {
+  const iso = String(v ?? '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? fmtDate(iso) : '—';
+}
+
+const paxLabel = (p: BookingPaxDetail): string => p.paxName?.trim() || (p.label ? `Pax ${p.label}` : '—');
+const orDash = (v: string | null | undefined): string => v?.trim() || '—';
+
+function flightTable(headers: string[], rows: string[][]): string {
+  const head = `<thead><tr>${headers.map((h) => `<th style="${FLIGHT_TH_STYLE}">${escapeHtml(h)}</th>`).join('')}</tr></thead>`;
+  const body = rows
+    .map((r) => `<tr>${r.map((c) => `<td style="${FLIGHT_TD_STYLE}">${c}</td>`).join('')}</tr>`)
+    .join('');
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="${FLIGHT_TABLE_STYLE}">${head}<tbody>${body}</tbody></table>`;
+}
+
+/**
+ * Preliminary flight email — "Name of the Client / Nationality", one row per pax of the booking's pax list.
+ * A booking without any pax yet gets two empty rows to fill in by hand.
+ */
+export function buildFlightPaxTableHtml(pax: BookingPaxDetail[]): string {
+  const named = (pax ?? []).filter((p) => p && (p.paxName?.trim() || p.nationality?.trim()));
+  const rows = named.length
+    ? named.map((p) => [escapeHtml(paxLabel(p)), escapeHtml(orDash(p.nationality))])
+    : [['&nbsp;', '&nbsp;'], ['&nbsp;', '&nbsp;']];
+  return flightTable(['Name of the Client', 'Nationality'], rows);
+}
+
+/**
+ * Final flight email — Pax Name / Date of Birth / Nationality / Passport Number / Passport Expiry date,
+ * one row per pax of the booking's pax list.
+ */
+export function buildFlightPaxDetailsTableHtml(pax: BookingPaxDetail[]): string {
+  const named = (pax ?? []).filter((p) => p && (p.paxName?.trim() || p.passportNo?.trim() || p.nationality?.trim()));
+  const rows = named.length
+    ? named.map((p) => [
+        escapeHtml(paxLabel(p)),
+        escapeHtml(paxDate(p.dob)),
+        escapeHtml(orDash(p.nationality)),
+        escapeHtml(orDash(p.passportNo)),
+        escapeHtml(paxDate(p.passportExpiry)),
+      ])
+    : [['&nbsp;', '&nbsp;', '&nbsp;', '&nbsp;', '&nbsp;']];
+  return flightTable(['Pax Name', 'Date of Birth', 'Nationality', 'Passport Number', 'Passport Expiry date'], rows);
+}
+
 // ── Table styling after the rich-text editor ────────────────────────────────
 
 const TABLE_STYLE = 'border-collapse:collapse;width:100%;margin:12px 0;';
@@ -533,6 +679,13 @@ export function styleBareTables(html: string): string {
       .replace(/<th((?:\s[^>]*)?)>/gi, add('th', TH_STYLE))
       .replace(/<td((?:\s[^>]*)?)>/gi, add('td', TD_STYLE));
 
+  /** Flight pax tables: black grid, light-blue header row. */
+  const styleFlight = (block: string): string =>
+    block
+      .replace(/<table((?:\s[^>]*)?)>/gi, add('table', FLIGHT_TABLE_STYLE))
+      .replace(/<th((?:\s[^>]*)?)>/gi, add('th', FLIGHT_TH_STYLE))
+      .replace(/<td((?:\s[^>]*)?)>/gi, add('td', FLIGHT_TD_STYLE));
+
   /** Stay "Booking details" table: no borders, bold header, labels on one line. */
   const styleDetails = (block: string): string =>
     block
@@ -550,7 +703,7 @@ export function styleBareTables(html: string): string {
       // The editor wraps tables in <figure class="table">, which browsers indent by default.
       .replace(/<figure((?:\s[^>]*)?\sclass\s*=\s*"[^"]*\btable\b[^"]*"[^>]*)>/gi, add('figure', 'margin:0;'))
       .replace(/<table(?:\s[^>]*)?>[\s\S]*?<\/table>/gi, (block) =>
-        DETAILS_TABLE_MARKER.test(block) ? styleDetails(block) : styleGeneric(block),
+        DETAILS_TABLE_MARKER.test(block) ? styleDetails(block) : FLIGHT_TABLE_MARKER.test(block) ? styleFlight(block) : styleGeneric(block),
       )
   );
 }

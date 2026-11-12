@@ -450,6 +450,12 @@ export class Booking {
     createdByName?: string | null;
 
     /**
+     * NOT a column — filled in by BookingsService (list + detail). True when the signed-in user is on the sales
+     * team of this booking's agent, i.e. may edit / confirm / amend it exactly like its creator.
+     */
+    isAgentTeamMember?: boolean;
+
+    /**
      * Per-row status set from the Department Dashboard, keyed by line key
      * (`<DEPT_CODE>:<dayNumber>:<index>`). Independent of `status` above, so
      * changing one dashboard row never touches the booking or its other rows.

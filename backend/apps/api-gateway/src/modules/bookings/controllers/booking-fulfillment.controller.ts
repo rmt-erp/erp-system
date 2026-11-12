@@ -368,6 +368,8 @@ export class BookingFulfillmentController {
   ) {
     // Deliberately NOT blocked on confirmed bookings: handing work to operations is exactly what sales does once a booking is confirmed.
     await this.bookingsService.findOne(bookingId, user ?? undefined);
+    // Operation Team members may only hand a booking they were given on to Reservation / Transport / Ticketing / Permit.
+    await this.taskService.assertOperationMayAssign(bookingId, dto, user ?? undefined);
     return this.taskService.assignSection(bookingId, dto, user ?? undefined);
   }
 

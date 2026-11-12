@@ -39,8 +39,9 @@ import { departmentDashboardApi, type DashboardLineStatus } from "@/lib/api/depa
 import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
 import { usePermission } from "@/hooks/use-permission";
 import { useItineraryAccess } from "@/hooks/use-itinerary-access";
+import { useOperationBookingAccess } from "@/hooks/use-operation-access";
 import { isSalesDepartment } from "@/hooks/use-is-sales";
-import { departmentHandlesAllVendors, isTaskSection, type TaskSection } from "@/lib/task-sections";
+import { departmentHandlesAllVendors, isTaskSection, OPERATION_HANDOFF_SECTIONS, type TaskSection } from "@/lib/task-sections";
 import { AssignSectionTaskButton } from "./AssignSectionTaskButton";
 import { SectionVendorEmailButton } from "./SectionVendorEmailButton";
 import { SectionGuideEmailButton } from "./SectionGuideEmailButton";
@@ -1344,7 +1345,7 @@ function BannerContent({ label, action }: { label: string; action?: ReactNode })
 }
 
 /** Which column group a task section belongs to (Activity Suppliers shares the Activities group's access). */
-const accessKeyForTaskSection = (s: TaskSection): SectionKey => (s === "suppliers" ? "activities" : s);
+const accessKeyForTaskSection = (s: Exclude<TaskSection, "operation">): SectionKey => (s === "suppliers" ? "activities" : s);
 
 /** Flashes the columns of the section a task was assigned from, for ~6s after arriving from a notification. */
 const SECTION_FLASH_CSS = `
@@ -1476,6 +1477,9 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // only the columns of an open task assigned to them · otherwise: nothing).
   const access = useItineraryAccess(bookingId);
   const salesView = access.mode === "sales";
+  // Operation Team (Sales' assistants): while an Operation task for this booking is open they may fill in the
+  // Flight band's Arrival / Departure columns, like Sales (the API enforces the same rule).
+  const operationAccess = useOperationBookingAccess(bookingId);
   const [roleFilter, setRoleFilter] = useState<string>(ALL_ROLES);
   const canAssignTasks = usePermission("bookings.edit");
 
@@ -1505,7 +1509,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if (access.mode === "none") return { sections: NO_SECTIONS, ready: true, stayLast: false };
     if (access.mode === "task") {
       const next: SectionAccess = { ...NO_SECTIONS };
-      for (const t of access.sections) next[accessKeyForTaskSection(t)] = true;
+      for (const t of access.sections) if (t !== "operation") next[accessKeyForTaskSection(t)] = true;
       return { sections: next, ready: true, stayLast: true };
     }
     return { sections: ALL_SECTIONS, ready: true, stayLast: false };
@@ -1519,10 +1523,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   );
   // Reservation works the requests Sales sends it — it never sends requests of its own.
   const isReservationView = ownSection === "stay";
-  const showAssign = !readOnly && canAssignTasks && ready && !isReservationView;
-  const assignFor = (section: TaskSection): ReactNode => {
+  // Operation Team: while an Operation task for this booking is open they hand work on to Reservation, Transport,
+  // Ticketing and Permit with "Assign Task" on those bands. Not on Guide / Activities / Suppliers, and not at all
+  // once the task is closed (the API enforces the same rule). Everyone else is unchanged.
+  const operationMayAssign = !operationAccess.isOperation || operationAccess.canWork;
+  const showAssign = !readOnly && canAssignTasks && ready && !isReservationView && operationMayAssign;
+  const assignFor = (section: Exclude<TaskSection, "operation">): ReactNode => {
     if (readOnly || !ready) return null;
-    if (showAssign && ownSection !== accessKeyForTaskSection(section)) {
+    const bandAllowed = !operationAccess.isOperation || OPERATION_HANDOFF_SECTIONS.includes(section);
+    if (showAssign && bandAllowed && ownSection !== accessKeyForTaskSection(section)) {
       // The dialog behind this button has a "New task" tab and an "Assigned tasks" tab (the tasks already
       // sent from this band, with their conversations).
       return (
@@ -1589,7 +1598,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   // A function (not a value) because `booking` is declared further down — it is only called while rendering.
   const emailGuideFor = (): ReactNode =>
     canEmailGuides() ? <SectionGuideEmailButton bookingId={bookingId} bookingNumber={booking?.bookingNumber ?? null} /> : null;
-  const bandActions = (task: TaskSection, email?: VendorEmailSection): ReactNode => {
+  const bandActions = (task: Exclude<TaskSection, "operation">, email?: VendorEmailSection): ReactNode => {
     const assign = assignFor(task);
     const mail = email ? emailFor(email) : null;
     if (!assign && !mail) return null;
@@ -1691,7 +1700,7 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const guidesLoading = sections.guide && guidesQueryLoading;
   const roadCaptainsLoading = sections.transport && roadCaptainsQueryLoading;
 
-  // Status changes: booking creator, Super Admin or Admin only. Stays false
+  // Status changes: booking creator, any sales member of the booking's agent, Super Admin or Admin only. Stays false
   // until the auth store has hydrated so it never flashes editable → read-only.
   // A confirmed booking is locked for everyone — no status / PNR / TTL / guide
   // / vehicle / sync changes (the API enforces the same rule on every supplier
@@ -1704,7 +1713,8 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
     if (isSuperAdmin) return true;
     if ((user.roles ?? []).some((r) => ADMIN_ROLE_KEYS.has(normalizeRoleName(r)))) return true;
     const createdBy = (booking as any)?.createdBy as string | null | undefined;
-    return !!createdBy && createdBy === user.id;
+    if (!!createdBy && createdBy === user.id) return true;
+    return !!(booking as any)?.isAgentTeamMember;
   }, [hasHydrated, user, isSuperAdmin, booking, isLocked]);
 
   // STATUS changes (Pending / Confirmed / Cancelled) belong to the department that owns the section:
@@ -1806,14 +1816,15 @@ export function BookingItineraryTable({ bookingId, days, departureDate, returnDa
   const savePnr = (dayNumber: number, i: number, pnr: string) =>
     ticketingSave.mutate({ lineKey: `${dayNumber}:${i}`, payload: { pnr: pnr || null } });
 
-  // Arrival / Departure columns: ONLY the Sales department fills these in (the API enforces the same rule).
+  // Arrival / Departure columns: ONLY the Sales department — and the Operation Team member who holds an open
+  // Operation task for this booking — fill these in (the API enforces the same rule).
   // Like the other flight fields they are not switched off by the confirmed-booking lock — arrival details
-  // usually arrive late — but saved versions of a booking stay read-only. Nobody outside Sales can edit them,
+  // usually arrive late — but saved versions of a booking stay read-only. Nobody else can edit them,
   // admins who are not in the Sales department included.
   const canEditSalesFlightInfo = useMemo(() => {
     if (!hasHydrated || !user || readOnly) return false;
-    return isSalesDepartment(user.department);
-  }, [hasHydrated, user, readOnly]);
+    return isSalesDepartment(user.department) || operationAccess.canWork;
+  }, [hasHydrated, user, readOnly, operationAccess.canWork]);
 
   const salesFlightInfoSave = useMutation({
     mutationFn: ({ lineKey, payload }: { lineKey: string; payload: SaveSalesFlightInfoPayload }) =>

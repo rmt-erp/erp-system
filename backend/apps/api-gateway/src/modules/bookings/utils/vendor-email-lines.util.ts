@@ -22,6 +22,8 @@ export interface VendorEmailLine {
   overlapItineraryId: string | null;
   vendorId: string;
   vendorName: string;
+  /** Flights only: "<dayNumber>:<index within that day's airlineSelections>" — the key Ticketing saves the PNR under. */
+  lineKey?: string | null;
   /** Short title, e.g. "Accommodation", "Airport transfer", "KTM → PKR". */
   service: string;
   /** One entry per detail row (rooms, meal plan, vehicle, flight number …). */
@@ -287,14 +289,18 @@ export function collectVendorLines(booking: Booking, section: VendorEmailSection
     }
 
     if (section === 'flight') {
-      for (const a of day?.airlineSelections ?? []) {
-        if (!a?.vendorId) continue;
-        pushLine(out, { ...ctx, date: dayDate, endDate: null, vendorId: a.vendorId, vendorName: a.vendorName ?? 'Airline' }, {
-          service: a.sectorName || 'Flight',
-          details: a.flightNumber ? [`Flight: ${a.flightNumber}`] : [],
-          notes: a.notes,
-        });
-      }
+      (day?.airlineSelections ?? []).forEach((a: any, i: number) => {
+        if (!a?.vendorId) return;
+        pushLine(
+          out,
+          { ...ctx, date: dayDate, endDate: null, vendorId: a.vendorId, vendorName: a.vendorName ?? 'Airline', lineKey: `${dayNumber}:${i}` },
+          {
+            service: a.sectorName || 'Flight',
+            details: a.flightNumber ? [`Flight: ${a.flightNumber}`] : [],
+            notes: a.notes,
+          },
+        );
+      });
     }
 
     if (section === 'suppliers') {
