@@ -105,6 +105,11 @@ export interface Booking {
   createdBy?: string | null;
   /** Display name of whoever created this booking (null if unknown). Filled in by the API on the list and detail endpoints. */
   createdByName?: string | null;
+  /**
+   * True when the signed-in user is on the sales team of this booking's agent (filled in by the API on the list and
+   * detail endpoints). Such users may edit / confirm / amend the booking exactly like its creator.
+   */
+  isAgentTeamMember?: boolean;
   /** Trash (soft delete): set only on bookings returned by the Trash list — null / absent on every normal booking. */
   deletedAt?: string | null;
   /** User id of whoever moved this booking to the Trash. */

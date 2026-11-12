@@ -17,7 +17,9 @@ export type TaskSection =
   | "guide"
   | "permit"
   | "activities"
-  | "suppliers";
+  | "suppliers"
+  // Not a band of the Itinerary table: a task for the WHOLE booking, handed to the Operation Team.
+  | "operation";
 
 export const TASK_SECTION_LABEL: Record<TaskSection, string> = {
   stay: "Stay",
@@ -27,6 +29,7 @@ export const TASK_SECTION_LABEL: Record<TaskSection, string> = {
   permit: "Permit",
   activities: "Activities",
   suppliers: "Activity Suppliers",
+  operation: "Operation Team",
 };
 
 /** Chip colours per section — the same families as the table's header bands. */
@@ -38,7 +41,15 @@ export const TASK_SECTION_CHIP: Record<TaskSection, string> = {
   permit: "bg-rose-100 text-rose-700 border-rose-200",
   activities: "bg-teal-100 text-teal-700 border-teal-200",
   suppliers: "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200",
+  operation: "bg-indigo-100 text-indigo-700 border-indigo-200",
 };
+
+/**
+ * The sections the Operation Team may hand off to: Reservation (stay), Transport, Ticketing (flight) and Permit.
+ * Never 'operation' itself, and not the Guide / Activities bands. Mirrors OPERATION_HANDOFF_SECTIONS in
+ * backend utils/task-section.util.ts (the API enforces it) — keep the two in step.
+ */
+export const OPERATION_HANDOFF_SECTIONS: readonly TaskSection[] = ["stay", "transport", "flight", "permit"];
 
 export const isTaskSection = (v: unknown): v is TaskSection =>
   typeof v === "string" && v in TASK_SECTION_LABEL;
@@ -53,7 +64,7 @@ const looseKey = (s: string | null | undefined) => (s ?? "").toLowerCase().repla
  */
 export function sectionForDepartment(
   dept: { code?: string | null; name?: string | null } | null | undefined,
-): Exclude<TaskSection, "suppliers"> | null {
+): Exclude<TaskSection, "suppliers" | "operation"> | null {
   const keys = [looseKey(dept?.code), looseKey(dept?.name)].filter(Boolean);
   const has = (...needles: string[]) => keys.some((k) => needles.some((n) => k.includes(n)));
   // Deliberately forgiving about spelling: "Accomodation" / "Accommodation" / "Accomodations" all count.
@@ -71,6 +82,8 @@ export function departmentOwnsSection(
   dept: { code?: string | null; name?: string | null } | null | undefined,
   section: TaskSection,
 ): boolean {
+  // The whole-booking "Operation Team" task belongs to the Operations department (which owns no band).
+  if (section === "operation") return departmentHandlesAllVendors(dept);
   const owned = sectionForDepartment(dept);
   return !!owned && owned === (section === "suppliers" ? "activities" : section);
 }
@@ -103,7 +116,10 @@ export const sectionTaskHeadline = (bookingNumber: string | null | undefined) =>
 
 /** Opens the booking's Itinerary tab, scrolled to — and highlighting — the section the task was assigned from. */
 export const sectionTaskHref = (bookingId: string, section: TaskSection, taskId: string) =>
-  `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
+  // An Operation Team task covers the whole booking — no band to scroll to, so it opens the task chat.
+  section === "operation"
+    ? `/bookings/${bookingId}?tab=communication&task=${taskId}`
+    : `/bookings/${bookingId}?tab=itinerary&section=${section}&task=${taskId}`;
 
 /** Opens the task's chat on the booking's Communication tab. */
 export const communicationTaskHref = (bookingId: string, taskId: string) =>

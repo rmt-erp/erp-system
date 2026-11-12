@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Can } from '@/components/can';
 import { useIsReservation } from '@/hooks/use-is-reservation';
 import { useIsSales } from '@/hooks/use-is-sales';
+import { useIsOperation } from '@/hooks/use-operation-access';
 import { usePermission } from '@/hooks/use-permission';
 import { useAuthStore } from '@/store/auth.store';
 import { sectionForDepartment } from '@/lib/task-sections';
@@ -192,6 +193,8 @@ function BookingsPageInner() {
   const [exportOpen, setExportOpen] = useState(false);
   // Creating bookings is exclusively a Sales task — Reservation works the tasks Sales sends it.
   const isReservation = useIsReservation();
+  // The Operation Team completes bookings Sales hands them — it never creates one (the API refuses it too).
+  const isOperation = useIsOperation();
   // Sales don't export bookings — they hand work to Reservation / Transport / Permit / Ticketing with
   // "Assign Task" instead; those departments use Export to Excel to email their suppliers.
   // (Super Admin / Admin / Sales Admin are never treated as restricted Sales, so they keep Export.)
@@ -200,7 +203,8 @@ function BookingsPageInner() {
   // RECEIVE the tasks (Reservation, Ticketing, Transport, Permit …) — same rule the old block "next steps" card used.
   const canEditBookings = usePermission('bookings.edit');
   const userDepartment = useAuthStore((s) => s.user?.department);
-  const canAssignBlockTasks = canEditBookings && !sectionForDepartment(userDepartment);
+  // The Operation Team hands work on from the booking itself (it only ever holds the bookings Sales gave it).
+  const canAssignBlockTasks = canEditBookings && !sectionForDepartment(userDepartment) && !isOperation;
 
   const view = parseView(params.get('view'));
   const itineraryId = params.get('itinerary');
@@ -262,7 +266,7 @@ function BookingsPageInner() {
                   Export to Excel
                 </Button>
               )}
-              {!isReservation && (
+              {!isReservation && !isOperation && (
                 <Can permission="bookings.create">
                   <Link href="/bookings/new">
                     <Button className="bg-slate-900 hover:bg-slate-700 text-white gap-1.5">
@@ -332,7 +336,7 @@ function BookingsPageInner() {
                   onTotalChange={setTotal}
                   bookingType={listType}
                   itineraryId={view === 'block' ? itineraryId ?? undefined : undefined}
-                  allowAssignTask={isSales}
+                  allowAssignTask={isSales || isOperation}
                   allowConfirmCancel={isSales}
                 />
               )}

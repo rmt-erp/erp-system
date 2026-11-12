@@ -31,6 +31,7 @@ import {
   resolveExtraMealCostPerPerson,
   packageCostPerPax,
   isExtraBed,
+  findHotelRoomLine,
   permitCostPerPax,
   activitySupplierCostPerPax,
   isPorterSelection,
@@ -296,13 +297,9 @@ function breakdownHotel(
   }
 
   function findLineForCap(targetCap: number): RoomPriceLine {
-    const assignedName = assignedRooms.find((r) => r.capacity === targetCap)?.roomTypeName;
-    if (assignedName && pricing.roomPrices[assignedName]) return pricing.roomPrices[assignedName];
-    return (
-      effectiveLines.find((r) => r.capacity === targetCap) ??
-      effectiveLines.find((r) => r.capacity >= targetCap) ??
-      effectiveLines[0]
-    );
+    // Same lookup the price itself uses (selected room → same meal plan → capacity-only),
+    // so the "Room pulled" text always matches the amount charged.
+    return findHotelRoomLine(pricing.roomPrices, effectiveLines, assignedRooms, targetCap);
   }
 
   if (assignedRooms.length === 0 && !hasAssignedPackages) {
