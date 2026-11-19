@@ -5,7 +5,6 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { bookingApi, BookingStatus } from '@/lib/api/bookingApi';
-import { itineraryApi } from '@/lib/api/itineraryApi';
 import { inventoryApi } from '@/lib/api/vendorApi';
 import { SendBookingEmailDialog } from '../components/SendBookingEmailDialog';
 import { DeleteBookingDialog } from '../components/DeleteBookingDailog';
@@ -17,9 +16,11 @@ import { PricingSheet } from '@/app/(dashboard)/itinerary/components/PricingShee
 import { SendItineraryPdfDialog } from '../components/SendItineraryPdfDialog';
 import { ConfirmBookingButton } from '../components/BookingFulFillmentPanels';
 import { BookingTasksPanel } from '../components/BookingTasksPanel';
+import { EditableTravellersStat, EditableRoomsStat } from '../components/EditableStatCards';
 import { BlockBookingNextSteps } from '../components/BlockBookingNextSteps';
 import { BookingItineraryPanel } from '../components/BookingItineraryPanel';
 import { BookingInvoicePanel } from '../components/BookingInvoicePanel';
+import { useBookingLatestPricing } from '../components/useBookingLatestPricing';
 import { BookingVendorInvoicesPanel } from '../components/BookingVendorInvoicePanel';
 import { BookingFinancePanel } from '../components/BookingFinancePanel';
 import { vendorInvoiceApi } from '@/lib/api/VendorInvoiceApi';
@@ -187,40 +188,21 @@ export default function BookingDetailPage() {
     enabled: !!booking,
   });
 
-  // Cost Breakdown (and, when re-enabled, Office Sheet / Client Sheet) render the live itinerary
-  // (not the frozen itinerarySnapshot) so they always reflect the current
-  // vendor selections — same data source these tabs used on the itinerary
-  // plan page before moving here. Only fetched once we know which itinerary
-  // this booking came from, and only while one of those tabs is active.
-  const { data: liveItinerary, isLoading: itineraryLoading } = useQuery({
-    queryKey: ['itinerary-for-booking-sheets', booking?.itineraryId],
-    queryFn: () => itineraryApi.get(booking!.itineraryId),
-    // enabled: !!booking?.itineraryId && (activeTab === 'Cost Breakdown' || activeTab === 'Office Sheet' || activeTab === 'Client Sheet'),
-    enabled: !!booking?.itineraryId && activeTab === 'Cost Breakdown',
-  });
+  // Cost Breakdown shows the booking's LATEST pricing sheet — built exactly like the
+  // "Updated Pricing Sheet" on the Edit page (the booking's own saved days + its
+  // current itineraries' pricing flags, priced for this booking's pax). The Invoice
+  // tab reads the same hook, so the sheet, Package Invoice and Breakdown always agree.
+  // (The commented-out Office Sheet / Client Sheet tabs below used a `liveItinerary`
+  // query on booking.itineraryId — restore that query if those tabs are brought back.)
+  const latestPricing = useBookingLatestPricing(booking, activeTab === 'Cost Breakdown');
 
-  // Same two inputs the pricing sheet needs on the new-booking page — the
-  // live USD conversion rate and the itinerary's selected agent names.
-  // The rate is also needed outside the Cost Breakdown tab now, to convert
+  // The USD conversion rate is also needed outside the Cost Breakdown tab, to convert
   // the Balance Due stat card into USD for bookings costed in NPR — so this
   // one is fetched unconditionally rather than gated to that tab.
   const { data: nprPerUsd = 135 } = useQuery({
     queryKey: ['usd-rate-for-booking-pricing'],
     queryFn: () => inventoryApi.getUSDRate().then((r) => r ?? 135).catch(() => 135),
   });
-
-  const { data: agents = [] } = useQuery({
-    queryKey: ['agents-for-booking-pricing'],
-    queryFn: () => inventoryApi.getAgents().catch(() => []),
-    enabled: activeTab === 'Cost Breakdown',
-  });
-
-  const agentNames: string[] = (() => {
-    const selectedIds: string[] = (liveItinerary as any)?.selectedAgentIds ?? [];
-    return (agents as any[])
-      .filter((a: any) => selectedIds.includes(a.id))
-      .map((a: any) => a.name);
-  })();
 
   if (isLoading) {
     return (
@@ -373,11 +355,8 @@ export default function BookingDetailPage() {
       {/* Stat cards */}
       <div className="bg-white border-b border-slate-100 px-6 py-4">
         <div className="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <StatCard
-            icon={<Users className="w-4 h-4 text-slate-400" />}
-            label="Travellers"
-            value={`${booking.adultsCount} adult${booking.adultsCount !== 1 ? 's' : ''}${booking.childrenCount ? `, ${booking.childrenCount} child` : ''}`}
-          />
+          {/* Travellers: the creator, assigned people / departments and admins can change it from here. */}
+          <EditableTravellersStat booking={booking} locked={locked} />
           <StatCard
             icon={<Calendar className="w-4 h-4 text-slate-400" />}
             label="Departure"
@@ -389,11 +368,7 @@ export default function BookingDetailPage() {
             value={new Date(booking.returnDate).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })}
           />
           {isBlock ? (
-            <StatCard
-              icon={<BedDouble className="w-4 h-4 text-slate-400" />}
-              label="Rooms Blocked"
-              value={`${booking.blockSingleRooms ?? 0} single · ${booking.blockDoubleTwinRooms ?? 0} double/twin · ${booking.blockTourLeaderRooms ?? 0} tour leader`}
-            />
+            <EditableRoomsStat booking={booking} locked={locked} />
           ) : (
           <StatCard
             icon={<DollarSign className="w-4 h-4 text-slate-400" />}
@@ -515,7 +490,7 @@ export default function BookingDetailPage() {
         )}
 
         {currentTab === 'Cost Breakdown' && (
-          itineraryLoading || !liveItinerary ? (
+          latestPricing.isLoading || !latestPricing.ready ? (
             <div className="bg-white rounded-2xl border border-slate-200 py-16 text-center">
               <div className="w-6 h-6 border-2 border-slate-200 border-t-slate-500 rounded-full animate-spin mx-auto mb-3" />
               <p className="text-sm text-slate-400">Loading pricing sheet…</p>
@@ -523,8 +498,20 @@ export default function BookingDetailPage() {
           ) : (
             <div>
               <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Pricing Sheet</h1>
-              <p className="text-slate-500 text-sm mb-6">Priced for this booking's {booking.paxSize ?? booking.adultsCount} pax, same as shown when this booking was created.</p>
-              <PricingSheet itinerary={liveItinerary} nprPerUsd={nprPerUsd} agentNames={agentNames} readOnly forcePax={booking.paxSize ?? booking.adultsCount} />
+              <p className="text-slate-500 text-sm mb-6">Latest pricing sheet for this booking's {latestPricing.paxSize} pax — the same sheet as the Updated Pricing Sheet on the Edit page.</p>
+              {latestPricing.hasDays && latestPricing.itinerary ? (
+                <PricingSheet
+                  itinerary={latestPricing.itinerary}
+                  nprPerUsd={latestPricing.nprPerUsd}
+                  agentNames={latestPricing.agentNames}
+                  readOnly
+                  forcePax={latestPricing.paxSize}
+                />
+              ) : (
+                <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-sm text-slate-400">
+                  There are no days on this booking, so there is nothing to price yet.
+                </div>
+              )}
             </div>
           )
         )}
@@ -568,7 +555,7 @@ export default function BookingDetailPage() {
         {currentTab === 'Invoice' && (
           <div>
             <h1 className="text-2xl font-semibold text-slate-900 mb-1.5">Invoice</h1>
-            <p className="text-slate-500 text-sm mb-6">Costing this booking was quoted at, and its payment history.</p>
+            <p className="text-slate-500 text-sm mb-6">The booking's latest pricing sheet as a package invoice or item breakdown, and its payment history.</p>
             <BookingInvoicePanel booking={booking} />
           </div>
         )}

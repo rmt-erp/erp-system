@@ -170,7 +170,8 @@ export class BookingBlockWorkflowService {
         confirmDeparture: awaitingDecision && canWork,
         cancelDeparture: awaitingDecision && canDecide,
         qtGenerate: stage === 'departure_confirmed' && canWork,
-        handover: stage === 'qt_generated' && canWork,
+        // QT Generate no longer tells the departments, so there is nothing left to retry.
+        handover: false,
       },
     };
   }
@@ -278,24 +279,22 @@ export class BookingBlockWorkflowService {
     }
   }
 
-  // ── Step 3: QT Generate (pax + rooms → ref number → lock → final tasks) ──
+  // ── Step 3: QT Generate (pax + rooms + pre/post night → ref number → lock) ──
 
   /**
-   * Generates the QT of a block booking whose departure was confirmed:
-   *   1. checks every department BEFORE anything is saved (a missing Reservation / Ticketing aborts early),
-   *   2. in ONE transaction (row locked): saves pax + rooms, assigns the booking ref number, locks the
-   *      booking (status Confirmed) and moves the step to qt_generated,
-   *   3. then tells every department (task + e-mail) and moves the step to handed_over.
+   * Generates the QT of a block booking whose departure was confirmed. It does exactly that and nothing else:
+   *   1. validates the pax, rooms and pre-night / post-night stays BEFORE anything is saved,
+   *   2. in ONE transaction (row locked): saves pax + rooms (+ each pax's pre/post night), assigns the booking
+   *      ref number, locks the booking (status Confirmed) and moves the step to qt_generated.
    *
-   * Step 3 happens after the commit. If it fails the QT stays generated — nobody loses the pax details —
-   * and the result carries `handoverError`; handover() sends the final tasks again.
+   * No department is told: no task, no notification and no e-mail is created here.
    */
   async qtGenerate(bookingId: string, dto: QtGenerateDto, user?: RequestUser | null): Promise<BlockQtResult> {
     const booking = await this.loadBlock(bookingId, user);
     await this.assertCanWork(booking, user);
     const stage = this.stageOf(booking);
     if (stage === 'qt_generated') {
-      throw new BadRequestException('The QT is already generated. Use "Send to departments" to tell the departments.');
+      throw new BadRequestException('The QT is already generated.');
     }
     if (stage !== 'departure_confirmed') {
       throw new BadRequestException('Confirm the departure date first, then generate the QT.');
@@ -303,8 +302,6 @@ export class BookingBlockWorkflowService {
     if (booking.status === BookingStatus.CANCELLED) {
       throw new BadRequestException('This block booking is cancelled.');
     }
-
-    const { runnable, skipped } = await this.planFinalTargets();
 
     const adults = dto.adultsCount;
     const children = dto.childrenCount;
@@ -321,17 +318,13 @@ export class BookingBlockWorkflowService {
       throw err;
     }
 
-    try {
-      const sent = await this.handOver(saved, runnable, dto, user);
-      return { stage: 'handed_over', bookingNumber: saved.bookingNumber, sent, skipped, handoverError: null };
-    } catch (err) {
-      const msg = (err as Error)?.message || 'The departments could not be told.';
-      this.logger.warn(`QT ${saved.bookingNumber} generated but hand-over failed: ${msg}`);
-      return { stage: 'qt_generated', bookingNumber: saved.bookingNumber, sent: [], skipped, handoverError: msg };
-    }
+    return { stage: 'qt_generated', bookingNumber: saved.bookingNumber, sent: [], skipped: [], handoverError: null };
   }
 
-  /** Sends the final tasks again for a booking whose QT exists but whose departments were not told. */
+  /**
+   * LEGACY — no longer called by the app. QT Generate does not tell the departments any more, so the "Send to
+   * departments" button is gone. Kept (like assignTasks) so older scripts / clients keep working.
+   */
   async handover(bookingId: string, dto: BlockHandoverDto, user?: RequestUser | null): Promise<BlockQtResult> {
     const booking = await this.loadBlock(bookingId, user);
     await this.assertCanWork(booking, user);

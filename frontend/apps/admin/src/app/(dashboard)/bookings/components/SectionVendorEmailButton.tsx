@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
+  FileSpreadsheet,
   Layers,
   Loader2,
   Lock,
@@ -252,6 +253,7 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
     onSuccess: (res) => {
       const bits: string[] = [];
       if (res.voucherNumbers.length) bits.push(`Voucher${res.voucherNumbers.length > 1 ? "s" : ""} attached: ${res.voucherNumbers.join(", ")}.`);
+      if (res.attachments?.some((f) => /\.xlsx$/i.test(f))) bits.push("Room details Excel attached.");
       if (res.requestsMovedToOngoing > 0)
         bits.push(
           `${res.requestsMovedToOngoing} Sales request${res.requestsMovedToOngoing > 1 ? "s" : ""} moved to On going.`,
@@ -641,6 +643,20 @@ export function SectionVendorEmailButton({ bookingId, bookingNumber, section, pa
                       <span>
                         Replace <strong>{AMENDMENT_NOTE_MARKER}</strong> with what changed before you can send.
                       </span>
+                    </div>
+                  )}
+
+                  {kind === "final" && section === "stay" && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div className="flex items-start gap-2">
+                        <FileSpreadsheet className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                        <div>
+                          <p className="text-xs font-semibold text-slate-800">Room details (Excel)</p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                            Attached automatically when you send: pax, room selected for each pax, passport no. and marital status.
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   )}
 

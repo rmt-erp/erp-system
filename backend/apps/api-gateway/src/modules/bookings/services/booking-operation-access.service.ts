@@ -89,4 +89,36 @@ export class BookingOperationAccessService {
   async canWork(bookingId: string, user?: RequestUser | null): Promise<boolean> {
     return (await this.standing(bookingId, user)).canWork;
   }
+
+  /**
+   * Is this user ASSIGNED to the booking? True while an open (not done / cancelled) task of the booking is
+   *   • assigned to them by name (single or multi assignee), or
+   *   • routed to their department — an "Assign Task" section task, or a task with nobody named — so every
+   *     member of that department counts as assigned.
+   * Same assignment rule as the All Bookings visibility scope (BookingsService#scopeListToMine). Used for the
+   * Travellers / Rooms stat cards on the booking page; it grants nothing else.
+   */
+  async isAssigned(bookingId: string, user?: RequestUser | null): Promise<boolean> {
+    if (!user?.id) return false;
+    const row = await this.userRepo.findOne({ where: { id: user.id }, select: ['id', 'departmentId'] });
+    const departmentId = row?.departmentId ?? null;
+
+    const deptClause = departmentId
+      ? ` OR (bt.departmentIds @> CAST(:deptJson AS jsonb) AND (bt.section IS NOT NULL OR (bt.assigneeId IS NULL AND (bt.assignees IS NULL OR bt.assignees = CAST('[]' AS jsonb)))))`
+      : '';
+    const open = await this.taskRepo
+      .createQueryBuilder('bt')
+      .where('bt.bookingId = :bookingId', { bookingId })
+      .andWhere('bt.status IN (:...openStatuses)', { openStatuses: OPEN_TASK_STATUSES })
+      .andWhere(
+        `(CAST(bt.assigneeId AS text) = :meText OR bt.assignees @> CAST(:meJson AS jsonb)${deptClause})`,
+        {
+          meText: user.id,
+          meJson: JSON.stringify([{ id: user.id }]),
+          ...(departmentId ? { deptJson: JSON.stringify([departmentId]) } : {}),
+        },
+      )
+      .getCount();
+    return open > 0;
+  }
 }

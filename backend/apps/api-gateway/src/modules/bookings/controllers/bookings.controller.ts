@@ -28,6 +28,7 @@ import { BookingTaskService, prettyStatus } from '../services/booking-task.servi
 import { BookingHotelFinalTaskService } from '../services/booking-hotel-final-task.service';
 import { CreateBookingFromItineraryDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
+import { UpdateBookingCountsDto } from '../dto/update-booking-counts.dto';
 import { UpdateBookingNumberDto } from '../dto/update-booking-number.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
@@ -156,6 +157,30 @@ export class BookingsController {
     @CurrentUser() user: RequestUser | null,
   ) {
     return this.bookingsService.update(id, dto, user ?? undefined);
+  }
+
+  @Get(':id/counts-access')
+  @ApiOperation({ summary: 'May the signed-in user change the Travellers / Rooms counts of this booking?' })
+  @RequirePermission('bookings.view')
+  countsAccess(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser | null) {
+    return this.bookingsService.countsAccess(id, user ?? undefined);
+  }
+
+  @Patch(':id/counts')
+  @ApiOperation({
+    summary:
+      'Change the number of travellers (and, on a block booking, the rooms held) from the booking page stat cards — ' +
+      'the creator, an agent team member, someone assigned to the booking (or their department), or an admin',
+  })
+  // Route-level gate is bookings.view only: department users who were assigned the booking may not hold
+  // bookings.edit. The real rule is enforced in BookingsService#canUpdateCounts.
+  @RequirePermission('bookings.view')
+  updateCounts(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBookingCountsDto,
+    @CurrentUser() user: RequestUser | null,
+  ) {
+    return this.bookingsService.updateCounts(id, dto, user ?? undefined);
   }
 
   @Post(':id/confirm')

@@ -44,7 +44,10 @@ export function paxHasDetails(p: BookingPaxDetail): boolean {
     p.passportNo?.trim() ||
     p.passportExpiry ||
     p.dietaryRestriction?.trim() ||
-    p.email?.trim()
+    p.maritalStatus?.trim() ||
+    p.email?.trim() ||
+    p.preNight?.stay ||
+    p.postNight?.stay
   );
 }
 

@@ -2,12 +2,13 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightLeft, Ban, BadgeCheck, CheckCircle2, Circle, CircleDot, Hourglass, Inbox, MessageSquare, Search, XCircle,
 } from "lucide-react";
 import type { BookingTaskPriority, BookingTaskStatus } from "@/lib/api/bookingApi";
-import { myTasksApi, taskHref, type MyTask } from "@/lib/api/myTaskApi";
+import { bookingTasksApi } from "@/lib/api/bookingTasksApi";
+import { myTasksApi, taskHref, taskItinerary, taskTableHref, type MyTask } from "@/lib/api/myTaskApi";
 import { cn } from "@/lib/utils";
 import { isFinalBookingTask, isTaskSection, sectionTaskHeadline, TASK_SECTION_CHIP, TASK_SECTION_LABEL } from "@/lib/task-sections";
 
@@ -51,11 +52,85 @@ const RELATION_LABEL: Record<MyTask["relation"], string> = {
 
 const isOpen = (t: MyTask) => t.status !== "done" && t.status !== "cancelled";
 
-type FilterKey = "all" | "open" | "unseen" | "resolved";
+type FilterKey = "all" | "open" | "unseen";
+
+/** "027QT00123" — or, when the booking has a file name of its own, "FileName (027QT00123)". */
+function bookingFileLabel(t: MyTask) {
+  const number = t.bookingNumber;
+  const file = t.bookingFileName;
+  if (number && file && number !== file) return `${file} (${number})`;
+  return number || file || "Booking";
+}
+
+// ── Grouping ───────────────────────────────────────────────────────────────
+// "Assign Task" on a block-booking ITINERARY card creates one ordinary task per selected block booking (so
+// each can be tracked and resolved on its own). In My Tasks they are shown as ONE card for the itinerary,
+// listing the booking files (QT numbers) the request was sent for. A group is the same sender, section,
+// itinerary, priority and instruction, created together (within GROUP_WINDOW_MS) for different bookings.
+
+const GROUP_WINDOW_MS = 30_000;
+
+type Entry = { key: string; tasks: MyTask[] };
+
+const canGroup = (t: MyTask) =>
+  t.bookingType === "block" && isTaskSection(t.section) && !!t.authorId && !isFinalBookingTask(t);
+
+const groupKeyOf = (t: MyTask) =>
+  [
+    t.authorId ?? "",
+    t.section ?? "",
+    taskItinerary(t).id ?? "",
+    t.priority,
+    t.description ?? "",
+    t.dueDate ?? "",
+    t.departmentNames.join(","),
+  ].join("|");
+
+function groupTasks(tasks: MyTask[]): Entry[] {
+  const entries: Entry[] = [];
+  const buckets = new Map<string, { entry: Entry; at: number }[]>();
+  for (const t of tasks) {
+    if (!canGroup(t)) {
+      entries.push({ key: t.id, tasks: [t] });
+      continue;
+    }
+    const key = groupKeyOf(t);
+    const at = new Date(t.createdAt).getTime();
+    const list = buckets.get(key) ?? [];
+    const hit = list.find(
+      (b) => Math.abs(at - b.at) <= GROUP_WINDOW_MS && !b.entry.tasks.some((x) => x.bookingId === t.bookingId),
+    );
+    if (hit) {
+      hit.entry.tasks.push(t);
+    } else {
+      const entry: Entry = { key: t.id, tasks: [t] };
+      entries.push(entry);
+      list.push({ entry, at });
+      buckets.set(key, list);
+    }
+  }
+  return entries;
+}
+
+const entryOpen = (e: Entry) => e.tasks.some(isOpen);
+const entryUnseen = (e: Entry) => e.tasks.some((t) => t.unseen);
+
+/** Clicking a task counts as having looked at it — clears the "New" mark and the navbar blink. */
+function useMarkSeen() {
+  const qc = useQueryClient();
+  return (tasks: MyTask[]) => {
+    const unseen = tasks.filter((t) => t.unseen);
+    if (!unseen.length) return;
+    Promise.allSettled(unseen.map((t) => bookingTasksApi.getOne(t.bookingId, t.id))).then(() => {
+      qc.invalidateQueries({ queryKey: ["my-tasks"] });
+    });
+  };
+}
 
 // ── Row ────────────────────────────────────────────────────────────────────
 
 function TaskRow({ task }: { task: MyTask }) {
+  const markSeen = useMarkSeen();
   const status = STATUS_META[task.status];
   const priority = PRIORITY_META[task.priority];
   const StatusIcon = status.icon;
@@ -78,13 +153,18 @@ function TaskRow({ task }: { task: MyTask }) {
       : null;
 
   return (
-    <Link
-      href={taskHref(task)}
-      prefetch={false}
+    <div
       className={cn(
-        "group relative flex gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-orange-300 hover:bg-orange-50/30",
+        "group relative rounded-xl border bg-card transition-colors hover:border-orange-300 hover:bg-orange-50/30",
         task.unseen ? "border-orange-300 bg-orange-50/40" : "border-border",
       )}
+    >
+    {/* Opens the Bookings table for this kind of booking (Block / Confirm / All). */}
+    <Link
+      href={taskTableHref(task)}
+      prefetch={false}
+      onClick={() => markSeen([task])}
+      className="flex gap-3 p-4"
     >
       <StatusIcon className={cn("mt-0.5 h-5 w-5 shrink-0", status.icon_cls)} />
 
@@ -151,6 +231,138 @@ function TaskRow({ task }: { task: MyTask }) {
         </div>
       </div>
     </Link>
+    {/* The booking's own task view (Itinerary section / task chat) is still one click away. */}
+    <div className="-mt-1.5 px-4 pb-3 pl-12">
+      <Link
+        href={taskHref(task)}
+        prefetch={false}
+        className="text-[12px] font-medium text-orange-600 hover:underline"
+      >
+        Open task &rsaquo;
+      </Link>
+    </div>
+    </div>
+  );
+}
+
+// ── Group card (one itinerary-level request sent for several block bookings) ──
+
+function TaskGroupCard({ tasks }: { tasks: MyTask[] }) {
+  const markSeen = useMarkSeen();
+  const head = tasks[0];
+  const section = isTaskSection(head.section) ? head.section : null;
+  const itinerary = taskItinerary(head);
+  const sentByMe = head.relation === "assigned_by_me";
+  const openCount = tasks.filter(isOpen).length;
+  const unseen = tasks.some((t) => t.unseen);
+  const priority = PRIORITY_META[head.priority];
+  const StatusIcon = openCount === 0 ? CheckCircle2 : tasks.every((t) => t.status === "todo") ? Circle : CircleDot;
+  const iconCls = openCount === 0 ? "text-emerald-500" : tasks.every((t) => t.status === "todo") ? "text-slate-400" : "text-blue-500";
+  const sectionLabel = section ? TASK_SECTION_LABEL[section] : "";
+  const forItinerary = itinerary.title ? ` for itinerary ${itinerary.title}` : " for these block bookings";
+  const headline = sentByMe
+    ? `You assigned a ${sectionLabel} task${forItinerary}`
+    : `You have a new ${sectionLabel} task${forItinerary}`;
+  const relationLabel = !sentByMe ? "Your department's task" : RELATION_LABEL[head.relation];
+  const people = head.relation === "assigned_to_me"
+    ? head.authorName ? `From ${head.authorName}` : null
+    : head.assignees.length
+      ? `To ${head.assignees.map((a) => a.name).join(", ")}`
+      : null;
+  const replies = tasks.reduce((n, t) => n + t.replyCount, 0);
+  const latest = tasks
+    .filter((t) => t.lastActivity)
+    .sort((a, b) => new Date(b.lastActivity!.at).getTime() - new Date(a.lastActivity!.at).getTime())[0];
+
+  return (
+    <div
+      className={cn(
+        "group relative rounded-xl border bg-card transition-colors hover:border-orange-300 hover:bg-orange-50/30",
+        unseen ? "border-orange-300 bg-orange-50/40" : "border-border",
+      )}
+    >
+      <Link
+        href={taskTableHref(head)}
+        prefetch={false}
+        onClick={() => markSeen(tasks)}
+        className="flex gap-3 p-4 pb-2"
+      >
+        <StatusIcon className={cn("mt-0.5 h-5 w-5 shrink-0", iconCls)} />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-sm font-semibold text-foreground">{headline}</span>
+            {section && (
+              <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-semibold", TASK_SECTION_CHIP[section])}>
+                {sectionLabel}
+              </span>
+            )}
+            {unseen && (
+              <span className="rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                New
+              </span>
+            )}
+            <span
+              className={cn(
+                "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                openCount === 0 ? "bg-emerald-50 text-emerald-600" : "bg-blue-50 text-blue-600",
+              )}
+            >
+              {openCount === 0 ? "All resolved" : `${openCount} of ${tasks.length} open`}
+            </span>
+            <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", priority.cls)}>{priority.label}</span>
+          </div>
+
+          {head.description && (
+            <p className="mt-1 line-clamp-2 text-[13px] text-muted-foreground">{head.description}</p>
+          )}
+
+          {latest?.lastActivity && (
+            <p className="mt-1.5 flex items-start gap-1.5 rounded-md bg-muted/50 px-2 py-1 text-[12px] text-muted-foreground">
+              <ArrowRightLeft className="mt-0.5 h-3 w-3 shrink-0" />
+              <span className="min-w-0">
+                <span className="font-medium">{latest.bookingNumber ?? bookingFileLabel(latest)}: </span>
+                {latest.lastActivity.message}
+                <span className="ml-1.5 opacity-70">· {timeAgo(latest.lastActivity.at)}</span>
+              </span>
+            </p>
+          )}
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+            <span>{relationLabel}</span>
+            {people && <span>{people}</span>}
+            <span className="inline-flex items-center gap-1">
+              <MessageSquare className="h-3 w-3" />
+              {replies}
+            </span>
+            <span>Created {timeAgo(head.createdAt)}</span>
+          </div>
+        </div>
+      </Link>
+
+      {/* The booking files (QT numbers) this request was sent for — each opens that booking's own task. */}
+      <div className="flex flex-wrap items-center gap-1.5 px-4 pb-3 pl-12">
+        <span className="text-[11px] font-semibold text-muted-foreground">
+          Booking files ({tasks.length}):
+        </span>
+        {tasks.map((t) => {
+          const st = STATUS_META[t.status];
+          const Icon = st.icon;
+          return (
+            <Link
+              key={t.id}
+              href={taskHref(t)}
+              prefetch={false}
+              title={`${[t.bookingFileName, t.customerName].filter(Boolean).join(" — ") || "Booking"} · ${st.label} — open this booking's task`}
+              className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-[11px] font-semibold text-foreground/80 transition-colors hover:border-orange-300 hover:text-orange-700"
+            >
+              <Icon className={cn("h-3 w-3", st.icon_cls)} />
+              {bookingFileLabel(t)}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -167,37 +379,44 @@ export default function MyTasksPage() {
     refetchOnWindowFocus: true,
   });
 
+  // Resolved tasks are removed from this page automatically (they stay on the booking's Communication tab).
+  // The API still returns them because other screens (e.g. the Operation desk) need them, so hide them here.
+  const activeTasks = useMemo(() => tasks.filter((t) => t.status !== "done"), [tasks]);
+
+  // One card per itinerary-level request (see groupTasks); every other task stays its own card.
+  const entries = useMemo(() => groupTasks(activeTasks), [activeTasks]);
+
   const counts = useMemo(
     () => ({
-      all: tasks.length,
-      open: tasks.filter(isOpen).length,
-      unseen: tasks.filter((t) => t.unseen).length,
-      resolved: tasks.filter((t) => !isOpen(t)).length,
+      all: entries.length,
+      open: entries.filter(entryOpen).length,
+      unseen: entries.filter(entryUnseen).length,
     }),
-    [tasks],
+    [entries],
   );
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return tasks.filter((t) => {
-      if (filter === "open" && !isOpen(t)) return false;
-      if (filter === "unseen" && !t.unseen) return false;
-      if (filter === "resolved" && isOpen(t)) return false;
+    return entries.filter((e) => {
+      if (filter === "open" && !entryOpen(e)) return false;
+      if (filter === "unseen" && !entryUnseen(e)) return false;
       if (!q) return true;
-      const hay = [
-        t.title, t.description, t.bookingNumber, t.customerName, t.authorName,
-        t.section ? TASK_SECTION_LABEL[t.section] : null,
-        ...t.departmentNames, ...t.assignees.map((a) => a.name),
-      ].filter(Boolean).join(" ").toLowerCase();
-      return hay.includes(q);
+      return e.tasks.some((t) => {
+        const hay = [
+          t.title, t.description, t.bookingNumber, t.bookingFileName, t.customerName, t.authorName,
+          t.itineraryTitle, t.bookingItineraryTitle,
+          t.section ? TASK_SECTION_LABEL[t.section] : null,
+          ...t.departmentNames, ...t.assignees.map((a) => a.name),
+        ].filter(Boolean).join(" ").toLowerCase();
+        return hay.includes(q);
+      });
     });
-  }, [tasks, filter, query]);
+  }, [entries, filter, query]);
 
   const FILTERS: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
     { key: "open", label: "Open" },
     { key: "unseen", label: "New activity" },
-    { key: "resolved", label: "Resolved" },
   ];
 
   return (
@@ -205,8 +424,10 @@ export default function MyTasksPage() {
       <div>
         <h1 className="text-xl font-semibold text-foreground">My Tasks</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Tasks you created or that were assigned to you or your department, across all bookings. Click one to open it — a task
-          assigned from a booking&apos;s Itinerary table opens that exact section.
+          Tasks you created or that were assigned to you or your department, across all bookings. Click one to open the bookings
+          table it belongs to — Block Booking for block bookings, Confirm Booking for normal ones. A request sent for several
+          block bookings of an itinerary is shown as one card listing its booking files. &ldquo;Open task&rdquo; (or a booking
+          file) opens that booking&apos;s own task.
         </p>
       </div>
 
@@ -257,19 +478,19 @@ export default function MyTasksPage() {
         <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border bg-card p-10 text-center">
           <Inbox className="h-8 w-8 text-muted-foreground/50" />
           <p className="text-sm font-medium text-foreground">
-            {tasks.length === 0 ? "No tasks yet" : "No tasks match this view"}
+            {entries.length === 0 ? "No tasks yet" : "No tasks match this view"}
           </p>
           <p className="text-[13px] text-muted-foreground">
-            {tasks.length === 0
+            {entries.length === 0
               ? "Tasks you create or that are assigned to you will show up here."
               : "Try a different filter or search term."}
           </p>
         </div>
       ) : (
         <div className="space-y-2.5">
-          {visible.map((t) => (
-            <TaskRow key={t.id} task={t} />
-          ))}
+          {visible.map((e) =>
+            e.tasks.length > 1 ? <TaskGroupCard key={e.key} tasks={e.tasks} /> : <TaskRow key={e.key} task={e.tasks[0]} />,
+          )}
         </div>
       )}
     </div>

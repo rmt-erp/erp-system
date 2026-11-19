@@ -233,6 +233,47 @@ function pushTo(map: Map<number, string[]>, rooms: number, date: string) {
   map.set(rooms, list);
 }
 
+// ── Post nights: start on the departure date, run to the end of the stay ─────
+//
+// A post night is stored as extra day(s) appended AFTER the itinerary's last day. When that last day is the
+// departure day (no hotel), the first post night therefore lands the morning AFTER the departure date and
+// leaves a gap. In the sheet, post nights are shown back-to-back starting ON the departure date (the morning
+// after the last main night), and the Departure date is moved to the end of the last post night.
+// When there is no gap (the last day already carries the hotel) the dates come out exactly as before.
+
+/** true → the POST NIGHT cell reads "start – end" (start = departure date); false → each night's check-in date. */
+const POST_NIGHT_AS_RANGE = true;
+
+/**
+ * Re-dates the post nights so the first one starts on `start` and the rest follow one per day.
+ * Nights on the same original date (e.g. two hotels on one post-night day) stay on the same new date.
+ * Returns the nights unchanged when there is nothing to align (no start date, or the post nights
+ * already begin before it).
+ */
+function alignPostNights<T extends { date: string }>(postNights: T[], start: string | null): { nights: T[]; end: string | null } {
+  if (!start || !postNights.length) return { nights: postNights, end: null };
+  const dates = Array.from(new Set(postNights.map((n) => n.date))).sort();
+  if (dates[0] < start) return { nights: postNights, end: null };
+  const remap = new Map<string, string>();
+  dates.forEach((d, i) => remap.set(d, shiftIsoDate(start, i)));
+  return {
+    nights: postNights.map((n) => ({ ...n, date: remap.get(n.date) ?? n.date })),
+    end: shiftIsoDate(start, dates.length),
+  };
+}
+
+/** Cell text for a POST NIGHT column: runs of consecutive nights as "start – end" (end = the morning after the last night). */
+function postNightRangeText(dates: string[]): string {
+  const sorted = Array.from(new Set(dates)).sort();
+  const runs: string[][] = [];
+  for (const d of sorted) {
+    const run = runs[runs.length - 1];
+    if (run && shiftIsoDate(run[run.length - 1], 1) === d) run.push(d);
+    else runs.push([d]);
+  }
+  return runs.map((run) => `${formatDisplay(run[0])} – ${formatDisplay(shiftIsoDate(run[run.length - 1], 1))}`).join(', ');
+}
+
 function roomRequiredOf(b: Booking): string {
   if (b.bookingType === 'block') {
     const parts: string[] = [];
@@ -278,13 +319,14 @@ export function buildHotelSheetModel(bookings: Booking[], hotelKey: string, tour
 
     const pre = new Map<number, string[]>();
     const post = new Map<number, string[]>();
+    const postNights: Night[] = [];
     const mainDates: string[] = [];
     for (const n of nights) {
       if (n.kind === 'pre') {
         pushTo(pre, n.rooms, n.date);
         if (!preRoomColumns.includes(n.rooms)) preRoomColumns.push(n.rooms);
       } else if (n.kind === 'post') {
-        pushTo(post, n.rooms, n.date);
+        postNights.push(n);
         if (!postRoomColumns.includes(n.rooms)) postRoomColumns.push(n.rooms);
       } else {
         mainDates.push(n.date);
@@ -300,6 +342,15 @@ export function buildHotelSheetModel(bookings: Booking[], hotelKey: string, tour
       } else {
         visits.push({ checkIn: date, departure: shiftIsoDate(date, 1) });
       }
+    }
+    // Post nights start on the departure date (the last visit's departure) and extend that departure.
+    if (postNights.length && visits.length) {
+      const lastVisit = visits[visits.length - 1];
+      const aligned = alignPostNights(postNights, lastVisit.departure);
+      if (aligned.end) lastVisit.departure = aligned.end;
+      aligned.nights.forEach((n) => pushTo(post, n.rooms, n.date));
+    } else {
+      postNights.forEach((n) => pushTo(post, n.rooms, n.date));
     }
     visitCount = Math.max(visitCount, visits.length);
 
@@ -440,7 +491,9 @@ export async function buildHotelWorkbook(model: HotelSheetModel): Promise<ArrayB
         case 'pre': case 'post': {
           const dates = (c.kind === 'pre' ? row.pre : row.post).get(c.rooms ?? 0);
           bg = COLORS.night;
-          if (dates?.length === 1) { value = toExcelDate(dates[0]); isDate = true; }
+          if (c.kind === 'post' && POST_NIGHT_AS_RANGE) {
+            if (dates?.length) value = postNightRangeText(dates);
+          } else if (dates?.length === 1) { value = toExcelDate(dates[0]); isDate = true; }
           else if (dates?.length) value = dates.map((d) => formatDisplay(d)).join(', ');
           break;
         }
@@ -713,16 +766,27 @@ export function buildCustomHotelWorkbookModel(
   const rows: CustomSheetRow[] = usable.map((m, idx) => {
     const pre = new Map<number, string[]>();
     const post = new Map<number, string[]>();
+    const postNights: BookingNight[] = [];
     for (const n of m.nights) {
       if (n.kind === 'pre') {
         pushTo(pre, n.rooms, n.date);
         if (!preRoomColumns.includes(n.rooms)) preRoomColumns.push(n.rooms);
         if (!preHotels.includes(n.hotelName)) preHotels.push(n.hotelName);
       } else if (n.kind === 'post') {
-        pushTo(post, n.rooms, n.date);
+        postNights.push(n);
         if (!postRoomColumns.includes(n.rooms)) postRoomColumns.push(n.rooms);
         if (!postHotels.includes(n.hotelName)) postHotels.push(n.hotelName);
       }
+    }
+    // Departure = the morning after the last main night. Post nights start ON that date and run back-to-back;
+    // the Departure date is then extended to the end of the last post night.
+    let departure = m.main.length ? shiftIsoDate(m.main[m.main.length - 1].date, 1) : null;
+    if (postNights.length && departure) {
+      const aligned = alignPostNights(postNights, departure);
+      aligned.nights.forEach((n) => pushTo(post, n.rooms, n.date));
+      if (aligned.end) departure = aligned.end;
+    } else {
+      postNights.forEach((n) => pushTo(post, n.rooms, n.date));
     }
     const dateByLabel = new Map<string, string>();
     labelled[idx].forEach((item) => dateByLabel.set(item.label, item.night.date));
@@ -732,7 +796,7 @@ export function buildCustomHotelWorkbookModel(
       pre,
       post,
       stayDates: master.map((label) => dateByLabel.get(label) ?? ''),
-      departure: m.main.length ? shiftIsoDate(m.main[m.main.length - 1].date, 1) : null,
+      departure,
       groupSize: groupSizeOf(m.booking, tourLeaders),
       roomRequired: roomRequiredOf(m.booking),
     };
@@ -853,7 +917,9 @@ function writeCustomSheet(wb: any, model: CustomSheetModel): void {
         case 'pre': case 'post': {
           const dates = (c.kind === 'pre' ? row.pre : row.post).get(c.rooms ?? 0);
           bg = COLORS.night;
-          if (dates?.length === 1) { value = toExcelDate(dates[0]); isDate = true; }
+          if (c.kind === 'post' && POST_NIGHT_AS_RANGE) {
+            if (dates?.length) value = postNightRangeText(dates);
+          } else if (dates?.length === 1) { value = toExcelDate(dates[0]); isDate = true; }
           else if (dates?.length) value = dates.map((d) => formatDisplay(d)).join(', ');
           break;
         }

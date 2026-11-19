@@ -2,11 +2,12 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { hasBookingEditorRole, hasSuperAdminRole, User } from '@app/auth';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
-import { Booking, BookingStatus } from '../entities/booking.entity';
+import { Booking, BookingPaxDetail, BookingStatus } from '../entities/booking.entity';
 import { BookingPdfImage } from '../entities/booking-pdf-image.entity';
 import { CreateBookingFromItineraryDto, BookingCostingLineDto, BookingPaxDetailDto } from '../dto/create-booking.dto';
 import { UpdateBookingDto } from '../dto/update-booking.dto';
 import { UpdateBookingPdfDto } from '../dto/update-booking-pdf.dto';
+import { UpdateBookingCountsDto } from '../dto/update-booking-counts.dto';
 import { SendBookingEmailDto } from '../dto/send-booking-email.dto';
 import { BookingFilterDto } from '../dto/booking-filter.dto';
 import { ItineraryService, RequestUser } from '../../itinerary/services/itinerary.service';
@@ -913,6 +914,7 @@ export class BookingsService {
           passportNo: p.passportNo ?? null,
           passportExpiry: p.passportExpiry ?? null,
           dietaryRestriction: p.dietaryRestriction ?? null,
+          maritalStatus: p.maritalStatus ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1066,6 +1068,7 @@ export class BookingsService {
           passportNo: p.passportNo ?? null,
           passportExpiry: p.passportExpiry ?? null,
           dietaryRestriction: p.dietaryRestriction ?? null,
+          maritalStatus: p.maritalStatus ?? null,
           roomTypeId: p.roomTypeId ?? null,
           roomTypeName: p.roomTypeName ?? null,
         })),
@@ -1300,6 +1303,150 @@ export class BookingsService {
     Object.assign(booking, restDto);
     const saved = await this.bookingRepository.save(booking);
     return arrangementRebuilt ? this.regeneratePdfHtml(saved.id, currentUser) : saved;
+  }
+
+  // ── Travellers / Rooms stat cards (booking page) ────────────────────────────
+
+  /**
+   * Who may change the Travellers / Rooms counts from the stat cards: everyone who may edit the booking
+   * (creator, agent sales team, Super Admin / Admin / Sales Admin, an Operation member holding the booking)
+   * PLUS anyone assigned to it — named on an open task of the booking, or in a department an open task is
+   * routed to (see BookingOperationAccessService#isAssigned). Calls with no user context are allowed.
+   */
+  private async canUpdateCounts(booking: Booking, user?: RequestUser | null): Promise<boolean> {
+    if (!user) return true;
+    if (hasBookingEditorRole(user.roles)) return true;
+    if (booking.createdBy && booking.createdBy === user.id) return true;
+    if (await this.agentTeamAccess.isTeamMember(booking, user)) return true;
+    if (await this.operationAccess.canWork(booking.id, user)) return true;
+    return this.operationAccess.isAssigned(booking.id, user);
+  }
+
+  /** Lets the booking page know whether to show the pencil on the Travellers / Rooms cards. */
+  async countsAccess(id: string, currentUser?: RequestUser): Promise<{ canUpdate: boolean }> {
+    const booking = await this.findOne(id, currentUser);
+    return { canUpdate: await this.canUpdateCounts(booking, currentUser) };
+  }
+
+  /**
+   * Updates the number of travellers (adults / children) and — on a block booking — the rooms held, straight
+   * from the booking page. Keeps the rest of the booking in step:
+   *   • paxSize = adults + children, and the traveller list (paxDetails) grows with blank entries or shrinks by
+   *     dropping trailing entries that have nothing typed in. A traveller who already has details is never
+   *     dropped silently — the Edit page (which asks who goes) is the place for that.
+   *   • travellers removed from the list also leave their rooms (roomAssignments).
+   * A confirmed booking is locked for everyone (assertNotLocked) — it is changed through an amendment instead.
+   * Pricing sheets and the invoice are worked out from paxSize, so they follow automatically; the stored
+   * total is refreshed the next time the booking is saved from the Edit page.
+   */
+  async updateCounts(id: string, dto: UpdateBookingCountsDto, currentUser?: RequestUser): Promise<Booking> {
+    const booking = await this.findOne(id, currentUser);
+    if (!(await this.canUpdateCounts(booking, currentUser))) {
+      throw new ForbiddenException(
+        'Only the booking creator, a sales member of its agent, someone assigned to this booking (or their department), a super admin, admin or sales admin can change these counts',
+      );
+    }
+    this.assertNotLocked(booking);
+
+    // ── Travellers ──
+    if (dto.adultsCount !== undefined || dto.childrenCount !== undefined) {
+      // Current split, worked out the same way the vendor emails do: paxSize is the total head count.
+      const curChildren = Math.max(0, Number(booking.childrenCount) || 0);
+      const curTotal = Math.max(Number(booking.paxSize) || 0, (Number(booking.adultsCount) || 0) + curChildren);
+      const curAdults = Math.max(0, curTotal - curChildren);
+
+      const adults = dto.adultsCount ?? Math.max(1, curAdults);
+      const children = dto.childrenCount ?? curChildren;
+      const total = adults + children;
+      if (adults < 1 || total < 1) throw new BadRequestException('A booking needs at least one adult');
+
+      const list: BookingPaxDetail[] = [...(booking.paxDetails ?? [])];
+      // A list is only kept in step when the booking has one (block bookings usually have none until QT Generate).
+      if (list.length > 0 && list.length !== total) {
+        if (total > list.length) {
+          const used = new Set(list.map((p) => p.id));
+          while (list.length < total) {
+            let n = list.length + 1;
+            while (used.has(`pax-${n}`)) n++;
+            const paxId = `pax-${n}`;
+            used.add(paxId);
+            list.push({
+              id: paxId,
+              label: String(list.length + 1),
+              paxName: '',
+              email: null,
+              nationality: null,
+              gender: '',
+              dob: null,
+              passportNo: null,
+              passportExpiry: null,
+              dietaryRestriction: null,
+              maritalStatus: null,
+              roomTypeId: null,
+              roomTypeName: null,
+            });
+          }
+        } else {
+          const tail = list.slice(total);
+          const filled = tail.filter((p) => BookingsService.paxHasDetails(p));
+          if (filled.length) {
+            throw new BadRequestException(
+              `Traveller${filled.length > 1 ? 's' : ''} ${filled.map((p) => p.label).join(', ')} already ${filled.length > 1 ? 'have' : 'has'} details, so ${filled.length > 1 ? 'they' : 'this traveller'} cannot be dropped from here. Use Edit → Pax Size to choose exactly who is removed.`,
+            );
+          }
+          list.length = total;
+        }
+        booking.paxDetails = list.map((p, i) => ({ ...p, label: String(i + 1) }));
+        // Travellers that are gone leave their rooms too; a room with nobody left goes.
+        const alive = new Set(booking.paxDetails.map((p) => p.id));
+        booking.roomAssignments = (booking.roomAssignments ?? [])
+          .map((r) => ({ ...r, paxIds: (r.paxIds ?? []).filter((x) => alive.has(x)) }))
+          .filter((r) => r.paxIds.length > 0);
+      }
+
+      booking.adultsCount = adults;
+      booking.childrenCount = children;
+      booking.paxSize = total;
+    }
+
+    // ── Rooms (block bookings only) ──
+    if (
+      dto.blockSingleRooms !== undefined ||
+      dto.blockDoubleTwinRooms !== undefined ||
+      dto.blockTourLeaderRooms !== undefined
+    ) {
+      if (booking.bookingType !== 'block') {
+        throw new BadRequestException('Room counts can only be changed on a block booking');
+      }
+      const single = dto.blockSingleRooms ?? booking.blockSingleRooms ?? 0;
+      const doubleTwin = dto.blockDoubleTwinRooms ?? booking.blockDoubleTwinRooms ?? 0;
+      const leader = dto.blockTourLeaderRooms ?? booking.blockTourLeaderRooms ?? 0;
+      if (single + doubleTwin + leader < 1) {
+        throw new BadRequestException('A block booking needs at least one single, double/twin or tour leader room');
+      }
+      booking.blockSingleRooms = single;
+      booking.blockDoubleTwinRooms = doubleTwin;
+      booking.blockTourLeaderRooms = leader;
+    }
+
+    return this.bookingRepository.save(booking);
+  }
+
+  /** True when anything beyond the blank defaults was entered for this traveller. */
+  private static paxHasDetails(p: BookingPaxDetail): boolean {
+    return !!(
+      p.paxName?.trim() ||
+      p.nationality?.trim() ||
+      p.gender ||
+      p.dob ||
+      p.passportNo?.trim() ||
+      p.passportExpiry ||
+      p.dietaryRestriction?.trim() ||
+      p.maritalStatus?.trim() ||
+      p.email?.trim() ||
+      p.preNight?.stay ||
+      p.postNight?.stay
+    );
   }
 
   // ── One-click "accepted quotation" → confirmed booking ──────────────────────

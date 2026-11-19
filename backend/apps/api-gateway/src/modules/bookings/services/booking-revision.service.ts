@@ -6,11 +6,12 @@ import { Booking } from '../entities/booking.entity';
 import { BookingRevision, BookingRevisionSnapshot } from '../entities/booking-revision.entity';
 import { CreateBookingRevisionDto } from '../dto/create-booking-revision.dto';
 import { CreateTripRevisionDto } from '../dto/create-trip-revision.dto';
-import { BookingSupplierStatus } from '../entities/booking-supplier-status.entity';
+import { BookingSupplierStatus, SupplierBookingStatusValue, SupplierType } from '../entities/booking-supplier-status.entity';
 import { RequestUser } from '../../itinerary/services/itinerary.service';
 import { BookingsService, LOCKED_BOOKING_STATUSES } from './bookings.service';
 import { BookingVendorInvoiceService } from './booking-vendor-invoice.service';
 import { BookingOperationAccessService } from './booking-operation-access.service';
+import { BookingTaskService } from './booking-task.service';
 import { BookingAgentTeamAccessService } from './booking-agent-team-access.service';
 import {
   RevisionChanges,
@@ -23,6 +24,15 @@ import {
   summarizeDayChange,
 } from '../utils/booking-revision.util';
 import { planTripAmendment, shiftItineraryDates, toIsoDate } from '../utils/booking-trip-amend.util';
+import {
+  AmendLinePlan,
+  alignRowsToItems,
+  needsRestamp,
+  noticesFromPlans,
+  planAmendedLines,
+  remapLineStatuses,
+  seedFieldsFor,
+} from '../utils/booking-amend-lines.util';
 
 const isoDate = (d: Date | string | null | undefined): string | null => {
   if (!d) return null;
@@ -72,6 +82,7 @@ export class BookingRevisionService {
     private readonly invoices: BookingVendorInvoiceService,
     private readonly operationAccess: BookingOperationAccessService,
     private readonly agentTeamAccess: BookingAgentTeamAccessService,
+    private readonly tasks: BookingTaskService,
   ) {}
 
   // ── Reads ──────────────────────────────────────────────────────────────────
@@ -121,7 +132,7 @@ export class BookingRevisionService {
     // Ownership / existence check through the normal path first.
     await this.bookingsService.findOne(bookingId, user ?? undefined);
 
-    let result: { booking: Booking; revision: BookingRevision; contentChanged: boolean };
+    let result: { booking: Booking; revision: BookingRevision; contentChanged: boolean; linePlans: AmendLinePlan[] };
     try {
       result = await this.withBookingNumberRetry(() =>
         this.repo.manager.transaction(async (em) => this.applyInTransaction(em, bookingId, dto, user)),
@@ -131,7 +142,29 @@ export class BookingRevisionService {
       throw err;
     }
 
-    const { booking, revision, contentChanged } = result;
+    const { booking, revision, contentChanged, linePlans } = result;
+
+    // New / updated / removed hotels, transport, flights … : bring their status rows in step (new + updated lines
+    // go to Pending), then tell the people linked to the booking. Best effort — the amendment is already saved,
+    // and neither step may ever undo or fail it.
+    let pendingLines = 0;
+    try {
+      await this.syncAmendedLines(bookingId, linePlans, user?.id ?? null);
+    } catch (e: any) {
+      this.logger.warn(`Supplier status sync failed after amendment on ${bookingId}: ${e?.message ?? e}`);
+    }
+    try {
+      const notices = noticesFromPlans(linePlans);
+      pendingLines = notices.filter((n) => n.kind !== 'removed').length;
+      if (notices.length) {
+        void this.tasks.notifyAmendedLines(
+          { bookingId, revisionNumber: revision.revisionNumber, lines: notices },
+          user ?? undefined,
+        );
+      }
+    } catch (e: any) {
+      this.logger.warn(`Amendment notification failed for ${bookingId}: ${e?.message ?? e}`);
+    }
 
     // Keep the cached itinerary PDF html in step with the new days. Best effort:
     // the amendment is already saved, and a render hiccup must not undo it.
@@ -150,6 +183,8 @@ export class BookingRevisionService {
       revision: summary as BookingRevisionSummary,
       // A hand-edited ("Edit PDF") document does not follow day changes on its own.
       pdfBodyStale: contentChanged && !!latest.pdfBodyHtml,
+      // How many hotel / transport / flight … lines were added or updated and now wait for their department to confirm.
+      pendingLines,
     };
   }
 
@@ -279,7 +314,13 @@ export class BookingRevisionService {
       costing: costingChange,
     };
 
+    // What the amendment did to the hotel / transport / flight … lines. The Department Dashboard's per-row
+    // overrides are keyed by position, so they move with their lines here, in the same save.
+    const linePlans = changedDayNumbers.length ? planAmendedLines(currentDays, nextDays, changedDayNumbers) : [];
+    const remappedLineStatuses = linePlans.length ? remapLineStatuses(booking.lineStatuses, linePlans) : null;
+
     if (changedDayNumbers.length) booking.itinerarySnapshot = nextDays;
+    if (remappedLineStatuses) booking.lineStatuses = remappedLineStatuses;
     if (costingChanged) {
       booking.costing = newCosting;
       booking.totalAmount = newTotal;
@@ -306,7 +347,94 @@ export class BookingRevisionService {
       }),
     );
 
-    return { booking: savedBooking, revision, contentChanged: changedDayNumbers.length > 0 };
+    return { booking: savedBooking, revision, contentChanged: changedDayNumbers.length > 0, linePlans };
+  }
+
+  // ── Supplier status rows after a day amendment ─────────────────────────────
+
+  /**
+   * The Itinerary table pairs the Nth hotel / transport / flight / guide of a day with the Nth
+   * booking_supplier_statuses row of that type and day (ordered by created_at). After an amendment:
+   *   • a NEW line gets a fresh row, status Pending,
+   *   • an UPDATED line (same vendor, other details) goes back to Pending so it gets re-confirmed,
+   *   • a REMOVED line's row is deleted,
+   *   • an UNTOUCHED line keeps its row and status exactly as it was.
+   * Rows are kept in the same order as the lines, so a replaced or inserted hotel never inherits another
+   * line's status. Permits and activity suppliers have no status rows; they are only announced.
+   *
+   * Runs AFTER the amendment committed, in its own transaction, so a problem here can never undo the amendment.
+   */
+  private async syncAmendedLines(bookingId: string, plans: AmendLinePlan[], userId: string | null): Promise<void> {
+    const work = plans.filter((p) => p.needsSync && p.spec.supplierType);
+    if (work.length === 0) return;
+
+    await this.repo.manager.transaction(async (em) => {
+      const repo = em.getRepository(BookingSupplierStatus);
+
+      for (const plan of work) {
+        const supplierType = plan.spec.supplierType as unknown as SupplierType;
+        const rows = await repo.find({
+          where: { bookingId, supplierType, dayNumber: plan.dayNumber },
+          order: { createdAt: 'ASC', id: 'ASC' },
+        });
+        const rank = new Map(rows.map((r, i) => [r.id, i]));
+        const aligned = alignRowsToItems(plan.spec, plan.oldItems, rows);
+
+        // Lines that are gone → their rows go too (so the remaining rows stay paired with the remaining lines).
+        const gone = plan.removed.map((r) => aligned[r.oldIndex]).filter((r): r is BookingSupplierStatus => !!r);
+        if (gone.length) await repo.remove(gone);
+
+        // Lines that were updated → back to Pending, with the details the new line carries.
+        const ordered = plan.slots.map((slot) => {
+          const existing = slot.oldIndex !== null ? aligned[slot.oldIndex] : null;
+          return { slot, existing };
+        });
+        for (const { slot, existing } of ordered) {
+          if (slot.state !== 'changed' || !existing) continue;
+          const fields = seedFieldsFor(plan.spec, slot.item);
+          existing.status = SupplierBookingStatusValue.PENDING;
+          existing.confirmedAt = null;
+          existing.updatedBy = userId ?? existing.updatedBy;
+          // A guide row's name is the guide chosen for the slot — only hotels / transport / flights follow the line's name.
+          if (supplierType !== SupplierType.GUIDE) {
+            existing.supplierName = fields.supplierName;
+            existing.vendorId = fields.vendorId;
+          }
+          if (supplierType === SupplierType.HOTEL && fields.date) existing.date = fields.date;
+          await repo.save(existing);
+        }
+
+        // Order of the rows must equal the order of the lines. created_at carries that order, and rows made in one
+        // transaction would all get the same now(), so every timestamp is set explicitly — and always later than
+        // anything already there.
+        const restamp = needsRestamp(ordered.map((o) => ({ existingRank: o.existing ? (rank.get(o.existing.id) ?? 0) : null })));
+        const newest = rows.reduce((max, r) => Math.max(max, new Date(r.createdAt).getTime()), 0);
+        const base = Math.max(Date.now(), newest + 1);
+
+        for (let i = 0; i < ordered.length; i++) {
+          const { slot, existing } = ordered[i];
+          const createdAt = new Date(base + i);
+          if (existing) {
+            if (restamp) await repo.createQueryBuilder().update(BookingSupplierStatus).set({ createdAt }).where('id = :id', { id: existing.id }).execute();
+            continue;
+          }
+          const fields = seedFieldsFor(plan.spec, slot.item);
+          await repo.save(
+            repo.create({
+              bookingId,
+              supplierType,
+              supplierName: fields.supplierName,
+              vendorId: fields.vendorId,
+              dayNumber: plan.dayNumber,
+              date: fields.date,
+              status: SupplierBookingStatusValue.PENDING,
+              updatedBy: userId,
+              createdAt,
+            }),
+          );
+        }
+      }
+    });
   }
 
   // ── Amend trip details: travel dates, pax size, travellers ─────────────────

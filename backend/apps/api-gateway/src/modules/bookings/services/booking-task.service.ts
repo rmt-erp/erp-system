@@ -32,9 +32,10 @@ import { buildFrontendUrl } from '@app/common';
 import { bookingTaskHtml, bookingTaskText, BookingTaskEmailParams } from '../booking-task.templates';
 import { FINAL_BOOKING_NOTIFICATION_TYPE, isFinalBookingTaskTitle } from '../utils/final-booking-task.util';
 import { bookingDisplayRef } from '../utils/block-workflow.util';
+import { AmendLineNotice, describeNotice, taskCoversLine } from '../utils/booking-amend-lines.util';
 import { BookingOperationAccessService } from './booking-operation-access.service';
 
-type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due';
+type TaskNotifyKind = 'assigned' | 'reply' | 'resolved' | 'reopened' | 'vendor_response' | 'status_changed' | 'system_due' | 'line_amended';
 
 /** "partially_paid" → "Partially paid", "wait_listed" → "Wait listed". Empty / null → null. */
 export const prettyStatus = (s?: string | null): string | null =>
@@ -98,6 +99,13 @@ export interface MyTaskItem {
   bookingId: string;
   bookingNumber: string | null;
   customerName: string | null;
+  /** 'block' = a room block held for an agent, 'standard' = a normal (confirm) booking. Drives where My Tasks sends the user. */
+  bookingType: 'standard' | 'block' | null;
+  /** The booking's file name (a block booking has no QT number until QT Generate — see bookingNumber). */
+  bookingFileName: string | null;
+  /** The booking's primary itinerary + combined title — lets itinerary-level block tasks be grouped and opened by itinerary. */
+  bookingItineraryId: string | null;
+  bookingItineraryTitle: string | null;
   title: string;
   description: string | null;
   status: BookingTaskStatus;
@@ -319,7 +327,7 @@ export class BookingTaskService {
         .groupBy('r.taskId')
         .getRawMany<{ taskId: string; count: string; lastReplyAt: Date | null; lastOtherAt: Date | null }>(),
       this.viewRepo.find({ where: { userId: uid, taskId: In(taskIds) } }),
-      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'bookingFileName', 'customerName'] }),
+      this.bookingRepo.find({ where: { id: In(bookingIds) }, select: ['id', 'bookingNumber', 'bookingFileName', 'customerName', 'bookingType', 'itineraryId', 'itineraryTitle'] }),
       // Newest thread line per task (chat message or system line) — DISTINCT ON keeps it to one query.
       this.replyRepo
         .createQueryBuilder('r')
@@ -370,6 +378,10 @@ export class BookingTaskService {
         // A block booking has no ref number until QT Generate — fall back to its file name so the card is never blank.
         bookingNumber: booking ? bookingDisplayRef(booking) : null,
         customerName: booking?.customerName ?? null,
+        bookingType: booking?.bookingType ?? null,
+        bookingFileName: booking?.bookingFileName ?? null,
+        bookingItineraryId: booking?.itineraryId ?? null,
+        bookingItineraryTitle: booking?.itineraryTitle ?? null,
         title: t.title,
         description: t.description,
         status: t.status,
@@ -416,7 +428,9 @@ export class BookingTaskService {
 
   /** Counts for the navbar badge — open tasks, and how many have unseen activity. */
   async mineSummary(user?: RequestUser | null): Promise<MyTasksSummary> {
-    const items = await this.listMine(user);
+    // Resolved tasks are auto-removed from My Tasks, so they count for nothing here — in particular a
+    // task its creator just resolved must not keep the navbar item blinking for the assignees.
+    const items = (await this.listMine(user)).filter((i) => i.status !== BookingTaskStatus.DONE);
     return {
       total: items.length,
       open: items.filter((i) => isOpenTaskStatus(i.status)).length,
@@ -1252,6 +1266,73 @@ export class BookingTaskService {
     }
   }
 
+  /**
+   * A booking AMENDMENT added, updated or removed supplier lines (hotels, transport, flights, guides, permits,
+   * activity suppliers). Tells the people linked to the booking through its "Assign Task" requests:
+   *
+   *   • every non-cancelled request of the line's section (Stay / Transport / Flight / Guide / Permit / Activities),
+   *     and every open Operation Team request (the whole booking) — one notification per person per section,
+   *   • who: the request's creator and the people named on it, or — when nobody is named — every active member of
+   *     the department it was routed to (same audience as the original "You have a new task" notification),
+   *   • never the person who made the amendment,
+   *   • a line is written into each request's thread, so it shows as "New activity" on My Tasks and the dashboard.
+   *
+   * A request for ONE package of a multi-package booking only hears about lines of that package.
+   * Best-effort: never throws, never blocks the amendment (which is already saved when this runs).
+   */
+  async notifyAmendedLines(
+    p: { bookingId: string; revisionNumber: number; lines: AmendLineNotice[] },
+    user?: RequestUser | null,
+  ): Promise<void> {
+    try {
+      if (p.lines.length === 0) return;
+      const tasks = (await this.repo.find({ where: { bookingId: p.bookingId }, order: { createdAt: 'ASC' } })).filter(
+        (t) => !!t.section && t.status !== BookingTaskStatus.CANCELLED,
+      );
+      const actor = fullName(user) ?? 'Someone';
+      // Activities and Activity Suppliers are one department, so one person is told once for both bands.
+      const toldBySection = new Map<string, Set<string>>();
+
+      for (const task of tasks) {
+        const section = task.section as string;
+        const isOperation = section === 'operation';
+        // An Operation request covers the whole booking, but only matters while it is still open.
+        if (isOperation && !isOpenTaskStatus(task.status)) continue;
+        if (!isOperation && !isTaskSection(section)) continue;
+
+        const lines = p.lines.filter(
+          (l) =>
+            taskCoversLine(task, l) &&
+            (isOperation || (sectionsMatching(l.section) as string[]).includes(section)),
+        );
+        if (lines.length === 0) continue;
+
+        const summary = lines.map(describeNotice).join('; ');
+        await this.addSystemLine(task, `${actor} amended this booking (version ${p.revisionNumber}): ${summary}`, user);
+
+        // Who to tell: creator + named people, or the whole department when nobody is named.
+        const named = [...(task.assignees ?? []).map((a) => a.id), ...(task.assigneeId ? [task.assigneeId] : [])];
+        const audience = new Set<string>(named);
+        if (task.authorId) audience.add(task.authorId);
+        if (named.length === 0) for (const id of await this.departmentMemberIds(task.departmentIds ?? [])) audience.add(id);
+
+        const bucket = isOperation ? 'operation' : (sectionsMatching(section as TaskSection) as string[]).slice().sort().join('+');
+        const told = toldBySection.get(bucket) ?? new Set<string>();
+        toldBySection.set(bucket, told);
+
+        const ids = await this.notify(task, 'line_amended', user ?? undefined, {
+          recipients: [...audience],
+          allowDepartment: true,
+          excerpt: excerpt(summary, 240),
+          exclude: told,
+        });
+        ids.forEach((id) => told.add(id));
+      }
+    } catch (err) {
+      this.logger.warn(`notifyAmendedLines failed for booking ${p.bookingId}: ${(err as Error)?.message}`);
+    }
+  }
+
   private async fanOutStatusChange(
     tasks: BookingTask[],
     user: RequestUser | null | undefined,
@@ -1372,6 +1453,13 @@ export class BookingTaskService {
         type: 'booking_task_vendor_response',
         title: `${sectionLabel ?? 'Vendor'} request on ${bookingLabel}: ${opts.excerpt?.split(' — ')[0] ?? 'updated'}`,
         message: `${actorName}${task.itineraryTitle ? ` · ${task.itineraryTitle}` : ''}${opts.excerpt?.includes(' — ') ? ` — ${opts.excerpt.split(' — ').slice(1).join(' — ')}` : ''}`,
+      },
+      // A booking amendment added / updated / removed lines the recipient's department looks after. Reuses the
+      // 'status_changed' notification type so it shows in the bell, Task Updates and My Tasks like any other task update.
+      line_amended: {
+        type: 'booking_task_status_changed',
+        title: `Booking file ${bookingRef} was amended — please review ${sectionLabel && task.section !== 'operation' ? `the ${sectionLabel} section` : 'the changes'}`,
+        message: `${actorName} · ${opts.excerpt ?? dept}`,
       },
     };
     const { type, title, message } = copy[kind];
